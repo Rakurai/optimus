@@ -1,0 +1,206 @@
+import json
+
+import pytest
+import yaml
+
+from clo.models import (
+    EvaluationResult,
+    ExperimentDecision,
+    ExperimentPlan,
+    ExperimentRecord,
+    FailureAnalysis,
+    Manifest,
+    MemoryUpdate,
+    PatchResult,
+    Policy,
+    RunState,
+    RunStatus,
+    SanityRepairResult,
+    SurfaceEntry,
+)
+
+
+class TestManifest:
+    def test_valid_manifest(self, sample_manifest_data):
+        m = Manifest(**sample_manifest_data)
+        assert m.id == "test-plugin"
+        assert m.runtime.type == "cli"
+        assert len(m.surface) == 3
+        assert m.surface[1].directory is True
+        assert m.secrets.required == ["OPENAI_API_KEY"]
+
+    def test_minimal_manifest(self):
+        m = Manifest(
+            id="minimal",
+            name="Minimal",
+            runtime={"type": "cli", "entrypoint": "python run.py"},
+            evaluation={"evaluator": "eval.py"},
+            surface=[{"id": "p", "kind": "prompt", "path": "prompt.md"}],
+        )
+        assert m.contracts.input_schema is None
+        assert m.secrets.required == []
+
+    def test_manifest_rejects_missing_fields(self):
+        with pytest.raises(Exception):
+            Manifest(id="x", name="X")
+
+    def test_manifest_json_roundtrip(self, sample_manifest_data):
+        m = Manifest(**sample_manifest_data)
+        json_str = m.model_dump_json()
+        m2 = Manifest.model_validate_json(json_str)
+        assert m == m2
+
+    def test_surface_entry_defaults(self):
+        s = SurfaceEntry(id="test", kind="prompt", path="a.md")
+        assert s.directory is False
+        assert s.description == ""
+
+
+class TestPolicy:
+    def test_valid_policy(self, sample_policy_data):
+        p = Policy(**sample_policy_data)
+        assert p.objective.primary_metric == "field_f1"
+        assert p.promotion.min_improvement == 0.01
+        assert p.stop_conditions.max_iterations == 20
+
+    def test_policy_defaults(self):
+        p = Policy(objective={"primary_metric": "accuracy", "direction": "maximize"})
+        assert p.promotion.mode.value == "constrained_objective"
+        assert p.stop_conditions.max_iterations == 20
+        assert p.optimizer.model == "gpt-4o"
+        assert p.secrets.redact_in_logs is True
+
+    def test_policy_from_yaml(self, sample_policy_data):
+        yaml_str = yaml.dump(sample_policy_data)
+        data = yaml.safe_load(yaml_str)
+        p = Policy(**data)
+        assert p.objective.direction.value == "maximize"
+
+    def test_policy_with_surface_constraints(self):
+        p = Policy(
+            objective={"primary_metric": "f1", "direction": "maximize"},
+            surface_constraints={"allowed_ids": ["prompt.main"]},
+        )
+        assert p.surface_constraints.allowed_ids == ["prompt.main"]
+        assert p.surface_constraints.allowed_kinds is None
+
+
+class TestEvaluationResult:
+    def test_minimal_result(self):
+        r = EvaluationResult(aggregate_metrics={"f1": 0.85}, passed=True)
+        assert r.aggregate_metrics["f1"] == 0.85
+        assert r.evaluator_version is None
+        assert r.failure_modes is None
+
+    def test_full_result(self):
+        r = EvaluationResult(
+            aggregate_metrics={"f1": 0.85, "latency": 1200},
+            passed=True,
+            evaluator_version="1.2.0",
+            failure_summary="minor issues",
+            failure_modes=["format_error", "missing_field"],
+            details={"traces": [{"case_id": "1", "output": "..."}]},
+        )
+        assert len(r.failure_modes) == 2
+        assert "traces" in r.details
+
+    def test_rejects_missing_required(self):
+        with pytest.raises(Exception):
+            EvaluationResult(passed=True)
+
+
+class TestExperimentRecord:
+    def test_basic_record(self):
+        r = ExperimentRecord(
+            run_id="run-20260511-143022",
+            experiment_id="exp-001",
+            decision=ExperimentDecision.promoted,
+            hypothesis="Test hypothesis",
+            change_description="Changed prompt",
+            metrics_before={"f1": 0.8},
+            metrics_after={"f1": 0.85},
+            lesson="Learned something",
+            primary_metric="f1",
+            primary_before=0.8,
+            primary_after=0.85,
+            commit_sha="abc123",
+        )
+        assert r.decision == ExperimentDecision.promoted
+        assert r.primary_after == 0.85
+
+    def test_decision_enum_values(self):
+        assert ExperimentDecision.promoted.value == "promoted"
+        assert ExperimentDecision.rejected.value == "rejected"
+        assert ExperimentDecision.failed.value == "failed"
+
+
+class TestRunState:
+    def test_initial_state(self):
+        s = RunState(
+            run_id="run-20260511-143022",
+            status=RunStatus.running,
+            branch="clo/experiments/run-20260511-143022",
+        )
+        assert s.total_experiments == 0
+        assert s.best_experiment is None
+        assert s.stall_count == 0
+
+
+class TestAgentModels:
+    def test_failure_analysis(self):
+        fa = FailureAnalysis(
+            root_causes=["prompt too vague"],
+            failure_modes=["missing_field"],
+            metric_analysis="f1 dropped due to recall",
+            recommendations=["add explicit instructions"],
+        )
+        assert len(fa.root_causes) == 1
+
+    def test_experiment_plan(self):
+        ep = ExperimentPlan(
+            hypothesis="Adding table instructions improves recall",
+            target_surfaces=["prompt.main"],
+            change_strategy="Append table extraction section",
+            expected_impact="f1 +0.03",
+        )
+        assert ep.stop_recommendation is False
+
+    def test_experiment_plan_stop(self):
+        ep = ExperimentPlan(
+            hypothesis="",
+            target_surfaces=[],
+            change_strategy="",
+            expected_impact="",
+            stop_recommendation=True,
+            stop_reason="No further improvements likely",
+        )
+        assert ep.stop_recommendation is True
+
+    def test_patch_result(self):
+        pr = PatchResult(
+            files_written=["plugin/prompts/main.md"],
+            change_description="Added table section",
+        )
+        assert len(pr.files_written) == 1
+
+    def test_sanity_repair_result(self):
+        sr = SanityRepairResult(
+            files_modified=["plugin/config/runtime.json"],
+            repair_description="Fixed JSON syntax",
+            confident=True,
+        )
+        assert sr.confident is True
+
+    def test_memory_update(self):
+        mu = MemoryUpdate(
+            lessons=[{"title": "Tables need structure", "body": "Explicit row/col helps."}],
+            failed_directions=[
+                {
+                    "title": "Lower temperature",
+                    "body": "Caused loops",
+                    "reason": "Degenerate sampling",
+                }
+            ],
+        )
+        assert len(mu.lessons) == 1
+        assert mu.failed_directions[0].reason == "Degenerate sampling"

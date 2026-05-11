@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "clo"
+version = "0.1.0"
+description = "Closed-Loop Plugin Optimizer"
+requires-python = ">=3.12"
+dependencies = [
+    "typer>=0.9",
+    "pydantic>=2.0",
+    "pyyaml>=6.0",
+    "litellm>=1.0",
+    "fastmcp>=0.1",
+]
+
+[project.scripts]
+clo = "clo.cli.app:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/clo"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "smoke: expensive tests requiring real LLM calls (not run in CI)",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.4",
+]
