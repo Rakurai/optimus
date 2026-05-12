@@ -1,0 +1,4 @@
+- suppressing GitError is suspicious (look for contextlib)
+- examine the weirdness with including mocks in runtime code
+- look into the type checking stuff, it might be covering circular dependencies
+- actually the entire git_ops is suspicious, did we have to write this?

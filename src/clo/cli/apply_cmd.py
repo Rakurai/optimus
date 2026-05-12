@@ -41,15 +41,14 @@ def apply_cmd(
     experiments = get_experiment_log(branch, cwd=base)
 
     try:
-        ctx = PluginContext.load(base)
+        loaded_ctx = PluginContext.load(base)
     except PluginError:
         from clo.models.policy import Policy
 
-        ctx = None
         policy = Policy(objective={"primary_metric": "accuracy"})
     else:
-        assert ctx.policy is not None
-        policy = ctx.policy
+        assert loaded_ctx.policy is not None
+        policy = loaded_ctx.policy
 
     from clo.core.experiment_history import derive_best_experiment
 

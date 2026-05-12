@@ -50,9 +50,9 @@ def get_openai_client(deployment: str) -> OpenAIChatCompletionClient:
 
     credential = DefaultAzureCredential()
     return OpenAIChatCompletionClient(
-        endpoint=endpoint,
+        model=deployment,
+        azure_endpoint=endpoint,
         credential=credential,
-        deployment=deployment,
     )
 
 
@@ -66,7 +66,7 @@ def one_shot_structured_call[T: BaseModel](
 
     Used by memory_summarizer — no skills, no iteration.
     """
-    response = client.chat.completions.create(
+    response = client.chat.completions.create(  # type: ignore[attr-defined]
         model=client._deployment if hasattr(client, "_deployment") else "gpt-4o",
         messages=messages,
         temperature=temperature,

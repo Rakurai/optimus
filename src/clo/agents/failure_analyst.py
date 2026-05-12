@@ -22,7 +22,7 @@ def create_failure_analyst_agent(deployment: str = "gpt-4o") -> Agent:
     from agent_framework import SkillsProvider
 
     client = get_openai_client(deployment)
-    skills_provider = SkillsProvider([history_explorer, memory_reader])
+    skills_provider = SkillsProvider(skills=[history_explorer, memory_reader])
     return client.as_agent(
         name="failure-analyst",
         instructions=SYSTEM_PROMPT,

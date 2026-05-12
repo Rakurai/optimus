@@ -57,8 +57,8 @@ def validate(
             output_result({"valid": False, "errors": errors}, output)
         else:
             typer.echo("Validation failed:")
-            for e in errors:
-                typer.echo(f"  - {e}")
+            for err in errors:
+                typer.echo(f"  - {err}")
             raise typer.Exit(1)
     elif output == OutputFormat.json:
         output_result({"valid": True, "errors": []}, output)

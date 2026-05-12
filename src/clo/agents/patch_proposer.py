@@ -41,7 +41,7 @@ def create_patch_proposer_agent(deployment: str = "gpt-4o") -> Agent:
     from agent_framework import SkillsProvider
 
     client = get_openai_client(deployment)
-    skills_provider = SkillsProvider([surface_reader, patch_writer, patch_validator])
+    skills_provider = SkillsProvider(skills=[surface_reader, patch_writer, patch_validator])
     return client.as_agent(
         name="patch-proposer",
         instructions=SYSTEM_PROMPT,

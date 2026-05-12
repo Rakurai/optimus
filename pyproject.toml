@@ -38,4 +38,27 @@ dev = [
     "pytest-asyncio>=0.23",
     "pytest-cov>=5.0",
     "ruff>=0.4",
+    "mypy>=1.10",
 ]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+python_version = "3.12"
+mypy_path = "src"
+packages = ["clo"]
+warn_return_any = true
+warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+module = [
+    "agent_framework.*",
+    "agent_framework_openai.*",
+    "azure.*",
+    "yaml",
+]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["clo.cli.*", "clo.skills.*"]
+disallow_untyped_decorators = false

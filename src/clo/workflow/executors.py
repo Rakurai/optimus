@@ -11,8 +11,11 @@ with real LLM clients when agent integration is implemented (ADR-0003).
 
 from __future__ import annotations
 
+from typing import cast
+
 from agent_framework import WorkflowContext, executor
 
+from clo.adapters.base import RuntimeAdapter
 from clo.models.agents import (
     ExperimentPlan,
     FailedDirection,
@@ -107,7 +110,7 @@ async def evaluator_executor(msg: PatchOutput, ctx: WorkflowContext[EvalOutput])
         return
 
     iteration_ctx = get_iteration_context(ctx)
-    adapter = iteration_ctx.adapter
+    adapter = cast(RuntimeAdapter, iteration_ctx.adapter)
     exec_config = ExecutionConfig(
         policy_path=iteration_ctx.worktree_path / "clo" / "policy.yaml",
         trace_dir=iteration_ctx.worktree_path / "clo" / "traces",

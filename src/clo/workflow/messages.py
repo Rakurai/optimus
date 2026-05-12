@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from clo.models.agents import ExperimentPlan, FailureAnalysis, MemoryUpdate, PatchResult
 from clo.models.evaluation import EvaluationResult
@@ -68,7 +68,7 @@ class IterationContext:
     baseline_ref: str
 
 
-def store_iteration_context(ctx: WorkflowContext, msg: IterationInput) -> IterationContext:
+def store_iteration_context(ctx: WorkflowContext[Any, Any], msg: IterationInput) -> IterationContext:
     iteration_ctx = IterationContext(
         repo_path=msg.repo_path,
         worktree_path=msg.worktree_path,
@@ -88,8 +88,8 @@ def store_iteration_context(ctx: WorkflowContext, msg: IterationInput) -> Iterat
     return iteration_ctx
 
 
-def get_iteration_context(ctx: WorkflowContext) -> IterationContext:
-    return ctx.get_state(ITERATION_CTX_KEY)
+def get_iteration_context(ctx: WorkflowContext[Any, Any]) -> IterationContext:
+    return cast(IterationContext, ctx.get_state(ITERATION_CTX_KEY))
 
 
 @dataclass

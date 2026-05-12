@@ -1,8 +1,0 @@
-objective:
-  primary_metric: accuracy
-  direction: maximize
-
-constraints: {}
-
-stop_conditions:
-  max_iterations: 20

@@ -6,13 +6,13 @@ from pathlib import Path
 import pytest
 
 from clo.core.plugin_context import (
-    InvalidManifest,
-    InvalidPolicy,
-    ManifestNotFound,
-    NoBranches,
+    InvalidManifestError,
+    InvalidPolicyError,
+    ManifestNotFoundError,
+    NoBranchesError,
     PluginContext,
     PluginPaths,
-    PolicyNotFound,
+    PolicyNotFoundError,
     find_experiment_branches,
     find_latest_experiment_branch,
 )
@@ -68,24 +68,24 @@ class TestPluginContextLoad:
 
     def test_load_missing_manifest(self, tmp_path: Path) -> None:
         _setup_plugin(tmp_path, manifest=False)
-        with pytest.raises(ManifestNotFound):
+        with pytest.raises(ManifestNotFoundError):
             PluginContext.load(tmp_path)
 
     def test_load_missing_policy(self, tmp_path: Path) -> None:
         _setup_plugin(tmp_path, policy=False)
-        with pytest.raises(PolicyNotFound):
+        with pytest.raises(PolicyNotFoundError):
             PluginContext.load(tmp_path)
 
     def test_load_invalid_manifest(self, tmp_path: Path) -> None:
         _setup_plugin(tmp_path)
         (tmp_path / "clo" / "manifest.json").write_text("not json")
-        with pytest.raises(InvalidManifest):
+        with pytest.raises(InvalidManifestError):
             PluginContext.load(tmp_path)
 
     def test_load_invalid_policy(self, tmp_path: Path) -> None:
         _setup_plugin(tmp_path)
         (tmp_path / "clo" / "policy.yaml").write_text("objective: [bad]")
-        with pytest.raises(InvalidPolicy):
+        with pytest.raises(InvalidPolicyError):
             PluginContext.load(tmp_path)
 
 
@@ -97,7 +97,7 @@ class TestPluginContextLoadManifestOnly:
         assert ctx.policy is None
 
     def test_load_manifest_only_missing(self, tmp_path: Path) -> None:
-        with pytest.raises(ManifestNotFound):
+        with pytest.raises(ManifestNotFoundError):
             PluginContext.load_manifest_only(tmp_path)
 
 
@@ -141,5 +141,5 @@ class TestBranchDiscovery:
         run_git("add", "-A", cwd=tmp_path)
         run_git("commit", "-m", "init", cwd=tmp_path)
 
-        with pytest.raises(NoBranches):
+        with pytest.raises(NoBranchesError):
             find_latest_experiment_branch(tmp_path)
