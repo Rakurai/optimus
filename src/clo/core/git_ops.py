@@ -9,15 +9,11 @@ from typing import Generator
 
 from clo.core.experiment_history import (
     RawCommit,
-    derive_best_experiment,
     derive_experiment_log,
-    derive_stall_count,
-    parse_commit_message,
 )
 from clo.models.agents import FailedDirection, Lesson, MemoryUpdate
 from clo.models.experiment import ExperimentRecord
 
-# Re-export for backwards compatibility with callers that import from git_ops
 __all__ = [
     "GitError",
     "RawCommit",
@@ -35,16 +31,10 @@ __all__ = [
     "commit_experiment",
     "get_raw_experiment_commits",
     "get_experiment_log",
-    # Re-exported from experiment_history
-    "parse_commit_message",
-    "derive_best_experiment",
-    "derive_stall_count",
-    # Absorbed from isolation
     "create_worktree",
     "remove_worktree",
     "cleanup_orphaned_worktrees",
     "worktree_context",
-    # Absorbed from memory
     "LESSONS_FILE",
     "FAILED_DIRECTIONS_FILE",
     "read_lessons",

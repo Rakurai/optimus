@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from clo.core.experiment_history import (
     RawCommit,
     derive_best_experiment,
@@ -14,20 +12,10 @@ from clo.core.experiment_history import (
 from clo.core.git_ops import (
     commit_experiment,
     get_head_sha,
-    init_repo,
     run_git,
 )
 from clo.models.experiment import ExperimentRecord
 from clo.models.policy import Policy
-
-
-@pytest.fixture
-def git_repo(tmp_path: Path) -> Path:
-    init_repo(tmp_path)
-    (tmp_path / "README.md").write_text("# Test\n")
-    run_git("add", "-A", cwd=tmp_path)
-    run_git("commit", "-m", "initial commit", cwd=tmp_path)
-    return tmp_path
 
 
 def _make_record(

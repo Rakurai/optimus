@@ -4,6 +4,7 @@ from pathlib import Path
 
 from agent_framework import Skill
 
+from clo.core.validator import is_path_in_surface
 from clo.models.manifest import Manifest
 
 patch_writer = Skill(
@@ -33,24 +34,8 @@ def write_file(worktree_path: str, file_path: str, content: str, manifest_json: 
 
     manifest = Manifest.model_validate(json.loads(manifest_json))
 
-    allowed_paths: list[str] = []
-    for entry in manifest.surface:
-        if entry.directory:
-            allowed_paths.append(entry.path.rstrip("/") + "/")
-        else:
-            allowed_paths.append(entry.path)
-
-    in_surface = False
-    for allowed in allowed_paths:
-        if allowed.endswith("/"):
-            if file_path.startswith(allowed):
-                in_surface = True
-                break
-        elif file_path == allowed:
-            in_surface = True
-            break
-
-    if not in_surface:
+    if not is_path_in_surface(file_path, manifest.surface):
+        allowed_paths = [e.path for e in manifest.surface]
         return (
             f"Error: {file_path} is not within the optimization surface. Allowed: {allowed_paths}"
         )

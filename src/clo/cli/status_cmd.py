@@ -40,6 +40,8 @@ def status(
         output_error(e.code, e.message, output)
         return
 
-    assert ctx.policy is not None
+    if ctx.policy is None:
+        output_error("NO_POLICY", "No policy loaded", output)
+        return
     state = derive_run_state(branch, ctx.policy, cwd=base)
     output_result(state, output)

@@ -16,18 +16,8 @@ from clo.core.git_ops import (
     get_diff_stat,
     get_experiment_log,
     get_head_sha,
-    init_repo,
     run_git,
 )
-
-
-@pytest.fixture
-def git_repo(tmp_path: Path) -> Path:
-    init_repo(tmp_path)
-    (tmp_path / "README.md").write_text("# Test\n")
-    run_git("add", "-A", cwd=tmp_path)
-    run_git("commit", "-m", "initial commit", cwd=tmp_path)
-    return tmp_path
 
 
 class TestRunGit:

@@ -6,6 +6,7 @@ so that CLI commands and the run loop don't repeat this ceremony.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -95,7 +96,7 @@ def _load_manifest(path: Path) -> Manifest:
         raise ManifestNotFound(path)
     try:
         return Manifest.model_validate_json(path.read_text())
-    except Exception as e:
+    except (json.JSONDecodeError, ValueError) as e:
         raise InvalidManifest(path, str(e)) from e
 
 
@@ -104,7 +105,7 @@ def _load_policy(path: Path) -> Policy:
         raise PolicyNotFound(path)
     try:
         return Policy.model_validate(yaml.safe_load(path.read_text()))
-    except Exception as e:
+    except (yaml.YAMLError, ValueError) as e:
         raise InvalidPolicy(path, str(e)) from e
 
 

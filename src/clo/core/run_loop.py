@@ -60,7 +60,8 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     run_id = config.run_id or generate_run_id()
     manifest = config.plugin_ctx.manifest
     policy = config.plugin_ctx.policy
-    assert policy is not None, "RunConfig requires a PluginContext with policy loaded"
+    if policy is None:
+        raise ValueError("RunConfig requires a PluginContext with policy loaded")
     repo_path = config.plugin_ctx.paths.root
     adapter = config.adapter
 
@@ -119,10 +120,9 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     cleanup_orphaned_worktrees(repo_path, active_run_id=run_id)
 
     history = get_experiment_log(branch, cwd=repo_path)
-    best_eval = baseline_eval
-    best_experiment: ExperimentRecord | None = None
+    best_experiment = derive_best_experiment(history, policy) if history else None
     experiment_count = len(history)
-    stall_count = 0
+    stall_count = derive_stall_count(history, policy) if history else 0
     stop_reason: str | None = None
 
     while True:
@@ -144,7 +144,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 policy=policy,
                 adapter=adapter,
                 history=history,
-                best_metrics=best_eval.aggregate_metrics if best_experiment else {},
+                best_metrics=best_experiment.metrics_after if best_experiment else {},
                 baseline_eval=baseline_eval,
                 run_id=run_id,
                 experiment_id=exp_id,
@@ -184,12 +184,8 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         record.commit_sha = sha
         history.append(record)
 
-        if record.passed:
-            best_eval = baseline_eval
-            best_experiment = record
-            stall_count = 0
-        else:
-            stall_count += 1
+        best_experiment = derive_best_experiment(history, policy)
+        stall_count = derive_stall_count(history, policy)
 
         if result.memory_update:
             write_memory_update(repo_path, result.memory_update)
@@ -210,7 +206,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         stop_reason=stop_reason or "",
         total_experiments=experiment_count,
         best_experiment=best_experiment,
-        best_metrics=best_eval.aggregate_metrics if best_experiment else {},
+        best_metrics=best_experiment.metrics_after if best_experiment else {},
         total_cost_usd=cost_tracker.total_cost_usd,
         experiments=history,
     )

@@ -8,20 +8,10 @@ from clo.core.git_ops import (
     cleanup_orphaned_worktrees,
     create_branch,
     create_worktree,
-    init_repo,
     remove_worktree,
     run_git,
     worktree_context,
 )
-
-
-@pytest.fixture
-def git_repo(tmp_path: Path) -> Path:
-    init_repo(tmp_path)
-    (tmp_path / "README.md").write_text("# Test\n")
-    run_git("add", "-A", cwd=tmp_path)
-    run_git("commit", "-m", "initial commit", cwd=tmp_path)
-    return tmp_path
 
 
 class TestWorktreeLifecycle:

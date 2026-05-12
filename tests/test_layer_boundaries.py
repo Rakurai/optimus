@@ -2,7 +2,7 @@
 
 Rules (from AGENTS.md):
 - models/     → stdlib + third-party only (no clo.*)
-- core/       → models only (not agents, skills, workflow, cli)
+- core/       → models, workflow (not agents, skills, cli)
 - adapters/   → models only (not agents, skills, workflow, cli)
 - skills/     → models, core (not agents, workflow, cli)
 - agents/     → models, core, skills, llm (not workflow, cli)

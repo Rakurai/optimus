@@ -42,7 +42,8 @@ def output_result(data: object, fmt: OutputFormat) -> None:
             sys.stdout.write(json.dumps(data, indent=2, default=str) + "\n")
     else:
         if isinstance(data, BaseModel):
-            sys.stdout.write(data.model_dump_json(indent=2) + "\n")
+            for key, value in data.model_dump().items():
+                sys.stdout.write(f"{key}: {value}\n")
         else:
             sys.stdout.write(str(data) + "\n")
 

@@ -89,7 +89,7 @@ class CLIProcessAdapter:
         try:
             data = json.loads(stdout)
             return EvaluationResult.model_validate(data)
-        except (json.JSONDecodeError, Exception) as e:
+        except Exception as e:
             return EvaluationResult(
                 aggregate_metrics={},
                 passed=False,
