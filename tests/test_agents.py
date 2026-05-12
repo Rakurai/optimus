@@ -26,6 +26,7 @@ from clo.workflow.messages import (
     IterationOutput,
     PatchOutput,
     PlanResult,
+    store_iteration_context,
 )
 
 
@@ -33,12 +34,19 @@ from clo.workflow.messages import (
 class MockContext:
     messages: list[Any] = field(default_factory=list)
     outputs: list[Any] = field(default_factory=list)
+    _state: dict[str, Any] = field(default_factory=dict)
 
     async def send_message(self, msg: Any) -> None:
         self.messages.append(msg)
 
     async def yield_output(self, output: Any) -> None:
         self.outputs.append(output)
+
+    def set_state(self, key: str, value: Any) -> None:
+        self._state[key] = value
+
+    def get_state(self, key: str) -> Any:
+        return self._state[key]
 
 
 def _make_manifest(tmp_path: Path) -> Manifest:
@@ -64,6 +72,7 @@ def _make_iteration_input(tmp_path: Path) -> IterationInput:
         worktree_path=tmp_path,
         manifest=manifest,
         policy=Policy(objective={"primary_metric": "f1", "direction": "maximize"}),
+        adapter=object(),
         baseline_eval=EvaluationResult(
             aggregate_metrics={"f1": 0.85, "latency": 200.0}, passed=True
         ),
@@ -87,14 +96,13 @@ class TestFailureAnalystExecutor:
 
 class TestExperimentPlannerExecutor:
     def test_produces_plan(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
         analysis = FailureAnalysis(
             root_causes=["test"],
             failure_modes=[],
             metric_analysis="test",
             recommendations=["test"],
         )
-        msg = AnalysisResult(failure_analysis=analysis, input=inp)
+        msg = AnalysisResult(failure_analysis=analysis)
         ctx = MockContext()
         asyncio.run(experiment_planner_executor._original_func(msg, ctx))
         assert len(ctx.messages) == 1
@@ -112,8 +120,9 @@ class TestPatchProposerExecutor:
             change_strategy="Add instructions",
             expected_impact="+0.03 f1",
         )
-        msg = PlanResult(experiment_plan=plan, input=inp)
+        msg = PlanResult(experiment_plan=plan)
         ctx = MockContext()
+        store_iteration_context(ctx, inp)
         asyncio.run(patch_proposer_executor._original_func(msg, ctx))
         assert len(ctx.messages) == 1
         result = ctx.messages[0]
@@ -123,7 +132,6 @@ class TestPatchProposerExecutor:
         assert (tmp_path / "plugin" / "prompts" / "main.md").exists()
 
     def test_stop_recommendation_skips_patch(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
         plan = ExperimentPlan(
             hypothesis="test",
             target_surfaces=[],
@@ -132,7 +140,7 @@ class TestPatchProposerExecutor:
             stop_recommendation=True,
             stop_reason="Enough experiments",
         )
-        msg = PlanResult(experiment_plan=plan, stop_recommendation=True, input=inp)
+        msg = PlanResult(experiment_plan=plan, stop_recommendation=True)
         ctx = MockContext()
         asyncio.run(patch_proposer_executor._original_func(msg, ctx))
         result = ctx.messages[0]
@@ -153,9 +161,9 @@ class TestMemorySummarizerExecutor:
         msg = EvalOutput(
             evaluation_result=eval_result,
             patch_result=patch_result,
-            input=inp,
         )
         ctx = MockContext()
+        store_iteration_context(ctx, inp)
         asyncio.run(memory_summarizer_executor._original_func(msg, ctx))
         assert len(ctx.outputs) == 1
         output = ctx.outputs[0]
@@ -177,9 +185,9 @@ class TestMemorySummarizerExecutor:
         msg = EvalOutput(
             evaluation_result=eval_result,
             patch_result=patch_result,
-            input=inp,
         )
         ctx = MockContext()
+        store_iteration_context(ctx, inp)
         asyncio.run(memory_summarizer_executor._original_func(msg, ctx))
         output = ctx.outputs[0]
         assert isinstance(output, IterationOutput)
@@ -190,8 +198,9 @@ class TestMemorySummarizerExecutor:
 
     def test_no_patch_recommends_stop(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
-        msg = EvalOutput(patch_result=None, input=inp)
+        msg = EvalOutput(patch_result=None)
         ctx = MockContext()
+        store_iteration_context(ctx, inp)
         asyncio.run(memory_summarizer_executor._original_func(msg, ctx))
         output = ctx.outputs[0]
         assert isinstance(output, IterationOutput)

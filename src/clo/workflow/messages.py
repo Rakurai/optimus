@@ -1,12 +1,15 @@
 """Message types for the CLO optimization workflow.
 
 These dataclasses flow between executors as typed messages.
+IterationInput is the entry point; intermediate messages carry only stage-specific data.
+Constant-for-the-iteration state is stored in WorkflowContext via IterationContext.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from clo.models.agents import ExperimentPlan, FailureAnalysis, MemoryUpdate, PatchResult
 from clo.models.evaluation import EvaluationResult
@@ -14,13 +17,22 @@ from clo.models.experiment import ExperimentRecord
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 
+if TYPE_CHECKING:
+    from agent_framework import WorkflowContext
+
+
+ITERATION_CTX_KEY = "iteration_ctx"
+
 
 @dataclass
 class IterationInput:
+    """Entry message from outer loop into the workflow graph."""
+
     repo_path: Path
     worktree_path: Path
     manifest: Manifest
     policy: Policy
+    adapter: object  # RuntimeAdapter — stored as object to avoid dataclass issues with Protocol
     history: list[ExperimentRecord] = field(default_factory=list)
     best_metrics: dict[str, float] = field(default_factory=dict)
     baseline_eval: EvaluationResult = field(
@@ -33,30 +45,73 @@ class IterationInput:
     baseline_ref: str = ""
 
 
+@dataclass(frozen=True)
+class IterationContext:
+    """Constant-for-the-iteration state, stored in WorkflowContext.
+
+    The first executor stores this via store_iteration_context().
+    Downstream executors retrieve it via get_iteration_context().
+    """
+
+    repo_path: Path
+    worktree_path: Path
+    manifest: Manifest
+    policy: Policy
+    adapter: object  # RuntimeAdapter
+    history: list[ExperimentRecord]
+    best_metrics: dict[str, float]
+    baseline_eval: EvaluationResult
+    lessons: str
+    failed_directions: str
+    run_id: str
+    experiment_id: str
+    baseline_ref: str
+
+
+def store_iteration_context(ctx: WorkflowContext, msg: IterationInput) -> IterationContext:
+    iteration_ctx = IterationContext(
+        repo_path=msg.repo_path,
+        worktree_path=msg.worktree_path,
+        manifest=msg.manifest,
+        policy=msg.policy,
+        adapter=msg.adapter,
+        history=list(msg.history),
+        best_metrics=dict(msg.best_metrics),
+        baseline_eval=msg.baseline_eval,
+        lessons=msg.lessons,
+        failed_directions=msg.failed_directions,
+        run_id=msg.run_id,
+        experiment_id=msg.experiment_id,
+        baseline_ref=msg.baseline_ref,
+    )
+    ctx.set_state(ITERATION_CTX_KEY, iteration_ctx)
+    return iteration_ctx
+
+
+def get_iteration_context(ctx: WorkflowContext) -> IterationContext:
+    return ctx.get_state(ITERATION_CTX_KEY)
+
+
 @dataclass
 class AnalysisResult:
     failure_analysis: FailureAnalysis
-    input: IterationInput
 
 
 @dataclass
 class PlanResult:
     experiment_plan: ExperimentPlan
-    input: IterationInput
     stop_recommendation: bool = False
     stop_reason: str = ""
 
 
 @dataclass
 class PatchOutput:
-    input: IterationInput
     patch_result: PatchResult | None = None
     validation_failure: list[str] = field(default_factory=list)
 
 
 @dataclass
 class EvalOutput:
-    input: IterationInput
     evaluation_result: EvaluationResult = field(
         default_factory=lambda: EvaluationResult(aggregate_metrics={}, passed=False)
     )

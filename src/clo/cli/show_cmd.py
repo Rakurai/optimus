@@ -14,7 +14,8 @@ from clo.cli.app import (
     output_error,
     output_result,
 )
-from clo.core.git_ops import GitError, get_commit_diff, get_experiment_log, run_git
+from clo.core.git_ops import GitError, get_commit_diff, get_experiment_log
+from clo.core.plugin_context import NoBranches, find_latest_experiment_branch
 
 
 @app.command()
@@ -27,17 +28,11 @@ def show(
     base = Path(get_plugin_dir(plugin_dir))
 
     try:
-        branches_output = run_git("branch", "--list", "clo/experiments/*", cwd=base)
-    except GitError:
-        output_error("NO_EXPERIMENTS", "No experiment branches found.", output)
+        branch = find_latest_experiment_branch(base)
+    except NoBranches as e:
+        output_error(e.code, e.message, output)
         return
 
-    branches = [b.strip().lstrip("* ") for b in branches_output.splitlines() if b.strip()]
-    if not branches:
-        output_error("NO_EXPERIMENTS", "No experiment branches found.", output)
-        return
-
-    branch = branches[-1]
     records = get_experiment_log(branch, cwd=base)
     match = [r for r in records if r.experiment_id == experiment_id]
 

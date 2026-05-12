@@ -22,12 +22,12 @@ from clo.core.git_ops import (
     worktree_context,
     write_memory_update,
 )
+from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
 from clo.llm import CostTracker
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord, RunState, RunStatus
-from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 from clo.workflow.messages import IterationInput
 from clo.workflow.workflow import run_iteration
@@ -46,9 +46,7 @@ class RunResult(BaseModel):
 
 @dataclass
 class RunConfig:
-    manifest: Manifest
-    policy: Policy
-    repo_path: Path
+    plugin_ctx: PluginContext
     adapter: RuntimeAdapter
     run_id: str | None = None
     json_output: bool = False
@@ -60,9 +58,10 @@ def optimize(config: RunConfig) -> RunResult:
 
 async def _optimize_async(config: RunConfig) -> RunResult:
     run_id = config.run_id or generate_run_id()
-    manifest = config.manifest
-    policy = config.policy
-    repo_path = config.repo_path
+    manifest = config.plugin_ctx.manifest
+    policy = config.plugin_ctx.policy
+    assert policy is not None, "RunConfig requires a PluginContext with policy loaded"
+    repo_path = config.plugin_ctx.paths.root
     adapter = config.adapter
 
     progress = ProgressEmitter(json_mode=config.json_output)
@@ -80,9 +79,8 @@ async def _optimize_async(config: RunConfig) -> RunResult:
 
     if not branch_exists(branch, cwd=repo_path):
         create_branch(branch, cwd=repo_path)
-        policy_path = repo_path / "clo" / "policy.yaml"
-        if policy_path.exists():
-            run_git("add", str(policy_path), cwd=repo_path)
+        if config.plugin_ctx.paths.policy.exists():
+            run_git("add", str(config.plugin_ctx.paths.policy), cwd=repo_path)
             run_git("commit", "--allow-empty", "-m", f"clo: start run {run_id}", cwd=repo_path)
     else:
         run_git("checkout", branch, cwd=repo_path)
@@ -96,8 +94,8 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     )
 
     exec_config = ExecutionConfig(
-        policy_path=repo_path / "clo" / "policy.yaml",
-        trace_dir=repo_path / "clo" / "traces",
+        policy_path=config.plugin_ctx.paths.policy,
+        trace_dir=config.plugin_ctx.paths.trace_dir,
         env=plugin_env,
     )
     baseline_eval = adapter.run_and_evaluate(repo_path, manifest, exec_config)
@@ -144,6 +142,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 worktree_path=worktree,
                 manifest=manifest,
                 policy=policy,
+                adapter=adapter,
                 history=history,
                 best_metrics=best_eval.aggregate_metrics if best_experiment else {},
                 baseline_eval=baseline_eval,
@@ -186,7 +185,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         history.append(record)
 
         if record.passed:
-            best_eval = baseline_eval  # use latest eval metrics from record
+            best_eval = baseline_eval
             best_experiment = record
             stall_count = 0
         else:

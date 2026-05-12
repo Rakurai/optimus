@@ -20,6 +20,7 @@ from clo.core.git_ops import (
     init_repo,
     run_git,
 )
+from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, derive_run_state, optimize
 from clo.models.experiment import RunStatus
 from clo.models.manifest import Manifest
@@ -45,29 +46,16 @@ def _setup_plugin_repo(tmp_path: Path) -> Path:
     return repo
 
 
-def _load_manifest(repo: Path) -> Manifest:
-    return Manifest.model_validate_json((repo / "clo" / "manifest.json").read_text())
-
-
-def _load_policy(repo: Path) -> Policy:
-    import yaml
-
-    return Policy.model_validate(yaml.safe_load((repo / "clo" / "policy.yaml").read_text()))
-
-
 class TestGoldenPath:
     """Full optimization run: baseline → experiments → stop → verify git state."""
 
     def test_full_run_creates_branch_and_commits(self, tmp_path: Path) -> None:
         repo = _setup_plugin_repo(tmp_path)
-        manifest = _load_manifest(repo)
-        policy = _load_policy(repo)
-        policy.stop_conditions.max_iterations = 3
+        ctx = PluginContext.load(repo)
+        ctx.policy.stop_conditions.max_iterations = 3
 
         config = RunConfig(
-            manifest=manifest,
-            policy=policy,
-            repo_path=repo,
+            plugin_ctx=ctx,
             adapter=CLIProcessAdapter(),
             run_id="e2e-golden-001",
         )
@@ -84,14 +72,11 @@ class TestGoldenPath:
 
     def test_experiment_history_parseable_from_git(self, tmp_path: Path) -> None:
         repo = _setup_plugin_repo(tmp_path)
-        manifest = _load_manifest(repo)
-        policy = _load_policy(repo)
-        policy.stop_conditions.max_iterations = 2
+        ctx = PluginContext.load(repo)
+        ctx.policy.stop_conditions.max_iterations = 2
 
         config = RunConfig(
-            manifest=manifest,
-            policy=policy,
-            repo_path=repo,
+            plugin_ctx=ctx,
             adapter=CLIProcessAdapter(),
             run_id="e2e-history-001",
         )
@@ -108,21 +93,18 @@ class TestGoldenPath:
 
     def test_derive_run_state_after_optimization(self, tmp_path: Path) -> None:
         repo = _setup_plugin_repo(tmp_path)
-        manifest = _load_manifest(repo)
-        policy = _load_policy(repo)
-        policy.stop_conditions.max_iterations = 3
+        ctx = PluginContext.load(repo)
+        ctx.policy.stop_conditions.max_iterations = 3
 
         config = RunConfig(
-            manifest=manifest,
-            policy=policy,
-            repo_path=repo,
+            plugin_ctx=ctx,
             adapter=CLIProcessAdapter(),
             run_id="e2e-state-001",
         )
         optimize(config)
 
         branch = "clo/experiments/e2e-state-001"
-        state = derive_run_state(branch, policy, cwd=repo)
+        state = derive_run_state(branch, ctx.policy, cwd=repo)
 
         assert state.run_id == "e2e-state-001"
         assert state.total_experiments == 3
@@ -130,14 +112,11 @@ class TestGoldenPath:
 
     def test_memory_files_updated(self, tmp_path: Path) -> None:
         repo = _setup_plugin_repo(tmp_path)
-        manifest = _load_manifest(repo)
-        policy = _load_policy(repo)
-        policy.stop_conditions.max_iterations = 2
+        ctx = PluginContext.load(repo)
+        ctx.policy.stop_conditions.max_iterations = 2
 
         config = RunConfig(
-            manifest=manifest,
-            policy=policy,
-            repo_path=repo,
+            plugin_ctx=ctx,
             adapter=CLIProcessAdapter(),
             run_id="e2e-memory-001",
         )
@@ -153,14 +132,11 @@ class TestStopConditions:
 
     def test_stops_at_max_iterations(self, tmp_path: Path) -> None:
         repo = _setup_plugin_repo(tmp_path)
-        manifest = _load_manifest(repo)
-        policy = _load_policy(repo)
-        policy.stop_conditions.max_iterations = 2
+        ctx = PluginContext.load(repo)
+        ctx.policy.stop_conditions.max_iterations = 2
 
         config = RunConfig(
-            manifest=manifest,
-            policy=policy,
-            repo_path=repo,
+            plugin_ctx=ctx,
             adapter=CLIProcessAdapter(),
             run_id="e2e-stop-iter",
         )
@@ -171,15 +147,12 @@ class TestStopConditions:
 
     def test_stops_at_no_improvement(self, tmp_path: Path) -> None:
         repo = _setup_plugin_repo(tmp_path)
-        manifest = _load_manifest(repo)
-        policy = _load_policy(repo)
-        policy.stop_conditions.max_iterations = 50
-        policy.stop_conditions.no_improvement_after = 2
+        ctx = PluginContext.load(repo)
+        ctx.policy.stop_conditions.max_iterations = 50
+        ctx.policy.stop_conditions.no_improvement_after = 2
 
         config = RunConfig(
-            manifest=manifest,
-            policy=policy,
-            repo_path=repo,
+            plugin_ctx=ctx,
             adapter=CLIProcessAdapter(),
             run_id="e2e-stop-stall",
         )
@@ -194,17 +167,14 @@ class TestBaselineFailure:
 
     def test_aborts_on_bad_evaluator(self, tmp_path: Path) -> None:
         repo = _setup_plugin_repo(tmp_path)
-        manifest = _load_manifest(repo)
-        policy = _load_policy(repo)
+        ctx = PluginContext.load(repo)
 
         (repo / "clo" / "evaluator.py").write_text("import sys; sys.exit(1)\n")
         run_git("add", "-A", cwd=repo)
         run_git("commit", "-m", "break evaluator", cwd=repo)
 
         config = RunConfig(
-            manifest=manifest,
-            policy=policy,
-            repo_path=repo,
+            plugin_ctx=ctx,
             adapter=CLIProcessAdapter(),
             run_id="e2e-abort-001",
         )

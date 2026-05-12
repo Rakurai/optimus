@@ -1,17 +1,18 @@
 """Workflow executors for the CLO optimization iteration.
 
 Each executor is a node in the iteration workflow graph:
-  failure_analyst → experiment_planner → patch_proposer → evaluator → memory_summarizer
+  failure_analyst -> experiment_planner -> patch_proposer -> evaluator -> memory_summarizer
 
-Currently uses deterministic logic. In Phase 5, executors will call
-create_*_agent() with real LLM clients.
+The first executor stores IterationContext in WorkflowContext state.
+Downstream executors retrieve it via get_iteration_context().
+Currently uses deterministic logic. Executors will call create_*_agent()
+with real LLM clients when agent integration is implemented (ADR-0003).
 """
 
 from __future__ import annotations
 
 from agent_framework import WorkflowContext, executor
 
-from clo.adapters.cli_process import CLIProcessAdapter
 from clo.models.agents import (
     ExperimentPlan,
     FailedDirection,
@@ -30,6 +31,8 @@ from .messages import (
     IterationOutput,
     PatchOutput,
     PlanResult,
+    get_iteration_context,
+    store_iteration_context,
 )
 
 
@@ -37,13 +40,15 @@ from .messages import (
 async def failure_analyst_executor(
     msg: IterationInput, ctx: WorkflowContext[AnalysisResult]
 ) -> None:
+    store_iteration_context(ctx, msg)
+
     analysis = FailureAnalysis(
         root_causes=["Primary metric underperforming baseline"],
         failure_modes=["Low recall on structured data"],
         metric_analysis="Primary metric shows room for improvement.",
         recommendations=["Improve prompt specificity for table extraction"],
     )
-    await ctx.send_message(AnalysisResult(failure_analysis=analysis, input=msg))
+    await ctx.send_message(AnalysisResult(failure_analysis=analysis))
 
 
 @executor(id="experiment_planner")
@@ -61,7 +66,6 @@ async def experiment_planner_executor(
             experiment_plan=plan,
             stop_recommendation=plan.stop_recommendation,
             stop_reason=plan.stop_reason or "",
-            input=msg.input,
         )
     )
 
@@ -69,21 +73,16 @@ async def experiment_planner_executor(
 @executor(id="patch_proposer")
 async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOutput]) -> None:
     if msg.stop_recommendation:
-        await ctx.send_message(
-            PatchOutput(
-                validation_failure=["stop_recommended"],
-                input=msg.input,
-            )
-        )
+        await ctx.send_message(PatchOutput(validation_failure=["stop_recommended"]))
         return
 
-    inp = msg.input
+    iteration_ctx = get_iteration_context(ctx)
     plan = msg.experiment_plan
 
     files_written: list[str] = []
-    for entry in inp.manifest.surface:
+    for entry in iteration_ctx.manifest.surface:
         if entry.id in plan.target_surfaces:
-            target = inp.worktree_path / entry.path
+            target = iteration_ctx.worktree_path / entry.path
             if not entry.directory:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(f"# Improved: {plan.hypothesis}\nOptimized content.\n")
@@ -93,7 +92,7 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
         files_written=files_written,
         change_description=f"Mock patch for: {plan.hypothesis}",
     )
-    await ctx.send_message(PatchOutput(patch_result=patch_result, input=inp))
+    await ctx.send_message(PatchOutput(patch_result=patch_result))
 
 
 @executor(id="evaluator")
@@ -103,25 +102,25 @@ async def evaluator_executor(msg: PatchOutput, ctx: WorkflowContext[EvalOutput])
             EvalOutput(
                 evaluation_result=EvaluationResult(aggregate_metrics={}, passed=False),
                 patch_result=msg.patch_result,
-                input=msg.input,
             )
         )
         return
 
-    inp = msg.input
-    adapter = CLIProcessAdapter()
+    iteration_ctx = get_iteration_context(ctx)
+    adapter = iteration_ctx.adapter
     exec_config = ExecutionConfig(
-        policy_path=inp.worktree_path / "clo" / "policy.yaml",
-        trace_dir=inp.worktree_path / "clo" / "traces",
+        policy_path=iteration_ctx.worktree_path / "clo" / "policy.yaml",
+        trace_dir=iteration_ctx.worktree_path / "clo" / "traces",
         env={},
     )
-    eval_result = adapter.run_and_evaluate(inp.worktree_path, inp.manifest, exec_config)
+    eval_result = adapter.run_and_evaluate(
+        iteration_ctx.worktree_path, iteration_ctx.manifest, exec_config
+    )
 
     await ctx.send_message(
         EvalOutput(
             evaluation_result=eval_result,
             patch_result=msg.patch_result,
-            input=inp,
         )
     )
 
@@ -130,32 +129,32 @@ async def evaluator_executor(msg: PatchOutput, ctx: WorkflowContext[EvalOutput])
 async def memory_summarizer_executor(
     msg: EvalOutput, ctx: WorkflowContext[None, IterationOutput]
 ) -> None:
-    inp = msg.input
+    iteration_ctx = get_iteration_context(ctx)
     eval_result = msg.evaluation_result
 
     if not msg.patch_result:
         await ctx.yield_output(IterationOutput(stop_recommendation=True, stop_reason="No patch"))
         return
 
-    primary_metric = inp.policy.objective.primary_metric
-    primary_before = inp.best_metrics.get(
+    primary_metric = iteration_ctx.policy.objective.primary_metric
+    primary_before = iteration_ctx.best_metrics.get(
         primary_metric
-    ) or inp.baseline_eval.aggregate_metrics.get(primary_metric)
+    ) or iteration_ctx.baseline_eval.aggregate_metrics.get(primary_metric)
     primary_after = eval_result.aggregate_metrics.get(primary_metric)
 
-    direction = inp.policy.objective.direction.value
+    direction = iteration_ctx.policy.objective.direction.value
     passed = eval_result.passed and _is_improvement(primary_before, primary_after, direction)
 
     record = ExperimentRecord(
-        run_id=inp.run_id,
-        experiment_id=inp.experiment_id,
+        run_id=iteration_ctx.run_id,
+        experiment_id=iteration_ctx.experiment_id,
         passed=passed,
         hypothesis=msg.patch_result.change_description,
         change_description=msg.patch_result.change_description,
         primary_metric=primary_metric,
         primary_before=primary_before,
         primary_after=primary_after,
-        metrics_before=inp.baseline_eval.aggregate_metrics,
+        metrics_before=iteration_ctx.baseline_eval.aggregate_metrics,
         metrics_after=eval_result.aggregate_metrics,
     )
 

@@ -7,10 +7,9 @@ import pytest
 
 from clo.adapters.cli_process import CLIProcessAdapter
 from clo.core.git_ops import branch_exists, get_experiment_log, init_repo, run_git
+from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, derive_run_state, optimize
 from clo.models.experiment import RunStatus
-from clo.models.manifest import Manifest
-from clo.models.policy import Policy
 
 
 EVALUATOR_TEMPLATE = '''"""Trivial evaluator that returns improving metrics."""
@@ -87,15 +86,10 @@ stop_conditions:
 
 class TestOptimizeLoop:
     def test_full_loop_with_mock_agents(self, plugin_repo: Path) -> None:
-        manifest = Manifest.model_validate_json((plugin_repo / "clo" / "manifest.json").read_text())
-        policy = Policy.model_validate(
-            __import__("yaml").safe_load((plugin_repo / "clo" / "policy.yaml").read_text())
-        )
+        ctx = PluginContext.load(plugin_repo)
 
         config = RunConfig(
-            manifest=manifest,
-            policy=policy,
-            repo_path=plugin_repo,
+            plugin_ctx=ctx,
             adapter=CLIProcessAdapter(),
             run_id="run-test-001",
         )
@@ -116,22 +110,18 @@ class TestOptimizeLoop:
 
 class TestDeriveRunState:
     def test_derive_from_committed_experiments(self, plugin_repo: Path) -> None:
-        manifest = Manifest.model_validate_json((plugin_repo / "clo" / "manifest.json").read_text())
-        policy = Policy.model_validate(
-            __import__("yaml").safe_load((plugin_repo / "clo" / "policy.yaml").read_text())
-        )
+        ctx = PluginContext.load(plugin_repo)
 
         config = RunConfig(
-            manifest=manifest,
-            policy=policy,
-            repo_path=plugin_repo,
+            plugin_ctx=ctx,
             adapter=CLIProcessAdapter(),
             run_id="run-state-001",
         )
         optimize(config)
 
+        assert ctx.policy is not None
         branch = "clo/experiments/run-state-001"
-        state = derive_run_state(branch, policy, cwd=plugin_repo)
+        state = derive_run_state(branch, ctx.policy, cwd=plugin_repo)
 
         assert state.run_id == "run-state-001"
         assert state.total_experiments == 3

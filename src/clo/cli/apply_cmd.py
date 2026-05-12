@@ -14,7 +14,12 @@ from clo.cli.app import (
     output_result,
 )
 from clo.core.git_ops import GitError, get_experiment_log, run_git
-from clo.models.policy import Policy
+from clo.core.plugin_context import (
+    NoBranches,
+    PluginContext,
+    PluginError,
+    find_latest_experiment_branch,
+)
 
 
 @app.command(name="apply")
@@ -24,29 +29,26 @@ def apply_cmd(
     include_memory: bool = typer.Option(False, "--include-memory", help="Also apply memory files"),
 ) -> None:
     """Apply best experiment's changes to working tree."""
-    import yaml
-
     base = Path(get_plugin_dir(plugin_dir))
 
     try:
-        branches_output = run_git("branch", "--list", "clo/experiments/*", cwd=base)
-    except GitError:
-        output_error("NO_EXPERIMENTS", "No experiment branches found.", output)
+        branch = find_latest_experiment_branch(base)
+    except NoBranches as e:
+        output_error(e.code, e.message, output)
         return
 
-    branches = [b.strip().lstrip("* ") for b in branches_output.splitlines() if b.strip()]
-    if not branches:
-        output_error("NO_EXPERIMENTS", "No experiment branches found.", output)
-        return
-
-    branch = branches[-1]
     experiments = get_experiment_log(branch, cwd=base)
 
-    policy_path = base / "clo" / "policy.yaml"
-    if policy_path.exists():
-        policy = Policy.model_validate(yaml.safe_load(policy_path.read_text()))
-    else:
+    try:
+        ctx = PluginContext.load(base)
+    except PluginError:
+        from clo.models.policy import Policy
+
+        ctx = None
         policy = Policy(objective={"primary_metric": "accuracy"})
+    else:
+        assert ctx.policy is not None
+        policy = ctx.policy
 
     from clo.core.experiment_history import derive_best_experiment
 

@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import typer
-import yaml
 
 from clo.adapters.cli_process import CLIProcessAdapter
 from clo.cli.app import (
@@ -15,8 +14,7 @@ from clo.cli.app import (
     output_error,
     output_result,
 )
-from clo.models.manifest import Manifest
-from clo.models.policy import Policy
+from clo.core.plugin_context import PluginContext, PluginError
 
 
 @app.command()
@@ -28,31 +26,25 @@ def validate(
     base = Path(get_plugin_dir(plugin_dir))
     errors: list[str] = []
 
-    manifest_path = base / "clo" / "manifest.json"
-    if not manifest_path.exists():
-        output_error("MANIFEST_NOT_FOUND", f"Manifest not found: {manifest_path}", output)
-        return
-
     try:
-        manifest = Manifest.model_validate_json(manifest_path.read_text())
-    except Exception as e:
-        output_error("MANIFEST_INVALID", f"Invalid manifest: {e}", output)
-        return
-
-    policy_path = base / "clo" / "policy.yaml"
-    if not policy_path.exists():
-        errors.append("Policy file not found: clo/policy.yaml")
-    else:
+        ctx = PluginContext.load(base)
+    except PluginError as e:
+        if e.code == "MANIFEST_NOT_FOUND" or e.code == "MANIFEST_INVALID":
+            output_error(e.code, e.message, output)
+            return
+        errors.append(e.message)
+        # Policy failed but we still need manifest for adapter/surface checks
         try:
-            Policy.model_validate(yaml.safe_load(policy_path.read_text()))
-        except Exception as e:
-            errors.append(f"Invalid policy: {e}")
+            ctx = PluginContext.load_manifest_only(base)
+        except PluginError as e2:
+            output_error(e2.code, e2.message, output)
+            return
 
     adapter = CLIProcessAdapter()
-    adapter_errors = adapter.validate(base, manifest)
+    adapter_errors = adapter.validate(base, ctx.manifest)
     errors.extend(e.message for e in adapter_errors)
 
-    for entry in manifest.surface:
+    for entry in ctx.manifest.surface:
         path = base / entry.path
         if entry.directory:
             if not path.is_dir():
