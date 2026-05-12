@@ -1,8 +1,8 @@
-# ADR-0002: Split git_ops into GitStore and ExperimentHistory
+# ADR-0002: Split git_ops into git_ops and experiment_history
 
 ## Status
 
-Accepted
+Accepted (implemented with naming variation — see Consequences)
 
 ## Context
 
@@ -58,8 +58,9 @@ This can live in `git_store.py` (it depends on both, and callers think of it as 
 
 ## Consequences
 
+- **Naming**: The implementation kept `git_ops.py` instead of renaming to `git_store.py`. The split is `git_ops.py` (git plumbing, worktree lifecycle, memory I/O, commit operations) + `experiment_history.py` (pure parsing and derivation logic).
 - **Locality**: All experiment-reasoning logic (parsing, best-selection, stall counting) lives in one module, testable with plain strings and lists.
 - **Leverage**: `experiment_history` functions become the unit test surface for complex logic. No `tmp_path` git repos needed.
-- **Deletion**: `isolation.py` and `memory.py` are deleted. Their 5-6 functions move into `git_store.py`.
-- **Test split**: `test_git_ops.py` splits into `test_git_store.py` (needs real git) and `test_experiment_history.py` (pure data, fast).
-- **No interface change for callers**: `get_experiment_log(branch, cwd)` still works — it just internally composes two steps.
+- **Deletion**: `isolation.py` and `memory.py` are deleted. Their functions moved into `git_ops.py`.
+- **Test split**: `test_git_ops.py` (needs real git) and `test_experiment_history.py` (pure data, fast).
+- **No interface change for callers**: `get_experiment_log(branch, cwd)` still works — it internally composes two steps.

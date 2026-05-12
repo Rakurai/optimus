@@ -1,24 +1,25 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Agent-facing entry point for this repository. Works with any coding agent (Claude, Copilot, Codex, Cursor, etc.).
 
 ## What This Is
 
-`clo` (Closed-Loop Plugin Optimizer) is a CLI tool that autonomously optimizes LLM-based plugins by running an experiment loop: evaluate baseline → analyze failures → hypothesize improvements → patch code → validate → commit. Experiment history is stored as structured git commits (with `CLO-*` trailers) on dedicated branches (`clo/experiments/{run-id}`) — there is no database.
+`clo` (Closed-Loop Plugin Optimizer) — a CLI that autonomously optimizes LLM-based plugins via a closed experiment loop. Git commits are the only state store.
 
 ## Commands
 
 ```bash
 uv sync --dev                                # install (editable)
-uv run pytest                                # run tests (fast, no LLM calls)
-uv run pytest tests/test_run_loop.py::TestOptimizeLoop::test_full_loop_with_mock_agents
+make check                                   # lint + test (single validation command)
+uv run pytest                                # tests only (no LLM calls)
 uv run pytest -m smoke                       # real LLM calls, not run in CI
-uv run ruff check src/ tests/ examples/      # lint
-uv run ruff format --check src/ tests/ examples/
+uv run ruff check src/ tests/ examples/      # lint only
 uv run clo --help                            # CLI entry point
 ```
 
 ## Architecture
+
+Full diagrams and data flow: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ### Optimization loop
 
@@ -41,16 +42,17 @@ The same pipeline is also modeled as an async workflow graph in `src/clo/workflo
 - **Dual agent API**: each agent module has `create_*_agent(deployment)` (real Azure OpenAI with Skills) and `mock_*()` (deterministic, used in tests and the current run loop). Tests never make LLM calls.
 - **Skills** (`src/clo/skills/`) use `agent_framework.Skill` + `@skill.script()`. They provide structured tool access (history, memory, file read/write, validation) to agents via `SkillsProvider`.
 
-### Layer boundaries
+### Layer boundaries (enforced by `tests/test_layer_boundaries.py`)
 
-- **Models** (`src/clo/models/`) — Pydantic v2. `Manifest` describes the plugin; `Policy` defines objective/constraints/stop conditions.
-- **Core** (`src/clo/core/`) — git operations, worktree isolation, validation, memory persistence, secrets. No LLM dependency.
-- **Agents** (`src/clo/agents/`) — LLM call wrappers. Each has a system prompt, skills wiring, and a mock function.
-- **Skills** (`src/clo/skills/`) — tool implementations agents use. Pure functions over git history and the filesystem.
-- **Workflow** (`src/clo/workflow/`) — Agent Framework graph: `WorkflowBuilder` + `@executor` nodes + dataclass messages.
-- **Adapters** (`src/clo/adapters/`) — `RuntimeAdapter` protocol abstracts plugin execution. Only `CLIProcessAdapter` (subprocess) exists.
-- **CLI** (`src/clo/cli/`) — Typer commands, thin wrappers. All support `--output json`.
-- **LLM** (`src/clo/llm.py`) — Azure OpenAI client via `DefaultAzureCredential` + `AZURE_AI_PROJECT_ENDPOINT`. `one_shot_structured_call()` for single LLM calls (memory summarizer). `CostTracker` for budget enforcement.
+| Layer | May import from | Must NOT import from |
+|-------|----------------|---------------------|
+| `models/` | stdlib, third-party only | any `clo.*` |
+| `core/` | `models/`, `workflow/` | `agents/`, `skills/`, `cli/` |
+| `adapters/` | `models/` | `agents/`, `skills/`, `workflow/`, `cli/` |
+| `skills/` | `models/`, `core/` | `agents/`, `workflow/`, `cli/` |
+| `agents/` | `models/`, `core/`, `skills/`, `llm` | `workflow/`, `cli/` |
+| `workflow/` | everything except `cli/` | `cli/` |
+| `cli/` | anything | — |
 
 ### Plugin directory layout
 
@@ -69,4 +71,12 @@ plugin-root/
 - Python 3.12+, Ruff lint/format, line-length 100.
 - `constraints` in Policy is `dict[str, float]` — keys are metric names, values are upper-bound thresholds.
 - Tests use `tests/conftest.py` fixtures for manifest/policy data. E2E tests use `examples/invoice-extractor/` as a real plugin.
-- Memory files are committed to the experiment branch, not the working tree. Check memory on the branch, not after checkout.
+- Tests never make LLM calls. Each agent module has `create_*_agent()` (real) and `mock_*()` (tests).
+- Memory files are committed to the experiment branch, not the working tree.
+
+## Further reading
+
+- [Architecture & diagrams](docs/ARCHITECTURE.md)
+- [Future work](docs/FUTURE.md)
+- [ADRs](docs/adr/)
+- [Best practices](docs/best-practices/)
