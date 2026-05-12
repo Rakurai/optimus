@@ -8,7 +8,6 @@ from clo.core.git_ops import get_diff_stat
 from clo.core.validator import check_surface_compliance, check_syntax
 from clo.models.manifest import Manifest
 
-
 patch_validator = Skill(
     name="patch-validator",
     description=(

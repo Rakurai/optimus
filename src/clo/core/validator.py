@@ -33,9 +33,8 @@ def is_path_in_surface(path: str, surface: list[SurfaceEntry]) -> bool:
             normalized = entry.path.rstrip("/") + "/"
             if path.startswith(normalized) or path == entry.path.rstrip("/"):
                 return True
-        else:
-            if path == entry.path:
-                return True
+        elif path == entry.path:
+            return True
     return False
 
 

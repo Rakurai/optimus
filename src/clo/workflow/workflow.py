@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-
-from agent_framework import InMemoryCheckpointStorage, WorkflowBuilder
+from agent_framework import InMemoryCheckpointStorage, Workflow, WorkflowBuilder
 
 from .executors import (
     evaluator_executor,
@@ -15,7 +14,7 @@ from .executors import (
 from .messages import IterationInput, IterationOutput
 
 
-def build_iteration_workflow():
+def build_iteration_workflow() -> Workflow:
     return (
         WorkflowBuilder(
             start_executor=failure_analyst_executor,

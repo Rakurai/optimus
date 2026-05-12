@@ -1,0 +1,63 @@
+# ruff.toml -- workspace-wide strict baseline
+
+line-length = 100
+target-version = "py312"
+
+[lint]
+select = [
+    "E",   # pycodestyle errors (semantic only -- E4/E7/E9)
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # bugbear
+    "UP",  # pyupgrade
+    "ANN", # type annotations (project-owned code)
+    "ARG", # unused arguments
+    "PL",  # pylint
+    "C4",  # flake8-comprehensions
+    "N",   # pep8-naming
+    "T20", # flake8-print
+    "SIM", # flake8-simplify
+    "RUF", # Ruff-specific rules
+]
+ignore = [
+    # --- formatting territory (not enforced) ---
+    "E1",      # indentation
+    "E2",      # whitespace
+    "E3",      # blank lines
+    "E501",    # line length handled by formatter
+    # --- style preferences ---
+    "ANN204",  # no return type annotation for __init__
+    "PLC0415", # imports inside functions are acceptable
+    "F541",    # f-string without interpolation is fine
+    "PLR0912", # too many branches -- don't break up readable code
+    "PLR0913", # too many arguments -- don't break up readable signatures
+    "PLR0915", # too many statements -- don't break up readable code
+]
+fixable = ["ALL"]
+unfixable = []
+
+exclude = [
+    ".venv/**",
+    ".scratch/**",
+    "build/",
+    "dist/",
+    "__pycache__/",
+    "scripts/**",
+    "tools/**",
+    "tests/",
+    "**/tests/**",
+    "test_*.py",
+    "*_test.py",
+    "_archive/**",
+]
+
+[lint.per-file-ignores]
+# Plugin/example entrypoints communicate via stdout -- print() is the interface.
+"examples/**/plugin/*.py" = ["T201"]
+"examples/**/clo/evaluator.py" = ["T201"]
+
+[format]
+skip-magic-trailing-comma = false
+
+[lint.isort]
+known-first-party = ["clo"]

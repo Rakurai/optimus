@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from pydantic import BaseModel, Field
 
 from clo.llm import get_openai_client
 from clo.skills.patch_validator import patch_validator
 from clo.skills.patch_writer import patch_writer
 from clo.skills.surface_reader import surface_reader
+
+if TYPE_CHECKING:
+    from agent_framework import Agent
 
 
 class FileWrite(BaseModel):
@@ -32,7 +37,7 @@ Respond with JSON matching this schema:
 - change_description: brief summary of changes made"""
 
 
-def create_patch_proposer_agent(deployment: str = "gpt-4o"):
+def create_patch_proposer_agent(deployment: str = "gpt-4o") -> Agent:
     from agent_framework import SkillsProvider
 
     client = get_openai_client(deployment)

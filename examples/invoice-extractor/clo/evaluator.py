@@ -8,7 +8,6 @@ import json
 import subprocess
 from pathlib import Path
 
-
 TEST_CASES = [
     {
         "input": {
@@ -62,6 +61,7 @@ def main() -> None:
             text=True,
             cwd=plugin_dir,
             timeout=30,
+            check=False,
         )
         if proc.returncode != 0:
             scores.append(0.0)

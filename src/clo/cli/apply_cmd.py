@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 import typer
@@ -15,7 +16,7 @@ from clo.cli.app import (
 )
 from clo.core.git_ops import GitError, get_experiment_log, run_git
 from clo.core.plugin_context import (
-    NoBranches,
+    NoBranchesError,
     PluginContext,
     PluginError,
     find_latest_experiment_branch,
@@ -33,7 +34,7 @@ def apply_cmd(
 
     try:
         branch = find_latest_experiment_branch(base)
-    except NoBranches as e:
+    except NoBranchesError as e:
         output_error(e.code, e.message, output)
         return
 
@@ -70,10 +71,8 @@ def apply_cmd(
             cwd=base,
         )
         for exclude in exclude_paths:
-            try:
+            with contextlib.suppress(GitError):
                 run_git("checkout", "HEAD", "--", exclude, cwd=base)
-            except GitError:
-                pass
     except GitError as e:
         output_error("APPLY_FAILED", f"Failed to apply: {e}", output)
         return

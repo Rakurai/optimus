@@ -29,7 +29,7 @@ def validate(
     try:
         ctx = PluginContext.load(base)
     except PluginError as e:
-        if e.code == "MANIFEST_NOT_FOUND" or e.code == "MANIFEST_INVALID":
+        if e.code in {"MANIFEST_NOT_FOUND", "MANIFEST_INVALID"}:
             output_error(e.code, e.message, output)
             return
         errors.append(e.message)
@@ -49,9 +49,8 @@ def validate(
         if entry.directory:
             if not path.is_dir():
                 errors.append(f"Surface directory not found: {entry.path}")
-        else:
-            if not path.is_file():
-                errors.append(f"Surface file not found: {entry.path}")
+        elif not path.is_file():
+            errors.append(f"Surface file not found: {entry.path}")
 
     if errors:
         if output == OutputFormat.json:
@@ -61,8 +60,7 @@ def validate(
             for e in errors:
                 typer.echo(f"  - {e}")
             raise typer.Exit(1)
+    elif output == OutputFormat.json:
+        output_result({"valid": True, "errors": []}, output)
     else:
-        if output == OutputFormat.json:
-            output_result({"valid": True, "errors": []}, output)
-        else:
-            typer.echo("Validation passed.")
+        typer.echo("Validation passed.")

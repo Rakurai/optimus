@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
 
-class Direction(str, Enum):
+class Direction(StrEnum):
     maximize = "maximize"
     minimize = "minimize"
 

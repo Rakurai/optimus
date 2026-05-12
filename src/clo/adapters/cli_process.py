@@ -70,6 +70,7 @@ class CLIProcessAdapter:
                 timeout=timeout,
                 cwd=plugin_dir,
                 env=env,
+                check=False,
             )
         except subprocess.TimeoutExpired:
             return EvaluationResult(

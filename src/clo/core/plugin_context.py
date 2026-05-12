@@ -24,27 +24,27 @@ class PluginError(Exception):
         self.message = message
 
 
-class ManifestNotFound(PluginError):
+class ManifestNotFoundError(PluginError):
     def __init__(self, path: Path) -> None:
         super().__init__("MANIFEST_NOT_FOUND", f"Manifest not found: {path}")
 
 
-class PolicyNotFound(PluginError):
+class PolicyNotFoundError(PluginError):
     def __init__(self, path: Path) -> None:
         super().__init__("POLICY_NOT_FOUND", f"Policy not found: {path}")
 
 
-class InvalidManifest(PluginError):
+class InvalidManifestError(PluginError):
     def __init__(self, path: Path, reason: str) -> None:
         super().__init__("MANIFEST_INVALID", f"Invalid manifest at {path}: {reason}")
 
 
-class InvalidPolicy(PluginError):
+class InvalidPolicyError(PluginError):
     def __init__(self, path: Path, reason: str) -> None:
         super().__init__("POLICY_INVALID", f"Invalid policy at {path}: {reason}")
 
 
-class NoBranches(PluginError):
+class NoBranchesError(PluginError):
     def __init__(self) -> None:
         super().__init__("NO_EXPERIMENTS", "No experiment branches found.")
 
@@ -93,20 +93,20 @@ class PluginContext:
 
 def _load_manifest(path: Path) -> Manifest:
     if not path.exists():
-        raise ManifestNotFound(path)
+        raise ManifestNotFoundError(path)
     try:
         return Manifest.model_validate_json(path.read_text())
     except (json.JSONDecodeError, ValueError) as e:
-        raise InvalidManifest(path, str(e)) from e
+        raise InvalidManifestError(path, str(e)) from e
 
 
 def _load_policy(path: Path) -> Policy:
     if not path.exists():
-        raise PolicyNotFound(path)
+        raise PolicyNotFoundError(path)
     try:
         return Policy.model_validate(yaml.safe_load(path.read_text()))
     except (yaml.YAMLError, ValueError) as e:
-        raise InvalidPolicy(path, str(e)) from e
+        raise InvalidPolicyError(path, str(e)) from e
 
 
 def find_experiment_branches(cwd: Path) -> list[str]:
@@ -123,5 +123,5 @@ def find_latest_experiment_branch(cwd: Path) -> str:
     """Return the most recent experiment branch. Raises NoBranches if none found."""
     branches = find_experiment_branches(cwd)
     if not branches:
-        raise NoBranches()
+        raise NoBranchesError()
     return branches[-1]

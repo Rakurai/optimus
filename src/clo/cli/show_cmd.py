@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Annotated
 
@@ -15,7 +16,7 @@ from clo.cli.app import (
     output_result,
 )
 from clo.core.git_ops import GitError, get_commit_diff, get_experiment_log
-from clo.core.plugin_context import NoBranches, find_latest_experiment_branch
+from clo.core.plugin_context import NoBranchesError, find_latest_experiment_branch
 
 
 @app.command()
@@ -29,7 +30,7 @@ def show(
 
     try:
         branch = find_latest_experiment_branch(base)
-    except NoBranches as e:
+    except NoBranchesError as e:
         output_error(e.code, e.message, output)
         return
 
@@ -43,10 +44,8 @@ def show(
     record = match[0]
     diff = ""
     if record.commit_sha:
-        try:
+        with contextlib.suppress(GitError):
             diff = get_commit_diff(record.commit_sha, cwd=base)
-        except GitError:
-            pass
 
     if output == OutputFormat.json:
         data = record.model_dump()

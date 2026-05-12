@@ -12,7 +12,7 @@ from clo.cli.app import (
     output_result,
 )
 from clo.core.plugin_context import (
-    NoBranches,
+    NoBranchesError,
     PluginContext,
     PluginError,
     find_latest_experiment_branch,
@@ -30,7 +30,7 @@ def status(
 
     try:
         branch = find_latest_experiment_branch(base)
-    except NoBranches as e:
+    except NoBranchesError as e:
         output_error(e.code, e.message, output)
         return
 

@@ -53,7 +53,7 @@ async def failure_analyst_executor(
 
 @executor(id="experiment_planner")
 async def experiment_planner_executor(
-    msg: AnalysisResult, ctx: WorkflowContext[PlanResult]
+    _msg: AnalysisResult, ctx: WorkflowContext[PlanResult]
 ) -> None:
     plan = ExperimentPlan(
         hypothesis="Improve prompt with explicit table structure instructions",

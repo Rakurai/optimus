@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
@@ -31,7 +31,7 @@ class ExperimentRecord(BaseModel):
     commit_sha: str = ""
 
 
-class RunStatus(str, Enum):
+class RunStatus(StrEnum):
     running = "running"
     completed = "completed"
     stopped = "stopped"

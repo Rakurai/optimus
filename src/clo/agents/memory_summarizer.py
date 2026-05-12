@@ -4,7 +4,6 @@ from clo.llm import one_shot_structured_call
 from clo.models.agents import MemoryUpdate
 from clo.models.experiment import ExperimentRecord
 
-
 SYSTEM_PROMPT = """You are a memory summarizer for an optimization system. After each experiment, extract lessons learned and failed directions to help future experiments avoid repetition.
 
 Respond with JSON matching this schema:

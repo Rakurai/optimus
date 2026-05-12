@@ -4,16 +4,17 @@ import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
-from pydantic import BaseModel, Field as PydField
+from pydantic import BaseModel
+from pydantic import Field as PydField
 
 from clo.adapters.base import RuntimeAdapter
 from clo.core.experiment_history import derive_best_experiment, derive_stall_count
 from clo.core.git_ops import (
+    branch_exists,
     cleanup_orphaned_worktrees,
     commit_experiment,
     create_branch,
     current_branch,
-    branch_exists,
     experiment_branch_name,
     generate_run_id,
     get_experiment_log,

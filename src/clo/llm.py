@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-T = TypeVar("T", bound=BaseModel)
+if TYPE_CHECKING:
+    from agent_framework_openai import OpenAIChatCompletionClient
 
 
 class LLMError(Exception):
@@ -34,7 +35,7 @@ class CostTracker:
         self.total_calls += 1
 
 
-def get_openai_client(deployment: str):
+def get_openai_client(deployment: str) -> OpenAIChatCompletionClient:
     """Create an OpenAIChatCompletionClient via Azure AI Project.
 
     Requires AZURE_AI_PROJECT_ENDPOINT env var and Azure CLI login
@@ -55,8 +56,8 @@ def get_openai_client(deployment: str):
     )
 
 
-def one_shot_structured_call(
-    client,
+def one_shot_structured_call[T: BaseModel](
+    client: OpenAIChatCompletionClient,
     messages: list[dict[str, str]],
     response_model: type[T],
     temperature: float = 0.2,

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 import shutil
 import subprocess
+from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Generator
 
 from clo.core.experiment_history import (
     RawCommit,
@@ -15,32 +16,32 @@ from clo.models.agents import FailedDirection, Lesson, MemoryUpdate
 from clo.models.experiment import ExperimentRecord
 
 __all__ = [
+    "FAILED_DIRECTIONS_FILE",
+    "LESSONS_FILE",
     "GitError",
     "RawCommit",
-    "run_git",
-    "init_repo",
-    "create_branch",
-    "checkout_branch",
-    "current_branch",
-    "branch_exists",
-    "get_head_sha",
-    "get_diff_stat",
-    "get_commit_diff",
-    "generate_run_id",
-    "experiment_branch_name",
-    "commit_experiment",
-    "get_raw_experiment_commits",
-    "get_experiment_log",
-    "create_worktree",
-    "remove_worktree",
-    "cleanup_orphaned_worktrees",
-    "worktree_context",
-    "LESSONS_FILE",
-    "FAILED_DIRECTIONS_FILE",
-    "read_lessons",
-    "read_failed_directions",
-    "append_lessons",
     "append_failed_directions",
+    "append_lessons",
+    "branch_exists",
+    "checkout_branch",
+    "cleanup_orphaned_worktrees",
+    "commit_experiment",
+    "create_branch",
+    "create_worktree",
+    "current_branch",
+    "experiment_branch_name",
+    "generate_run_id",
+    "get_commit_diff",
+    "get_diff_stat",
+    "get_experiment_log",
+    "get_head_sha",
+    "get_raw_experiment_commits",
+    "init_repo",
+    "read_failed_directions",
+    "read_lessons",
+    "remove_worktree",
+    "run_git",
+    "worktree_context",
     "write_memory_update",
 ]
 
@@ -63,6 +64,7 @@ def run_git(*args: str, cwd: Path | None = None) -> str:
         cwd=cwd,
         capture_output=True,
         text=True,
+        check=False,
     )
     if result.returncode != 0:
         raise GitError(
@@ -118,7 +120,7 @@ def get_commit_diff(sha: str, *, cwd: Path) -> str:
 
 
 def generate_run_id() -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return f"run-{now.strftime('%Y%m%d-%H%M%S')}"
 
 
@@ -204,11 +206,11 @@ def get_raw_experiment_commits(branch: str, *, cwd: Path) -> list[RawCommit]:
 
     commits: list[RawCommit] = []
     entries = output.split("---END---")
-    for entry in entries:
-        entry = entry.strip()
-        if not entry:
+    for raw_entry in entries:
+        stripped = raw_entry.strip()
+        if not stripped:
             continue
-        lines = entry.splitlines()
+        lines = stripped.splitlines()
         if not lines:
             continue
         sha = lines[0]
@@ -240,10 +242,8 @@ def remove_worktree(repo_path: Path, worktree_path: Path) -> None:
     except GitError:
         if worktree_path.exists():
             shutil.rmtree(worktree_path)
-        try:
+        with contextlib.suppress(GitError):
             run_git("worktree", "prune", cwd=repo_path)
-        except GitError:
-            pass
 
 
 def cleanup_orphaned_worktrees(repo_path: Path, active_run_id: str | None = None) -> list[Path]:
@@ -264,7 +264,7 @@ def cleanup_orphaned_worktrees(repo_path: Path, active_run_id: str | None = None
 
 
 @contextmanager
-def worktree_context(repo_path: Path, branch: str, name: str) -> Generator[Path, None, None]:
+def worktree_context(repo_path: Path, branch: str, name: str) -> Generator[Path]:
     worktree_path = create_worktree(repo_path, branch, name)
     try:
         yield worktree_path

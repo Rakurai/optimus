@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from clo.llm import get_openai_client
+
+if TYPE_CHECKING:
+    from agent_framework import Agent
 from clo.skills.history_explorer import history_explorer
 from clo.skills.memory_reader import memory_reader
-
 
 SYSTEM_PROMPT = """You are an experiment planner for an optimization system. Given a failure analysis, experiment history, and the optimization surface, propose the next experiment hypothesis.
 
@@ -18,7 +22,7 @@ Respond with JSON matching this schema:
 - stop_reason: null or reason to stop"""
 
 
-def create_experiment_planner_agent(deployment: str = "gpt-4o"):
+def create_experiment_planner_agent(deployment: str = "gpt-4o") -> Agent:
     from agent_framework import SkillsProvider
 
     client = get_openai_client(deployment)
