@@ -1,16 +1,19 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
-import typer
-import yaml
-
 from clo.adapters.cli_process import CLIProcessAdapter
-from clo.cli.app import OutputFormat, OutputOption, PluginDirOption, app, get_plugin_dir, output_error, output_result
+from clo.cli.app import (
+    OutputFormat,
+    OutputOption,
+    PluginDirOption,
+    app,
+    get_plugin_dir,
+    output_error,
+    output_result,
+)
 from clo.models.evaluation import ExecutionConfig
 from clo.models.manifest import Manifest
-from clo.models.policy import Policy
 
 
 @app.command()
@@ -29,7 +32,6 @@ def evaluate(
     manifest = Manifest.model_validate_json(manifest_path.read_text())
 
     policy_path = base / "clo" / "policy.yaml"
-    policy = Policy.model_validate(yaml.safe_load(policy_path.read_text())) if policy_path.exists() else Policy(objective={"primary_metric": "accuracy"})
 
     adapter = CLIProcessAdapter()
     config = ExecutionConfig(

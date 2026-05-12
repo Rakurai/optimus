@@ -2,7 +2,7 @@
 
 ## Context
 
-Greenfield Python 3.12+ project implementing a Git-native optimization harness for AI plugins. The repo currently contains only `docs/` with a comprehensive PRD. The system evaluates, modifies, re-evaluates, and promotes plugin changes through a closed loop, recording all experiments as Git commits.
+Python 3.12+ project implementing a Git-native optimization harness for AI plugins. The system uses Microsoft Agent Framework for workflow orchestration, Azure OpenAI for LLM calls, and Agent Skills for structured tool access. The optimization loop evaluates, modifies, re-evaluates, and records plugin changes as Git commits.
 
 ---
 
@@ -21,17 +21,18 @@ src/clo/__init__.py
 src/clo/py.typed
 src/clo/models/__init__.py
 src/clo/models/manifest.py               # Manifest, SurfaceEntry, RuntimeConfig, ContractsConfig, EvaluationConfig, SecretsConfig
-src/clo/models/policy.py                 # Policy, ObjectiveConfig, PromotionConfig, StopConditions, OptimizerConfig, SecretsPolicy, SurfaceConstraints
+src/clo/models/policy.py                 # Policy, ObjectiveConfig, StopConditions, OptimizerConfig, SecretsPolicy, SurfaceConstraints, Constraints
 src/clo/models/evaluation.py             # EvaluationResult, ExecutionConfig, ValidationError
-src/clo/models/experiment.py             # ExperimentRecord, CommitTrailers, RunState, ExperimentDecision (enum)
-src/clo/models/agents.py                 # FailureAnalysis, ExperimentPlan, PatchResult, SanityRepairResult, MemoryUpdate
+src/clo/models/experiment.py             # ExperimentRecord, CommitTrailers, RunState
+src/clo/models/agents.py                 # FailureAnalysis, ExperimentPlan, PatchResult, MemoryUpdate
 src/clo/models/cli.py                    # CLIError
 src/clo/core/__init__.py
+src/clo/workflow/__init__.py
+src/clo/skills/__init__.py
 src/clo/agents/__init__.py
 src/clo/adapters/__init__.py
 src/clo/adapters/base.py                 # RuntimeAdapter Protocol (validate, run_and_evaluate)
 src/clo/cli/__init__.py
-src/clo/mcp_server/__init__.py
 tests/__init__.py
 tests/conftest.py                         # shared fixtures
 tests/test_models.py
@@ -40,11 +41,10 @@ tests/test_models.py
 **Key models:**
 - `Manifest`: id, name, runtime (RuntimeConfig), contracts, evaluation, surface (list[SurfaceEntry]), secrets
 - `SurfaceEntry`: id, kind, path, directory (bool=False), description
-- `Policy`: objective, surface_constraints, promotion, stop_conditions, optimizer, secrets
+- `Policy`: objective, surface_constraints, constraints, stop_conditions, optimizer, secrets
 - `EvaluationResult`: aggregate_metrics (dict[str,float]), passed (bool), + optional fields
-- `ExperimentRecord`: parsed commit → run_id, experiment_id, decision (enum), hypothesis, change_description, metrics_before/after, lesson, primary_metric, primary_before/after, commit_sha
-- `ExperimentDecision`: enum(promoted, rejected, failed)
-- Agent I/O: FailureAnalysis, ExperimentPlan, PatchResult, SanityRepairResult, MemoryUpdate
+- `ExperimentRecord`: parsed commit → run_id, experiment_id, hypothesis, change_description, metrics_before/after, passed, lesson, primary_metric, primary_before/after, commit_sha
+- Agent I/O: FailureAnalysis, ExperimentPlan, PatchResult, MemoryUpdate
 - `RuntimeAdapter` Protocol: validate() → list[ValidationError], run_and_evaluate() → EvaluationResult
 
 **Tests:** Model instantiation, rejection of invalid data, JSON/YAML round-trip.
@@ -64,17 +64,19 @@ tests/test_git_ops.py
 **Key functions:**
 - `run_git(*args, cwd)` — subprocess wrapper, raises `GitError`
 - `init_repo`, `create_branch`, `checkout_branch`, `current_branch`, `branch_exists`, `get_head_sha`
-- `commit_experiment(run_id, experiment_id, decision, hypothesis, ...)` — builds structured commit message with Git trailers, commits, returns sha
+- `commit_experiment(run_id, experiment_id, hypothesis, metrics, passed, lesson, ...)` — builds structured commit message with Git trailers, commits, returns sha
 - `parse_commit_message(message) → ExperimentRecord` — extracts fields + CLO-* trailers
 - `get_experiment_log(branch, cwd) → list[ExperimentRecord]` — all experiments on a branch
 - `get_commit_diff(sha, cwd)` — full diff for one commit
 - `get_diff_stat(cwd, baseline)` — list of changed file paths
+- `derive_best_experiment(experiments, policy) → ExperimentRecord | None` — best from history using policy criteria
+- `derive_stall_count(experiments, policy) → int` — consecutive experiments since last improvement
 
-**Tests:** Real git in tmp_path — create repos, make commits, verify parsing round-trips. Test promoted/rejected/failed commit message variants.
+**Tests:** Real git in tmp_path — create repos, make commits, verify parsing round-trips. Test best-derivation with various metric patterns.
 
 ---
 
-### Phase 2: Validator + Promotion Gate + Isolation (parallel)
+### Phase 2: Validator + Isolation + Best Derivation (parallel)
 
 Three independent modules, all depend only on Phase 0 models and Phase 1 git_ops.
 
@@ -88,16 +90,7 @@ Three independent modules, all depend only on Phase 0 models and Phase 1 git_ops
 
 **Tests:** Surface compliance pass/fail cases, syntax validation per type, surface constraint filtering.
 
-#### Phase 2b: Promotion Gate — `src/clo/core/promotion_gate.py`
-
-- `PromotionDecision`: decision, reason, metric_deltas
-- `evaluate_promotion(current, baseline, policy) → PromotionDecision`
-- Mode-specific: `_constrained_objective`, `_threshold`, `_weighted_score`
-- `check_global_best(current, global_best, policy) → bool`
-
-**Tests:** Each mode with improvement/regression/constraint scenarios. Edge cases (zero improvement, missing metrics).
-
-#### Phase 2c: Isolation — `src/clo/core/isolation.py`
+#### Phase 2b: Isolation — `src/clo/core/isolation.py`
 
 - `create_worktree(repo_path, branch, worktree_name) → Path`
 - `remove_worktree(repo_path, worktree_path)`
@@ -108,7 +101,7 @@ Three independent modules, all depend only on Phase 0 models and Phase 1 git_ops
 
 ---
 
-### Phase 3: CLI Adapter + LLM Wrapper (parallel, depend only on Phase 0)
+### Phase 3: CLI Adapter + Azure OpenAI Client (parallel, depend only on Phase 0)
 
 #### Phase 3a: CLI Adapter — `src/clo/adapters/cli_process.py`
 
@@ -124,93 +117,117 @@ tests/fixtures/failing_evaluator.py       # exits non-zero
 
 **Tests:** Evaluator invocation, stdout parsing, failure handling, secrets scoping.
 
-#### Phase 3b: LLM Wrapper — `src/clo/llm.py`
+#### Phase 3b: Azure OpenAI Client — `src/clo/llm.py`
 
-- `call_llm(messages, response_model: type[T], config: LLMConfig, max_retries=3) → LLMCallResult[T]`
-- `LLMCallResult[T]`: result, input_tokens, output_tokens, cost_usd, latency_ms
-- `CostTracker`: accumulates costs across a run
-- Retry with backoff on transient errors and Pydantic validation failures (re-prompt with error)
+- `get_openai_client(deployment: str) → OpenAIChatCompletionClient`
+- `CostTracker`: accumulates tokens and cost across a run
+- `one_shot_llm_call(messages, response_model: type[T], deployment, temperature) → T` — for memory_summarizer (single structured call)
 
-**Tests:** Mock litellm.completion — verify parsing, retry, cost accumulation.
+**Tests:** Mock Azure OpenAI client — verify parsing, cost accumulation.
 
 ---
 
-### Phase 4: Agent Phases
+### Phase 4: Skills + Agents
 
-Five agent functions, each a single stateless LLM call via `call_llm`.
+Skills provide tool access; agents wire skills to LLM clients.
 
 **Files:**
 ```
-src/clo/agents/failure_analyst.py
-src/clo/agents/experiment_planner.py
-src/clo/agents/patch_proposer.py
-src/clo/agents/sanity_repair.py
-src/clo/agents/memory_summarizer.py
+src/clo/skills/__init__.py
+src/clo/skills/history_explorer.py        # search_experiments, get_experiment_details, get_metrics_trend
+src/clo/skills/memory_reader.py           # read_lessons, read_failed_directions, search_memory
+src/clo/skills/surface_explorer.py        # list_surfaces, describe_surface
+src/clo/skills/surface_reader.py          # list_surfaces, read_file, read_directory
+src/clo/skills/patch_writer.py            # write_file
+src/clo/skills/patch_validator.py         # validate_syntax, validate_surface_compliance, diff_summary
+src/clo/agents/__init__.py
+src/clo/agents/failure_analyst.py         # create_failure_analyst_agent()
+src/clo/agents/experiment_planner.py      # create_experiment_planner_agent()
+src/clo/agents/patch_proposer.py          # create_patch_proposer_agent()
+src/clo/agents/memory_summarizer.py       # summarize_experiment() — one-shot LLM call
+tests/test_skills.py
 tests/test_agents.py
 ```
 
-Each module exports:
-1. The real function (calls `call_llm`)
-2. A `mock_*` function returning canned typed output for integration testing
+**Skills:** Each skill module exports a `Skill` object with decorated `@skill.script` functions.
 
-**Signatures:**
-- `analyze_failure(evaluation, baseline, history, manifest, policy, llm_config) → LLMCallResult[FailureAnalysis]`
-- `plan_experiment(failure_analysis, history, manifest, policy, lessons, failed_directions, llm_config) → LLMCallResult[ExperimentPlan]`
-- `propose_patch(plan, worktree_path, manifest, policy, llm_config) → LLMCallResult[PatchResult]`
-  - Reads manifest + surface files from worktree, gets LLM to propose file contents, writes them to worktree
-- `repair_validation(errors, worktree_path, manifest, policy, llm_config) → LLMCallResult[SanityRepairResult]`
-- `summarize_experiment(experiment, evaluation, baseline, history, llm_config) → LLMCallResult[MemoryUpdate]`
+**Agents:** Each agent module exports a `create_*_agent(deployment, ...)` function that returns an agent with appropriate skills wired via `SkillsProvider`.
 
-**Tests:** Mock `call_llm`, verify correct message construction and typed output. Test mock functions return valid types.
+**Tests:**
+- Skills: test each script function directly (they're pure functions over git/filesystem state).
+- Agents: mock the OpenAI client, verify correct skill wiring and system prompts.
 
 ---
 
-### Phase 5: Run Loop — Minimal Viable Loop
+### Phase 5: Workflow Graph + Run Loop
 
 The orchestrator. After this phase, the optimization loop works end-to-end programmatically.
 
 **Files:**
 ```
-src/clo/core/run_loop.py
+src/clo/workflow/__init__.py
+src/clo/workflow/messages.py              # dataclass messages: IterationInput, AnalysisResult, PlanResult, PatchResult, EvalResult, IterationOutput
+src/clo/workflow/executors.py             # @executor functions: failure_analyst, experiment_planner, patch_proposer, evaluator, memory_summarizer
+src/clo/workflow/workflow.py              # build_iteration_workflow(), run_iteration()
+src/clo/core/run_loop.py                  # run_optimization_loop() — outer loop
 src/clo/core/memory.py                    # read/write lessons.md, failed_directions.md
 src/clo/core/secrets.py                   # load, scope, redact
 src/clo/core/progress.py                  # structured progress output (text + JSON lines)
+tests/test_workflow.py
 tests/test_run_loop.py
 tests/test_memory.py
 tests/test_secrets.py
 ```
 
-**`run_loop.py` key interfaces:**
-- `RunConfig`: manifest, policy, repo_path, run_id, llm_config, adapter
-- `RunResult`: run_id, status, stop_reason, total_experiments, best_experiment, best_metrics, total_cost_usd, experiments
-- `optimize(config, agent_overrides=None) → RunResult` — the main loop:
-  1. Generate run_id, load manifest/policy, check secrets
-  2. Create experiment branch `clo/experiments/<run-id>`
-  3. Commit policy (baseline commit)
-  4. Run baseline evaluation via adapter
-  5. Clean up orphaned worktrees
-  6. Loop: failure_analyst → planner → stop check → worktree → patch_proposer → validate (→ repair on fail) → adapter.run_and_evaluate → promotion gate → commit → memory_summarizer → write memory → cleanup worktree
-  7. Return RunResult
-- `derive_run_state(branch, policy, cwd) → RunState` — reconstruct state from git log (no state file)
+**Workflow graph (single iteration):**
+```python
+def build_iteration_workflow():
+    return (
+        WorkflowBuilder(
+            start_executor=failure_analyst_executor,
+            checkpoint_storage=InMemoryCheckpointStorage(),
+        )
+        .add_edge(failure_analyst_executor, experiment_planner_executor)
+        .add_edge(experiment_planner_executor, patch_proposer_executor)
+        .add_edge(patch_proposer_executor, evaluator_executor)
+        .add_edge(evaluator_executor, memory_summarizer_executor)
+        .build()
+    )
+```
 
-**`memory.py`:** read_lessons, read_failed_directions, append_lessons, append_failed_directions. Markdown sections with `## Title` headings.
+**Outer loop (`run_loop.py`):**
+```python
+async def run_optimization_loop(config) -> RunResult:
+    # 1. Setup: create branch, run baseline eval, commit baseline
+    # 2. Loop:
+    #    a. Derive state from git (best, stall count, iteration count)
+    #    b. Check stop conditions
+    #    c. Build and run single-iteration workflow
+    #    d. Commit experiment result
+    #    e. Continue
+    # 3. Return RunResult
+```
 
-**`secrets.py`:** load_secrets (from env), redact, scope_secrets_for_plugin.
-
-**`progress.py`:** ProgressEmitter with human-readable stderr + JSON lines modes.
+**Messages (dataclasses):**
+- `IterationInput`: repo_path, manifest, policy, history, best_metrics, baseline_eval, lessons, failed_directions, worktree_path
+- `AnalysisResult`: failure_analysis (FailureAnalysis), pass-through fields
+- `PlanResult`: experiment_plan (ExperimentPlan), stop_recommendation, pass-through fields
+- `PatchOutput`: patch_result (PatchResult) or validation_failure, pass-through fields
+- `EvalOutput`: evaluation_result (EvaluationResult), pass-through fields
+- `IterationOutput`: experiment_record, memory_update
 
 **Tests (critical):**
-- Integration: temp git repo, trivial plugin, mock agents, real git, real CLI adapter → verify branch created, commits correct, promotion decisions correct, memory updated, worktrees cleaned
-- Resume: run 2 iterations, call `derive_run_state`, verify correct state
-- Stop conditions: each triggers correctly
-- Validation failure: mock patch_proposer writes outside surface → sanity repair called → discard on second failure, no iteration count
-- Execution failure: evaluator returns non-zero → committed as failed experiment
+- Integration: temp git repo, trivial plugin, mock agents, real git, real CLI adapter → verify branch created, commits correct, best derived correctly, memory updated, worktrees cleaned
+- Resume: run 2 iterations, derive state from git, verify correct state
+- Stop conditions: each triggers correctly from derived history
+- Validation failure: patch_proposer can't produce valid candidate → no commit, loop continues
+- Execution failure: evaluator returns non-zero → committed with CLO-Passed: false
 
 ---
 
 ### Phase 6: CLI Commands
 
-Ten Typer commands — thin wrappers over core modules.
+Typer commands — thin wrappers over core modules.
 
 **Files:**
 ```
@@ -236,9 +253,9 @@ tests/test_cli.py
 - `scaffold plugin <name> --runtime <type>` — complete example plugin + `clo/`
 - `validate` — checks manifest, surface, evaluator, policy, secrets
 - `evaluate` — one-shot eval, prints EvaluationResult JSON to stdout, no git ops
-- `optimize` — calls run_loop.optimize, streams progress to stderr
-- `apply [--include-memory]` — applies best experiment's changes to working tree (excludes traces/memory by default)
-- `status` — run state from git
+- `optimize` — calls `run_optimization_loop`, streams progress to stderr
+- `apply [--include-memory]` — applies best experiment's changes to working tree
+- `status` — run state derived from git
 - `history` — list all experiments
 - `show <experiment>` — one experiment's full details + diff
 - `lessons` — display memory files
@@ -247,30 +264,7 @@ tests/test_cli.py
 
 ---
 
-### Phase 7: MCP Server
-
-Four read-only FastMCP tools wrapping CLI subcommands.
-
-**Files:**
-```
-src/clo/mcp_server/server.py
-src/clo/mcp_server/tools.py
-tests/test_mcp_server.py
-```
-
-**Tools:**
-- `get_experiment_history` → `clo history --output json`
-- `get_experiment_details` → `clo show <id> --output json`
-- `get_run_state` → `clo status --output json`
-- `get_lessons` → `clo lessons --output json`
-
-Each tool invokes CLI as subprocess, returns parsed JSON.
-
-**Tests:** Tools tested against repo with committed experiments. Verify JSON matches CLI output.
-
----
-
-### Phase 8: Examples + End-to-End
+### Phase 7: Examples + End-to-End
 
 **Files:**
 ```
@@ -289,7 +283,7 @@ tests/test_e2e.py
 **Tests:**
 - Golden path: full optimization run with mock agents, real git, real adapter
 - `clo scaffold` output passes `clo validate` and `clo evaluate`
-- Smoke test (`@pytest.mark.smoke`, not CI): real LLM calls verify agent prompts produce valid output
+- Smoke test (`@pytest.mark.smoke`, not CI): real Azure OpenAI calls verify agents + skills produce valid output
 
 ---
 
@@ -299,27 +293,28 @@ tests/test_e2e.py
 Phase 0 (models)
   ├──→ Phase 1 (git_ops)
   │      ├──→ Phase 2a (validator)  ─┐
-  │      ├──→ Phase 2b (promotion)  ─┼──→ Phase 5 (run_loop) → Phase 6 (CLI) → Phase 7 (MCP) → Phase 8 (E2E)
-  │      └──→ Phase 2c (isolation)  ─┘         ↑
-  ├──→ Phase 3a (CLI adapter) ──────────────────┘
-  ├──→ Phase 3b (LLM wrapper) → Phase 4 (agents) ─┘
+  │      └──→ Phase 2b (isolation)  ─┼──→ Phase 5 (workflow + run_loop) → Phase 6 (CLI) → Phase 7 (E2E)
+  ├──→ Phase 3a (CLI adapter) ──────────────────┘         ↑
+  ├──→ Phase 3b (Azure OpenAI) → Phase 4 (skills + agents) ─┘
 ```
 
-Phases 2a/2b/2c are parallel. Phases 3a/3b are parallel with each other and with Phase 1/2. Phase 4 can start once 3b is done.
+Phases 2a/2b are parallel. Phases 3a/3b are parallel with each other and with Phase 1/2. Phase 4 can start once 3b is done.
 
 **Critical path:** 0 → 1 → 2 → 5 → 6
 
-**Earliest viable loop:** After Phase 5 — `optimize()` callable programmatically with mock agents.
+**Earliest viable loop:** After Phase 5 — `run_optimization_loop()` callable programmatically with mock agents.
 
 ---
 
 ## Risk Areas
 
-1. **Patch proposer I/O** — must read source files and write proposed changes via LLM. Pydantic response model will contain file path/content pairs. Files may be large; needs context windowing.
+1. **Patch proposer + validate skill iteration** — the agent must reliably self-correct. Test with intentionally invalid outputs to verify the skill-driven retry loop works.
 2. **Commit message parsing** — structured format must parse reliably. Comprehensive test cases in Phase 1 (multi-line values, special characters, missing optional fields).
-3. **Resume state derivation** — reconstructing iteration count, best experiment, stall counter from git log. Complex function, needs thorough testing.
-4. **Cherry-pick with exclusions** for `clo apply` — git doesn't natively support this. Use `git diff` + `git apply` with path filtering, or cherry-pick then reset excluded paths.
-5. **Worktree naming** — include run_id in worktree names so `cleanup_orphaned_worktrees` can distinguish current vs stale.
+3. **Best-experiment derivation** — must correctly apply policy criteria (constraints, direction, metric comparison). Thorough unit tests.
+4. **Resume state derivation** — reconstructing iteration count, stall counter from git log. Complex function, needs thorough testing.
+5. **Cherry-pick with exclusions** for `clo apply` — git doesn't natively support this. Use `git diff` + `git apply` with path filtering, or cherry-pick then reset excluded paths.
+6. **Agent Framework version pinning** — API surface changes between versions. Pin `agent-framework==1.2.1`.
+7. **Azure OpenAI deployment availability** — tests must mock the client; smoke tests require a live deployment.
 
 ---
 
@@ -336,4 +331,4 @@ clo evaluate
 # clo optimize (with real LLM or mock agents via env var)
 ```
 
-After Phase 7: verify MCP tools via FastMCP test client.
+After Phase 7: full integration test with mock agents verifies the complete loop.

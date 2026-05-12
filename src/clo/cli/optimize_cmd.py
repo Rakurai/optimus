@@ -1,13 +1,20 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import typer
 import yaml
 
 from clo.adapters.cli_process import CLIProcessAdapter
-from clo.cli.app import OutputFormat, OutputOption, PluginDirOption, app, get_plugin_dir, output_error, output_result
+from clo.cli.app import (
+    OutputFormat,
+    OutputOption,
+    PluginDirOption,
+    app,
+    get_plugin_dir,
+    output_error,
+    output_result,
+)
 from clo.core.run_loop import RunConfig, optimize
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy

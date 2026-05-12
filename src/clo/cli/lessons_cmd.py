@@ -4,7 +4,14 @@ from pathlib import Path
 
 import typer
 
-from clo.cli.app import OutputFormat, OutputOption, PluginDirOption, app, get_plugin_dir, output_result
+from clo.cli.app import (
+    OutputFormat,
+    OutputOption,
+    PluginDirOption,
+    app,
+    get_plugin_dir,
+    output_result,
+)
 from clo.core.memory import read_failed_directions, read_lessons
 
 
@@ -20,10 +27,13 @@ def lessons(
     failed_text = read_failed_directions(base)
 
     if output == OutputFormat.json:
-        output_result({
-            "lessons": lessons_text,
-            "failed_directions": failed_text,
-        }, output)
+        output_result(
+            {
+                "lessons": lessons_text,
+                "failed_directions": failed_text,
+            },
+            output,
+        )
     else:
         if lessons_text:
             typer.echo("=== Lessons ===")

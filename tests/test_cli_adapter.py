@@ -12,7 +12,9 @@ from clo.models.manifest import Manifest
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
 
-def _make_manifest(evaluator: str = "clo/evaluator.py", entrypoint: str = "plugin/run.py") -> Manifest:
+def _make_manifest(
+    evaluator: str = "clo/evaluator.py", entrypoint: str = "plugin/run.py"
+) -> Manifest:
     return Manifest(
         id="test-plugin",
         name="Test Plugin",

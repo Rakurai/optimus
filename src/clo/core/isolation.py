@@ -45,9 +45,7 @@ def cleanup_orphaned_worktrees(repo_path: Path, active_run_id: str | None = None
 
 
 @contextmanager
-def worktree_context(
-    repo_path: Path, branch: str, name: str
-) -> Generator[Path, None, None]:
+def worktree_context(repo_path: Path, branch: str, name: str) -> Generator[Path, None, None]:
     worktree_path = create_worktree(repo_path, branch, name)
     try:
         yield worktree_path

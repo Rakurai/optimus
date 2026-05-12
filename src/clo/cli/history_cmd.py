@@ -4,7 +4,15 @@ from pathlib import Path
 
 import typer
 
-from clo.cli.app import OutputFormat, OutputOption, PluginDirOption, app, get_plugin_dir, output_error, output_result
+from clo.cli.app import (
+    OutputFormat,
+    OutputOption,
+    PluginDirOption,
+    app,
+    get_plugin_dir,
+    output_error,
+    output_result,
+)
 from clo.core.git_ops import GitError, get_experiment_log, run_git
 
 
@@ -37,5 +45,7 @@ def history(
             typer.echo("No experiments found.")
             return
         for r in records:
-            marker = {"promoted": "+", "rejected": "-", "failed": "x"}[r.decision.value]
-            typer.echo(f"[{marker}] {r.experiment_id}: {r.hypothesis} ({r.primary_metric}: {r.primary_before} → {r.primary_after})")
+            marker = "+" if r.passed else "-"
+            typer.echo(
+                f"[{marker}] {r.experiment_id}: {r.hypothesis} ({r.primary_metric}: {r.primary_before} → {r.primary_after})"
+            )

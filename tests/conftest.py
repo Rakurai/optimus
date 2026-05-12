@@ -45,16 +45,10 @@ def sample_manifest_data() -> dict:
 def sample_policy_data() -> dict:
     return {
         "objective": {"primary_metric": "field_f1", "direction": "maximize"},
-        "promotion": {
-            "mode": "constrained_objective",
-            "min_improvement": 0.01,
-            "constraints": {"max_cost_per_case_usd": 0.10, "max_latency_p95_ms": 5000},
-            "reject_if_critical_field_regresses": True,
-        },
+        "constraints": {"max_cost_per_case_usd": 0.10, "max_latency_p95_ms": 5000},
         "stop_conditions": {"max_iterations": 20},
         "optimizer": {
-            "provider": "openai",
-            "model": "gpt-4o",
+            "deployment": "gpt-4o",
             "temperature": 0.2,
             "log_llm_content": False,
         },

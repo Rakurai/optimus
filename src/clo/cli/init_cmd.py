@@ -6,7 +6,14 @@ from typing import Annotated
 
 import typer
 
-from clo.cli.app import OutputFormat, OutputOption, PluginDirOption, app, get_plugin_dir, output_result
+from clo.cli.app import (
+    OutputFormat,
+    OutputOption,
+    PluginDirOption,
+    app,
+    get_plugin_dir,
+    output_result,
+)
 
 
 @app.command()
@@ -24,7 +31,7 @@ def init(
     manifest = {
         "id": base.name,
         "name": base.name,
-        "runtime": {"type": runtime, "entrypoint": f"python plugin/run.py"},
+        "runtime": {"type": runtime, "entrypoint": "python plugin/run.py"},
         "evaluation": {"evaluator": "clo/evaluator.py"},
         "surface": [],
         "contracts": {},
@@ -39,7 +46,7 @@ def init(
     if not policy_path.exists():
         policy_path.write_text(
             "objective:\n  primary_metric: accuracy\n  direction: maximize\n\n"
-            "promotion:\n  mode: constrained_objective\n  min_improvement: 0.01\n\n"
+            "constraints: {}\n\n"
             "stop_conditions:\n  max_iterations: 20\n"
         )
 
@@ -49,7 +56,7 @@ def init(
             '"""Evaluator template. Implement your evaluation logic here."""\n'
             "import argparse\nimport json\n\n\n"
             "def main() -> None:\n"
-            '    parser = argparse.ArgumentParser()\n'
+            "    parser = argparse.ArgumentParser()\n"
             '    parser.add_argument("--plugin-dir", required=True)\n'
             '    parser.add_argument("--manifest", required=True)\n'
             '    parser.add_argument("--policy", required=True)\n'

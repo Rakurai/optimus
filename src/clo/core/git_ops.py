@@ -5,7 +5,8 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from clo.models.experiment import CommitTrailers, ExperimentDecision, ExperimentRecord
+from clo.models.experiment import ExperimentRecord
+from clo.models.policy import Policy
 
 
 class GitError(Exception):
@@ -88,7 +89,7 @@ def commit_experiment(
     *,
     run_id: str,
     experiment_id: str,
-    decision: ExperimentDecision,
+    passed: bool,
     hypothesis: str,
     change_description: str,
     primary_metric: str,
@@ -103,23 +104,16 @@ def commit_experiment(
     subject = f"clo-exp: {hypothesis[:60]}"
 
     result_lines = []
-    if decision == ExperimentDecision.failed:
-        result_lines.append(failure_summary or "Execution failed.")
-    else:
-        if metrics_before and metrics_after:
-            for key in metrics_after:
-                before_val = metrics_before.get(key)
-                after_val = metrics_after[key]
-                if before_val is not None:
-                    result_lines.append(f"{key}: {before_val} → {after_val}")
-                else:
-                    result_lines.append(f"{key}: {after_val}")
-
-    decision_text = {
-        ExperimentDecision.promoted: "Promoted as new best.",
-        ExperimentDecision.rejected: "Rejected — no improvement or constraint violation.",
-        ExperimentDecision.failed: f"Failed — {failure_summary or 'execution error'}.",
-    }[decision]
+    if not passed and failure_summary:
+        result_lines.append(failure_summary)
+    elif metrics_before and metrics_after:
+        for key in metrics_after:
+            before_val = metrics_before.get(key)
+            after_val = metrics_after[key]
+            if before_val is not None:
+                result_lines.append(f"{key}: {before_val} → {after_val}")
+            else:
+                result_lines.append(f"{key}: {after_val}")
 
     primary_after_str = str(primary_after) if primary_after is not None else "N/A"
     primary_before_str = str(primary_before) if primary_before is not None else "N/A"
@@ -127,20 +121,21 @@ def commit_experiment(
     body_parts = [
         f"Hypothesis:\n{hypothesis}",
         f"Change:\n{change_description}",
-        f"Result:\n" + ("\n".join(result_lines) if result_lines else "No metrics."),
-        f"Decision:\n{decision_text}",
+        "Result:\n" + ("\n".join(result_lines) if result_lines else "No metrics."),
     ]
     if lesson:
         body_parts.append(f"Lesson:\n{lesson}")
 
-    trailers = "\n".join([
-        f"CLO-Run: {run_id}",
-        f"CLO-Experiment: {experiment_id}",
-        f"CLO-Decision: {decision.value}",
-        f"CLO-Primary-Metric: {primary_metric}",
-        f"CLO-Primary-Before: {primary_before_str}",
-        f"CLO-Primary-After: {primary_after_str}",
-    ])
+    trailers = "\n".join(
+        [
+            f"CLO-Run: {run_id}",
+            f"CLO-Experiment: {experiment_id}",
+            f"CLO-Passed: {str(passed).lower()}",
+            f"CLO-Primary-Metric: {primary_metric}",
+            f"CLO-Primary-Before: {primary_before_str}",
+            f"CLO-Primary-After: {primary_after_str}",
+        ]
+    )
 
     message = f"{subject}\n\n" + "\n\n".join(body_parts) + "\n\n" + trailers
 
@@ -150,7 +145,7 @@ def commit_experiment(
 
 
 _TRAILER_RE = re.compile(r"^(CLO-[\w-]+):\s*(.+)$")
-_SECTION_RE = re.compile(r"^(Hypothesis|Change|Result|Decision|Lesson):\s*$")
+_SECTION_RE = re.compile(r"^(Hypothesis|Change|Result|Lesson):\s*$")
 
 
 def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord:
@@ -178,16 +173,12 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord:
 
     run_id = trailers.get("CLO-Run", "")
     experiment_id = trailers.get("CLO-Experiment", "")
-    decision_str = trailers.get("CLO-Decision", "failed")
+    passed_str = trailers.get("CLO-Passed", "false")
     primary_metric = trailers.get("CLO-Primary-Metric", "")
     primary_before_str = trailers.get("CLO-Primary-Before", "N/A")
     primary_after_str = trailers.get("CLO-Primary-After", "N/A")
 
-    try:
-        decision = ExperimentDecision(decision_str)
-    except ValueError:
-        decision = ExperimentDecision.failed
-
+    passed = passed_str.lower() == "true"
     primary_before = _parse_float(primary_before_str)
     primary_after = _parse_float(primary_after_str)
 
@@ -200,7 +191,7 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord:
     return ExperimentRecord(
         run_id=run_id,
         experiment_id=experiment_id,
-        decision=decision,
+        passed=passed,
         hypothesis=hypothesis,
         change_description=change_description,
         metrics_before=metrics_before,
@@ -238,7 +229,10 @@ def _parse_float(value: str) -> float | None:
 def get_experiment_log(branch: str, *, cwd: Path) -> list[ExperimentRecord]:
     try:
         output = run_git(
-            "log", branch, "--format=%H%n%B%n---END---", "--reverse",
+            "log",
+            branch,
+            "--format=%H%n%B%n---END---",
+            "--reverse",
             cwd=cwd,
         )
     except GitError:
@@ -259,3 +253,65 @@ def get_experiment_log(branch: str, *, cwd: Path) -> list[ExperimentRecord]:
             continue
         records.append(parse_commit_message(message, sha=sha))
     return records
+
+
+def derive_best_experiment(
+    experiments: list[ExperimentRecord], policy: Policy
+) -> ExperimentRecord | None:
+    direction = policy.objective.direction.value
+    constraints = policy.constraints
+
+    best: ExperimentRecord | None = None
+    best_value: float | None = None
+
+    for exp in experiments:
+        if not exp.passed:
+            continue
+        if exp.primary_after is None:
+            continue
+        if not _satisfies_constraints(exp.metrics_after, constraints):
+            continue
+        if best_value is None or _is_better(exp.primary_after, best_value, direction):
+            best = exp
+            best_value = exp.primary_after
+
+    return best
+
+
+def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> int:
+    direction = policy.objective.direction.value
+    constraints = policy.constraints
+
+    best_value: float | None = None
+    stall = 0
+
+    for exp in experiments:
+        if not exp.passed or exp.primary_after is None:
+            stall += 1
+            continue
+        if not _satisfies_constraints(exp.metrics_after, constraints):
+            stall += 1
+            continue
+        if best_value is None or _is_better(exp.primary_after, best_value, direction):
+            best_value = exp.primary_after
+            stall = 0
+        else:
+            stall += 1
+
+    return stall
+
+
+def _satisfies_constraints(metrics: dict[str, float], constraints: dict[str, float]) -> bool:
+    for metric_name, threshold in constraints.items():
+        value = metrics.get(metric_name)
+        if value is None:
+            continue
+        if value > threshold:
+            return False
+    return True
+
+
+def _is_better(candidate: float, current_best: float, direction: str) -> bool:
+    if direction == "maximize":
+        return candidate > current_best
+    return candidate < current_best

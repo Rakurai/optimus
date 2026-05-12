@@ -1,6 +1,6 @@
 # PRD: Closed-Loop Plugin Optimizer
 
-This document incorporates all design decisions from the spec interview and subsequent review.
+This document incorporates all design decisions from the spec interview, subsequent review, and the Agent Framework architecture revision.
 
 ---
 
@@ -10,10 +10,10 @@ Build a runtime-agnostic, Git-native optimization system that improves independe
 
 The product consists of:
 
-1. A reusable **optimizer core** — an agent system that plans experiments, proposes changes, evaluates candidates, and records results.
-2. A canonical **CLI** (`clo`).
+1. A reusable **optimizer core** — an Agent Framework workflow that plans experiments, proposes changes, evaluates candidates, and records results.
+2. A canonical **CLI** (`clo`) for scaffolding, triggering execution, and inspecting experiment history.
 3. Runtime adapters, starting with a simple CLI adapter.
-4. An **Experiment History MCP Server** that provides structured retrieval over Git-backed experiment lineage for the optimizer's agent phases.
+4. **Agent Skills** that provide structured retrieval over Git-backed experiment lineage for the optimizer's agent phases.
 
 ### Naming
 
@@ -24,8 +24,8 @@ The product name is **Closed-Loop Plugin Optimizer**. The CLI executable is `clo
 * Runtime-agnostic with respect to plugin execution, Git-native with respect to experiment lineage.
 * Operates on a target plugin contained in a Git repository.
 * Git history is the authoritative experiment record. Every evaluated candidate produces an experiment commit. Candidates that fail validation before evaluation are not committed as experiments.
-* Deterministic infrastructure owns validation, evaluation orchestration, Git operations, promotion decisions, and working-tree mutation.
-* LLM agents propose hypotheses, diagnoses, changes, summaries, and reports. They do not authorize or execute.
+* Deterministic infrastructure owns evaluation orchestration, Git operations, and working-tree mutation.
+* LLM agents (with attached skills) propose hypotheses, diagnoses, changes, summaries, and reports. They do not authorize or execute infrastructure operations directly.
 
 ### Implementation language
 
@@ -39,38 +39,37 @@ Recommended stack:
 | Data models | Pydantic |
 | Config formats | YAML + JSON Schema |
 | Git operations | Subprocess `git` (no GitPython) |
-| MCP server | Python MCP SDK |
-| LLM provider abstraction | LiteLLM |
+| Workflow orchestration | Microsoft Agent Framework (`agent-framework`) |
+| LLM provider | Azure OpenAI via `agent-framework` + `azure-identity` |
+| Agent capabilities | Agent Framework Skills |
 | Tests | pytest |
 | Package management | uv |
 
 Python is chosen because the optimizer is primarily:
 
 * Filesystem orchestration, subprocess execution, JSON/YAML handling.
-* LLM provider calls with structured output parsing.
+* LLM agent invocations with structured output parsing.
 * Evaluation orchestration and report generation.
-* MCP server implementation.
+* Workflow graph construction and execution.
 
-Python has the strongest ecosystem for LLM SDKs, eval tooling integration, and rapid iteration on agent phases.
+Python has the strongest ecosystem for Agent Framework, eval tooling integration, and rapid iteration on agent phases.
 
 ### Deferred to post-v1
 
 * Thin coding-agent interfaces (Claude Code, Codex, VS Code). The CLI with structured `--output json` is the v1 interface. A skill can wrap it later.
 * `clo package` command. Users run `clo apply` and then use their normal build/publish tooling.
-* Microsoft Agent Framework adapter. The adapter interface is defined; the MS Agent Framework implementation is future work.
 * Multi-branch experiment exploration. v1 is linear single-branch.
 * Docker container isolation. v1 uses git worktrees only.
 * In-process Python callable evaluator interface. v1 is subprocess-only.
 * Memory compaction, commit squashing, and branch pruning.
-* Pareto promotion mode. v1 supports `constrained_objective`, `threshold`, and `weighted_score`.
 * Staleness detection for evaluator/dataset changes.
-* Additional MCP tools (search, branch summary, graph, etc.).
+* Multi-provider LLM support. v1 uses Azure OpenAI exclusively.
 
 ### Companion documents
 
 * [Spec Interview Guide](SPEC_INTERVIEW_GUIDE.md)
 * [Implementation Spec Template](IMPLEMENTATION_SPEC_TEMPLATE.md)
-* [Experiment History MCP Server](EXPERIMENT_HISTORY_MCP.md) — full spec; v1 implements a reduced tool set (see §10).
+* [Experiment History MCP Server](EXPERIMENT_HISTORY_MCP.md) — legacy spec; v1 replaces MCP with Agent Skills (see §10).
 
 ---
 
@@ -88,7 +87,7 @@ Current failure modes:
 * Coding agents may rewrite too much of the repo without respecting contracts.
 * Optimizing agents have no memory of what was tried before.
 
-This product creates a controlled optimization harness where a plugin is evaluated, modified, re-evaluated, and only promoted when it improves measurable outcomes without violating constraints.
+This product creates a controlled optimization harness where a plugin is evaluated, modified, re-evaluated, and recorded with measurable outcomes and constraint satisfaction tracked across all experiments.
 
 ---
 
@@ -101,7 +100,7 @@ This product creates a controlled optimization harness where a plugin is evaluat
 * Enforce stable input/output contracts via optimization surface declarations.
 * Record all experiment history as Git commits with structured metadata.
 * Enable the optimizer to reason over prior experiments and avoid duplication.
-* Keep promotion decisions deterministic and policy-driven.
+* Derive "best experiment" from history at query time — no mutable promotion state.
 * Ground all decisions in evaluation outcomes, not implementation aesthetics.
 
 ### Non-goals
@@ -109,7 +108,7 @@ This product creates a controlled optimization harness where a plugin is evaluat
 * Do not build a general autonomous coding agent.
 * Do not require a specific plugin runtime.
 * Do not let the optimizer mutate protected contracts by default.
-* Do not make LLM judgment the sole authority for promotion.
+* Do not make LLM judgment the sole authority for determining best experiment.
 * Do not replace existing eval frameworks — integrate with them via subprocess.
 * Do not manage datasets, splits, or data pipelines. That is the evaluator's concern.
 
@@ -137,11 +136,19 @@ The optimization policy can further constrain the surface for a specific run via
 
 ### Optimizer core
 
-The deterministic infrastructure that runs the optimization loop. It orchestrates agent phases, manages git worktrees, validates changes, runs evaluation via the adapter, enforces promotion policy, and records experiments as git commits.
+The outer loop and workflow graph that runs the optimization. It orchestrates agent executors, manages git worktrees, runs evaluation via the adapter, records experiments as git commits, and checks stop conditions. The "best" experiment is derived from git history at query time using the policy's objective criteria.
 
-### Agent phases
+### Executor
 
-LLM-powered phases that propose hypotheses, diagnoses, changes, and summaries. Each phase is a separate stateless LLM call with focused context and a typed Pydantic response model. The deterministic core passes structured data between phases.
+An async function decorated with `@executor(id="...")` that receives a typed message, does work, and emits the next message. Executors form the nodes of the workflow graph. Each executor either performs deterministic work (evaluation, git operations) or hosts an Agent with Skills for LLM-powered reasoning.
+
+### Agent with Skills
+
+An LLM agent (`OpenAIChatCompletionClient.as_agent(...)`) with attached Skills that provide structured tool access. The agent autonomously decides which skill scripts to call and iterates until satisfied. This is the default pattern for LLM-calling executors — it provides self-correction, tool use, and iterative reasoning rather than one-shot LLM calls.
+
+### Skill
+
+A capability bundle: a name, description, instructional content, and callable scripts. Skills are attached to agents via `SkillsProvider`. Each skill teaches the agent *when* and *how* to use its scripts. Skills enable progressive disclosure — the agent sees skill descriptions and digs into specific scripts as needed.
 
 ### Runtime adapter
 
@@ -155,7 +162,7 @@ A user-supplied executable that runs the plugin and assesses its outputs. The ev
 
 ### Git-backed experiment lineage
 
-The authoritative experiment history. Every experiment is a Git commit in a reserved namespace. The commit message carries the structured experiment narrative: hypothesis, changes, metrics, decision, and lesson. The commit diff is the patch.
+The authoritative experiment history. Every experiment is a Git commit in a reserved namespace. The commit message carries the structured experiment narrative: hypothesis, changes, metrics, and lesson. The commit diff is the patch. The "best" experiment is derived from history using the policy's objective criteria — it is not tracked as mutable state.
 
 ### Evaluation as the business language
 
@@ -165,62 +172,73 @@ All optimizer decisions are explained in terms of metric movement, failure modes
 
 ## 5. Architecture
 
-### Deterministic core / agent boundary
+### Workflow graph + Agents with Skills
 
 ```
-Deterministic Core
-  ├── manifest validation
+Outer Loop (Python driver)
+  ├── derives run state from git history (best, stall count, stop conditions)
+  ├── invokes single-iteration workflow
+  └── repeats until stop condition met
+
+Single-Iteration Workflow (Agent Framework graph)
+  ├── failure_analyst executor (Agent + Skills)
+  ├── experiment_planner executor (Agent + Skills)
+  ├── patch_proposer executor (Agent + Skills, iterates with validate)
+  ├── evaluator executor (deterministic — adapter subprocess)
+  └── memory_summarizer executor (one-shot LLM call)
+
+Deterministic Logic (utility functions, not graph nodes)
   ├── surface compliance checking
   ├── syntax validation
   ├── git worktree lifecycle
-  ├── adapter invocation
-  ├── promotion gate
   ├── git commit operations
+  ├── best-experiment derivation from history
+  ├── stop condition evaluation
   ├── secrets scoping and redaction
   └── memory file writes
-
-Agent Phases (separate stateless LLM calls)
-  ├── failure analyst
-  ├── experiment planner
-  ├── patch proposer
-  ├── sanity repair (on validation failure)
-  └── memory summarizer
 ```
 
-Agents propose. Deterministic code validates, executes, commits, promotes, and enforces policy.
+Agents propose. Deterministic code validates, executes, commits, and enforces policy.
 
 ### Optimization loop
 
 ```
-loop:
-  1. core calls failure_analyst(evaluation_results) → FailureAnalysis
-  2. core calls experiment_planner(context, failure_analysis) → ExperimentPlan
-  3. core checks stop conditions → continue or stop
-  4. core creates git worktree from experiment branch
-  5. core calls patch_proposer(plan, worktree_path) → agent writes files directly
-  6. core validates: surface compliance + syntax + adapter.validate()
-     6a. if validation fails → core calls sanity_repair(failure, worktree) → re-validate once
-  7. core calls adapter.run_and_evaluate(worktree) → EvaluationResult
-  8. core runs promotion gate on metrics
-  9. core commits experiment (or records failure) with structured commit message
-  10. core calls memory_summarizer(experiment_result) → MemoryUpdate
-  11. core writes memory updates to clo/memory/
+outer loop:
+  1. derive run state from git history (best metrics, stall count, iteration count)
+  2. check stop conditions → continue or stop
+  3. invoke single-iteration workflow:
+     a. failure_analyst agent analyzes last evaluation vs. best-so-far
+     b. experiment_planner agent proposes hypothesis + target surfaces
+        - if planner recommends stop → break
+     c. core creates git worktree from experiment branch
+     d. patch_proposer agent writes changes (iterates with validate skill internally)
+     e. core calls adapter.run_and_evaluate(worktree) → EvaluationResult
+     f. core commits experiment with structured commit message
+     g. memory_summarizer produces lessons from experiment
+     h. core writes memory updates to clo/memory/
+     i. core removes worktree
+  4. yield iteration result
+  5. loop back to step 1
 ```
 
 ### Agent phase design
 
-Each agent phase gets:
+Each agent phase is an **Agent with Skills** hosted inside an executor:
 
-* A focused system prompt for that role.
-* Only the context it needs (not full conversation history).
-* A typed Pydantic response model.
+* An Agent receives focused context for its role (not full conversation history).
+* Skills provide structured tool access (file reading, validation, history search).
+* The agent iterates autonomously with its skills until it produces a result.
+* A typed Pydantic response model constrains the final output.
 
 Benefits:
 
-* Context control — each phase sees only relevant data.
-* Cost efficiency — no accumulated conversation.
-* Debuggability — each phase has clean input/output.
-* Model flexibility — different models per phase via policy config.
+* Self-correction — agents retry with their validate/read tools rather than failing.
+* Context control — each agent sees only relevant data via its skills.
+* Cost efficiency — no accumulated cross-phase conversation.
+* Debuggability — each executor has clean input/output messages.
+* Testability — executors testable via `._original_func` with mocked context.
+
+Exception: `memory_summarizer` uses a direct LLM call (no skills needed — truly one-shot reasoning).
 
 ---
 
@@ -253,7 +271,7 @@ class EvaluationResult(BaseModel):
     details: dict[str, object] | None = None  # optional — intentionally open-ended: traces, case-level data, adapter-specific info
 ```
 
-`aggregate_metrics` and `passed` are the hard contract. The promotion gate uses only these. Optional fields provide richer signal to the failure analyst and planner agents; those phases degrade gracefully when optional fields are absent.
+`aggregate_metrics` and `passed` are the hard contract. Optional fields provide richer signal to the failure analyst and planner agents; those phases degrade gracefully when optional fields are absent.
 
 `details` is the natural place for trace data — LLM call logs, intermediate outputs, step-by-step reasoning. Traces are critical for agent diagnosis quality but technically optional.
 
@@ -333,7 +351,7 @@ Surface entries may reference specific files or directories. Directory entries (
 
 ### `clo/policy.yaml`
 
-Experiment run configuration. Defines objective, promotion rules, constraints, stop conditions, optimizer settings, and optional surface constraints. The policy is committed on the experiment branch at run start and is immutable for the duration of that run. Different policies can target different optimization strategies against the same plugin.
+Experiment run configuration. Defines objective, constraints, stop conditions, optimizer settings, and optional surface constraints. The policy is committed on the experiment branch at run start and is immutable for the duration of that run. Different policies can target different optimization strategies against the same plugin.
 
 ```yaml
 objective:
@@ -350,13 +368,9 @@ surface_constraints:
   #   - prompt
   #   - json_config
 
-promotion:
-  mode: constrained_objective     # default mode
-  min_improvement: 0.01
-  constraints:
-    max_cost_per_case_usd: 0.10
-    max_latency_p95_ms: 5000
-  reject_if_critical_field_regresses: true
+constraints:
+  max_cost_per_case_usd: 0.10
+  max_latency_p95_ms: 5000
 
 stop_conditions:
   max_iterations: 20              # default: 20
@@ -365,8 +379,7 @@ stop_conditions:
   budget_exceeded_usd: null       # default: disabled
 
 optimizer:
-  provider: openai
-  model: gpt-4o
+  deployment: gpt-4o             # Azure OpenAI deployment name
   temperature: 0.2
   log_llm_content: false          # opt-in full prompt/response logging
 
@@ -375,19 +388,17 @@ secrets:
   redact_in_logs: true
 ```
 
-#### Promotion modes
+#### Best experiment derivation
 
-| Mode | Description | v1? |
-|------|-------------|-----|
-| `constrained_objective` | Maximize primary metric subject to constraints. Default. | Yes |
-| `threshold` | Pass if all metrics above fixed thresholds. | Yes |
-| `weighted_score` | Weighted combination of metrics. | Yes |
-| `pareto` | Pareto frontier discovery. | Deferred |
+The "best" experiment is not tracked as mutable state during a run. It is derived from git history at query time:
 
-`constrained_objective` behavior:
+1. Scan all experiment commits on the run's branch.
+2. Filter to experiments where `passed: true` in the evaluation result.
+3. Apply the policy's objective criteria (maximize/minimize primary_metric).
+4. Apply hard constraints — exclude experiments violating any constraint threshold.
+5. The experiment with the best primary_metric value satisfying all constraints is "best."
 
-* Promoted if primary metric improved AND all hard constraints satisfied AND no critical field regression.
-* Global best updated if primary metric strictly improved over current global best AND all constraints satisfied.
+This means every experiment is valuable data regardless of whether it improved metrics. There is no "promoted/rejected" binary — just experiments with recorded outcomes.
 
 #### Stop conditions
 
@@ -395,10 +406,10 @@ secrets:
 |-----------|--------------|---------|
 | `max_iterations` | Total evaluated experiments reaches limit | 20 |
 | `target_score` | Primary metric reaches or exceeds target | Disabled |
-| `no_improvement_after` | N consecutive evaluated experiments with no improvement | Disabled |
+| `no_improvement_after` | N consecutive evaluated experiments with no improvement over current best | Disabled |
 | `budget_exceeded_usd` | Estimated total LLM cost exceeds limit | Disabled |
 
-The loop stops on the first condition met. Validation failures do not count toward iteration limits or stall counters.
+The loop stops on the first condition met. The stall counter for `no_improvement_after` is derived from git history (count of consecutive experiments since the last one that improved over the running best). Validation failures that prevent evaluation do not count toward iteration limits or stall counters.
 
 ---
 
@@ -406,22 +417,20 @@ The loop stops on the first condition met. Validation failures do not count towa
 
 ### v1: Git worktrees
 
-The optimizer creates a git worktree from the experiment branch for each candidate. The agent writes files directly in the worktree. The deterministic core validates the diff, runs evaluation, and commits or discards.
+The optimizer creates a git worktree from the experiment branch for each candidate. The agent writes files directly in the worktree. The deterministic core validates the diff, runs evaluation, and commits.
 
 Flow:
 
 ```
 1. Core creates worktree from experiment branch
-2. Patch proposer agent writes files directly in worktree
-3. Core runs: git diff --stat → validate against surface → syntax checks → adapter.validate()
+2. Patch proposer agent writes files directly in worktree (using its write skill)
+3. Patch proposer agent validates internally (using its validate skill — iterates until clean or gives up)
 4. Core runs adapter.run_and_evaluate() in worktree
-5. Core commits experiment result or discards
+5. Core commits experiment result
 6. Core removes worktree
 ```
 
-No structured patch format. The agent writes files. Git diff is the patch. The commit is the record.
-
-The patch proposer operates within the declared optimization surface. It may read any file in the worktree for context, but may only write files within declared surface entries (specific files or declared directory patterns). It does not have shell access, git access, network access, or access to secrets. Surface compliance is enforced by the deterministic core after the agent writes — the core validates the diff and rejects any changes outside the surface.
+The patch proposer operates within the declared optimization surface. It may read any file in the worktree for context (via its read skill), but may only write files within declared surface entries (specific files or declared directory patterns). It does not have shell access, git access, network access, or access to secrets. Surface compliance is enforced by the patch proposer's validate skill, which checks the diff before the agent considers itself done.
 
 ### Future: Docker sandboxing
 
@@ -444,7 +453,7 @@ v1 uses a single linear branch per run. Multi-branch exploration (fan-out, cherr
 ```
 main
  └── clo/experiments/<run-id>
-      ├── baseline commit
+      ├── baseline commit (policy snapshot)
       ├── exp-001
       ├── exp-002
       └── exp-003
@@ -461,7 +470,7 @@ Tree with bounded fan-out. Documented for future implementation:
 
 ### Commit message format
 
-The commit message is the primary experiment record. Each commit includes Git trailers at the end for machine-parseable metadata. The human-readable body is the narrative record; the trailers are the structured record. `git log --format='%(trailers:key=CLO-Decision)'` extracts trailer fields efficiently.
+The commit message is the primary experiment record. Each commit includes Git trailers at the end for machine-parseable metadata. The human-readable body is the narrative record; the trailers are the structured record. `git log --format='%(trailers:key=CLO-Primary-After)'` extracts trailer fields efficiently.
 
 ```
 clo-exp: improve table extraction prompt
@@ -478,15 +487,12 @@ line_item_recall: 0.694 → 0.751
 schema_validity: 1.0 → 1.0
 latency_p95_ms: 4200 → 4350
 
-Decision:
-Promoted as new best.
-
 Lesson:
 Table structure instructions help recall, but latency increased slightly.
 
 CLO-Run: run-20260511-143022
 CLO-Experiment: exp-001
-CLO-Decision: promoted
+CLO-Passed: true
 CLO-Primary-Metric: field_f1
 CLO-Primary-Before: 0.812
 CLO-Primary-After: 0.846
@@ -506,19 +512,18 @@ config.extraction.temperature: 0.7 → 0.3
 Result:
 Execution failed — plugin timed out after 120s.
 
-Decision:
-Failed — execution error.
-
 Lesson:
 Temperature 0.3 causes degenerate sampling loops in this model.
 
 CLO-Run: run-20260511-143022
 CLO-Experiment: exp-003
-CLO-Decision: failed
+CLO-Passed: false
 CLO-Primary-Metric: field_f1
 CLO-Primary-Before: 0.846
 CLO-Primary-After: N/A
 ```
+
+Every evaluated experiment is committed — successful or failed. The only experiments that don't get commits are those that fail validation before reaching evaluation (the patch proposer agent couldn't produce a valid candidate even after iterating with its validate skill).
 
 ### Traces
 
@@ -545,57 +550,97 @@ The experiment history is git commits on the experiment branch. No per-experimen
 
 ---
 
-## 10. Experiment History MCP Server (v1)
+## 10. Agent Skills
 
-The MCP server is a separate FastMCP process that provides a curated read interface over experiment history for external agents. It wraps CLI subcommands — each MCP tool calls the corresponding `clo` CLI command with `--output json` and returns the structured result.
+Skills provide structured tool access to agents in the optimization workflow. Each skill bundles related scripts with instructional content that teaches the agent when and how to use them.
 
-The MCP server exists for agents that need structured access to experiment history without parsing git logs directly. The optimizer core itself does not use the MCP server — it reads and writes git and `clo/` files directly.
-
-### Architecture
+### Skill architecture
 
 ```
-External agent (calling agent, coding-agent skill, etc.)
-  ↕ MCP protocol
-Experiment History MCP Server (FastMCP, separate process)
-  ↕ calls CLI subcommands
-clo CLI
-  ↕ parses
-Git commit history + clo/ files
+Agent (e.g., failure_analyst)
+  ↕ SkillsProvider
+Skills (e.g., history-explorer)
+  ↕ script calls
+Git history / filesystem / validation logic
 ```
 
-### v1 tools (4 read-only)
+Skills replace the MCP server from earlier designs. Instead of an external process exposing tools via protocol, skills are bundled directly with the agents that need them. This is simpler, faster (no IPC), and provides better context (skill instructions guide the agent's reasoning).
 
-| MCP Tool | Wraps CLI | Purpose |
-|----------|-----------|--------|
-| `get_experiment_history` | `clo history --output json` | Parsed list of all experiments on a run's branch: hypothesis, metrics, decision, lesson per experiment |
-| `get_experiment_details` | `clo show <experiment> --output json` | One experiment's full parsed commit: message fields + diff |
-| `get_run_state` | `clo status --output json` | Run state derived from git: status, current best, iteration count, stop condition proximity |
-| `get_lessons` | `clo lessons --output json` | Memory docs: lessons and failed directions |
+### Skills by agent
 
-All tools are read-only. The optimizer core writes directly (git commits, memory files). The MCP server is a read interface for external consumers.
+#### Failure Analyst agent
 
-### Deferred tools
+| Skill | Scripts | Purpose |
+|-------|---------|---------|
+| `history-explorer` | `search_experiments`, `get_experiment_details`, `get_metrics_trend` | Search past experiments for patterns, compare metrics across iterations |
 
-The following tools from [EXPERIMENT_HISTORY_MCP.md](EXPERIMENT_HISTORY_MCP.md) are deferred to post-v1:
+#### Experiment Planner agent
 
-* `search_experiments` — ≤20 experiments fit in context
-* `get_active_branches` — single branch in v1
-* `get_branch_summary` — single branch in v1
-* `check_staleness` — implement when evaluator versioning matters
+| Skill | Scripts | Purpose |
+|-------|---------|---------|
+| `history-explorer` | `search_experiments`, `get_experiment_details`, `get_metrics_trend` | Understand what's been tried, avoid repetition |
+| `memory-reader` | `read_lessons`, `read_failed_directions`, `search_memory` | Consult accumulated learnings and known dead ends |
+| `surface-explorer` | `list_surfaces`, `describe_surface` | Understand what can be changed and what each surface does |
 
-The interface is designed so adding these tools is additive, not a rewrite.
+#### Patch Proposer agent
+
+| Skill | Scripts | Purpose |
+|-------|---------|---------|
+| `surface-reader` | `list_surfaces`, `read_file`, `read_directory` | Read current state of optimization surface files |
+| `patch-writer` | `write_file` | Write proposed changes to worktree |
+| `patch-validator` | `validate_syntax`, `validate_surface_compliance`, `diff_summary` | Check work before declaring done — agent iterates until clean |
+
+#### Memory Summarizer
+
+No skills — one-shot LLM call. Receives experiment record, produces lessons.
+
+### Skill design principles
+
+- Scripts return **strings** (the agent reads them as tool output).
+- Read-only skills are separated from write skills.
+- Validation skills enable self-correction loops.
+- Skill `content` fields include rules, formats, and workflow guidance.
+- Related scripts are bundled into one skill (e.g., all validation checks in `patch-validator`).
+
+### Skill implementation pattern
+
+```python
+from agent_framework import Skill
+
+history_explorer = Skill(
+    name="history-explorer",
+    description="Search and analyze experiment history from git commits.",
+    content="""\
+Use this skill to understand what has been tried before.
+
+## Scripts
+- `search_experiments` — Find experiments matching criteria
+- `get_experiment_details` — Full details of one experiment
+- `get_metrics_trend` — Primary metric values across recent experiments
+
+## When to use
+- Before diagnosing: check if similar failures occurred before
+- Before planning: verify hypothesis hasn't been tried and failed
+""",
+)
+
+@history_explorer.script(name="search_experiments", description="Search experiments by keyword or metric range")
+def search_experiments(query: str = "", min_metric: float = None, max_results: int = 10) -> str:
+    # Reads from git log, returns formatted results
+    ...
+```
 
 ---
 
 ## 11. Validation
 
-One validation step, not separate "patch validation" and "sanity checks":
+Validation is enforced by the **patch proposer agent's `patch-validator` skill**. The agent iterates with its validate skill until changes are clean:
 
 1. **Surface compliance.** `git diff --stat` against baseline — every changed file must be in the declared optimization surface.
 2. **Syntax validity.** Each changed file parses correctly for its type (JSON, YAML, Python `ast.parse`, etc.).
 3. **Adapter validation.** `adapter.validate(worktree, manifest)` — runtime-specific structural checks.
 
-If validation fails, the sanity repair agent gets one attempt. If repair fails, the experiment is discarded and logged. Validation failures do not count toward iteration limits.
+If the patch proposer agent cannot produce a valid candidate after iterating with its validate skill, the experiment is abandoned (not committed) and the loop continues. Validation failures do not count toward iteration limits.
 
 ---
 
@@ -605,8 +650,8 @@ Three failure categories:
 
 | Category | Example | Response |
 |----------|---------|----------|
-| **Validation failure** | Agent wrote invalid YAML, changed protected file | Sanity repair agent gets one retry. If still fails, skip, log, continue. |
-| **Execution failure** | Adapter returns non-zero exit, timeout, OOM | Commit as failed experiment (`Decision: failed`). Counts toward `max_iterations`. Failure details available to failure analyst. |
+| **Validation failure** | Agent wrote invalid YAML, changed protected file | Patch proposer agent retries via its validate skill. If it cannot self-correct, experiment is abandoned (not committed). Does not count toward iteration limit. |
+| **Execution failure** | Adapter returns non-zero exit, timeout, OOM | Commit as experiment with `CLO-Passed: false`. Counts toward `max_iterations`. Failure details available to failure analyst via history-explorer skill. |
 | **Infrastructure failure** | Git operation fails, worktree can't be created, disk full | Abort run. The last committed experiment is the recovery point. |
 
 Execution failures are experiments — they produce useful signal for the planner and failure analyst. Validation failures are not experiments.
@@ -634,9 +679,12 @@ Env vars only for v1.
 | `clo scaffold plugin <name> --runtime <type>` | Scaffold a complete example plugin with `clo/` metadata and sample plugin files outside `clo/` |
 | `clo validate` | Check manifest, surface, evaluator, policy, secrets — everything needed before an optimization run |
 | `clo evaluate` | Run the evaluator against current plugin state. Baseline measurement. |
-| `clo optimize` | Run the optimization loop |
+| `clo optimize` | Run the optimization loop (builds and runs the Agent Framework workflow) |
 | `clo apply` | Apply best experiment's changes to working tree (cherry-pick from experiment branch, excluding `clo/traces/` and `clo/memory/`). `--include-memory` to also apply memory. |
 | `clo status` | Show current run state, best metrics, experiment count |
+| `clo history` | List all experiments on a run's branch |
+| `clo show <experiment>` | One experiment's full details + diff |
+| `clo lessons` | Display memory files |
 
 All commands support `--output json` for machine-readable output. `clo optimize` emits structured progress events as JSON lines on stderr.
 
@@ -662,19 +710,51 @@ class CLIError(BaseModel):
 
 ## 15. LLM Provider Integration
 
-LiteLLM provides the provider abstraction. A thin wrapper handles:
+Azure OpenAI via the Agent Framework client. A utility function provides the client:
 
-* Model/provider injection from policy config.
-* Structured output parsing via Pydantic response models.
-* Retry with backoff (including re-prompt on validation error).
-* Token counting for context budget management.
-* Cost tracking per call for run reporting.
+```python
+from azure.identity import DefaultAzureCredential
+from openai_chat_completion_client import OpenAIChatCompletionClient
 
-Each agent phase calls: `call_llm(messages, response_model: type[T], config: LLMConfig) -> LLMCallResult[T]`.
+def get_openai_client(deployment: str) -> OpenAIChatCompletionClient:
+    return OpenAIChatCompletionClient(
+        endpoint=os.environ["AZURE_AI_PROJECT_ENDPOINT"],
+        credential=DefaultAzureCredential(),
+        deployment=deployment,
+    )
+```
 
-`LLMCallResult[T]` wraps the parsed response with per-call metadata: input/output tokens, cost in USD, and latency. A `CostTracker` accumulates these across the run for budget enforcement and reporting.
+For Agent-based executors, the client is used to create an agent:
 
-LLM calls are logged with token counts, cost, and latency. Full prompt/response content is logged only when `optimizer.log_llm_content: true`.
+```python
+client = get_openai_client(deployment)
+agent = client.as_agent(
+    name="failure-analyst",
+    instructions=SYSTEM_PROMPT,
+    context_providers=[SkillsProvider(skills=[history_explorer])],
+)
+```
+
+For the one-shot memory summarizer, the client is used directly:
+
+```python
+client = get_openai_client(deployment)
+response = client.chat.completions.create(
+    model=deployment,
+    messages=[...],
+    response_format={"type": "json_object"},
+)
+```
+
+### Cost tracking
+
+Cost is tracked per-executor via token counts from response metadata. A `CostTracker` accumulates input/output tokens and estimated cost across the run for budget enforcement and reporting. The outer loop checks `budget_exceeded_usd` against the tracker after each iteration.
+
+### Authentication
+
+* Local: `az login` → `DefaultAzureCredential()` picks up CLI token.
+* Cloud: Managed Identity → same `DefaultAzureCredential()` code works.
+* Environment: `AZURE_AI_PROJECT_ENDPOINT` (required), `AZURE_OPENAI_DEPLOYMENT_NAME` (optional, policy overrides).
 
 ---
 
@@ -688,10 +768,10 @@ Structured progress to stderr during `clo optimize`:
 [run-001] Starting optimization: primary_metric=field_f1, direction=maximize
 [run-001] Baseline evaluation: field_f1=0.780, passed=true
 [run-001:exp-001] Hypothesis: Preserve table row order in extraction prompt
-[run-001:exp-001] Validating... ok
-[run-001:exp-001] Evaluating... field_f1=0.812 (+0.032) promoted
+[run-001:exp-001] Patch proposer: 2 files written, validated clean
+[run-001:exp-001] Evaluating... field_f1=0.812 (+0.032)
 [run-001:exp-002] Hypothesis: Add column header anchoring
-[run-001:exp-002] Evaluating... field_f1=0.846 (+0.034) promoted
+[run-001:exp-002] Evaluating... field_f1=0.846 (+0.034)
 [run-001:exp-003] Hypothesis: Reduce extraction temperature
 [run-001:exp-003] Evaluating... failed — execution error
 [run-001] Stopped: max_iterations reached (20)
@@ -723,21 +803,33 @@ closed-loop-plugin-optimizer/
 ├── docs/
 ├── src/
 │   └── clo/
-│       ├── core/               # deterministic core
+│       ├── core/               # outer loop, git ops, secrets, memory I/O
 │       │   ├── git_ops.py
-│       │   ├── validator.py
-│       │   ├── promotion_gate.py
 │       │   ├── isolation.py
-│       │   └── run_loop.py
-│       ├── agents/             # agent phases
+│       │   ├── memory.py
+│       │   ├── secrets.py
+│       │   ├── progress.py
+│       │   └── run_loop.py     # outer loop driver
+│       ├── workflow/            # Agent Framework graph
+│       │   ├── messages.py     # dataclass messages between executors
+│       │   ├── executors.py    # @executor functions
+│       │   ├── workflow.py     # WorkflowBuilder assembly + runner
+│       │   └── conditions.py   # edge condition functions
+│       ├── skills/             # Skills attached to agents
+│       │   ├── history_explorer.py
+│       │   ├── memory_reader.py
+│       │   ├── surface_explorer.py
+│       │   ├── surface_reader.py
+│       │   ├── patch_writer.py
+│       │   └── patch_validator.py
+│       ├── agents/             # Agent setup (instructions + skill wiring)
 │       │   ├── failure_analyst.py
 │       │   ├── experiment_planner.py
 │       │   ├── patch_proposer.py
-│       │   ├── sanity_repair.py
 │       │   └── memory_summarizer.py
 │       ├── adapters/
+│       │   ├── base.py         # RuntimeAdapter Protocol
 │       │   └── cli_process.py
-│       ├── mcp_server/         # FastMCP server wrapping CLI commands
 │       ├── cli/                # Typer CLI
 │       └── models/             # Pydantic models
 ├── tests/
@@ -773,7 +865,7 @@ example-plugin/
 | `baseline` | Plugin state at the start of an optimization run. |
 | `candidate` | Isolated patched plugin state being validated or evaluated. |
 | `experiment` | A planned and recorded attempt to improve the plugin. Every evaluated candidate is an experiment. |
-| `global best` | Best experiment in the run according to promotion policy. |
+| `best` | The experiment with the best primary metric satisfying all constraints, derived from git history. |
 | `applied` | Best experiment's changes applied to the user's working tree via `clo apply`. |
 
 v1 does not use branch-local best or release candidate concepts (single linear branch, no holdout gating).
@@ -784,72 +876,95 @@ v1 does not use branch-local best or release candidate concepts (single linear b
 
 Three test layers:
 
-**Unit tests — deterministic core (no LLM, no subprocess):**
+**Unit tests — deterministic logic + skills (no LLM, no subprocess):**
 * Surface compliance validation: given a diff and a surface declaration, pass/reject correctly.
 * Syntax validation: given a file and type, detect errors.
-* Promotion gate: given metrics and a policy, correct decision for each mode.
+* Best-experiment derivation: given a set of experiment records and a policy, correct result.
 * Commit message parsing: extract structured fields from commit messages.
 * Secrets scoping and redaction.
+* Skill scripts: each script returns correct data given filesystem/git state.
+* Edge condition functions: given a message, route correctly.
 
-**Integration tests — deterministic core + git + adapter (no LLM):**
-* Full loop with mock agents (canned Pydantic outputs), real git, real CLI adapter, trivial plugin/evaluator.
+**Integration tests — workflow + git + adapter (mocked LLM):**
+* Full loop with mocked agents (canned outputs via `._original_func` + mock context), real git, real CLI adapter, trivial plugin/evaluator.
 * Worktree lifecycle: create, write, validate, commit, clean up.
 * Resume after simulated crash.
 * `clo init`, `clo validate`, `clo evaluate`, `clo apply` end-to-end.
+* Stop conditions: each triggers correctly from derived git state.
+* Validation failure: patch_proposer mock fails to produce valid candidate → experiment not committed, loop continues.
+* Execution failure: evaluator returns non-zero → committed with `CLO-Passed: false`.
 
 **Agent smoke tests — optional, expensive, real LLM:**
 * Not run in CI. Manual or nightly.
-* Verify agent prompts + response models produce valid Pydantic output with configured model.
+* Verify agent + skill combinations produce valid outputs with real Azure OpenAI.
+* Verify patch_proposer iterates with validate skill and self-corrects.
+
+### Testing patterns (Agent Framework)
+
+```python
+# Test executors directly via ._original_func
+async def test_failure_analyst():
+    msg = IterationInput(...)
+    ctx = AsyncMock()
+    with patch("clo.agents.failure_analyst.get_openai_client", return_value=mock_client):
+        await failure_analyst_executor._original_func(msg, ctx)
+    ctx.send_message.assert_called_once()
+
+# Test skills as pure functions
+def test_search_experiments(tmp_path):
+    # Set up git repo with experiment commits
+    result = search_experiments(query="temperature", max_results=5)
+    assert "temperature" in result
+
+# Test edge conditions
+def test_stop_condition(history_with_stall):
+    assert _should_stop(history_with_stall, policy) is True
+```
 
 ---
 
 ## 20. Design Decisions Log
 
-Resolved during spec interview:
+Resolved during spec interview and architecture revision:
 
 | # | Decision | Resolution |
 |---|----------|------------|
 | 1 | Implementation language | Python 3.12+, uv, Typer, Pydantic, subprocess git |
 | 2 | Plugin execution model | Batch-primary, single input wraps to list |
 | 3 | Candidate isolation | Git worktree only. Docker sandboxing is future work. |
-| 4 | Default promotion mode | `constrained_objective` |
-| 5 | Evaluator interface | Subprocess only. `clo init evaluator` scaffolds template. |
-| 6 | LLM provider | LiteLLM with thin wrapper |
-| 7 | Patch format | No structured patch. Agent writes files in worktree. Git diff is the patch. |
-| 8 | Experiment branching | Linear single-branch for v1. Tree with fan-out is future work. |
-| 9 | MCP server | Built for v1 with 4 read-only tools. Wraps CLI subcommands. |
-| 10 | Agent orchestration | Separate stateless LLM calls per phase. Core orchestrates. |
-| 11 | Secrets | Env vars with strict scoping and redaction. |
-| 12 | CLI commands | init, scaffold, validate, evaluate, optimize, apply, status, history, show, lessons. Package deferred. |
-| 13 | Adapter interface | 2 methods: validate, run_and_evaluate. Adapter invokes evaluator only; evaluator calls plugin. |
-| 14 | Thin interfaces | Deferred. CLI with `--output json` is the v1 interface. Skill can wrap later. |
-| 15 | Dataset management | Not CLO's concern. Adapter/evaluator owns data. |
-| 16 | EvaluationResult | aggregate_metrics + passed required. evaluator_version, failure_summary, failure_modes, details optional. |
-| 17 | Validation | One step: surface compliance + syntax + adapter.validate(). Sanity repair on failure. |
-| 18 | Stop condition defaults | max_iterations=20. All others disabled by default. |
-| 19 | Experiment storage | Git commits are the record. No per-experiment directory. No state file. |
-| 20 | Traces | Adapter passes trace dir to evaluator. Traces committed on experiment branch, excluded from `clo apply`. |
-| 21 | Error handling | Three tiers: validation (retry once), execution (commit as failed), infrastructure (abort). |
-| 22 | Logging | Structured progress to stderr, `--output json` for machines, git commits persisted. |
-| 23 | `clo init` vs `clo scaffold` | `clo init` creates `clo/` only. `clo scaffold` creates example plugin with files outside `clo/`. |
-| 24 | Report writer | Dropped. Calling agent summarizes from MCP data. |
-| 25 | Memory compaction | Append-only for v1. Compaction/squashing/pruning is future work. |
-| 26 | Test strategy | Three layers: unit (no LLM), integration (mock agents), smoke (real LLM, manual). |
-| 27 | Manifest vs policy | Separate files. Manifest = plugin identity. Policy = run configuration. |
-| 28 | Surface declaration | In manifest. Supports file and directory entries. Constrainable by policy per-run. |
-| 29 | Policy as run config | Committed on experiment branch at run start. Immutable for the run. |
-| 30 | Repo changes between runs | New run forks from current HEAD. Old run apply uses cherry-pick. |
-| 31 | New files in surface | Directory patterns in surface allow file creation within declared boundaries. |
-| 32 | MCP server architecture | Separate FastMCP process. Read-only. Wraps CLI subcommands. |
-| 33 | MCP tools | 4 read-only: get_experiment_history, get_experiment_details, get_run_state, get_lessons. |
-| 34 | state.json | Dropped. All state derived from git commit history. |
-| 35 | Concurrent runs | Supported naturally via separate branches and worktrees. |
-| 36 | Run ID | Timestamp-based (e.g., `run-20260511-143022`). |
-| 37 | `clo evaluate` standalone | One-shot eval on working tree, no git operations. |
-| 38 | Resumability | Resume from last commit. Clean up orphaned worktrees. No mid-iteration state. |
-| 39 | Agent phases | 5: failure analyst, experiment planner, patch proposer, sanity repair, memory summarizer. |
-| 40 | Evaluator command contract | Evaluator receives `--plugin-dir`, `--manifest`, `--policy`, `--trace-dir`. Prints `EvaluationResult` JSON to stdout. |
-| 41 | Commit metadata | Git trailers (`CLO-Run`, `CLO-Experiment`, `CLO-Decision`, etc.) for machine-parseable commit metadata. |
-| 42 | Promotion modes scope | `constrained_objective`, `threshold`, `weighted_score` in v1. `pareto` deferred. |
-| 43 | Patch proposer boundary | May only write within declared surface. No shell/git/network/secrets access. Surface compliance enforced post-write. |
-| 44 | Memory commit/apply | Memory committed on experiment branch per experiment. `clo apply` excludes memory by default. `--include-memory` to opt in. |
+| 4 | Evaluator interface | Subprocess only. `clo init evaluator` scaffolds template. |
+| 5 | Patch format | No structured patch. Agent writes files in worktree. Git diff is the patch. |
+| 6 | Experiment branching | Linear single-branch for v1. Tree with fan-out is future work. |
+| 7 | Agent orchestration | Microsoft Agent Framework: executor graph + agents with skills. |
+| 8 | LLM provider | Azure OpenAI exclusively via Agent Framework client + DefaultAzureCredential. |
+| 9 | Secrets | Env vars with strict scoping and redaction. |
+| 10 | CLI commands | init, scaffold, validate, evaluate, optimize, apply, status, history, show, lessons. Package deferred. |
+| 11 | Adapter interface | 2 methods: validate, run_and_evaluate. Adapter invokes evaluator only; evaluator calls plugin. |
+| 12 | Dataset management | Not CLO's concern. Adapter/evaluator owns data. |
+| 13 | EvaluationResult | aggregate_metrics + passed required. evaluator_version, failure_summary, failure_modes, details optional. |
+| 14 | Validation | Surface compliance + syntax + adapter.validate(). Enforced by patch_proposer's validate skill. |
+| 15 | Stop condition defaults | max_iterations=20. All others disabled by default. |
+| 16 | Experiment storage | Git commits are the record. No per-experiment directory. No state file. |
+| 17 | Traces | Adapter passes trace dir to evaluator. Traces committed on experiment branch, excluded from `clo apply`. |
+| 18 | Error handling | Three tiers: validation (agent self-corrects), execution (commit as experiment), infrastructure (abort). |
+| 19 | Logging | Structured progress to stderr, `--output json` for machines, git commits persisted. |
+| 20 | `clo init` vs `clo scaffold` | `clo init` creates `clo/` only. `clo scaffold` creates example plugin with files outside `clo/`. |
+| 21 | Memory compaction | Append-only for v1. Compaction/squashing/pruning is future work. |
+| 22 | Test strategy | Three layers: unit (no LLM), integration (mock agents), smoke (real LLM, manual). |
+| 23 | Manifest vs policy | Separate files. Manifest = plugin identity. Policy = run configuration. |
+| 24 | Surface declaration | In manifest. Supports file and directory entries. Constrainable by policy per-run. |
+| 25 | Policy as run config | Committed on experiment branch at run start. Immutable for the run. |
+| 26 | New files in surface | Directory patterns in surface allow file creation within declared boundaries. |
+| 27 | Concurrent runs | Supported naturally via separate branches and worktrees. |
+| 28 | Run ID | Timestamp-based (e.g., `run-20260511-143022`). |
+| 29 | `clo evaluate` standalone | One-shot eval on working tree, no git operations. |
+| 30 | Resumability | Resume from last commit. Clean up orphaned worktrees. No mid-iteration state. |
+| 31 | Evaluator command contract | Evaluator receives `--plugin-dir`, `--manifest`, `--policy`, `--trace-dir`. Prints `EvaluationResult` JSON to stdout. |
+| 32 | Commit metadata | Git trailers (`CLO-Run`, `CLO-Experiment`, `CLO-Passed`, etc.) for machine-parseable commit metadata. |
+| 33 | Patch proposer boundary | May only write within declared surface. No shell/git/network/secrets access. Surface compliance enforced by validate skill. |
+| 34 | Memory commit/apply | Memory committed on experiment branch per experiment. `clo apply` excludes memory by default. `--include-memory` to opt in. |
+| 35 | Promotion gate eliminated | No mutable "best" state. Best experiment derived from git history at query time using policy criteria. |
+| 36 | MCP server replaced by Skills | Experiment history access via Agent Skills attached directly to agents, not external MCP process. |
+| 37 | Sanity repair folded into patch proposer | No separate repair phase. Patch proposer agent iterates with validate skill internally. |
+| 38 | Outer loop + workflow pattern | Python outer loop re-invokes single-iteration Agent Framework workflow. Inspired by BMW hackathon optimizer. |
+| 39 | Agent with Skills as default | LLM-calling executors use Agent + Skills for self-correction and tool access. One-shot LLM call only for memory summarizer. |

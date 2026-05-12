@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -60,7 +59,9 @@ class TestValidate:
 
     def test_json_output(self, work_dir: Path) -> None:
         runner.invoke(app, ["scaffold", "json-plugin"])
-        result = runner.invoke(app, ["validate", "--plugin-dir", str(work_dir / "json-plugin"), "--output", "json"])
+        result = runner.invoke(
+            app, ["validate", "--plugin-dir", str(work_dir / "json-plugin"), "--output", "json"]
+        )
         assert result.exit_code == 0
         data = json.loads(result.stdout)
         assert data["valid"] is True
@@ -69,7 +70,9 @@ class TestValidate:
 class TestEvaluate:
     def test_runs_evaluator(self, work_dir: Path) -> None:
         runner.invoke(app, ["scaffold", "eval-plugin"])
-        result = runner.invoke(app, ["evaluate", "--plugin-dir", str(work_dir / "eval-plugin"), "--output", "json"])
+        result = runner.invoke(
+            app, ["evaluate", "--plugin-dir", str(work_dir / "eval-plugin"), "--output", "json"]
+        )
         assert result.exit_code == 0
         data = json.loads(result.stdout)
         assert data["passed"] is True

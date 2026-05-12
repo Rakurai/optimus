@@ -24,12 +24,6 @@ class PatchResult(BaseModel):
     change_description: str = ""
 
 
-class SanityRepairResult(BaseModel):
-    files_modified: list[str] = Field(default_factory=list)
-    repair_description: str = ""
-    confident: bool = True
-
-
 class Lesson(BaseModel):
     title: str
     body: str

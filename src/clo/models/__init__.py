@@ -7,10 +7,10 @@ from clo.models.manifest import (
     SurfaceEntry,
 )
 from clo.models.policy import (
+    Direction,
     ObjectiveConfig,
     OptimizerConfig,
     Policy,
-    PromotionConfig,
     SecretsPolicy,
     StopConditions,
     SurfaceConstraints,
@@ -18,7 +18,6 @@ from clo.models.policy import (
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, ValidationError
 from clo.models.experiment import (
     CommitTrailers,
-    ExperimentDecision,
     ExperimentRecord,
     RunState,
     RunStatus,
@@ -28,18 +27,17 @@ from clo.models.agents import (
     FailureAnalysis,
     MemoryUpdate,
     PatchResult,
-    SanityRepairResult,
 )
 from clo.models.cli import CLIError
 
 __all__ = [
     "CLIError",
-    "ContractsConfig",
     "CommitTrailers",
+    "ContractsConfig",
+    "Direction",
     "EvaluationConfig",
     "EvaluationResult",
     "ExecutionConfig",
-    "ExperimentDecision",
     "ExperimentPlan",
     "ExperimentRecord",
     "FailureAnalysis",
@@ -49,11 +47,9 @@ __all__ = [
     "OptimizerConfig",
     "PatchResult",
     "Policy",
-    "PromotionConfig",
     "RunState",
     "RunStatus",
     "RuntimeConfig",
-    "SanityRepairResult",
     "SecretsConfig",
     "SecretsPolicy",
     "StopConditions",

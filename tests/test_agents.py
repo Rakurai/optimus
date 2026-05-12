@@ -2,22 +2,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 
 from clo.agents.failure_analyst import mock_analyze_failure
 from clo.agents.experiment_planner import mock_plan_experiment
 from clo.agents.patch_proposer import mock_propose_patch
-from clo.agents.sanity_repair import mock_repair_validation
 from clo.agents.memory_summarizer import mock_summarize_experiment
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
     MemoryUpdate,
     PatchResult,
-    SanityRepairResult,
 )
-from clo.models.evaluation import EvaluationResult, ValidationError
-from clo.models.experiment import ExperimentDecision, ExperimentRecord
+from clo.models.evaluation import EvaluationResult
+from clo.models.experiment import ExperimentRecord
 from clo.models.manifest import Manifest
 
 
@@ -44,16 +41,16 @@ def _make_evaluation(passed: bool = True) -> EvaluationResult:
     )
 
 
-def _make_experiment(decision: ExperimentDecision = ExperimentDecision.promoted) -> ExperimentRecord:
+def _make_experiment(passed: bool = True) -> ExperimentRecord:
     return ExperimentRecord(
         run_id="run-test",
         experiment_id="exp-001",
-        decision=decision,
+        passed=passed,
         hypothesis="Test hypothesis",
         change_description="Test change",
         primary_metric="f1",
         primary_before=0.80,
-        primary_after=0.85 if decision == ExperimentDecision.promoted else 0.75,
+        primary_after=0.85 if passed else 0.75,
         lesson="Test lesson",
     )
 
@@ -64,18 +61,18 @@ class TestMockFailureAnalyst:
             evaluation=_make_evaluation(passed=False),
             baseline=_make_evaluation(),
         )
-        assert isinstance(result.result, FailureAnalysis)
-        assert len(result.result.root_causes) > 0
-        assert len(result.result.recommendations) > 0
+        assert isinstance(result, FailureAnalysis)
+        assert len(result.root_causes) > 0
+        assert len(result.recommendations) > 0
 
 
 class TestMockExperimentPlanner:
     def test_returns_valid_type(self) -> None:
         result = mock_plan_experiment()
-        assert isinstance(result.result, ExperimentPlan)
-        assert result.result.hypothesis != ""
-        assert len(result.result.target_surfaces) > 0
-        assert result.result.stop_recommendation is False
+        assert isinstance(result, ExperimentPlan)
+        assert result.hypothesis != ""
+        assert len(result.target_surfaces) > 0
+        assert result.stop_recommendation is False
 
 
 class TestMockPatchProposer:
@@ -88,30 +85,20 @@ class TestMockPatchProposer:
             expected_impact="+0.03 f1",
         )
         result = mock_propose_patch(plan, tmp_path, manifest)
-        assert isinstance(result.result, PatchResult)
-        assert "plugin/prompts/main.md" in result.result.files_written
+        assert isinstance(result, PatchResult)
+        assert "plugin/prompts/main.md" in result.files_written
         assert (tmp_path / "plugin" / "prompts" / "main.md").exists()
 
 
-class TestMockSanityRepair:
-    def test_returns_valid_type(self, tmp_path: Path) -> None:
-        errors = [
-            ValidationError(path="test.json", message="Invalid JSON", category="syntax"),
-        ]
-        result = mock_repair_validation(errors, tmp_path)
-        assert isinstance(result.result, SanityRepairResult)
-        assert result.result.confident is False
-
-
 class TestMockMemorySummarizer:
-    def test_promoted_produces_lesson(self) -> None:
-        experiment = _make_experiment(ExperimentDecision.promoted)
+    def test_passed_produces_lesson(self) -> None:
+        experiment = _make_experiment(passed=True)
         result = mock_summarize_experiment(experiment)
-        assert isinstance(result.result, MemoryUpdate)
-        assert len(result.result.lessons) > 0
+        assert isinstance(result, MemoryUpdate)
+        assert len(result.lessons) > 0
 
     def test_failed_produces_failed_direction(self) -> None:
-        experiment = _make_experiment(ExperimentDecision.failed)
+        experiment = _make_experiment(passed=False)
         result = mock_summarize_experiment(experiment)
-        assert isinstance(result.result, MemoryUpdate)
-        assert len(result.result.failed_directions) > 0
+        assert isinstance(result, MemoryUpdate)
+        assert len(result.failed_directions) > 0

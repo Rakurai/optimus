@@ -5,7 +5,15 @@ from typing import Annotated
 
 import typer
 
-from clo.cli.app import OutputFormat, OutputOption, PluginDirOption, app, get_plugin_dir, output_error, output_result
+from clo.cli.app import (
+    OutputFormat,
+    OutputOption,
+    PluginDirOption,
+    app,
+    get_plugin_dir,
+    output_error,
+    output_result,
+)
 from clo.core.git_ops import GitError, get_commit_diff, get_experiment_log, run_git
 
 
@@ -51,10 +59,12 @@ def show(
         output_result(data, output)
     else:
         typer.echo(f"Experiment: {record.experiment_id}")
-        typer.echo(f"Decision: {record.decision.value}")
+        typer.echo(f"Passed: {record.passed}")
         typer.echo(f"Hypothesis: {record.hypothesis}")
         typer.echo(f"Change: {record.change_description}")
-        typer.echo(f"Primary: {record.primary_metric} {record.primary_before} → {record.primary_after}")
+        typer.echo(
+            f"Primary: {record.primary_metric} {record.primary_before} → {record.primary_after}"
+        )
         typer.echo(f"Lesson: {record.lesson}")
         if diff:
             typer.echo(f"\nDiff:\n{diff}")

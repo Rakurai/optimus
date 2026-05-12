@@ -29,7 +29,7 @@ def append_lessons(repo_path: Path, lessons: list[Lesson]) -> None:
     path = repo_path / LESSONS_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     existing = path.read_text() if path.exists() else ""
-    new_entries = "\n".join(f"## {l.title}\n\n{l.body}\n" for l in lessons)
+    new_entries = "\n".join(f"## {lesson.title}\n\n{lesson.body}\n" for lesson in lessons)
     path.write_text(existing + new_entries + "\n")
 
 
@@ -39,9 +39,7 @@ def append_failed_directions(repo_path: Path, directions: list[FailedDirection])
     path = repo_path / FAILED_DIRECTIONS_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     existing = path.read_text() if path.exists() else ""
-    new_entries = "\n".join(
-        f"## {d.title}\n\n{d.body}\n\nReason: {d.reason}\n" for d in directions
-    )
+    new_entries = "\n".join(f"## {d.title}\n\n{d.body}\n\nReason: {d.reason}\n" for d in directions)
     path.write_text(existing + new_entries + "\n")
 
 

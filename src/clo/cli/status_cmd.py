@@ -2,11 +2,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import typer
 import yaml
 
-from clo.cli.app import OutputFormat, OutputOption, PluginDirOption, app, get_plugin_dir, output_error, output_result
-from clo.core.git_ops import GitError, get_experiment_log, run_git
+from clo.cli.app import (
+    OutputFormat,
+    OutputOption,
+    PluginDirOption,
+    app,
+    get_plugin_dir,
+    output_error,
+    output_result,
+)
+from clo.core.git_ops import GitError, run_git
 from clo.core.run_loop import derive_run_state
 from clo.models.policy import Policy
 

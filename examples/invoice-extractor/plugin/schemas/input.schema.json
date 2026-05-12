@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "description": "Raw invoice text to extract fields from"
+    }
+  },
+  "required": ["text"]
+}

@@ -1,11 +1,8 @@
-import json
-
 import pytest
 import yaml
 
 from clo.models import (
     EvaluationResult,
-    ExperimentDecision,
     ExperimentPlan,
     ExperimentRecord,
     FailureAnalysis,
@@ -15,7 +12,6 @@ from clo.models import (
     Policy,
     RunState,
     RunStatus,
-    SanityRepairResult,
     SurfaceEntry,
 )
 
@@ -60,14 +56,14 @@ class TestPolicy:
     def test_valid_policy(self, sample_policy_data):
         p = Policy(**sample_policy_data)
         assert p.objective.primary_metric == "field_f1"
-        assert p.promotion.min_improvement == 0.01
+        assert p.constraints["max_cost_per_case_usd"] == 0.10
         assert p.stop_conditions.max_iterations == 20
 
     def test_policy_defaults(self):
         p = Policy(objective={"primary_metric": "accuracy", "direction": "maximize"})
-        assert p.promotion.mode.value == "constrained_objective"
+        assert p.constraints == {}
         assert p.stop_conditions.max_iterations == 20
-        assert p.optimizer.model == "gpt-4o"
+        assert p.optimizer.deployment == "gpt-4o"
         assert p.secrets.redact_in_logs is True
 
     def test_policy_from_yaml(self, sample_policy_data):
@@ -114,7 +110,7 @@ class TestExperimentRecord:
         r = ExperimentRecord(
             run_id="run-20260511-143022",
             experiment_id="exp-001",
-            decision=ExperimentDecision.promoted,
+            passed=True,
             hypothesis="Test hypothesis",
             change_description="Changed prompt",
             metrics_before={"f1": 0.8},
@@ -125,13 +121,19 @@ class TestExperimentRecord:
             primary_after=0.85,
             commit_sha="abc123",
         )
-        assert r.decision == ExperimentDecision.promoted
+        assert r.passed is True
         assert r.primary_after == 0.85
 
-    def test_decision_enum_values(self):
-        assert ExperimentDecision.promoted.value == "promoted"
-        assert ExperimentDecision.rejected.value == "rejected"
-        assert ExperimentDecision.failed.value == "failed"
+    def test_failed_record(self):
+        r = ExperimentRecord(
+            run_id="run-20260511-143022",
+            experiment_id="exp-003",
+            passed=False,
+            hypothesis="Reduce temperature",
+            change_description="config.temperature: 0.7 -> 0.3",
+        )
+        assert r.passed is False
+        assert r.primary_after is None
 
 
 class TestRunState:
@@ -182,14 +184,6 @@ class TestAgentModels:
             change_description="Added table section",
         )
         assert len(pr.files_written) == 1
-
-    def test_sanity_repair_result(self):
-        sr = SanityRepairResult(
-            files_modified=["plugin/config/runtime.json"],
-            repair_description="Fixed JSON syntax",
-            confident=True,
-        )
-        assert sr.confident is True
 
     def test_memory_update(self):
         mu = MemoryUpdate(

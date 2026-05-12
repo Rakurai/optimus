@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from clo.llm import LLMCallResult, LLMConfig, call_llm
-from clo.models.agents import MemoryUpdate, Lesson, FailedDirection
-from clo.models.evaluation import EvaluationResult
-from clo.models.experiment import ExperimentDecision, ExperimentRecord
+from clo.llm import one_shot_structured_call
+from clo.models.agents import FailedDirection, Lesson, MemoryUpdate
+from clo.models.experiment import ExperimentRecord
 
 
 SYSTEM_PROMPT = """You are a memory summarizer for an optimization system. After each experiment, extract lessons learned and failed directions to help future experiments avoid repetition.
@@ -13,55 +12,55 @@ Respond with JSON matching this schema:
 - failed_directions: list of {title: string, body: string, reason: string} — approaches that should not be retried"""
 
 
-def summarize_experiment(
+def summarize_experiment_with_llm(
     experiment: ExperimentRecord,
-    evaluation: EvaluationResult,
-    baseline: EvaluationResult,
-    history: list[ExperimentRecord],
-    llm_config: LLMConfig,
-) -> LLMCallResult[MemoryUpdate]:
-    user_content = f"""## Experiment
-ID: {experiment.experiment_id}
-Hypothesis: {experiment.hypothesis}
-Decision: {experiment.decision.value}
-Change: {experiment.change_description}
-Lesson from commit: {experiment.lesson}
+    deployment: str = "gpt-4o",
+) -> MemoryUpdate:
+    from clo.llm import get_openai_client
 
-## Metrics
-Before: {experiment.metrics_before}
-After: {experiment.metrics_after}
-
-## Evaluation Details
-Passed: {evaluation.passed}
-Failure modes: {evaluation.failure_modes or []}
-Failure summary: {evaluation.failure_summary or 'None'}"""
-
+    client = get_openai_client(deployment)
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": user_content},
+        {"role": "user", "content": _build_user_message(experiment)},
     ]
-
-    return call_llm(messages, MemoryUpdate, llm_config)
+    result, _usage = one_shot_structured_call(client, messages, MemoryUpdate)
+    return result
 
 
 def mock_summarize_experiment(
     experiment: ExperimentRecord,
     **kwargs: object,
-) -> LLMCallResult[MemoryUpdate]:
+) -> MemoryUpdate:
     lessons: list[Lesson] = []
     failed_directions: list[FailedDirection] = []
 
-    if experiment.decision == ExperimentDecision.promoted:
-        lessons.append(Lesson(
-            title=f"Successful: {experiment.hypothesis[:50]}",
-            body=experiment.lesson or "This approach worked.",
-        ))
-    elif experiment.decision == ExperimentDecision.failed:
-        failed_directions.append(FailedDirection(
-            title=f"Failed: {experiment.hypothesis[:50]}",
-            body=experiment.change_description,
-            reason="Execution failure",
-        ))
+    if experiment.passed:
+        lessons.append(
+            Lesson(
+                title=f"Successful: {experiment.hypothesis[:50]}",
+                body=experiment.lesson or "This approach worked.",
+            )
+        )
+    else:
+        failed_directions.append(
+            FailedDirection(
+                title=f"Failed: {experiment.hypothesis[:50]}",
+                body=experiment.change_description,
+                reason="Execution failure",
+            )
+        )
 
-    result = MemoryUpdate(lessons=lessons, failed_directions=failed_directions)
-    return LLMCallResult[MemoryUpdate](result=result)
+    return MemoryUpdate(lessons=lessons, failed_directions=failed_directions)
+
+
+def _build_user_message(experiment: ExperimentRecord) -> str:
+    parts = [
+        f"Experiment: {experiment.experiment_id}",
+        f"Passed: {experiment.passed}",
+        f"Hypothesis: {experiment.hypothesis}",
+        f"Change: {experiment.change_description}",
+        f"Primary metric: {experiment.primary_metric} {experiment.primary_before} → {experiment.primary_after}",
+    ]
+    if experiment.lesson:
+        parts.append(f"Lesson: {experiment.lesson}")
+    return "\n".join(parts)

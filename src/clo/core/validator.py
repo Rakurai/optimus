@@ -46,11 +46,13 @@ def check_surface_compliance(
     errors: list[ValidationError] = []
     for path in changed_files:
         if not is_path_in_surface(path, surface):
-            errors.append(ValidationError(
-                path=path,
-                message=f"File is outside the declared optimization surface: {path}",
-                category="surface",
-            ))
+            errors.append(
+                ValidationError(
+                    path=path,
+                    message=f"File is outside the declared optimization surface: {path}",
+                    category="surface",
+                )
+            )
     return errors
 
 
@@ -68,29 +70,35 @@ def check_syntax(file_path: Path) -> list[ValidationError]:
         try:
             json.loads(content)
         except json.JSONDecodeError as e:
-            errors.append(ValidationError(
-                path=path_str,
-                message=f"Invalid JSON: {e}",
-                category="syntax",
-            ))
+            errors.append(
+                ValidationError(
+                    path=path_str,
+                    message=f"Invalid JSON: {e}",
+                    category="syntax",
+                )
+            )
     elif suffix in (".yaml", ".yml"):
         try:
             yaml.safe_load(content)
         except yaml.YAMLError as e:
-            errors.append(ValidationError(
-                path=path_str,
-                message=f"Invalid YAML: {e}",
-                category="syntax",
-            ))
+            errors.append(
+                ValidationError(
+                    path=path_str,
+                    message=f"Invalid YAML: {e}",
+                    category="syntax",
+                )
+            )
     elif suffix == ".py":
         try:
             ast.parse(content)
         except SyntaxError as e:
-            errors.append(ValidationError(
-                path=path_str,
-                message=f"Invalid Python: {e}",
-                category="syntax",
-            ))
+            errors.append(
+                ValidationError(
+                    path=path_str,
+                    message=f"Invalid Python: {e}",
+                    category="syntax",
+                )
+            )
 
     return errors
 

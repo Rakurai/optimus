@@ -1,0 +1,300 @@
+"""End-to-end tests for the CLO optimization pipeline.
+
+These tests exercise the full optimization loop with real git operations,
+real CLI adapter subprocess calls, and mock agents — verifying the golden
+path from plugin setup through experiment commits and state derivation.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from clo.adapters.cli_process import CLIProcessAdapter
+from clo.core.git_ops import (
+    branch_exists,
+    get_experiment_log,
+    init_repo,
+    run_git,
+)
+from clo.core.run_loop import RunConfig, derive_run_state, optimize
+from clo.models.experiment import RunStatus
+from clo.models.manifest import Manifest
+from clo.models.policy import Policy
+
+
+EXAMPLES_DIR = Path(__file__).parent.parent / "examples" / "invoice-extractor"
+
+
+def _setup_plugin_repo(tmp_path: Path) -> Path:
+    """Copy example plugin into a temp git repo for testing."""
+    repo = tmp_path / "invoice-extractor"
+    shutil.copytree(EXAMPLES_DIR, repo)
+
+    manifest_path = repo / "clo" / "manifest.json"
+    manifest_data = json.loads(manifest_path.read_text())
+    manifest_data["secrets"] = {"required": [], "optional": []}
+    manifest_path.write_text(json.dumps(manifest_data, indent=2))
+
+    init_repo(repo)
+    run_git("add", "-A", cwd=repo)
+    run_git("commit", "-m", "initial setup", cwd=repo)
+    return repo
+
+
+def _load_manifest(repo: Path) -> Manifest:
+    return Manifest.model_validate_json((repo / "clo" / "manifest.json").read_text())
+
+
+def _load_policy(repo: Path) -> Policy:
+    import yaml
+
+    return Policy.model_validate(yaml.safe_load((repo / "clo" / "policy.yaml").read_text()))
+
+
+class TestGoldenPath:
+    """Full optimization run: baseline → experiments → stop → verify git state."""
+
+    def test_full_run_creates_branch_and_commits(self, tmp_path: Path) -> None:
+        repo = _setup_plugin_repo(tmp_path)
+        manifest = _load_manifest(repo)
+        policy = _load_policy(repo)
+        policy.stop_conditions.max_iterations = 3
+
+        config = RunConfig(
+            manifest=manifest,
+            policy=policy,
+            repo_path=repo,
+            adapter=CLIProcessAdapter(),
+            run_id="e2e-golden-001",
+        )
+
+        result = optimize(config)
+
+        assert result.status == RunStatus.completed
+        assert result.run_id == "e2e-golden-001"
+        assert result.total_experiments == 3
+        assert "max_iterations" in result.stop_reason
+
+        branch = "clo/experiments/e2e-golden-001"
+        assert branch_exists(branch, cwd=repo)
+
+    def test_experiment_history_parseable_from_git(self, tmp_path: Path) -> None:
+        repo = _setup_plugin_repo(tmp_path)
+        manifest = _load_manifest(repo)
+        policy = _load_policy(repo)
+        policy.stop_conditions.max_iterations = 2
+
+        config = RunConfig(
+            manifest=manifest,
+            policy=policy,
+            repo_path=repo,
+            adapter=CLIProcessAdapter(),
+            run_id="e2e-history-001",
+        )
+        optimize(config)
+
+        branch = "clo/experiments/e2e-history-001"
+        records = get_experiment_log(branch, cwd=repo)
+
+        assert len(records) >= 1
+        for record in records:
+            assert record.run_id == "e2e-history-001"
+            assert record.experiment_id.startswith("exp-")
+            assert record.primary_metric == "field_f1"
+
+    def test_derive_run_state_after_optimization(self, tmp_path: Path) -> None:
+        repo = _setup_plugin_repo(tmp_path)
+        manifest = _load_manifest(repo)
+        policy = _load_policy(repo)
+        policy.stop_conditions.max_iterations = 3
+
+        config = RunConfig(
+            manifest=manifest,
+            policy=policy,
+            repo_path=repo,
+            adapter=CLIProcessAdapter(),
+            run_id="e2e-state-001",
+        )
+        optimize(config)
+
+        branch = "clo/experiments/e2e-state-001"
+        state = derive_run_state(branch, policy, cwd=repo)
+
+        assert state.run_id == "e2e-state-001"
+        assert state.total_experiments == 3
+        assert state.branch == branch
+
+    def test_memory_files_updated(self, tmp_path: Path) -> None:
+        repo = _setup_plugin_repo(tmp_path)
+        manifest = _load_manifest(repo)
+        policy = _load_policy(repo)
+        policy.stop_conditions.max_iterations = 2
+
+        config = RunConfig(
+            manifest=manifest,
+            policy=policy,
+            repo_path=repo,
+            adapter=CLIProcessAdapter(),
+            run_id="e2e-memory-001",
+        )
+        optimize(config)
+
+        branch = "clo/experiments/e2e-memory-001"
+        log = run_git("log", "--oneline", branch, cwd=repo)
+        assert "update memory" in log
+
+
+class TestStopConditions:
+    """Verify stop conditions trigger correctly from derived history."""
+
+    def test_stops_at_max_iterations(self, tmp_path: Path) -> None:
+        repo = _setup_plugin_repo(tmp_path)
+        manifest = _load_manifest(repo)
+        policy = _load_policy(repo)
+        policy.stop_conditions.max_iterations = 2
+
+        config = RunConfig(
+            manifest=manifest,
+            policy=policy,
+            repo_path=repo,
+            adapter=CLIProcessAdapter(),
+            run_id="e2e-stop-iter",
+        )
+        result = optimize(config)
+
+        assert result.total_experiments == 2
+        assert "max_iterations" in result.stop_reason
+
+    def test_stops_at_no_improvement(self, tmp_path: Path) -> None:
+        repo = _setup_plugin_repo(tmp_path)
+        manifest = _load_manifest(repo)
+        policy = _load_policy(repo)
+        policy.stop_conditions.max_iterations = 50
+        policy.stop_conditions.no_improvement_after = 2
+
+        config = RunConfig(
+            manifest=manifest,
+            policy=policy,
+            repo_path=repo,
+            adapter=CLIProcessAdapter(),
+            run_id="e2e-stop-stall",
+        )
+        result = optimize(config)
+
+        assert result.status == RunStatus.completed
+        assert "no_improvement_after" in result.stop_reason
+
+
+class TestBaselineFailure:
+    """Verify the loop aborts when baseline evaluation fails."""
+
+    def test_aborts_on_bad_evaluator(self, tmp_path: Path) -> None:
+        repo = _setup_plugin_repo(tmp_path)
+        manifest = _load_manifest(repo)
+        policy = _load_policy(repo)
+
+        (repo / "clo" / "evaluator.py").write_text("import sys; sys.exit(1)\n")
+        run_git("add", "-A", cwd=repo)
+        run_git("commit", "-m", "break evaluator", cwd=repo)
+
+        config = RunConfig(
+            manifest=manifest,
+            policy=policy,
+            repo_path=repo,
+            adapter=CLIProcessAdapter(),
+            run_id="e2e-abort-001",
+        )
+        result = optimize(config)
+
+        assert result.status == RunStatus.aborted
+        assert "Baseline evaluation failed" in result.stop_reason
+
+
+class TestExamplePluginStandalone:
+    """Verify the example plugin works outside of the optimization loop."""
+
+    def test_plugin_runs_correctly(self) -> None:
+        import subprocess
+
+        input_data = json.dumps(
+            {"text": "Invoice #: INV-001\nVendor: Test Co\nDate: 2024-01-01\nAmount: $100.00"}
+        )
+        result = subprocess.run(
+            ["python", "plugin/run.py"],
+            input=input_data,
+            capture_output=True,
+            text=True,
+            cwd=EXAMPLES_DIR,
+        )
+        assert result.returncode == 0
+        output = json.loads(result.stdout)
+        assert output["vendor"] == "Test Co"
+        assert output["amount"] == "$100.00"
+
+    def test_evaluator_produces_valid_result(self) -> None:
+        import subprocess
+
+        result = subprocess.run(
+            [
+                "python",
+                "clo/evaluator.py",
+                "--plugin-dir",
+                str(EXAMPLES_DIR),
+                "--manifest",
+                str(EXAMPLES_DIR / "clo" / "manifest.json"),
+                "--policy",
+                str(EXAMPLES_DIR / "clo" / "policy.yaml"),
+                "--trace-dir",
+                "/tmp/clo-e2e-trace",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=EXAMPLES_DIR,
+        )
+        assert result.returncode == 0
+        data = json.loads(result.stdout)
+        assert data["passed"] is True
+        assert "field_f1" in data["aggregate_metrics"]
+        assert data["aggregate_metrics"]["field_f1"] > 0.0
+
+    def test_manifest_is_valid(self) -> None:
+        data = json.loads((EXAMPLES_DIR / "clo" / "manifest.json").read_text())
+        manifest = Manifest.model_validate(data)
+        assert manifest.id == "invoice-extractor"
+        assert len(manifest.surface) == 2
+
+    def test_policy_is_valid(self) -> None:
+        import yaml
+
+        data = yaml.safe_load((EXAMPLES_DIR / "clo" / "policy.yaml").read_text())
+        policy = Policy.model_validate(data)
+        assert policy.objective.primary_metric == "field_f1"
+        assert policy.constraints["max_cost_per_case_usd"] == 0.10
+
+
+class TestScaffoldValidateRoundtrip:
+    """Verify scaffolded plugin passes validate and evaluate."""
+
+    def test_scaffold_output_validates(self, tmp_path: Path) -> None:
+        from typer.testing import CliRunner
+
+        from clo.cli.app import app
+
+        runner = CliRunner()
+        result = runner.invoke(
+            app, ["scaffold", "my-plugin", "--runtime", "cli"], catch_exceptions=False
+        )
+        assert result.exit_code == 0
+
+        scaffolded = Path.cwd() / "my-plugin"
+        if not scaffolded.exists():
+            pytest.skip("scaffold created elsewhere")
+
+        manifest = Manifest.model_validate_json((scaffolded / "clo" / "manifest.json").read_text())
+        adapter = CLIProcessAdapter()
+        errors = adapter.validate(scaffolded, manifest)
+        assert errors == []

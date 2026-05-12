@@ -15,22 +15,26 @@ class CLIProcessAdapter:
 
         evaluator_path = plugin_dir / manifest.evaluation.evaluator
         if not evaluator_path.exists():
-            errors.append(ValidationError(
-                path=str(evaluator_path),
-                message=f"Evaluator not found: {manifest.evaluation.evaluator}",
-                category="adapter",
-            ))
+            errors.append(
+                ValidationError(
+                    path=str(evaluator_path),
+                    message=f"Evaluator not found: {manifest.evaluation.evaluator}",
+                    category="adapter",
+                )
+            )
 
         entrypoint_cmd = manifest.runtime.entrypoint.split()
         if entrypoint_cmd:
             entrypoint_file = entrypoint_cmd[-1]
             entrypoint_path = plugin_dir / entrypoint_file
             if not entrypoint_path.exists():
-                errors.append(ValidationError(
-                    path=str(entrypoint_path),
-                    message=f"Entrypoint not found: {entrypoint_file}",
-                    category="adapter",
-                ))
+                errors.append(
+                    ValidationError(
+                        path=str(entrypoint_path),
+                        message=f"Entrypoint not found: {entrypoint_file}",
+                        category="adapter",
+                    )
+                )
 
         return errors
 
@@ -43,11 +47,16 @@ class CLIProcessAdapter:
         trace_dir.mkdir(parents=True, exist_ok=True)
 
         cmd = [
-            "python", str(evaluator_path),
-            "--plugin-dir", str(plugin_dir),
-            "--manifest", str(manifest_path),
-            "--policy", str(config.policy_path),
-            "--trace-dir", str(trace_dir),
+            "python",
+            str(evaluator_path),
+            "--plugin-dir",
+            str(plugin_dir),
+            "--manifest",
+            str(manifest_path),
+            "--policy",
+            str(config.policy_path),
+            "--trace-dir",
+            str(trace_dir),
         ]
 
         env = {**os.environ, **config.env}
@@ -62,7 +71,7 @@ class CLIProcessAdapter:
                 cwd=plugin_dir,
                 env=env,
             )
-        except subprocess.TimeoutExpired as e:
+        except subprocess.TimeoutExpired:
             return EvaluationResult(
                 aggregate_metrics={},
                 passed=False,

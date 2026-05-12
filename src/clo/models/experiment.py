@@ -5,16 +5,10 @@ from enum import Enum
 from pydantic import BaseModel, Field
 
 
-class ExperimentDecision(str, Enum):
-    promoted = "promoted"
-    rejected = "rejected"
-    failed = "failed"
-
-
 class CommitTrailers(BaseModel):
     run_id: str = Field(alias="CLO-Run")
     experiment_id: str = Field(alias="CLO-Experiment")
-    decision: ExperimentDecision = Field(alias="CLO-Decision")
+    passed: str = Field(alias="CLO-Passed")
     primary_metric: str = Field(alias="CLO-Primary-Metric")
     primary_before: str = Field(alias="CLO-Primary-Before")
     primary_after: str = Field(alias="CLO-Primary-After")
@@ -25,7 +19,7 @@ class CommitTrailers(BaseModel):
 class ExperimentRecord(BaseModel):
     run_id: str
     experiment_id: str
-    decision: ExperimentDecision
+    passed: bool
     hypothesis: str
     change_description: str
     metrics_before: dict[str, float] = Field(default_factory=dict)

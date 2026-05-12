@@ -28,11 +28,13 @@ PluginDirOption = Annotated[
 
 def get_plugin_dir(plugin_dir: str | None) -> str:
     import os
+
     return plugin_dir or os.getcwd()
 
 
 def output_result(data: object, fmt: OutputFormat) -> None:
     from pydantic import BaseModel
+
     if fmt == OutputFormat.json:
         if isinstance(data, BaseModel):
             sys.stdout.write(data.model_dump_json(indent=2) + "\n")
@@ -47,6 +49,7 @@ def output_result(data: object, fmt: OutputFormat) -> None:
 
 def output_error(code: str, message: str, fmt: OutputFormat) -> None:
     from clo.models.cli import CLIError
+
     if fmt == OutputFormat.json:
         err = CLIError(code=code, message=message)
         sys.stderr.write(err.model_dump_json() + "\n")

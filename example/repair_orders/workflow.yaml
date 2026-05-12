@@ -1,0 +1,50 @@
+name: repair_order_extraction
+description: Extract structured JSON from repair order PDFs
+start: extract_images_from_pdf
+
+nodes:
+  extract_images_from_pdf:
+    file: executors.py
+    function: extract_images_from_pdf
+    input: RepairOrderPDF
+    output: ExtractedImages
+    description: Convert each page of a repair order PDF into a PNG image at 300 DPI
+
+  extract_text_from_images:
+    file: executors.py
+    function: extract_text_from_images
+    input: ExtractedImages
+    output: OCRResult
+    description: Run Tesseract OCR on each page image to extract text
+
+  generate_json_from_text:
+    file: executors.py
+    function: generate_json_from_text
+    input: OCRResult
+    output: RepairOrderJSON
+    description: Use AI model to parse OCR text into structured JSON matching the extraction schema
+
+  dummy_generate_json:
+    file: executors.py
+    function: dummy_generate_json_from_text
+    input: OCRResult
+    output: RepairOrderJSON
+    description: Fallback executor that returns placeholder JSON when no Azure endpoint is configured
+
+edges:
+  - from: extract_images_from_pdf
+    to: extract_text_from_images
+
+  - from: extract_text_from_images
+    to: generate_json_from_text
+    condition:
+      type: env_check
+      variable: AZURE_OPENAI_ENDPOINT
+      expect: set
+
+  - from: extract_text_from_images
+    to: dummy_generate_json
+    condition:
+      type: env_check
+      variable: AZURE_OPENAI_ENDPOINT
+      expect: unset

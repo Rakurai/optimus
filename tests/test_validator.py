@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 
 from clo.core.validator import (
     check_surface_compliance,
@@ -17,9 +16,7 @@ from clo.models.policy import Policy, SurfaceConstraints
 def _make_surface() -> list[SurfaceEntry]:
     return [
         SurfaceEntry(id="prompt.main", kind="prompt", path="plugin/prompts/main.md"),
-        SurfaceEntry(
-            id="prompts.*", kind="prompt", path="plugin/prompts/", directory=True
-        ),
+        SurfaceEntry(id="prompts.*", kind="prompt", path="plugin/prompts/", directory=True),
         SurfaceEntry(id="config.runtime", kind="json_config", path="plugin/config/runtime.json"),
     ]
 
@@ -108,8 +105,11 @@ class TestResolveEffectiveSurface:
     def test_no_constraints(self) -> None:
         surface = _make_surface()
         manifest = Manifest(
-            id="test", name="Test", runtime={"type": "cli", "entrypoint": "run.py"},
-            evaluation={"evaluator": "eval.py"}, surface=surface,
+            id="test",
+            name="Test",
+            runtime={"type": "cli", "entrypoint": "run.py"},
+            evaluation={"evaluator": "eval.py"},
+            surface=surface,
         )
         policy = Policy(objective={"primary_metric": "f1"})
         result = resolve_effective_surface(manifest, policy)
@@ -118,8 +118,11 @@ class TestResolveEffectiveSurface:
     def test_filter_by_allowed_ids(self) -> None:
         surface = _make_surface()
         manifest = Manifest(
-            id="test", name="Test", runtime={"type": "cli", "entrypoint": "run.py"},
-            evaluation={"evaluator": "eval.py"}, surface=surface,
+            id="test",
+            name="Test",
+            runtime={"type": "cli", "entrypoint": "run.py"},
+            evaluation={"evaluator": "eval.py"},
+            surface=surface,
         )
         policy = Policy(
             objective={"primary_metric": "f1"},
@@ -132,8 +135,11 @@ class TestResolveEffectiveSurface:
     def test_filter_by_allowed_kinds(self) -> None:
         surface = _make_surface()
         manifest = Manifest(
-            id="test", name="Test", runtime={"type": "cli", "entrypoint": "run.py"},
-            evaluation={"evaluator": "eval.py"}, surface=surface,
+            id="test",
+            name="Test",
+            runtime={"type": "cli", "entrypoint": "run.py"},
+            evaluation={"evaluator": "eval.py"},
+            surface=surface,
         )
         policy = Policy(
             objective={"primary_metric": "f1"},

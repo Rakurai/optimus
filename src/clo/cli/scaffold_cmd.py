@@ -33,13 +33,16 @@ def scaffold(
         "    print(json.dumps(data))\n\n\n"
         'if __name__ == "__main__":\n    main()\n'
     )
-    (plugin_dir / "prompts" / "main.md").write_text("# Main Prompt\n\nExtract fields from the input.\n")
+    (plugin_dir / "prompts" / "main.md").write_text(
+        "# Main Prompt\n\nExtract fields from the input.\n"
+    )
     (plugin_dir / "config" / "runtime.json").write_text('{"temperature": 0.7}\n')
     (plugin_dir / "schemas" / "input.schema.json").write_text(
         json.dumps({"type": "object", "properties": {"text": {"type": "string"}}}, indent=2) + "\n"
     )
     (plugin_dir / "schemas" / "output.schema.json").write_text(
-        json.dumps({"type": "object", "properties": {"result": {"type": "string"}}}, indent=2) + "\n"
+        json.dumps({"type": "object", "properties": {"result": {"type": "string"}}}, indent=2)
+        + "\n"
     )
 
     clo_dir = base / "clo"
@@ -56,8 +59,18 @@ def scaffold(
         },
         "evaluation": {"evaluator": "clo/evaluator.py"},
         "surface": [
-            {"id": "prompt.main", "kind": "prompt", "path": "plugin/prompts/main.md", "description": "Main prompt"},
-            {"id": "config.runtime", "kind": "json_config", "path": "plugin/config/runtime.json", "description": "Runtime config"},
+            {
+                "id": "prompt.main",
+                "kind": "prompt",
+                "path": "plugin/prompts/main.md",
+                "description": "Main prompt",
+            },
+            {
+                "id": "config.runtime",
+                "kind": "json_config",
+                "path": "plugin/config/runtime.json",
+                "description": "Runtime config",
+            },
         ],
         "secrets": {"required": [], "optional": []},
     }
@@ -65,14 +78,14 @@ def scaffold(
 
     (clo_dir / "policy.yaml").write_text(
         "objective:\n  primary_metric: accuracy\n  direction: maximize\n\n"
-        "promotion:\n  mode: constrained_objective\n  min_improvement: 0.01\n\n"
+        "constraints: {}\n\n"
         "stop_conditions:\n  max_iterations: 20\n"
     )
 
     (clo_dir / "evaluator.py").write_text(
         '"""Example evaluator."""\nimport argparse\nimport json\n\n\n'
         "def main() -> None:\n"
-        '    parser = argparse.ArgumentParser()\n'
+        "    parser = argparse.ArgumentParser()\n"
         '    parser.add_argument("--plugin-dir", required=True)\n'
         '    parser.add_argument("--manifest", required=True)\n'
         '    parser.add_argument("--policy", required=True)\n'
