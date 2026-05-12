@@ -1,12 +1,8 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from pydantic import BaseModel, Field
 
 from clo.llm import get_openai_client
-from clo.models.agents import ExperimentPlan, PatchResult
-from clo.models.manifest import Manifest
 from clo.skills.patch_validator import patch_validator
 from clo.skills.patch_writer import patch_writer
 from clo.skills.surface_reader import surface_reader
@@ -45,25 +41,4 @@ def create_patch_proposer_agent(deployment: str = "gpt-4o"):
         name="patch-proposer",
         instructions=SYSTEM_PROMPT,
         context_providers=[skills_provider],
-    )
-
-
-def mock_propose_patch(
-    plan: ExperimentPlan,
-    worktree_path: Path,
-    manifest: Manifest,
-    **kwargs: object,
-) -> PatchResult:
-    files_written: list[str] = []
-    for entry in manifest.surface:
-        if entry.id in plan.target_surfaces:
-            target = worktree_path / entry.path
-            if not entry.directory:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(f"# Improved: {plan.hypothesis}\nOptimized content.\n")
-                files_written.append(entry.path)
-
-    return PatchResult(
-        files_written=files_written,
-        change_description=f"Mock patch for: {plan.hypothesis}",
     )

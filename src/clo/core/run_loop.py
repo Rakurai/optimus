@@ -1,34 +1,36 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import BaseModel, Field as PydField
 
 from clo.adapters.base import RuntimeAdapter
+from clo.core.experiment_history import derive_best_experiment, derive_stall_count
 from clo.core.git_ops import (
+    cleanup_orphaned_worktrees,
     commit_experiment,
     create_branch,
     current_branch,
     branch_exists,
-    derive_best_experiment,
-    derive_stall_count,
     experiment_branch_name,
     generate_run_id,
     get_experiment_log,
     get_head_sha,
     run_git,
+    worktree_context,
+    write_memory_update,
 )
-from clo.core.isolation import cleanup_orphaned_worktrees, worktree_context
-from clo.core.memory import write_memory_update
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
-from clo.core.validator import validate_candidate
 from clo.llm import CostTracker
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord, RunState, RunStatus
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
+from clo.workflow.messages import IterationInput
+from clo.workflow.workflow import run_iteration
 
 
 class RunResult(BaseModel):
@@ -52,10 +54,11 @@ class RunConfig:
     json_output: bool = False
 
 
-def optimize(
-    config: RunConfig,
-) -> RunResult:
-    """Placeholder — will be rewritten in Phase 5 as a workflow graph."""
+def optimize(config: RunConfig) -> RunResult:
+    return asyncio.run(_optimize_async(config))
+
+
+async def _optimize_async(config: RunConfig) -> RunResult:
     run_id = config.run_id or generate_run_id()
     manifest = config.manifest
     policy = config.policy
@@ -122,11 +125,7 @@ def optimize(
     best_experiment: ExperimentRecord | None = None
     experiment_count = len(history)
     stall_count = 0
-
-    from clo.agents.failure_analyst import mock_analyze_failure
-    from clo.agents.experiment_planner import mock_plan_experiment
-    from clo.agents.patch_proposer import mock_propose_patch
-    from clo.agents.memory_summarizer import mock_summarize_experiment
+    stop_reason: str | None = None
 
     while True:
         stop_reason = _check_stop_conditions(policy, experiment_count, stall_count, cost_tracker)
@@ -136,103 +135,73 @@ def optimize(
             )
             break
 
-        last_eval = best_eval if best_experiment else baseline_eval
-
-        mock_analyze_failure(evaluation=last_eval, baseline=baseline_eval)
-
-        plan = mock_plan_experiment()
-
-        if plan.stop_recommendation:
-            stop_reason = plan.stop_reason or "Agent recommended stop"
-            break
-
         exp_id = f"exp-{experiment_count + 1:03d}"
-        progress.emit(
-            ProgressEvent(
-                run_id=run_id,
-                experiment_id=exp_id,
-                phase="hypothesis",
-                message=f"Hypothesis: {plan.hypothesis}",
-            )
-        )
-
         baseline_ref = get_head_sha(cwd=repo_path)
 
         with worktree_context(repo_path, branch, f"wt-{run_id}-{exp_id}") as worktree:
-            patch_result = mock_propose_patch(plan, worktree, manifest)
-
-            wt_exec_config = ExecutionConfig(
-                policy_path=worktree / "clo" / "policy.yaml",
-                trace_dir=worktree / "clo" / "traces",
-                env=plugin_env,
+            iteration_input = IterationInput(
+                repo_path=repo_path,
+                worktree_path=worktree,
+                manifest=manifest,
+                policy=policy,
+                history=history,
+                best_metrics=best_eval.aggregate_metrics if best_experiment else {},
+                baseline_eval=baseline_eval,
+                run_id=run_id,
+                experiment_id=exp_id,
+                baseline_ref=baseline_ref,
             )
 
-            errors = validate_candidate(worktree, manifest, policy, adapter, baseline_ref)
-            if errors:
-                progress.emit(
-                    ProgressEvent(
-                        run_id=run_id,
-                        experiment_id=exp_id,
-                        phase="validation",
-                        message=f"Validation failed ({len(errors)} errors), discarding.",
-                    )
-                )
-                continue
+            result = await run_iteration(iteration_input)
 
-            eval_result = adapter.run_and_evaluate(worktree, manifest, wt_exec_config)
+        if result is None:
+            stop_reason = "Workflow produced no output"
+            break
+
+        if result.stop_recommendation:
+            stop_reason = result.stop_reason or "Agent recommended stop"
+            break
+
+        record = result.experiment_record
+        if record is None:
+            stop_reason = "No experiment record produced"
+            break
 
         experiment_count += 1
-
-        primary_metric = policy.objective.primary_metric
-        primary_before = best_eval.aggregate_metrics.get(primary_metric)
-        primary_after = eval_result.aggregate_metrics.get(primary_metric)
-
-        passed = eval_result.passed and _is_improvement(
-            primary_before, primary_after, policy.objective.direction.value
-        )
 
         sha = commit_experiment(
             run_id=run_id,
             experiment_id=exp_id,
-            passed=passed,
-            hypothesis=plan.hypothesis,
-            change_description=patch_result.change_description,
-            primary_metric=primary_metric,
-            primary_before=primary_before,
-            primary_after=primary_after,
-            metrics_before=best_eval.aggregate_metrics,
-            metrics_after=eval_result.aggregate_metrics,
+            passed=record.passed,
+            hypothesis=record.hypothesis,
+            change_description=record.change_description,
+            primary_metric=record.primary_metric,
+            primary_before=record.primary_before,
+            primary_after=record.primary_after,
+            metrics_before=record.metrics_before,
+            metrics_after=record.metrics_after,
             cwd=repo_path,
         )
-
-        record = ExperimentRecord(
-            run_id=run_id,
-            experiment_id=exp_id,
-            passed=passed,
-            hypothesis=plan.hypothesis,
-            change_description=patch_result.change_description,
-            primary_metric=primary_metric,
-            primary_before=primary_before,
-            primary_after=primary_after,
-            metrics_before=best_eval.aggregate_metrics,
-            metrics_after=eval_result.aggregate_metrics,
-            commit_sha=sha,
-        )
+        record.commit_sha = sha
         history.append(record)
 
-        if passed:
-            best_eval = eval_result
+        if record.passed:
+            best_eval = baseline_eval  # use latest eval metrics from record
             best_experiment = record
             stall_count = 0
         else:
             stall_count += 1
 
-        mem_update = mock_summarize_experiment(record)
-        write_memory_update(repo_path, mem_update)
-        run_git("add", "-A", cwd=repo_path)
-        run_git(
-            "commit", "--allow-empty", "-m", f"clo: update memory after {exp_id}", cwd=repo_path
-        )
+        if result.memory_update:
+            write_memory_update(repo_path, result.memory_update)
+            run_git("add", "-A", cwd=repo_path)
+            run_git(
+                "commit",
+                "--allow-empty",
+                "-m",
+                f"clo: update memory after {exp_id}",
+                cwd=repo_path,
+            )
 
     run_git("checkout", original_branch, cwd=repo_path)
 
@@ -270,14 +239,6 @@ def derive_run_state(branch: str, policy: Policy, *, cwd: Path) -> RunState:
         iterations_remaining=remaining,
         stall_count=stall,
     )
-
-
-def _is_improvement(before: float | None, after: float | None, direction: str) -> bool:
-    if before is None or after is None:
-        return False
-    if direction == "maximize":
-        return after > before
-    return after < before
 
 
 def _check_stop_conditions(

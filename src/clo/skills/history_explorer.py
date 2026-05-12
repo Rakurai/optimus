@@ -4,11 +4,8 @@ from pathlib import Path
 
 from agent_framework import Skill
 
-from clo.core.git_ops import (
-    derive_best_experiment,
-    get_commit_diff,
-    get_experiment_log,
-)
+from clo.core.experiment_history import derive_best_experiment
+from clo.core.git_ops import get_commit_diff, get_experiment_log
 from clo.models.policy import Policy
 
 history_explorer = Skill(
@@ -30,10 +27,6 @@ Explore the git-backed experiment history for this optimization run.
 )
 
 
-@history_explorer.script(
-    name="search_experiments",
-    description="List experiments from the history, optionally filtering by passed/failed status",
-)
 def search_experiments(
     branch: str, repo_path: str, passed_only: bool = False, limit: int = 20
 ) -> str:
@@ -54,10 +47,6 @@ def search_experiments(
     return "\n".join(lines)
 
 
-@history_explorer.script(
-    name="get_experiment_details",
-    description="Get full details of a specific experiment by experiment ID",
-)
 def get_experiment_details(branch: str, repo_path: str, experiment_id: str) -> str:
     cwd = Path(repo_path)
     experiments = get_experiment_log(branch, cwd=cwd)
@@ -87,10 +76,6 @@ def get_experiment_details(branch: str, repo_path: str, experiment_id: str) -> s
     return f"Experiment {experiment_id} not found."
 
 
-@history_explorer.script(
-    name="get_metrics_trend",
-    description="Show how the primary metric changed across experiments",
-)
 def get_metrics_trend(branch: str, repo_path: str) -> str:
     cwd = Path(repo_path)
     experiments = get_experiment_log(branch, cwd=cwd)
@@ -106,10 +91,6 @@ def get_metrics_trend(branch: str, repo_path: str) -> str:
     return "\n".join(lines)
 
 
-@history_explorer.script(
-    name="get_best_experiment",
-    description="Find the best experiment according to policy criteria",
-)
 def get_best_experiment(branch: str, repo_path: str, policy_json: str) -> str:
     import json
 
@@ -125,3 +106,48 @@ def get_best_experiment(branch: str, repo_path: str, policy_json: str) -> str:
         f"{best.primary_metric}: {best.primary_after}\n"
         f"Metrics: {best.metrics_after}"
     )
+
+
+# Register on the module-level skill for backward compatibility
+history_explorer.script(name="search_experiments", description="List experiments")(
+    search_experiments
+)
+history_explorer.script(name="get_experiment_details", description="Get experiment details")(
+    get_experiment_details
+)
+history_explorer.script(name="get_metrics_trend", description="Show metrics trend")(
+    get_metrics_trend
+)
+history_explorer.script(name="get_best_experiment", description="Find best experiment")(
+    get_best_experiment
+)
+
+
+def build_history_explorer(*, branch: str, repo_path: Path, policy: Policy) -> Skill:
+    skill = Skill(
+        name="history-explorer",
+        description=(
+            "Search and inspect the experiment history stored as git commits. "
+            "Use to find past experiments, review metrics trends, "
+            "and avoid repeating failed approaches."
+        ),
+        content=history_explorer.content,
+    )
+
+    @skill.script(name="search_experiments", description="List experiments")
+    def _search(passed_only: bool = False, limit: int = 20) -> str:
+        return search_experiments(branch, str(repo_path), passed_only, limit)
+
+    @skill.script(name="get_experiment_details", description="Get experiment details")
+    def _details(experiment_id: str) -> str:
+        return get_experiment_details(branch, str(repo_path), experiment_id)
+
+    @skill.script(name="get_metrics_trend", description="Show metrics trend")
+    def _trend() -> str:
+        return get_metrics_trend(branch, str(repo_path))
+
+    @skill.script(name="get_best_experiment", description="Find best experiment")
+    def _best() -> str:
+        return get_best_experiment(branch, str(repo_path), policy.model_dump_json())
+
+    return skill

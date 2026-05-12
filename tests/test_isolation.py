@@ -4,11 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from clo.core.git_ops import create_branch, init_repo, run_git
-from clo.core.isolation import (
+from clo.core.git_ops import (
     cleanup_orphaned_worktrees,
+    create_branch,
     create_worktree,
+    init_repo,
     remove_worktree,
+    run_git,
     worktree_context,
 )
 

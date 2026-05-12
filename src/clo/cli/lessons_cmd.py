@@ -12,7 +12,7 @@ from clo.cli.app import (
     get_plugin_dir,
     output_result,
 )
-from clo.core.memory import read_failed_directions, read_lessons
+from clo.core.git_ops import read_failed_directions, read_lessons
 
 
 @app.command()

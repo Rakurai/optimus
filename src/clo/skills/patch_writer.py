@@ -28,10 +28,6 @@ Write files within the declared optimization surface in a worktree.
 )
 
 
-@patch_writer.script(
-    name="write_file",
-    description="Write content to a file within the optimization surface",
-)
 def write_file(worktree_path: str, file_path: str, content: str, manifest_json: str) -> str:
     import json
 
@@ -63,3 +59,21 @@ def write_file(worktree_path: str, file_path: str, content: str, manifest_json: 
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content)
     return f"Written: {file_path} ({len(content)} bytes)"
+
+
+patch_writer.script(name="write_file", description="Write a file in the surface")(write_file)
+
+
+def build_patch_writer(*, worktree_path: Path, manifest: Manifest) -> Skill:
+    manifest_json = manifest.model_dump_json()
+    skill = Skill(
+        name="patch-writer",
+        description=patch_writer.description,
+        content=patch_writer.content,
+    )
+
+    @skill.script(name="write_file", description="Write a file in the surface")
+    def _write(file_path: str, content: str) -> str:
+        return write_file(str(worktree_path), file_path, content, manifest_json)
+
+    return skill

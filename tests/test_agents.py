@@ -1,21 +1,44 @@
 from __future__ import annotations
 
+import asyncio
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-
-from clo.agents.failure_analyst import mock_analyze_failure
-from clo.agents.experiment_planner import mock_plan_experiment
-from clo.agents.patch_proposer import mock_propose_patch
-from clo.agents.memory_summarizer import mock_summarize_experiment
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
-    MemoryUpdate,
     PatchResult,
 )
 from clo.models.evaluation import EvaluationResult
-from clo.models.experiment import ExperimentRecord
 from clo.models.manifest import Manifest
+from clo.models.policy import Policy
+from clo.workflow.executors import (
+    experiment_planner_executor,
+    failure_analyst_executor,
+    memory_summarizer_executor,
+    patch_proposer_executor,
+)
+from clo.workflow.messages import (
+    AnalysisResult,
+    EvalOutput,
+    IterationInput,
+    IterationOutput,
+    PatchOutput,
+    PlanResult,
+)
+
+
+@dataclass
+class MockContext:
+    messages: list[Any] = field(default_factory=list)
+    outputs: list[Any] = field(default_factory=list)
+
+    async def send_message(self, msg: Any) -> None:
+        self.messages.append(msg)
+
+    async def yield_output(self, output: Any) -> None:
+        self.outputs.append(output)
 
 
 def _make_manifest(tmp_path: Path) -> Manifest:
@@ -34,71 +57,142 @@ def _make_manifest(tmp_path: Path) -> Manifest:
     )
 
 
-def _make_evaluation(passed: bool = True) -> EvaluationResult:
-    return EvaluationResult(
-        aggregate_metrics={"f1": 0.85, "latency": 200.0},
-        passed=passed,
-    )
-
-
-def _make_experiment(passed: bool = True) -> ExperimentRecord:
-    return ExperimentRecord(
+def _make_iteration_input(tmp_path: Path) -> IterationInput:
+    manifest = _make_manifest(tmp_path)
+    return IterationInput(
+        repo_path=tmp_path,
+        worktree_path=tmp_path,
+        manifest=manifest,
+        policy=Policy(objective={"primary_metric": "f1", "direction": "maximize"}),
+        baseline_eval=EvaluationResult(
+            aggregate_metrics={"f1": 0.85, "latency": 200.0}, passed=True
+        ),
         run_id="run-test",
         experiment_id="exp-001",
-        passed=passed,
-        hypothesis="Test hypothesis",
-        change_description="Test change",
-        primary_metric="f1",
-        primary_before=0.80,
-        primary_after=0.85 if passed else 0.75,
-        lesson="Test lesson",
+        baseline_ref="abc123",
     )
 
 
-class TestMockFailureAnalyst:
-    def test_returns_valid_type(self) -> None:
-        result = mock_analyze_failure(
-            evaluation=_make_evaluation(passed=False),
-            baseline=_make_evaluation(),
+class TestFailureAnalystExecutor:
+    def test_produces_analysis(self, tmp_path: Path) -> None:
+        msg = _make_iteration_input(tmp_path)
+        ctx = MockContext()
+        asyncio.run(failure_analyst_executor._original_func(msg, ctx))
+        assert len(ctx.messages) == 1
+        result = ctx.messages[0]
+        assert isinstance(result, AnalysisResult)
+        assert isinstance(result.failure_analysis, FailureAnalysis)
+        assert len(result.failure_analysis.root_causes) > 0
+
+
+class TestExperimentPlannerExecutor:
+    def test_produces_plan(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        analysis = FailureAnalysis(
+            root_causes=["test"],
+            failure_modes=[],
+            metric_analysis="test",
+            recommendations=["test"],
         )
-        assert isinstance(result, FailureAnalysis)
-        assert len(result.root_causes) > 0
-        assert len(result.recommendations) > 0
+        msg = AnalysisResult(failure_analysis=analysis, input=inp)
+        ctx = MockContext()
+        asyncio.run(experiment_planner_executor._original_func(msg, ctx))
+        assert len(ctx.messages) == 1
+        result = ctx.messages[0]
+        assert isinstance(result, PlanResult)
+        assert result.experiment_plan.hypothesis != ""
 
 
-class TestMockExperimentPlanner:
-    def test_returns_valid_type(self) -> None:
-        result = mock_plan_experiment()
-        assert isinstance(result, ExperimentPlan)
-        assert result.hypothesis != ""
-        assert len(result.target_surfaces) > 0
-        assert result.stop_recommendation is False
-
-
-class TestMockPatchProposer:
-    def test_writes_files_and_returns_result(self, tmp_path: Path) -> None:
-        manifest = _make_manifest(tmp_path)
+class TestPatchProposerExecutor:
+    def test_writes_files_and_produces_result(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
         plan = ExperimentPlan(
             hypothesis="Improve prompt",
             target_surfaces=["prompt.main"],
             change_strategy="Add instructions",
             expected_impact="+0.03 f1",
         )
-        result = mock_propose_patch(plan, tmp_path, manifest)
-        assert isinstance(result, PatchResult)
-        assert "plugin/prompts/main.md" in result.files_written
+        msg = PlanResult(experiment_plan=plan, input=inp)
+        ctx = MockContext()
+        asyncio.run(patch_proposer_executor._original_func(msg, ctx))
+        assert len(ctx.messages) == 1
+        result = ctx.messages[0]
+        assert isinstance(result, PatchOutput)
+        assert result.patch_result is not None
+        assert "plugin/prompts/main.md" in result.patch_result.files_written
         assert (tmp_path / "plugin" / "prompts" / "main.md").exists()
 
+    def test_stop_recommendation_skips_patch(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        plan = ExperimentPlan(
+            hypothesis="test",
+            target_surfaces=[],
+            change_strategy="",
+            expected_impact="",
+            stop_recommendation=True,
+            stop_reason="Enough experiments",
+        )
+        msg = PlanResult(experiment_plan=plan, stop_recommendation=True, input=inp)
+        ctx = MockContext()
+        asyncio.run(patch_proposer_executor._original_func(msg, ctx))
+        result = ctx.messages[0]
+        assert isinstance(result, PatchOutput)
+        assert result.validation_failure == ["stop_recommended"]
 
-class TestMockMemorySummarizer:
-    def test_passed_produces_lesson(self) -> None:
-        experiment = _make_experiment(passed=True)
-        result = mock_summarize_experiment(experiment)
-        assert isinstance(result, MemoryUpdate)
-        assert len(result.lessons) > 0
 
-    def test_failed_produces_failed_direction(self) -> None:
-        experiment = _make_experiment(passed=False)
-        result = mock_summarize_experiment(experiment)
-        assert isinstance(result, MemoryUpdate)
-        assert len(result.failed_directions) > 0
+class TestMemorySummarizerExecutor:
+    def test_passed_produces_lesson(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        patch_result = PatchResult(
+            files_written=["prompt.md"],
+            change_description="Improved prompt",
+        )
+        eval_result = EvaluationResult(
+            aggregate_metrics={"f1": 0.90, "latency": 200.0}, passed=True
+        )
+        msg = EvalOutput(
+            evaluation_result=eval_result,
+            patch_result=patch_result,
+            input=inp,
+        )
+        ctx = MockContext()
+        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))
+        assert len(ctx.outputs) == 1
+        output = ctx.outputs[0]
+        assert isinstance(output, IterationOutput)
+        assert output.experiment_record is not None
+        assert output.experiment_record.passed is True
+        assert output.memory_update is not None
+        assert len(output.memory_update.lessons) > 0
+
+    def test_failed_produces_failed_direction(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        patch_result = PatchResult(
+            files_written=["prompt.md"],
+            change_description="Bad change",
+        )
+        eval_result = EvaluationResult(
+            aggregate_metrics={"f1": 0.70, "latency": 200.0}, passed=True
+        )
+        msg = EvalOutput(
+            evaluation_result=eval_result,
+            patch_result=patch_result,
+            input=inp,
+        )
+        ctx = MockContext()
+        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))
+        output = ctx.outputs[0]
+        assert isinstance(output, IterationOutput)
+        assert output.experiment_record is not None
+        assert output.experiment_record.passed is False
+        assert output.memory_update is not None
+        assert len(output.memory_update.failed_directions) > 0
+
+    def test_no_patch_recommends_stop(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        msg = EvalOutput(patch_result=None, input=inp)
+        ctx = MockContext()
+        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))
+        output = ctx.outputs[0]
+        assert isinstance(output, IterationOutput)
+        assert output.stop_recommendation is True

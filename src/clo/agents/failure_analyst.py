@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from clo.llm import get_openai_client
-from clo.models.agents import FailureAnalysis
-from clo.models.evaluation import EvaluationResult
 from clo.skills.history_explorer import history_explorer
 from clo.skills.memory_reader import memory_reader
 
@@ -25,17 +23,4 @@ def create_failure_analyst_agent(deployment: str = "gpt-4o"):
         name="failure-analyst",
         instructions=SYSTEM_PROMPT,
         context_providers=[skills_provider],
-    )
-
-
-def mock_analyze_failure(
-    evaluation: EvaluationResult,
-    baseline: EvaluationResult,
-    **kwargs: object,
-) -> FailureAnalysis:
-    return FailureAnalysis(
-        root_causes=["Primary metric underperforming baseline"],
-        failure_modes=["Low recall on structured data"],
-        metric_analysis="Primary metric shows room for improvement.",
-        recommendations=["Improve prompt specificity for table extraction"],
     )

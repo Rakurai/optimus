@@ -2,6 +2,9 @@
 
 Each executor is a node in the iteration workflow graph:
   failure_analyst → experiment_planner → patch_proposer → evaluator → memory_summarizer
+
+Currently uses deterministic logic. In Phase 5, executors will call
+create_*_agent() with real LLM clients.
 """
 
 from __future__ import annotations
@@ -9,11 +12,14 @@ from __future__ import annotations
 from agent_framework import WorkflowContext, executor
 
 from clo.adapters.cli_process import CLIProcessAdapter
-from clo.agents.experiment_planner import mock_plan_experiment
-from clo.agents.failure_analyst import mock_analyze_failure
-from clo.agents.memory_summarizer import mock_summarize_experiment
-from clo.agents.patch_proposer import mock_propose_patch
-from clo.core.validator import validate_candidate
+from clo.models.agents import (
+    ExperimentPlan,
+    FailedDirection,
+    FailureAnalysis,
+    Lesson,
+    MemoryUpdate,
+    PatchResult,
+)
 from clo.models.evaluation import EvaluationResult, ExecutionConfig
 from clo.models.experiment import ExperimentRecord
 
@@ -31,9 +37,11 @@ from .messages import (
 async def failure_analyst_executor(
     msg: IterationInput, ctx: WorkflowContext[AnalysisResult]
 ) -> None:
-    analysis = mock_analyze_failure(
-        evaluation=msg.baseline_eval,
-        baseline=msg.baseline_eval,
+    analysis = FailureAnalysis(
+        root_causes=["Primary metric underperforming baseline"],
+        failure_modes=["Low recall on structured data"],
+        metric_analysis="Primary metric shows room for improvement.",
+        recommendations=["Improve prompt specificity for table extraction"],
     )
     await ctx.send_message(AnalysisResult(failure_analysis=analysis, input=msg))
 
@@ -42,7 +50,12 @@ async def failure_analyst_executor(
 async def experiment_planner_executor(
     msg: AnalysisResult, ctx: WorkflowContext[PlanResult]
 ) -> None:
-    plan = mock_plan_experiment()
+    plan = ExperimentPlan(
+        hypothesis="Improve prompt with explicit table structure instructions",
+        target_surfaces=["prompt.main"],
+        change_strategy="Add row/column preservation directives to the main prompt",
+        expected_impact="field_f1 +0.03",
+    )
     await ctx.send_message(
         PlanResult(
             experiment_plan=plan,
@@ -65,22 +78,21 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
         return
 
     inp = msg.input
-    patch_result = mock_propose_patch(msg.experiment_plan, inp.worktree_path, inp.manifest)
+    plan = msg.experiment_plan
 
-    adapter = CLIProcessAdapter()
-    errors = validate_candidate(
-        inp.worktree_path, inp.manifest, inp.policy, adapter, inp.baseline_ref
+    files_written: list[str] = []
+    for entry in inp.manifest.surface:
+        if entry.id in plan.target_surfaces:
+            target = inp.worktree_path / entry.path
+            if not entry.directory:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(f"# Improved: {plan.hypothesis}\nOptimized content.\n")
+                files_written.append(entry.path)
+
+    patch_result = PatchResult(
+        files_written=files_written,
+        change_description=f"Mock patch for: {plan.hypothesis}",
     )
-
-    if errors:
-        await ctx.send_message(
-            PatchOutput(
-                validation_failure=[e.message for e in errors],
-                input=inp,
-            )
-        )
-        return
-
     await ctx.send_message(PatchOutput(patch_result=patch_result, input=inp))
 
 
@@ -138,7 +150,7 @@ async def memory_summarizer_executor(
         run_id=inp.run_id,
         experiment_id=inp.experiment_id,
         passed=passed,
-        hypothesis="Mock hypothesis",
+        hypothesis=msg.patch_result.change_description,
         change_description=msg.patch_result.change_description,
         primary_metric=primary_metric,
         primary_before=primary_before,
@@ -147,7 +159,26 @@ async def memory_summarizer_executor(
         metrics_after=eval_result.aggregate_metrics,
     )
 
-    mem_update = mock_summarize_experiment(record)
+    lessons: list[Lesson] = []
+    failed_directions: list[FailedDirection] = []
+
+    if passed:
+        lessons.append(
+            Lesson(
+                title=f"Successful: {record.hypothesis[:50]}",
+                body=record.lesson or "This approach worked.",
+            )
+        )
+    else:
+        failed_directions.append(
+            FailedDirection(
+                title=f"Failed: {record.hypothesis[:50]}",
+                body=record.change_description,
+                reason="Execution failure",
+            )
+        )
+
+    mem_update = MemoryUpdate(lessons=lessons, failed_directions=failed_directions)
 
     await ctx.yield_output(
         IterationOutput(

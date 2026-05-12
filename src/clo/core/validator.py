@@ -101,30 +101,3 @@ def check_syntax(file_path: Path) -> list[ValidationError]:
             )
 
     return errors
-
-
-def validate_candidate(
-    worktree_path: Path,
-    manifest: Manifest,
-    policy: Policy,
-    adapter: object,
-    baseline_ref: str,
-) -> list[ValidationError]:
-    from clo.core.git_ops import get_diff_stat
-
-    effective_surface = resolve_effective_surface(manifest, policy)
-    changed_files = get_diff_stat(cwd=worktree_path, baseline=baseline_ref)
-
-    errors: list[ValidationError] = []
-
-    errors.extend(check_surface_compliance(changed_files, effective_surface))
-
-    for rel_path in changed_files:
-        full_path = worktree_path / rel_path
-        errors.extend(check_syntax(full_path))
-
-    if hasattr(adapter, "validate"):
-        adapter_errors = adapter.validate(worktree_path, manifest)
-        errors.extend(adapter_errors)
-
-    return errors

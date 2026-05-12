@@ -48,7 +48,7 @@ def apply_cmd(
     else:
         policy = Policy(objective={"primary_metric": "accuracy"})
 
-    from clo.core.git_ops import derive_best_experiment
+    from clo.core.experiment_history import derive_best_experiment
 
     best = derive_best_experiment(experiments, policy)
     if not best:

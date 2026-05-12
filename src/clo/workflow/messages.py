@@ -42,61 +42,25 @@ class AnalysisResult:
 @dataclass
 class PlanResult:
     experiment_plan: ExperimentPlan
+    input: IterationInput
     stop_recommendation: bool = False
     stop_reason: str = ""
-    input: IterationInput = field(
-        default_factory=lambda: IterationInput(
-            repo_path=Path(),
-            worktree_path=Path(),
-            manifest=Manifest(
-                id="",
-                name="",
-                runtime={"type": "cli", "entrypoint": ""},
-                evaluation={"evaluator": ""},
-            ),
-            policy=Policy(objective={"primary_metric": "", "direction": "maximize"}),
-        )
-    )
 
 
 @dataclass
 class PatchOutput:
+    input: IterationInput
     patch_result: PatchResult | None = None
     validation_failure: list[str] = field(default_factory=list)
-    input: IterationInput = field(
-        default_factory=lambda: IterationInput(
-            repo_path=Path(),
-            worktree_path=Path(),
-            manifest=Manifest(
-                id="",
-                name="",
-                runtime={"type": "cli", "entrypoint": ""},
-                evaluation={"evaluator": ""},
-            ),
-            policy=Policy(objective={"primary_metric": "", "direction": "maximize"}),
-        )
-    )
 
 
 @dataclass
 class EvalOutput:
+    input: IterationInput
     evaluation_result: EvaluationResult = field(
         default_factory=lambda: EvaluationResult(aggregate_metrics={}, passed=False)
     )
     patch_result: PatchResult | None = None
-    input: IterationInput = field(
-        default_factory=lambda: IterationInput(
-            repo_path=Path(),
-            worktree_path=Path(),
-            manifest=Manifest(
-                id="",
-                name="",
-                runtime={"type": "cli", "entrypoint": ""},
-                evaluation={"evaluator": ""},
-            ),
-            policy=Policy(objective={"primary_metric": "", "direction": "maximize"}),
-        )
-    )
 
 
 @dataclass

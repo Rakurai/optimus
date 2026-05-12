@@ -1,12 +1,58 @@
 from __future__ import annotations
 
-import re
+import shutil
 import subprocess
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Generator
 
+from clo.core.experiment_history import (
+    RawCommit,
+    derive_best_experiment,
+    derive_experiment_log,
+    derive_stall_count,
+    parse_commit_message,
+)
+from clo.models.agents import FailedDirection, Lesson, MemoryUpdate
 from clo.models.experiment import ExperimentRecord
-from clo.models.policy import Policy
+
+# Re-export for backwards compatibility with callers that import from git_ops
+__all__ = [
+    "GitError",
+    "RawCommit",
+    "run_git",
+    "init_repo",
+    "create_branch",
+    "checkout_branch",
+    "current_branch",
+    "branch_exists",
+    "get_head_sha",
+    "get_diff_stat",
+    "get_commit_diff",
+    "generate_run_id",
+    "experiment_branch_name",
+    "commit_experiment",
+    "get_raw_experiment_commits",
+    "get_experiment_log",
+    # Re-exported from experiment_history
+    "parse_commit_message",
+    "derive_best_experiment",
+    "derive_stall_count",
+    # Absorbed from isolation
+    "create_worktree",
+    "remove_worktree",
+    "cleanup_orphaned_worktrees",
+    "worktree_context",
+    # Absorbed from memory
+    "LESSONS_FILE",
+    "FAILED_DIRECTIONS_FILE",
+    "read_lessons",
+    "read_failed_directions",
+    "append_lessons",
+    "append_failed_directions",
+    "write_memory_update",
+]
 
 
 class GitError(Exception):
@@ -14,6 +60,11 @@ class GitError(Exception):
         super().__init__(message)
         self.returncode = returncode
         self.stderr = stderr
+
+
+# ---------------------------------------------------------------------------
+# Git plumbing
+# ---------------------------------------------------------------------------
 
 
 def run_git(*args: str, cwd: Path | None = None) -> str:
@@ -144,89 +195,12 @@ def commit_experiment(
     return get_head_sha(cwd=cwd)
 
 
-_TRAILER_RE = re.compile(r"^(CLO-[\w-]+):\s*(.+)$")
-_SECTION_RE = re.compile(r"^(Hypothesis|Change|Result|Lesson):\s*$")
+# ---------------------------------------------------------------------------
+# Experiment log (composed from git plumbing + pure parsing)
+# ---------------------------------------------------------------------------
 
 
-def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord:
-    lines = message.splitlines()
-
-    trailers: dict[str, str] = {}
-    sections: dict[str, list[str]] = {}
-    current_section: str | None = None
-
-    for line in lines[1:]:
-        trailer_match = _TRAILER_RE.match(line)
-        if trailer_match:
-            trailers[trailer_match.group(1)] = trailer_match.group(2)
-            current_section = None
-            continue
-
-        section_match = _SECTION_RE.match(line)
-        if section_match:
-            current_section = section_match.group(1)
-            sections[current_section] = []
-            continue
-
-        if current_section is not None:
-            sections.setdefault(current_section, []).append(line)
-
-    run_id = trailers.get("CLO-Run", "")
-    experiment_id = trailers.get("CLO-Experiment", "")
-    passed_str = trailers.get("CLO-Passed", "false")
-    primary_metric = trailers.get("CLO-Primary-Metric", "")
-    primary_before_str = trailers.get("CLO-Primary-Before", "N/A")
-    primary_after_str = trailers.get("CLO-Primary-After", "N/A")
-
-    passed = passed_str.lower() == "true"
-    primary_before = _parse_float(primary_before_str)
-    primary_after = _parse_float(primary_after_str)
-
-    hypothesis = "\n".join(sections.get("Hypothesis", [])).strip()
-    change_description = "\n".join(sections.get("Change", [])).strip()
-    lesson = "\n".join(sections.get("Lesson", [])).strip()
-
-    metrics_before, metrics_after = _parse_result_section(sections.get("Result", []))
-
-    return ExperimentRecord(
-        run_id=run_id,
-        experiment_id=experiment_id,
-        passed=passed,
-        hypothesis=hypothesis,
-        change_description=change_description,
-        metrics_before=metrics_before,
-        metrics_after=metrics_after,
-        lesson=lesson,
-        primary_metric=primary_metric,
-        primary_before=primary_before,
-        primary_after=primary_after,
-        commit_sha=sha,
-    )
-
-
-_METRIC_LINE_RE = re.compile(r"^([\w_]+):\s*([\d.]+(?:e[+-]?\d+)?)\s*→\s*([\d.]+(?:e[+-]?\d+)?)$")
-
-
-def _parse_result_section(lines: list[str]) -> tuple[dict[str, float], dict[str, float]]:
-    before: dict[str, float] = {}
-    after: dict[str, float] = {}
-    for line in lines:
-        m = _METRIC_LINE_RE.match(line.strip())
-        if m:
-            name = m.group(1)
-            before[name] = float(m.group(2))
-            after[name] = float(m.group(3))
-    return before, after
-
-
-def _parse_float(value: str) -> float | None:
-    try:
-        return float(value)
-    except (ValueError, TypeError):
-        return None
-
-
-def get_experiment_log(branch: str, *, cwd: Path) -> list[ExperimentRecord]:
+def get_raw_experiment_commits(branch: str, *, cwd: Path) -> list[RawCommit]:
     try:
         output = run_git(
             "log",
@@ -238,7 +212,7 @@ def get_experiment_log(branch: str, *, cwd: Path) -> list[ExperimentRecord]:
     except GitError:
         return []
 
-    records: list[ExperimentRecord] = []
+    commits: list[RawCommit] = []
     entries = output.split("---END---")
     for entry in entries:
         entry = entry.strip()
@@ -249,69 +223,107 @@ def get_experiment_log(branch: str, *, cwd: Path) -> list[ExperimentRecord]:
             continue
         sha = lines[0]
         message = "\n".join(lines[1:])
-        if "CLO-Run:" not in message:
+        commits.append(RawCommit(sha=sha, message=message))
+    return commits
+
+
+def get_experiment_log(branch: str, *, cwd: Path) -> list[ExperimentRecord]:
+    raw = get_raw_experiment_commits(branch, cwd=cwd)
+    return derive_experiment_log(raw)
+
+
+# ---------------------------------------------------------------------------
+# Worktree lifecycle (absorbed from isolation.py)
+# ---------------------------------------------------------------------------
+
+
+def create_worktree(repo_path: Path, branch: str, worktree_name: str) -> Path:
+    worktree_dir = repo_path / ".clo-worktrees" / worktree_name
+    worktree_dir.parent.mkdir(parents=True, exist_ok=True)
+    run_git("worktree", "add", "--detach", str(worktree_dir), branch, cwd=repo_path)
+    return worktree_dir
+
+
+def remove_worktree(repo_path: Path, worktree_path: Path) -> None:
+    try:
+        run_git("worktree", "remove", str(worktree_path), "--force", cwd=repo_path)
+    except GitError:
+        if worktree_path.exists():
+            shutil.rmtree(worktree_path)
+        try:
+            run_git("worktree", "prune", cwd=repo_path)
+        except GitError:
+            pass
+
+
+def cleanup_orphaned_worktrees(repo_path: Path, active_run_id: str | None = None) -> list[Path]:
+    worktrees_dir = repo_path / ".clo-worktrees"
+    if not worktrees_dir.exists():
+        return []
+
+    cleaned: list[Path] = []
+    for entry in worktrees_dir.iterdir():
+        if not entry.is_dir():
             continue
-        records.append(parse_commit_message(message, sha=sha))
-    return records
-
-
-def derive_best_experiment(
-    experiments: list[ExperimentRecord], policy: Policy
-) -> ExperimentRecord | None:
-    direction = policy.objective.direction.value
-    constraints = policy.constraints
-
-    best: ExperimentRecord | None = None
-    best_value: float | None = None
-
-    for exp in experiments:
-        if not exp.passed:
+        if active_run_id and active_run_id in entry.name:
             continue
-        if exp.primary_after is None:
-            continue
-        if not _satisfies_constraints(exp.metrics_after, constraints):
-            continue
-        if best_value is None or _is_better(exp.primary_after, best_value, direction):
-            best = exp
-            best_value = exp.primary_after
+        remove_worktree(repo_path, entry)
+        cleaned.append(entry)
 
-    return best
+    return cleaned
 
 
-def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> int:
-    direction = policy.objective.direction.value
-    constraints = policy.constraints
-
-    best_value: float | None = None
-    stall = 0
-
-    for exp in experiments:
-        if not exp.passed or exp.primary_after is None:
-            stall += 1
-            continue
-        if not _satisfies_constraints(exp.metrics_after, constraints):
-            stall += 1
-            continue
-        if best_value is None or _is_better(exp.primary_after, best_value, direction):
-            best_value = exp.primary_after
-            stall = 0
-        else:
-            stall += 1
-
-    return stall
+@contextmanager
+def worktree_context(repo_path: Path, branch: str, name: str) -> Generator[Path, None, None]:
+    worktree_path = create_worktree(repo_path, branch, name)
+    try:
+        yield worktree_path
+    finally:
+        remove_worktree(repo_path, worktree_path)
 
 
-def _satisfies_constraints(metrics: dict[str, float], constraints: dict[str, float]) -> bool:
-    for metric_name, threshold in constraints.items():
-        value = metrics.get(metric_name)
-        if value is None:
-            continue
-        if value > threshold:
-            return False
-    return True
+# ---------------------------------------------------------------------------
+# Memory I/O (absorbed from memory.py)
+# ---------------------------------------------------------------------------
+
+LESSONS_FILE = "clo/memory/lessons.md"
+FAILED_DIRECTIONS_FILE = "clo/memory/failed_directions.md"
 
 
-def _is_better(candidate: float, current_best: float, direction: str) -> bool:
-    if direction == "maximize":
-        return candidate > current_best
-    return candidate < current_best
+def read_lessons(repo_path: Path) -> str:
+    path = repo_path / LESSONS_FILE
+    if path.exists():
+        return path.read_text()
+    return ""
+
+
+def read_failed_directions(repo_path: Path) -> str:
+    path = repo_path / FAILED_DIRECTIONS_FILE
+    if path.exists():
+        return path.read_text()
+    return ""
+
+
+def append_lessons(repo_path: Path, lessons: list[Lesson]) -> None:
+    if not lessons:
+        return
+    path = repo_path / LESSONS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing = path.read_text() if path.exists() else ""
+    new_entries = "\n".join(f"## {lesson.title}\n\n{lesson.body}\n" for lesson in lessons)
+    path.write_text(existing + new_entries + "\n")
+
+
+def append_failed_directions(repo_path: Path, directions: list[FailedDirection]) -> None:
+    if not directions:
+        return
+    path = repo_path / FAILED_DIRECTIONS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing = path.read_text() if path.exists() else ""
+    new_entries = "\n".join(f"## {d.title}\n\n{d.body}\n\nReason: {d.reason}\n" for d in directions)
+    path.write_text(existing + new_entries + "\n")
+
+
+def write_memory_update(repo_path: Path, update: MemoryUpdate) -> None:
+    append_lessons(repo_path, update.lessons)
+    append_failed_directions(repo_path, update.failed_directions)
