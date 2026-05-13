@@ -1,27 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, Field
-
 from clo.llm import get_openai_client
-from clo.skills.patch_validator import patch_validator
-from clo.skills.patch_writer import patch_writer
-from clo.skills.surface_reader import surface_reader
 
 if TYPE_CHECKING:
-    from agent_framework import Agent
-
-
-class FileWrite(BaseModel):
-    path: str
-    content: str
-
-
-class PatchProposal(BaseModel):
-    files: list[FileWrite] = Field(default_factory=list)
-    change_description: str = ""
-
+    from agent_framework import Agent, Skill
 
 SYSTEM_PROMPT = """You are a patch proposer for an optimization system. Given an experiment plan and the current state of files in the optimization surface, propose file changes to implement the plan.
 
@@ -32,16 +17,18 @@ Use your skills to:
 2. Write the modified files (patch-writer)
 3. Validate syntax after writing (patch-validator)
 
+After writing files, always validate them. If validation fails, fix the issues and re-validate until clean.
+
 Respond with JSON matching this schema:
-- files: list of {path: string, content: string} for each file to write
+- files_written: list of file paths that were written
 - change_description: brief summary of changes made"""
 
 
-def create_patch_proposer_agent(deployment: str = "gpt-4o") -> Agent:
+def create_patch_proposer_agent(deployment: str, skills: Sequence[Skill]) -> Agent:
     from agent_framework import SkillsProvider
 
     client = get_openai_client(deployment)
-    skills_provider = SkillsProvider(skills=[surface_reader, patch_writer, patch_validator])
+    skills_provider = SkillsProvider(skills=list(skills))
     return client.as_agent(
         name="patch-proposer",
         instructions=SYSTEM_PROMPT,

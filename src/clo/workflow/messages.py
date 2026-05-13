@@ -68,7 +68,9 @@ class IterationContext:
     baseline_ref: str
 
 
-def store_iteration_context(ctx: WorkflowContext[Any, Any], msg: IterationInput) -> IterationContext:
+def store_iteration_context(
+    ctx: WorkflowContext[Any, Any], msg: IterationInput
+) -> IterationContext:
     iteration_ctx = IterationContext(
         repo_path=msg.repo_path,
         worktree_path=msg.worktree_path,

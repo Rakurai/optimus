@@ -43,7 +43,6 @@ graph TB
         fa_agent["failure_analyst agent"]
         ep_agent["experiment_planner agent"]
         pp_agent["patch_proposer agent"]
-        ms_llm["memory_summarizer (one-shot LLM)"]
     end
 
     subgraph Skills["Skills Layer"]
@@ -91,7 +90,7 @@ graph TB
     ep_exec --> ep_agent
     pp_exec --> pp_agent
     ev_exec --> clip
-    ms_exec --> ms_llm
+    ms_exec -.->|"deterministic"| ms_exec
 
     fa_agent --> hist
     fa_agent --> memr
@@ -110,7 +109,6 @@ graph TB
     fa_agent --> azure
     ep_agent --> azure
     pp_agent --> azure
-    ms_llm --> azure
 
     clip -.->|implements| protocol
     runloop --> manifest
@@ -120,7 +118,6 @@ graph TB
     fa_agent --> agentmodels
     ep_agent --> agentmodels
     pp_agent --> agentmodels
-    ms_llm --> agentmodels
 ```
 
 ---
@@ -167,22 +164,25 @@ IterationInput → [① failure_analyst] → AnalysisResult
                  [⑤ memory_summarizer] → IterationOutput
 ```
 
+The first three executors build per-iteration skills, create an LLM agent, construct a prompt, and call `agent.run()` with structured output parsing. The evaluator delegates to the runtime adapter. The memory summarizer uses deterministic logic to derive experiment records and memory updates. Constant-for-the-iteration state is stored in `IterationContext` via the `WorkflowContext` state bag.
+
 The outer loop in `run_loop.py` invokes this workflow repeatedly until a stop condition is met.
 
 ### Agents (`src/clo/agents/`)
 
-Each module provides `create_*_agent(deployment)` (real Azure OpenAI with Skills) and `mock_*()` (deterministic, for tests). Agents are hosted inside workflow executors.
+Each module provides `create_*_agent(deployment, skills)` which builds an Agent Framework agent backed by Azure OpenAI. Executors build per-iteration skills via factory closures (ADR-0004) and pass them in. Tests mock at the LLM boundary by patching `get_openai_client` (ADR-0003) — there are no separate mock functions.
 
 | Agent | Skills | Role |
 |-------|--------|------|
 | `failure_analyst` | history_explorer, memory_reader | Diagnose why the last experiment failed or underperformed |
 | `experiment_planner` | history_explorer, memory_reader | Propose a hypothesis, target surfaces, and change strategy |
 | `patch_proposer` | surface_reader, patch_writer, patch_validator | Write code changes in worktree; self-validate iteratively |
-| `memory_summarizer` | *(none — one-shot LLM call)* | Extract lessons and failed directions from experiment results |
+
+The `memory_summarizer` is not an LLM agent — it uses deterministic logic in its executor to derive experiment records and memory updates from metric comparisons.
 
 ### Skills (`src/clo/skills/`)
 
-Agent Framework `Skill` objects with `@skill.script()` methods exposed as LLM tools. Skills provide structured access to git history, the filesystem, and validation logic.
+Agent Framework `Skill` objects with `@skill.script()` methods exposed as LLM tools. Skills are built per-iteration via factory functions that close over context (worktree path, manifest, policy, branch) per ADR-0004.
 
 | Skill | Scripts | Consumers |
 |-------|---------|-----------|
@@ -198,7 +198,7 @@ Agent Framework `Skill` objects with `@skill.script()` methods exposed as LLM to
 
 ### LLM (`src/clo/llm.py`)
 
-Azure OpenAI client factory via `DefaultAzureCredential` + `AZURE_AI_PROJECT_ENDPOINT`. Provides `one_shot_structured_call()` for the memory summarizer. `CostTracker` accumulates token usage and estimated cost for budget enforcement.
+Azure OpenAI client factory via `DefaultAzureCredential` + `AZURE_AI_PROJECT_ENDPOINT`. Provides `get_openai_client(deployment)` used by agent modules and `one_shot_structured_call()` for standalone LLM calls. `CostTracker` accumulates token usage and estimated cost for budget enforcement.
 
 ---
 

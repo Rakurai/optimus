@@ -3,19 +3,24 @@
 Each executor is a node in the iteration workflow graph:
   failure_analyst -> experiment_planner -> patch_proposer -> evaluator -> memory_summarizer
 
-The first executor stores IterationContext in WorkflowContext state.
-Downstream executors retrieve it via get_iteration_context().
-Currently uses deterministic logic. Executors will call create_*_agent()
-with real LLM clients when agent integration is implemented (ADR-0003).
+The first three executors create real LLM agents with per-iteration skills (ADR-0003, ADR-0004).
+Tests mock at the LLM boundary by patching clo.llm.get_openai_client.
 """
 
 from __future__ import annotations
 
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from agent_framework import WorkflowContext, executor
 
+if TYPE_CHECKING:
+    from agent_framework import Skill
+
 from clo.adapters.base import RuntimeAdapter
+from clo.agents.experiment_planner import create_experiment_planner_agent
+from clo.agents.failure_analyst import create_failure_analyst_agent
+from clo.agents.patch_proposer import create_patch_proposer_agent
+from clo.core.git_ops import experiment_branch_name
 from clo.models.agents import (
     ExperimentPlan,
     FailedDirection,
@@ -26,10 +31,16 @@ from clo.models.agents import (
 )
 from clo.models.evaluation import EvaluationResult, ExecutionConfig
 from clo.models.experiment import ExperimentRecord
+from clo.skills.history_explorer import build_history_explorer
+from clo.skills.memory_reader import build_memory_reader
+from clo.skills.patch_validator import build_patch_validator
+from clo.skills.patch_writer import build_patch_writer
+from clo.skills.surface_reader import build_surface_reader
 
 from .messages import (
     AnalysisResult,
     EvalOutput,
+    IterationContext,
     IterationInput,
     IterationOutput,
     PatchOutput,
@@ -39,31 +50,131 @@ from .messages import (
 )
 
 
+def _build_analysis_skills(iteration_ctx: IterationContext) -> list[Skill]:
+    branch = experiment_branch_name(iteration_ctx.run_id)
+    return [
+        build_history_explorer(
+            branch=branch,
+            repo_path=iteration_ctx.repo_path,
+            policy=iteration_ctx.policy,
+        ),
+        build_memory_reader(repo_path=iteration_ctx.repo_path),
+    ]
+
+
+def _build_failure_analyst_prompt(iteration_ctx: IterationContext) -> str:
+    parts = [
+        f"Optimization objective: {iteration_ctx.policy.objective.primary_metric} "
+        f"({iteration_ctx.policy.objective.direction.value})",
+        f"\nBaseline metrics: {iteration_ctx.baseline_eval.aggregate_metrics}",
+    ]
+
+    if iteration_ctx.best_metrics:
+        parts.append(f"Current best metrics: {iteration_ctx.best_metrics}")
+
+    if iteration_ctx.history:
+        last = iteration_ctx.history[-1]
+        parts.append(
+            f"\nLast experiment ({last.experiment_id}): "
+            f"passed={last.passed}, "
+            f"{last.primary_metric}: {last.primary_before} -> {last.primary_after}"
+            f"\nHypothesis: {last.hypothesis}"
+            f"\nChange: {last.change_description}"
+        )
+    else:
+        parts.append("\nThis is the first experiment — no prior results to analyze.")
+
+    parts.append(
+        "\nUse your history-explorer and memory-reader skills to examine past experiments "
+        "and lessons, then provide your analysis."
+    )
+    return "\n".join(parts)
+
+
+def _build_experiment_planner_prompt(
+    analysis: FailureAnalysis, iteration_ctx: IterationContext
+) -> str:
+    surface_desc = ", ".join(f"{e.id} ({e.kind}: {e.path})" for e in iteration_ctx.manifest.surface)
+    parts = [
+        f"Optimization objective: {iteration_ctx.policy.objective.primary_metric} "
+        f"({iteration_ctx.policy.objective.direction.value})",
+        f"\nAvailable surfaces: {surface_desc}",
+        f"\nFailure analysis:",
+        f"  Root causes: {analysis.root_causes}",
+        f"  Failure modes: {analysis.failure_modes}",
+        f"  Metric analysis: {analysis.metric_analysis}",
+        f"  Recommendations: {analysis.recommendations}",
+    ]
+
+    if iteration_ctx.best_metrics:
+        parts.append(f"\nCurrent best metrics: {iteration_ctx.best_metrics}")
+
+    parts.append(
+        "\nUse your history-explorer and memory-reader skills to review what has been "
+        "tried before, then propose your experiment plan."
+    )
+    return "\n".join(parts)
+
+
+def _build_patch_proposer_prompt(plan: ExperimentPlan) -> str:
+    parts = [
+        f"Experiment plan:",
+        f"  Hypothesis: {plan.hypothesis}",
+        f"  Target surfaces: {plan.target_surfaces}",
+        f"  Change strategy: {plan.change_strategy}",
+        f"  Expected impact: {plan.expected_impact}",
+        "\nInstructions:",
+        "1. Use surface-reader to read the current contents of target files",
+        "2. Use patch-writer to write your changes",
+        "3. Use patch-validator to check syntax and surface compliance",
+        "4. If validation fails, fix the issues and re-validate",
+        "5. Report what files you wrote and describe the changes",
+    ]
+    return "\n".join(parts)
+
+
 @executor(id="failure_analyst")
 async def failure_analyst_executor(
     msg: IterationInput, ctx: WorkflowContext[AnalysisResult]
 ) -> None:
-    store_iteration_context(ctx, msg)
+    iteration_ctx = store_iteration_context(ctx, msg)
 
-    analysis = FailureAnalysis(
-        root_causes=["Primary metric underperforming baseline"],
-        failure_modes=["Low recall on structured data"],
-        metric_analysis="Primary metric shows room for improvement.",
-        recommendations=["Improve prompt specificity for table extraction"],
-    )
+    deployment = iteration_ctx.policy.optimizer.deployment
+    skills = _build_analysis_skills(iteration_ctx)
+    agent = create_failure_analyst_agent(deployment, skills)
+    prompt = _build_failure_analyst_prompt(iteration_ctx)
+
+    response = await agent.run(prompt, options={"response_format": FailureAnalysis})
+    analysis = response.value
+    if analysis is None:
+        analysis = FailureAnalysis(
+            root_causes=["Unable to produce analysis"],
+            metric_analysis="Analysis unavailable",
+        )
+
     await ctx.send_message(AnalysisResult(failure_analysis=analysis))
 
 
 @executor(id="experiment_planner")
 async def experiment_planner_executor(
-    _msg: AnalysisResult, ctx: WorkflowContext[PlanResult]
+    msg: AnalysisResult, ctx: WorkflowContext[PlanResult]
 ) -> None:
-    plan = ExperimentPlan(
-        hypothesis="Improve prompt with explicit table structure instructions",
-        target_surfaces=["prompt.main"],
-        change_strategy="Add row/column preservation directives to the main prompt",
-        expected_impact="field_f1 +0.03",
-    )
+    iteration_ctx = get_iteration_context(ctx)
+
+    deployment = iteration_ctx.policy.optimizer.deployment
+    skills = _build_analysis_skills(iteration_ctx)
+    agent = create_experiment_planner_agent(deployment, skills)
+    prompt = _build_experiment_planner_prompt(msg.failure_analysis, iteration_ctx)
+
+    response = await agent.run(prompt, options={"response_format": ExperimentPlan})
+    plan = response.value
+    if plan is None:
+        plan = ExperimentPlan(
+            hypothesis="Unable to produce experiment plan",
+            stop_recommendation=True,
+            stop_reason="Planner could not generate a plan",
+        )
+
     await ctx.send_message(
         PlanResult(
             experiment_plan=plan,
@@ -82,19 +193,31 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
     iteration_ctx = get_iteration_context(ctx)
     plan = msg.experiment_plan
 
-    files_written: list[str] = []
-    for entry in iteration_ctx.manifest.surface:
-        if entry.id in plan.target_surfaces:
-            target = iteration_ctx.worktree_path / entry.path
-            if not entry.directory:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(f"# Improved: {plan.hypothesis}\nOptimized content.\n")
-                files_written.append(entry.path)
+    deployment = iteration_ctx.policy.optimizer.deployment
+    skills = [
+        build_surface_reader(
+            worktree_path=iteration_ctx.worktree_path,
+            manifest=iteration_ctx.manifest,
+        ),
+        build_patch_writer(
+            worktree_path=iteration_ctx.worktree_path,
+            manifest=iteration_ctx.manifest,
+        ),
+        build_patch_validator(
+            worktree_path=iteration_ctx.worktree_path,
+            manifest=iteration_ctx.manifest,
+            baseline_ref=iteration_ctx.baseline_ref,
+        ),
+    ]
+    agent = create_patch_proposer_agent(deployment, skills)
+    prompt = _build_patch_proposer_prompt(plan)
 
-    patch_result = PatchResult(
-        files_written=files_written,
-        change_description=f"Mock patch for: {plan.hypothesis}",
-    )
+    response = await agent.run(prompt, options={"response_format": PatchResult})
+    patch_result = response.value
+    if patch_result is None:
+        await ctx.send_message(PatchOutput(validation_failure=["agent_produced_no_output"]))
+        return
+
     await ctx.send_message(PatchOutput(patch_result=patch_result))
 
 

@@ -1,9 +1,19 @@
+"""Test workflow executors via _original_func with mocked LLM client (ADR-0003).
+
+Tests mock at the LLM boundary — patching clo.llm.get_openai_client — so that
+executors exercise the real code path (skill construction, agent creation, prompt
+building) with a mock client that returns canned structured responses.
+"""
+
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from pydantic import BaseModel
 
 from clo.models.agents import (
     ExperimentPlan,
@@ -49,6 +59,20 @@ class MockContext:
         return self._state[key]
 
 
+def _mock_agent_for(value: BaseModel) -> MagicMock:
+    """Build a mock OpenAIChatCompletionClient whose .as_agent().run() returns value."""
+    mock_response = MagicMock()
+    mock_response.value = value
+
+    mock_agent = MagicMock()
+    mock_agent.run = AsyncMock(return_value=mock_response)
+
+    mock_client = MagicMock()
+    mock_client.as_agent.return_value = mock_agent
+
+    return mock_client
+
+
 def _make_manifest(tmp_path: Path) -> Manifest:
     prompt_path = tmp_path / "plugin" / "prompts" / "main.md"
     prompt_path.parent.mkdir(parents=True, exist_ok=True)
@@ -86,16 +110,44 @@ class TestFailureAnalystExecutor:
     def test_produces_analysis(self, tmp_path: Path) -> None:
         msg = _make_iteration_input(tmp_path)
         ctx = MockContext()
-        asyncio.run(failure_analyst_executor._original_func(msg, ctx))
+        canned = FailureAnalysis(
+            root_causes=["Low recall on structured data"],
+            failure_modes=["Missing table headers"],
+            metric_analysis="f1 at 0.85, room for improvement",
+            recommendations=["Add explicit table extraction instructions"],
+        )
+        mock_client = _mock_agent_for(canned)
+
+        with patch("clo.agents.failure_analyst.get_openai_client", return_value=mock_client):
+            asyncio.run(failure_analyst_executor._original_func(msg, ctx))
+
         assert len(ctx.messages) == 1
         result = ctx.messages[0]
         assert isinstance(result, AnalysisResult)
         assert isinstance(result.failure_analysis, FailureAnalysis)
-        assert len(result.failure_analysis.root_causes) > 0
+        assert result.failure_analysis.root_causes == ["Low recall on structured data"]
+
+        mock_client.as_agent.assert_called_once()
+        mock_agent = mock_client.as_agent.return_value
+        mock_agent.run.assert_called_once()
+
+    def test_handles_none_response(self, tmp_path: Path) -> None:
+        msg = _make_iteration_input(tmp_path)
+        ctx = MockContext()
+        mock_client = _mock_agent_for(FailureAnalysis())
+        mock_client.as_agent.return_value.run = AsyncMock(return_value=MagicMock(value=None))
+
+        with patch("clo.agents.failure_analyst.get_openai_client", return_value=mock_client):
+            asyncio.run(failure_analyst_executor._original_func(msg, ctx))
+
+        result = ctx.messages[0]
+        assert isinstance(result, AnalysisResult)
+        assert "Unable to produce analysis" in result.failure_analysis.root_causes
 
 
 class TestExperimentPlannerExecutor:
     def test_produces_plan(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
         analysis = FailureAnalysis(
             root_causes=["test"],
             failure_modes=[],
@@ -104,11 +156,45 @@ class TestExperimentPlannerExecutor:
         )
         msg = AnalysisResult(failure_analysis=analysis)
         ctx = MockContext()
-        asyncio.run(experiment_planner_executor._original_func(msg, ctx))
+        store_iteration_context(ctx, inp)
+
+        canned = ExperimentPlan(
+            hypothesis="Add table structure instructions to prompt",
+            target_surfaces=["prompt.main"],
+            change_strategy="Add row/column preservation directives",
+            expected_impact="field_f1 +0.03",
+        )
+        mock_client = _mock_agent_for(canned)
+
+        with patch("clo.agents.experiment_planner.get_openai_client", return_value=mock_client):
+            asyncio.run(experiment_planner_executor._original_func(msg, ctx))
+
         assert len(ctx.messages) == 1
         result = ctx.messages[0]
         assert isinstance(result, PlanResult)
-        assert result.experiment_plan.hypothesis != ""
+        assert result.experiment_plan.hypothesis == "Add table structure instructions to prompt"
+        assert result.stop_recommendation is False
+
+    def test_stop_recommendation(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        msg = AnalysisResult(failure_analysis=FailureAnalysis(metric_analysis="converged"))
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+
+        canned = ExperimentPlan(
+            hypothesis="No further improvement possible",
+            stop_recommendation=True,
+            stop_reason="Metrics have converged",
+        )
+        mock_client = _mock_agent_for(canned)
+
+        with patch("clo.agents.experiment_planner.get_openai_client", return_value=mock_client):
+            asyncio.run(experiment_planner_executor._original_func(msg, ctx))
+
+        result = ctx.messages[0]
+        assert isinstance(result, PlanResult)
+        assert result.stop_recommendation is True
+        assert result.stop_reason == "Metrics have converged"
 
 
 class TestPatchProposerExecutor:
@@ -123,13 +209,35 @@ class TestPatchProposerExecutor:
         msg = PlanResult(experiment_plan=plan)
         ctx = MockContext()
         store_iteration_context(ctx, inp)
-        asyncio.run(patch_proposer_executor._original_func(msg, ctx))
+
+        canned = PatchResult(
+            files_written=["plugin/prompts/main.md"],
+            change_description="Added table extraction instructions",
+        )
+
+        mock_response = MagicMock()
+        mock_response.value = canned
+
+        mock_agent = MagicMock()
+
+        async def mock_run(*args: Any, **kwargs: Any) -> Any:
+            (tmp_path / "plugin" / "prompts" / "main.md").write_text(
+                "# Improved prompt\nExtract tables with structure.\n"
+            )
+            return mock_response
+
+        mock_agent.run = mock_run
+        mock_client = MagicMock()
+        mock_client.as_agent.return_value = mock_agent
+
+        with patch("clo.agents.patch_proposer.get_openai_client", return_value=mock_client):
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))
+
         assert len(ctx.messages) == 1
         result = ctx.messages[0]
         assert isinstance(result, PatchOutput)
         assert result.patch_result is not None
         assert "plugin/prompts/main.md" in result.patch_result.files_written
-        assert (tmp_path / "plugin" / "prompts" / "main.md").exists()
 
     def test_stop_recommendation_skips_patch(self, tmp_path: Path) -> None:
         plan = ExperimentPlan(
@@ -142,10 +250,34 @@ class TestPatchProposerExecutor:
         )
         msg = PlanResult(experiment_plan=plan, stop_recommendation=True)
         ctx = MockContext()
+
         asyncio.run(patch_proposer_executor._original_func(msg, ctx))
+
         result = ctx.messages[0]
         assert isinstance(result, PatchOutput)
         assert result.validation_failure == ["stop_recommended"]
+
+    def test_none_response_sends_validation_failure(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        plan = ExperimentPlan(
+            hypothesis="Improve prompt",
+            target_surfaces=["prompt.main"],
+            change_strategy="test",
+            expected_impact="test",
+        )
+        msg = PlanResult(experiment_plan=plan)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+
+        mock_client = _mock_agent_for(PatchResult())
+        mock_client.as_agent.return_value.run = AsyncMock(return_value=MagicMock(value=None))
+
+        with patch("clo.agents.patch_proposer.get_openai_client", return_value=mock_client):
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))
+
+        result = ctx.messages[0]
+        assert isinstance(result, PatchOutput)
+        assert "agent_produced_no_output" in result.validation_failure
 
 
 class TestMemorySummarizerExecutor:

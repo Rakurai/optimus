@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -9,6 +11,7 @@ from clo.adapters.cli_process import CLIProcessAdapter
 from clo.core.git_ops import branch_exists, get_experiment_log, init_repo, run_git
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, derive_run_state, optimize
+from clo.models.agents import ExperimentPlan, FailureAnalysis, PatchResult
 from clo.models.experiment import RunStatus
 
 
@@ -84,17 +87,104 @@ stop_conditions:
     return repo
 
 
+def _mock_analyst_client() -> MagicMock:
+    """Mock client for failure_analyst: returns canned FailureAnalysis."""
+    canned = FailureAnalysis(
+        root_causes=["Low recall on structured data"],
+        failure_modes=["Missing headers"],
+        metric_analysis="Baseline field_f1 at 0.82",
+        recommendations=["Add table extraction instructions"],
+    )
+    response = MagicMock()
+    response.value = canned
+
+    agent = MagicMock()
+    agent.run = AsyncMock(return_value=response)
+
+    client = MagicMock()
+    client.as_agent.return_value = agent
+    return client
+
+
+def _mock_planner_client() -> MagicMock:
+    """Mock client for experiment_planner: returns canned ExperimentPlan."""
+    canned = ExperimentPlan(
+        hypothesis="Add table structure instructions to prompt",
+        target_surfaces=["prompt.main"],
+        change_strategy="Add row/column preservation directives",
+        expected_impact="field_f1 +0.03",
+    )
+    response = MagicMock()
+    response.value = canned
+
+    agent = MagicMock()
+    agent.run = AsyncMock(return_value=response)
+
+    client = MagicMock()
+    client.as_agent.return_value = agent
+    return client
+
+
+def _mock_patcher_client(repo_path: Path) -> MagicMock:
+    """Mock client for patch_proposer: writes files to worktree and returns PatchResult."""
+    iteration: list[int] = [0]
+
+    response = MagicMock()
+    response.value = PatchResult(
+        files_written=["plugin/prompts/main.md"],
+        change_description="Improved prompt with table extraction",
+    )
+
+    async def mock_run(*args: Any, **kwargs: Any) -> Any:
+        wt_dir = repo_path / ".clo-worktrees"
+        for wt in wt_dir.iterdir():
+            if wt.is_dir():
+                prompt = wt / "plugin" / "prompts" / "main.md"
+                n = iteration[0] + 1
+                lines = ["Extract fields from document."] + [
+                    f"Table extraction instruction {i + 1}." for i in range(2 * n + 1)
+                ]
+                prompt.write_text("\n".join(lines) + "\n")
+                break
+        iteration[0] += 1
+        return response
+
+    agent = MagicMock()
+    agent.run = mock_run
+
+    client = MagicMock()
+    client.as_agent.return_value = agent
+    return client
+
+
+def _patch_all_agents(plugin_repo: Path) -> tuple[Any, Any, Any]:
+    """Return three context managers patching get_openai_client for each agent module."""
+    return (
+        patch("clo.agents.failure_analyst.get_openai_client", return_value=_mock_analyst_client()),
+        patch(
+            "clo.agents.experiment_planner.get_openai_client",
+            return_value=_mock_planner_client(),
+        ),
+        patch(
+            "clo.agents.patch_proposer.get_openai_client",
+            return_value=_mock_patcher_client(plugin_repo),
+        ),
+    )
+
+
 class TestOptimizeLoop:
     def test_full_loop_with_mock_agents(self, plugin_repo: Path) -> None:
-        ctx = PluginContext.load(plugin_repo)
+        p1, p2, p3 = _patch_all_agents(plugin_repo)
+        with p1, p2, p3:
+            ctx = PluginContext.load(plugin_repo)
 
-        config = RunConfig(
-            plugin_ctx=ctx,
-            adapter=CLIProcessAdapter(),
-            run_id="run-test-001",
-        )
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLIProcessAdapter(),
+                run_id="run-test-001",
+            )
 
-        result = optimize(config)
+            result = optimize(config)
 
         assert result.status == RunStatus.completed
         assert result.run_id == "run-test-001"
@@ -110,14 +200,16 @@ class TestOptimizeLoop:
 
 class TestDeriveRunState:
     def test_derive_from_committed_experiments(self, plugin_repo: Path) -> None:
-        ctx = PluginContext.load(plugin_repo)
+        p1, p2, p3 = _patch_all_agents(plugin_repo)
+        with p1, p2, p3:
+            ctx = PluginContext.load(plugin_repo)
 
-        config = RunConfig(
-            plugin_ctx=ctx,
-            adapter=CLIProcessAdapter(),
-            run_id="run-state-001",
-        )
-        optimize(config)
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLIProcessAdapter(),
+                run_id="run-state-001",
+            )
+            optimize(config)
 
         assert ctx.policy is not None
         branch = "clo/experiments/run-state-001"

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -22,6 +23,7 @@ from clo.core.git_ops import (
 )
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, derive_run_state, optimize
+from clo.models.agents import ExperimentPlan, FailureAnalysis, PatchResult
 from clo.models.experiment import RunStatus
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
@@ -46,6 +48,50 @@ def _setup_plugin_repo(tmp_path: Path) -> Path:
     return repo
 
 
+def _mock_agent_for(value: object) -> MagicMock:
+    """Build a mock OpenAIChatCompletionClient whose .as_agent().run() returns value."""
+    response = MagicMock()
+    response.value = value
+
+    agent = MagicMock()
+    agent.run = AsyncMock(return_value=response)
+
+    client = MagicMock()
+    client.as_agent.return_value = agent
+    return client
+
+
+def _patch_agents():
+    """Context managers patching get_openai_client for the three agent modules."""
+    analyst = _mock_agent_for(
+        FailureAnalysis(
+            root_causes=["Low recall"],
+            failure_modes=["Missing fields"],
+            metric_analysis="field_f1 at baseline",
+            recommendations=["Improve extraction"],
+        )
+    )
+    planner = _mock_agent_for(
+        ExperimentPlan(
+            hypothesis="Improve prompt instructions",
+            target_surfaces=["prompt.main"],
+            change_strategy="Add extraction directives",
+            expected_impact="field_f1 +0.02",
+        )
+    )
+    patcher = _mock_agent_for(
+        PatchResult(
+            files_written=["plugin/prompts/main.md"],
+            change_description="Added extraction directives",
+        )
+    )
+    return (
+        patch("clo.agents.failure_analyst.get_openai_client", return_value=analyst),
+        patch("clo.agents.experiment_planner.get_openai_client", return_value=planner),
+        patch("clo.agents.patch_proposer.get_openai_client", return_value=patcher),
+    )
+
+
 class TestGoldenPath:
     """Full optimization run: baseline → experiments → stop → verify git state."""
 
@@ -54,13 +100,14 @@ class TestGoldenPath:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 3
 
-        config = RunConfig(
-            plugin_ctx=ctx,
-            adapter=CLIProcessAdapter(),
-            run_id="e2e-golden-001",
-        )
-
-        result = optimize(config)
+        p1, p2, p3 = _patch_agents()
+        with p1, p2, p3:
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLIProcessAdapter(),
+                run_id="e2e-golden-001",
+            )
+            result = optimize(config)
 
         assert result.status == RunStatus.completed
         assert result.run_id == "e2e-golden-001"
@@ -75,12 +122,14 @@ class TestGoldenPath:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 2
 
-        config = RunConfig(
-            plugin_ctx=ctx,
-            adapter=CLIProcessAdapter(),
-            run_id="e2e-history-001",
-        )
-        optimize(config)
+        p1, p2, p3 = _patch_agents()
+        with p1, p2, p3:
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLIProcessAdapter(),
+                run_id="e2e-history-001",
+            )
+            optimize(config)
 
         branch = "clo/experiments/e2e-history-001"
         records = get_experiment_log(branch, cwd=repo)
@@ -96,12 +145,14 @@ class TestGoldenPath:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 3
 
-        config = RunConfig(
-            plugin_ctx=ctx,
-            adapter=CLIProcessAdapter(),
-            run_id="e2e-state-001",
-        )
-        optimize(config)
+        p1, p2, p3 = _patch_agents()
+        with p1, p2, p3:
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLIProcessAdapter(),
+                run_id="e2e-state-001",
+            )
+            optimize(config)
 
         branch = "clo/experiments/e2e-state-001"
         state = derive_run_state(branch, ctx.policy, cwd=repo)
@@ -115,12 +166,14 @@ class TestGoldenPath:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 2
 
-        config = RunConfig(
-            plugin_ctx=ctx,
-            adapter=CLIProcessAdapter(),
-            run_id="e2e-memory-001",
-        )
-        optimize(config)
+        p1, p2, p3 = _patch_agents()
+        with p1, p2, p3:
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLIProcessAdapter(),
+                run_id="e2e-memory-001",
+            )
+            optimize(config)
 
         branch = "clo/experiments/e2e-memory-001"
         log = run_git("log", "--oneline", branch, cwd=repo)
@@ -135,12 +188,14 @@ class TestStopConditions:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 2
 
-        config = RunConfig(
-            plugin_ctx=ctx,
-            adapter=CLIProcessAdapter(),
-            run_id="e2e-stop-iter",
-        )
-        result = optimize(config)
+        p1, p2, p3 = _patch_agents()
+        with p1, p2, p3:
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLIProcessAdapter(),
+                run_id="e2e-stop-iter",
+            )
+            result = optimize(config)
 
         assert result.total_experiments == 2
         assert "max_iterations" in result.stop_reason
@@ -151,12 +206,14 @@ class TestStopConditions:
         ctx.policy.stop_conditions.max_iterations = 50
         ctx.policy.stop_conditions.no_improvement_after = 2
 
-        config = RunConfig(
-            plugin_ctx=ctx,
-            adapter=CLIProcessAdapter(),
-            run_id="e2e-stop-stall",
-        )
-        result = optimize(config)
+        p1, p2, p3 = _patch_agents()
+        with p1, p2, p3:
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLIProcessAdapter(),
+                run_id="e2e-stop-stall",
+            )
+            result = optimize(config)
 
         assert result.status == RunStatus.completed
         assert "no_improvement_after" in result.stop_reason
