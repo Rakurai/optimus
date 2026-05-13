@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from clo.core.git_ops import GitError, run_git
+from clo.core.git_ops import list_branches
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 
@@ -111,12 +111,7 @@ def _load_policy(path: Path) -> Policy:
 
 def find_experiment_branches(cwd: Path) -> list[str]:
     """Return all clo/experiments/* branches, sorted."""
-    try:
-        output = run_git("branch", "--list", "clo/experiments/*", cwd=cwd)
-    except GitError:
-        return []
-    branches = [b.strip().lstrip("* ") for b in output.splitlines() if b.strip()]
-    return sorted(branches)
+    return list_branches("clo/experiments/*", cwd=cwd)
 
 
 def find_latest_experiment_branch(cwd: Path) -> str:

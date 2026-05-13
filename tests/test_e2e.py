@@ -15,11 +15,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from clo.adapters.cli_process import CLIProcessAdapter
+import git
+
 from clo.core.git_ops import (
+    add_and_commit,
     branch_exists,
     get_experiment_log,
     init_repo,
-    run_git,
 )
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, derive_run_state, optimize
@@ -43,8 +45,7 @@ def _setup_plugin_repo(tmp_path: Path) -> Path:
     manifest_path.write_text(json.dumps(manifest_data, indent=2))
 
     init_repo(repo)
-    run_git("add", "-A", cwd=repo)
-    run_git("commit", "-m", "initial setup", cwd=repo)
+    add_and_commit("initial setup", cwd=repo)
     return repo
 
 
@@ -176,7 +177,7 @@ class TestGoldenPath:
             optimize(config)
 
         branch = "clo/experiments/e2e-memory-001"
-        log = run_git("log", "--oneline", branch, cwd=repo)
+        log = git.Repo(repo).git.log("--oneline", branch)
         assert "update memory" in log
 
 
@@ -227,8 +228,7 @@ class TestBaselineFailure:
         ctx = PluginContext.load(repo)
 
         (repo / "clo" / "evaluator.py").write_text("import sys; sys.exit(1)\n")
-        run_git("add", "-A", cwd=repo)
-        run_git("commit", "-m", "break evaluator", cwd=repo)
+        add_and_commit("break evaluator", cwd=repo)
 
         config = RunConfig(
             plugin_ctx=ctx,

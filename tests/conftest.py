@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from clo.core.git_ops import init_repo, run_git
+from clo.core.git_ops import add_and_commit, init_repo
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -11,8 +11,7 @@ FIXTURES_DIR = Path(__file__).parent / "fixtures"
 def git_repo(tmp_path: Path) -> Path:
     init_repo(tmp_path)
     (tmp_path / "README.md").write_text("# Test\n")
-    run_git("add", "-A", cwd=tmp_path)
-    run_git("commit", "-m", "initial commit", cwd=tmp_path)
+    add_and_commit("initial commit", cwd=tmp_path)
     return tmp_path
 
 

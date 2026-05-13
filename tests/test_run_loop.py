@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from clo.adapters.cli_process import CLIProcessAdapter
-from clo.core.git_ops import branch_exists, get_experiment_log, init_repo, run_git
+from clo.core.git_ops import add_and_commit, branch_exists, get_experiment_log, init_repo
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, derive_run_state, optimize
 from clo.models.agents import ExperimentPlan, FailureAnalysis, PatchResult
@@ -82,8 +82,7 @@ stop_conditions:
     (clo_dir / "policy.yaml").write_text(policy_yaml)
     (clo_dir / "evaluator.py").write_text(EVALUATOR_TEMPLATE)
 
-    run_git("add", "-A", cwd=repo)
-    run_git("commit", "-m", "initial plugin setup", cwd=repo)
+    add_and_commit("initial plugin setup", cwd=repo)
     return repo
 
 

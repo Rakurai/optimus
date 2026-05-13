@@ -5,11 +5,11 @@ from pathlib import Path
 import pytest
 
 from clo.core.git_ops import (
+    checkout_branch,
     cleanup_orphaned_worktrees,
     create_branch,
     create_worktree,
     remove_worktree,
-    run_git,
     worktree_context,
 )
 
@@ -17,7 +17,7 @@ from clo.core.git_ops import (
 class TestWorktreeLifecycle:
     def test_create_and_remove(self, git_repo: Path) -> None:
         create_branch("test-branch", cwd=git_repo)
-        run_git("checkout", "main", cwd=git_repo)
+        checkout_branch("main", cwd=git_repo)
 
         wt = create_worktree(git_repo, "test-branch", "wt-test")
         assert wt.exists()
@@ -28,7 +28,7 @@ class TestWorktreeLifecycle:
 
     def test_context_manager_cleans_up(self, git_repo: Path) -> None:
         create_branch("ctx-branch", cwd=git_repo)
-        run_git("checkout", "main", cwd=git_repo)
+        checkout_branch("main", cwd=git_repo)
 
         with worktree_context(git_repo, "ctx-branch", "wt-ctx") as wt:
             assert wt.exists()
@@ -38,7 +38,7 @@ class TestWorktreeLifecycle:
 
     def test_context_manager_cleans_up_on_exception(self, git_repo: Path) -> None:
         create_branch("exc-branch", cwd=git_repo)
-        run_git("checkout", "main", cwd=git_repo)
+        checkout_branch("main", cwd=git_repo)
 
         with pytest.raises(RuntimeError):
             with worktree_context(git_repo, "exc-branch", "wt-exc") as wt:
@@ -51,7 +51,7 @@ class TestWorktreeLifecycle:
 class TestCleanupOrphaned:
     def test_removes_stale_worktrees(self, git_repo: Path) -> None:
         create_branch("stale-branch", cwd=git_repo)
-        run_git("checkout", "main", cwd=git_repo)
+        checkout_branch("main", cwd=git_repo)
 
         wt = create_worktree(git_repo, "stale-branch", "stale-run-old")
         assert wt.exists()
@@ -62,7 +62,7 @@ class TestCleanupOrphaned:
 
     def test_preserves_active_worktrees(self, git_repo: Path) -> None:
         create_branch("active-branch", cwd=git_repo)
-        run_git("checkout", "main", cwd=git_repo)
+        checkout_branch("main", cwd=git_repo)
 
         wt = create_worktree(git_repo, "active-branch", "wt-run-current")
         assert wt.exists()

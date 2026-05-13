@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import git
+
 from clo.core.git_ops import (
+    add_and_commit,
     commit_experiment,
     create_branch,
     experiment_branch_name,
     init_repo,
-    run_git,
 )
 from clo.skills.history_explorer import (
     get_best_experiment,
@@ -29,8 +31,7 @@ def _setup_repo_with_experiments(tmp_path: Path) -> tuple[Path, str]:
     repo.mkdir()
     init_repo(repo)
     (repo / "README.md").write_text("test")
-    run_git("add", "-A", cwd=repo)
-    run_git("commit", "-m", "init", cwd=repo)
+    add_and_commit("init", cwd=repo)
 
     branch = experiment_branch_name("run-test")
     create_branch(branch, cwd=repo)
@@ -206,13 +207,11 @@ class TestPatchValidator:
     def test_diff_summary(self, tmp_path: Path) -> None:
         init_repo(tmp_path)
         (tmp_path / "file.txt").write_text("initial")
-        run_git("add", "-A", cwd=tmp_path)
-        run_git("commit", "-m", "init", cwd=tmp_path)
-        baseline = run_git("rev-parse", "HEAD", cwd=tmp_path)
+        add_and_commit("init", cwd=tmp_path)
+        baseline = git.Repo(tmp_path).head.commit.hexsha
 
         (tmp_path / "file.txt").write_text("changed")
-        run_git("add", "-A", cwd=tmp_path)
-        run_git("commit", "-m", "change", cwd=tmp_path)
+        add_and_commit("change", cwd=tmp_path)
 
         result = diff_summary(str(tmp_path), baseline)
         assert "file.txt" in result

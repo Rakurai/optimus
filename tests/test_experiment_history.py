@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import git
+
 from clo.core.experiment_history import (
     RawCommit,
     derive_best_experiment,
@@ -12,7 +14,6 @@ from clo.core.experiment_history import (
 from clo.core.git_ops import (
     commit_experiment,
     get_head_sha,
-    run_git,
 )
 from clo.models.experiment import ExperimentRecord
 from clo.models.policy import Policy
@@ -63,7 +64,7 @@ class TestParseCommitMessage:
             cwd=git_repo,
         )
         sha = get_head_sha(cwd=git_repo)
-        message = run_git("log", "-1", "--format=%B", cwd=git_repo)
+        message = git.Repo(git_repo).head.commit.message
         record = parse_commit_message(message, sha=sha)
 
         assert record.run_id == "run-20260511-143022"
@@ -92,7 +93,7 @@ class TestParseCommitMessage:
             failure_summary="OOM during generation",
             cwd=git_repo,
         )
-        message = run_git("log", "-1", "--format=%B", cwd=git_repo)
+        message = git.Repo(git_repo).head.commit.message
         record = parse_commit_message(message)
 
         assert record.passed is False

@@ -14,7 +14,7 @@ from clo.cli.app import (
     output_error,
     output_result,
 )
-from clo.core.git_ops import GitError, get_experiment_log, run_git
+from clo.core.git_ops import GitError, checkout_paths, get_experiment_log
 from clo.core.plugin_context import (
     NoBranchesError,
     PluginContext,
@@ -62,16 +62,10 @@ def apply_cmd(
         exclude_paths.append("clo/memory/")
 
     try:
-        run_git(
-            "checkout",
-            best.commit_sha,
-            "--",
-            ".",
-            cwd=base,
-        )
+        checkout_paths(best.commit_sha, ["."], cwd=base)
         for exclude in exclude_paths:
             with contextlib.suppress(GitError):
-                run_git("checkout", "HEAD", "--", exclude, cwd=base)
+                checkout_paths("HEAD", [exclude], cwd=base)
     except GitError as e:
         output_error("APPLY_FAILED", f"Failed to apply: {e}", output)
         return

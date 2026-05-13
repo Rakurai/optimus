@@ -10,7 +10,9 @@ from pydantic import Field as PydField
 from clo.adapters.base import RuntimeAdapter
 from clo.core.experiment_history import derive_best_experiment, derive_stall_count
 from clo.core.git_ops import (
+    add_and_commit,
     branch_exists,
+    checkout_branch,
     cleanup_orphaned_worktrees,
     commit_experiment,
     create_branch,
@@ -19,7 +21,6 @@ from clo.core.git_ops import (
     generate_run_id,
     get_experiment_log,
     get_head_sha,
-    run_git,
     worktree_context,
     write_memory_update,
 )
@@ -82,10 +83,13 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     if not branch_exists(branch, cwd=repo_path):
         create_branch(branch, cwd=repo_path)
         if config.plugin_ctx.paths.policy.exists():
-            run_git("add", str(config.plugin_ctx.paths.policy), cwd=repo_path)
-            run_git("commit", "--allow-empty", "-m", f"clo: start run {run_id}", cwd=repo_path)
+            add_and_commit(
+                f"clo: start run {run_id}",
+                cwd=repo_path,
+                paths=[str(config.plugin_ctx.paths.policy)],
+            )
     else:
-        run_git("checkout", branch, cwd=repo_path)
+        checkout_branch(branch, cwd=repo_path)
 
     progress.emit(
         ProgressEvent(
@@ -111,7 +115,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     )
 
     if not baseline_eval.passed:
-        run_git("checkout", original_branch, cwd=repo_path)
+        checkout_branch(original_branch, cwd=repo_path)
         return RunResult(
             run_id=run_id,
             status=RunStatus.aborted,
@@ -190,16 +194,12 @@ async def _optimize_async(config: RunConfig) -> RunResult:
 
         if result.memory_update:
             write_memory_update(repo_path, result.memory_update)
-            run_git("add", "-A", cwd=repo_path)
-            run_git(
-                "commit",
-                "--allow-empty",
-                "-m",
+            add_and_commit(
                 f"clo: update memory after {exp_id}",
                 cwd=repo_path,
             )
 
-    run_git("checkout", original_branch, cwd=repo_path)
+    checkout_branch(original_branch, cwd=repo_path)
 
     return RunResult(
         run_id=run_id,

@@ -16,7 +16,9 @@ from clo.core.plugin_context import (
     find_experiment_branches,
     find_latest_experiment_branch,
 )
-from clo.core.git_ops import init_repo, run_git
+import git
+
+from clo.core.git_ops import add_and_commit, init_repo
 
 
 MANIFEST_DATA = {
@@ -105,19 +107,18 @@ class TestBranchDiscovery:
     def test_no_branches(self, tmp_path: Path) -> None:
         init_repo(tmp_path)
         (tmp_path / "f.txt").write_text("x")
-        run_git("add", "-A", cwd=tmp_path)
-        run_git("commit", "-m", "init", cwd=tmp_path)
+        add_and_commit("init", cwd=tmp_path)
 
         assert find_experiment_branches(tmp_path) == []
 
     def test_find_branches(self, tmp_path: Path) -> None:
         init_repo(tmp_path)
         (tmp_path / "f.txt").write_text("x")
-        run_git("add", "-A", cwd=tmp_path)
-        run_git("commit", "-m", "init", cwd=tmp_path)
+        add_and_commit("init", cwd=tmp_path)
 
-        run_git("branch", "clo/experiments/run-aaa", cwd=tmp_path)
-        run_git("branch", "clo/experiments/run-zzz", cwd=tmp_path)
+        repo = git.Repo(tmp_path)
+        repo.create_head("clo/experiments/run-aaa")
+        repo.create_head("clo/experiments/run-zzz")
 
         branches = find_experiment_branches(tmp_path)
         assert len(branches) == 2
@@ -127,19 +128,18 @@ class TestBranchDiscovery:
     def test_find_latest(self, tmp_path: Path) -> None:
         init_repo(tmp_path)
         (tmp_path / "f.txt").write_text("x")
-        run_git("add", "-A", cwd=tmp_path)
-        run_git("commit", "-m", "init", cwd=tmp_path)
+        add_and_commit("init", cwd=tmp_path)
 
-        run_git("branch", "clo/experiments/run-001", cwd=tmp_path)
-        run_git("branch", "clo/experiments/run-002", cwd=tmp_path)
+        repo = git.Repo(tmp_path)
+        repo.create_head("clo/experiments/run-001")
+        repo.create_head("clo/experiments/run-002")
 
         assert find_latest_experiment_branch(tmp_path) == "clo/experiments/run-002"
 
     def test_find_latest_no_branches(self, tmp_path: Path) -> None:
         init_repo(tmp_path)
         (tmp_path / "f.txt").write_text("x")
-        run_git("add", "-A", cwd=tmp_path)
-        run_git("commit", "-m", "init", cwd=tmp_path)
+        add_and_commit("init", cwd=tmp_path)
 
         with pytest.raises(NoBranchesError):
             find_latest_experiment_branch(tmp_path)

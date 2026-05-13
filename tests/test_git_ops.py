@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import git
 import pytest
 
 from clo.core.git_ops import (
     GitError,
+    add_and_commit,
     branch_exists,
     commit_experiment,
     create_branch,
@@ -16,19 +18,7 @@ from clo.core.git_ops import (
     get_diff_stat,
     get_experiment_log,
     get_head_sha,
-    run_git,
 )
-
-
-class TestRunGit:
-    def test_success(self, git_repo: Path) -> None:
-        result = run_git("status", cwd=git_repo)
-        assert "nothing to commit" in result
-
-    def test_failure_raises(self, git_repo: Path) -> None:
-        with pytest.raises(GitError) as exc_info:
-            run_git("checkout", "nonexistent-branch", cwd=git_repo)
-        assert exc_info.value.returncode != 0
 
 
 class TestBranchOps:
@@ -49,9 +39,8 @@ class TestBranchOps:
 class TestDiff:
     def test_diff_stat_with_changes(self, git_repo: Path) -> None:
         (git_repo / "new_file.txt").write_text("hello")
-        run_git("add", "-A", cwd=git_repo)
         baseline = get_head_sha(cwd=git_repo)
-        run_git("commit", "-m", "add file", cwd=git_repo)
+        add_and_commit("add file", cwd=git_repo)
         changed = get_diff_stat(cwd=git_repo, baseline=baseline)
         assert "new_file.txt" in changed
 
@@ -62,8 +51,7 @@ class TestDiff:
 
     def test_get_commit_diff(self, git_repo: Path) -> None:
         (git_repo / "file.txt").write_text("content")
-        run_git("add", "-A", cwd=git_repo)
-        run_git("commit", "-m", "add file", cwd=git_repo)
+        add_and_commit("add file", cwd=git_repo)
         sha = get_head_sha(cwd=git_repo)
         diff = get_commit_diff(sha, cwd=git_repo)
         assert "+content" in diff
@@ -91,7 +79,7 @@ class TestCommitExperiment:
         )
         assert len(sha) == 40
 
-        message = run_git("log", "-1", "--format=%B", cwd=git_repo)
+        message = git.Repo(git_repo).head.commit.message
         assert "CLO-Run: run-20260511-143022" in message
         assert "CLO-Experiment: exp-001" in message
         assert "CLO-Passed: true" in message
@@ -114,7 +102,7 @@ class TestCommitExperiment:
             failure_summary="plugin timed out after 120s",
             cwd=git_repo,
         )
-        message = run_git("log", "-1", "--format=%B", cwd=git_repo)
+        message = git.Repo(git_repo).head.commit.message
         assert "CLO-Passed: false" in message
         assert "CLO-Primary-After: N/A" in message
         assert "plugin timed out" in message
@@ -134,7 +122,7 @@ class TestCommitExperiment:
             metrics_after={"field_f1": 0.840},
             cwd=git_repo,
         )
-        message = run_git("log", "-1", "--format=%B", cwd=git_repo)
+        message = git.Repo(git_repo).head.commit.message
         assert "CLO-Passed: false" in message
 
 
@@ -180,6 +168,25 @@ class TestExperimentLog:
     def test_empty_log_nonexistent_branch(self, git_repo: Path) -> None:
         records = get_experiment_log("nonexistent", cwd=git_repo)
         assert records == []
+
+
+class TestAddAndCommit:
+    def test_stages_all_and_commits(self, git_repo: Path) -> None:
+        (git_repo / "new.txt").write_text("hello")
+        sha = add_and_commit("add new file", cwd=git_repo)
+        assert len(sha) == 40
+        assert git.Repo(git_repo).head.commit.message.startswith("add new file")
+
+    def test_stages_specific_paths(self, git_repo: Path) -> None:
+        (git_repo / "tracked.txt").write_text("yes")
+        (git_repo / "untracked.txt").write_text("no")
+        add_and_commit("add tracked only", cwd=git_repo, paths=["tracked.txt"])
+        repo = git.Repo(git_repo)
+        assert "untracked.txt" in repo.untracked_files
+
+    def test_raises_git_error_on_failure(self, git_repo: Path) -> None:
+        with pytest.raises(GitError):
+            add_and_commit("empty", cwd=Path("/nonexistent"))
 
 
 class TestUtilities:
