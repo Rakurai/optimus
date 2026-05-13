@@ -8,3 +8,4 @@ dist/
 .ruff_cache/
 .clo-worktrees/
 clo/traces/
+my-plugin/

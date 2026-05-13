@@ -306,18 +306,21 @@ class TestExamplePluginStandalone:
 class TestScaffoldValidateRoundtrip:
     """Verify scaffolded plugin passes validate and evaluate."""
 
-    def test_scaffold_output_validates(self, tmp_path: Path) -> None:
+    def test_scaffold_output_validates(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from typer.testing import CliRunner
 
         from clo.cli.app import app
 
+        monkeypatch.chdir(tmp_path)
         runner = CliRunner()
         result = runner.invoke(
             app, ["scaffold", "my-plugin", "--runtime", "cli"], catch_exceptions=False
         )
         assert result.exit_code == 0
 
-        scaffolded = Path.cwd() / "my-plugin"
+        scaffolded = tmp_path / "my-plugin"
         if not scaffolded.exists():
             pytest.skip("scaffold created elsewhere")
 
