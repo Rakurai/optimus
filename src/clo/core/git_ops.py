@@ -216,9 +216,7 @@ def commit_experiment(
 # ---------------------------------------------------------------------------
 
 
-def add_and_commit(
-    message: str, *, cwd: Path, paths: list[str] | None = None
-) -> str:
+def add_and_commit(message: str, *, cwd: Path, paths: list[str] | None = None) -> str:
     repo = _repo(cwd)
     try:
         if paths:
@@ -241,9 +239,7 @@ def checkout_paths(ref: str, paths: list[str], *, cwd: Path) -> None:
 
 def list_branches(pattern: str, *, cwd: Path) -> list[str]:
     repo = _repo(cwd)
-    return sorted(
-        h.name for h in repo.heads if fnmatch.fnmatch(h.name, pattern)
-    )
+    return sorted(h.name for h in repo.heads if fnmatch.fnmatch(h.name, pattern))
 
 
 # ---------------------------------------------------------------------------

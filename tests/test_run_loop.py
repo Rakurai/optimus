@@ -156,25 +156,36 @@ def _mock_patcher_client(repo_path: Path) -> MagicMock:
     return client
 
 
-def _patch_all_agents(plugin_repo: Path) -> tuple[Any, Any, Any]:
-    """Return three context managers patching get_openai_client for each agent module."""
-    return (
-        patch("clo.agents.failure_analyst.get_openai_client", return_value=_mock_analyst_client()),
-        patch(
-            "clo.agents.experiment_planner.get_openai_client",
-            return_value=_mock_planner_client(),
-        ),
-        patch(
-            "clo.agents.patch_proposer.get_openai_client",
-            return_value=_mock_patcher_client(plugin_repo),
-        ),
-    )
+def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
+    """Return a single context manager patching get_openai_client in the factory."""
+    analyst = _mock_analyst_client()
+    planner = _mock_planner_client()
+    patcher = _mock_patcher_client(plugin_repo)
+
+    agent_map = {
+        "failure-analyst": analyst,
+        "experiment-planner": planner,
+        "patch-proposer": patcher,
+    }
+
+    def side_effect(deployment: str) -> MagicMock:
+        client = MagicMock()
+
+        def as_agent(**kwargs: Any) -> Any:
+            name = kwargs.get("name", "")
+            real_client = agent_map.get(name, analyst)
+            return real_client.as_agent(**kwargs)
+
+        client.as_agent = as_agent
+        return client
+
+    return (patch("clo.agents.factory.get_openai_client", side_effect=side_effect),)
 
 
 class TestOptimizeLoop:
     def test_full_loop_with_mock_agents(self, plugin_repo: Path) -> None:
-        p1, p2, p3 = _patch_all_agents(plugin_repo)
-        with p1, p2, p3:
+        (p1,) = _patch_all_agents(plugin_repo)
+        with p1:
             ctx = PluginContext.load(plugin_repo)
 
             config = RunConfig(
@@ -199,8 +210,8 @@ class TestOptimizeLoop:
 
 class TestDeriveRunState:
     def test_derive_from_committed_experiments(self, plugin_repo: Path) -> None:
-        p1, p2, p3 = _patch_all_agents(plugin_repo)
-        with p1, p2, p3:
+        (p1,) = _patch_all_agents(plugin_repo)
+        with p1:
             ctx = PluginContext.load(plugin_repo)
 
             config = RunConfig(

@@ -55,6 +55,8 @@ exclude = [
 # Plugin/example entrypoints communicate via stdout -- print() is the interface.
 "examples/**/plugin/*.py" = ["T201"]
 "examples/**/clo/evaluator.py" = ["T201"]
+# Framework overrides must accept the full ContextProvider.before_run() signature.
+"src/clo/agents/context.py" = ["ARG002"]
 
 [format]
 skip-magic-trailing-comma = false

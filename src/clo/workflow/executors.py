@@ -9,6 +9,7 @@ Tests mock at the LLM boundary by patching clo.llm.get_openai_client.
 
 from __future__ import annotations
 
+from importlib.resources import files
 from typing import TYPE_CHECKING, cast
 
 from agent_framework import WorkflowContext, executor
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
     from agent_framework import Skill
 
 from clo.adapters.base import RuntimeAdapter
+from clo.agents.context import IterationContextProvider
 from clo.agents.experiment_planner import create_experiment_planner_agent
 from clo.agents.failure_analyst import create_failure_analyst_agent
 from clo.agents.patch_proposer import create_patch_proposer_agent
@@ -49,6 +51,11 @@ from .messages import (
     store_iteration_context,
 )
 
+_PROMPTS = files("clo.prompts")
+_FAILURE_ANALYST_USER_TMPL = _PROMPTS.joinpath("failure_analyst_user.md").read_text()
+_EXPERIMENT_PLANNER_USER_TMPL = _PROMPTS.joinpath("experiment_planner_user.md").read_text()
+_PATCH_PROPOSER_USER_TMPL = _PROMPTS.joinpath("patch_proposer_user.md").read_text()
+
 
 def _build_analysis_skills(iteration_ctx: IterationContext) -> list[Skill]:
     branch = experiment_branch_name(iteration_ctx.run_id)
@@ -62,75 +69,103 @@ def _build_analysis_skills(iteration_ctx: IterationContext) -> list[Skill]:
     ]
 
 
-def _build_failure_analyst_prompt(iteration_ctx: IterationContext) -> str:
-    parts = [
-        f"Optimization objective: {iteration_ctx.policy.objective.primary_metric} "
-        f"({iteration_ctx.policy.objective.direction.value})",
-        f"\nBaseline metrics: {iteration_ctx.baseline_eval.aggregate_metrics}",
-    ]
+def _format_eval_details(details: dict[str, object] | None) -> str:
+    if not details:
+        return ""
 
-    if iteration_ctx.best_metrics:
-        parts.append(f"Current best metrics: {iteration_ctx.best_metrics}")
+    parts: list[str] = []
+
+    per_field = details.get("per_field")
+    if isinstance(per_field, list) and per_field:
+        lines = ["Evaluation detail — per-field breakdown:"]
+        for entry in per_field:
+            if isinstance(entry, dict):
+                f = entry.get("field", "?")
+                p = entry.get("precision", 0)
+                r = entry.get("recall", 0)
+                f1 = entry.get("f1", 0)
+                lines.append(f"  {f}: precision={p:.3f} recall={r:.3f} f1={f1:.3f}")
+        parts.append("\n".join(lines))
+
+    per_case = details.get("per_case")
+    if isinstance(per_case, list) and per_case:
+        lines = ["Evaluation detail — per-case breakdown:"]
+        for entry in per_case:
+            if isinstance(entry, dict):
+                cid = entry.get("case_id", "?")
+                metrics = entry.get("metrics", {})
+                errors = entry.get("errors", [])
+                line = f"  {cid}: {metrics}"
+                if errors:
+                    line += f" errors={errors}"
+                lines.append(line)
+        parts.append("\n".join(lines))
+
+    return "\n\n".join(parts)
+
+
+def _build_failure_analyst_prompt(iteration_ctx: IterationContext) -> str:
+    best = (
+        f"Current best metrics: {iteration_ctx.best_metrics}" if iteration_ctx.best_metrics else ""
+    )
 
     if iteration_ctx.history:
         last = iteration_ctx.history[-1]
-        parts.append(
-            f"\nLast experiment ({last.experiment_id}): "
+        history = (
+            f"Last experiment ({last.experiment_id}): "
             f"passed={last.passed}, "
             f"{last.primary_metric}: {last.primary_before} -> {last.primary_after}"
             f"\nHypothesis: {last.hypothesis}"
             f"\nChange: {last.change_description}"
         )
     else:
-        parts.append("\nThis is the first experiment — no prior results to analyze.")
+        history = "This is the first experiment — no prior results to analyze."
 
-    parts.append(
-        "\nUse your history-explorer and memory-reader skills to examine past experiments "
-        "and lessons, then provide your analysis."
+    detail_breakdown = _format_eval_details(iteration_ctx.baseline_eval.details)
+
+    return _FAILURE_ANALYST_USER_TMPL.format_map(
+        {
+            "primary_metric": iteration_ctx.policy.objective.primary_metric,
+            "direction": iteration_ctx.policy.objective.direction.value,
+            "baseline_metrics": iteration_ctx.baseline_eval.aggregate_metrics,
+            "best_metrics_section": best,
+            "history_section": history,
+            "detail_breakdown_section": detail_breakdown,
+        }
     )
-    return "\n".join(parts)
 
 
 def _build_experiment_planner_prompt(
     analysis: FailureAnalysis, iteration_ctx: IterationContext
 ) -> str:
     surface_desc = ", ".join(f"{e.id} ({e.kind}: {e.path})" for e in iteration_ctx.manifest.surface)
-    parts = [
-        f"Optimization objective: {iteration_ctx.policy.objective.primary_metric} "
-        f"({iteration_ctx.policy.objective.direction.value})",
-        f"\nAvailable surfaces: {surface_desc}",
-        f"\nFailure analysis:",
-        f"  Root causes: {analysis.root_causes}",
-        f"  Failure modes: {analysis.failure_modes}",
-        f"  Metric analysis: {analysis.metric_analysis}",
-        f"  Recommendations: {analysis.recommendations}",
-    ]
-
-    if iteration_ctx.best_metrics:
-        parts.append(f"\nCurrent best metrics: {iteration_ctx.best_metrics}")
-
-    parts.append(
-        "\nUse your history-explorer and memory-reader skills to review what has been "
-        "tried before, then propose your experiment plan."
+    best = (
+        f"Current best metrics: {iteration_ctx.best_metrics}" if iteration_ctx.best_metrics else ""
     )
-    return "\n".join(parts)
+
+    return _EXPERIMENT_PLANNER_USER_TMPL.format_map(
+        {
+            "primary_metric": iteration_ctx.policy.objective.primary_metric,
+            "direction": iteration_ctx.policy.objective.direction.value,
+            "surface_desc": surface_desc,
+            "root_causes": analysis.root_causes,
+            "failure_modes": analysis.failure_modes,
+            "metric_analysis": analysis.metric_analysis,
+            "recommendations": analysis.recommendations,
+            "best_metrics_section": best,
+        }
+    )
 
 
 def _build_patch_proposer_prompt(plan: ExperimentPlan) -> str:
-    parts = [
-        f"Experiment plan:",
-        f"  Hypothesis: {plan.hypothesis}",
-        f"  Target surfaces: {plan.target_surfaces}",
-        f"  Change strategy: {plan.change_strategy}",
-        f"  Expected impact: {plan.expected_impact}",
-        "\nInstructions:",
-        "1. Use surface-reader to read the current contents of target files",
-        "2. Use patch-writer to write your changes",
-        "3. Use patch-validator to check syntax and surface compliance",
-        "4. If validation fails, fix the issues and re-validate",
-        "5. Report what files you wrote and describe the changes",
-    ]
-    return "\n".join(parts)
+    return _PATCH_PROPOSER_USER_TMPL.format_map(
+        {
+            "hypothesis": plan.hypothesis,
+            "target_surfaces": plan.target_surfaces,
+            "change_strategy": plan.change_strategy,
+            "expected_impact": plan.expected_impact,
+        }
+    )
 
 
 @executor(id="failure_analyst")
@@ -141,10 +176,16 @@ async def failure_analyst_executor(
 
     deployment = iteration_ctx.policy.optimizer.deployment
     skills = _build_analysis_skills(iteration_ctx)
-    agent = create_failure_analyst_agent(deployment, skills)
-    prompt = _build_failure_analyst_prompt(iteration_ctx)
+    dynamic_prompt = _build_failure_analyst_prompt(iteration_ctx)
+    agent = create_failure_analyst_agent(
+        deployment,
+        skills,
+        context_providers=[IterationContextProvider(dynamic_prompt)],
+    )
 
-    response = await agent.run(prompt, options={"response_format": FailureAnalysis})
+    response = await agent.run(
+        "Analyze the current state.", options={"response_format": FailureAnalysis}
+    )
     analysis = response.value
     if analysis is None:
         analysis = FailureAnalysis(
@@ -163,10 +204,16 @@ async def experiment_planner_executor(
 
     deployment = iteration_ctx.policy.optimizer.deployment
     skills = _build_analysis_skills(iteration_ctx)
-    agent = create_experiment_planner_agent(deployment, skills)
-    prompt = _build_experiment_planner_prompt(msg.failure_analysis, iteration_ctx)
+    dynamic_prompt = _build_experiment_planner_prompt(msg.failure_analysis, iteration_ctx)
+    agent = create_experiment_planner_agent(
+        deployment,
+        skills,
+        context_providers=[IterationContextProvider(dynamic_prompt)],
+    )
 
-    response = await agent.run(prompt, options={"response_format": ExperimentPlan})
+    response = await agent.run(
+        "Propose the next experiment.", options={"response_format": ExperimentPlan}
+    )
     plan = response.value
     if plan is None:
         plan = ExperimentPlan(
@@ -209,10 +256,16 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
             baseline_ref=iteration_ctx.baseline_ref,
         ),
     ]
-    agent = create_patch_proposer_agent(deployment, skills)
-    prompt = _build_patch_proposer_prompt(plan)
+    dynamic_prompt = _build_patch_proposer_prompt(plan)
+    agent = create_patch_proposer_agent(
+        deployment,
+        skills,
+        context_providers=[IterationContextProvider(dynamic_prompt)],
+    )
 
-    response = await agent.run(prompt, options={"response_format": PatchResult})
+    response = await agent.run(
+        "Implement the experiment plan.", options={"response_format": PatchResult}
+    )
     patch_result = response.value
     if patch_result is None:
         await ctx.send_message(PatchOutput(validation_failure=["agent_produced_no_output"]))

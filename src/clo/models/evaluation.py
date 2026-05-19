@@ -11,6 +11,23 @@ class ValidationError(BaseModel):
     category: str = "general"
 
 
+class CaseResult(BaseModel):
+    """Per-test-case breakdown within EvaluationResult.details['per_case']."""
+
+    case_id: str
+    metrics: dict[str, float] = Field(default_factory=dict)
+    errors: list[str] = Field(default_factory=list)
+
+
+class FieldScore(BaseModel):
+    """Per-field precision/recall/F1 within EvaluationResult.details['per_field']."""
+
+    field: str
+    precision: float
+    recall: float
+    f1: float
+
+
 class EvaluationResult(BaseModel):
     aggregate_metrics: dict[str, float]
     passed: bool
@@ -18,6 +35,9 @@ class EvaluationResult(BaseModel):
     failure_summary: str | None = None
     failure_modes: list[str] | None = None
     details: dict[str, object] | None = None
+    # details convention — evaluators may populate:
+    #   "per_case":  list[CaseResult]  — per-document/test-case breakdown
+    #   "per_field": list[FieldScore]  — per-field precision/recall/F1
 
 
 class ExecutionConfig(BaseModel):

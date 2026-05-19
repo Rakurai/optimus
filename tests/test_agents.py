@@ -118,7 +118,7 @@ class TestFailureAnalystExecutor:
         )
         mock_client = _mock_agent_for(canned)
 
-        with patch("clo.agents.failure_analyst.get_openai_client", return_value=mock_client):
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
             asyncio.run(failure_analyst_executor._original_func(msg, ctx))
 
         assert len(ctx.messages) == 1
@@ -137,7 +137,7 @@ class TestFailureAnalystExecutor:
         mock_client = _mock_agent_for(FailureAnalysis())
         mock_client.as_agent.return_value.run = AsyncMock(return_value=MagicMock(value=None))
 
-        with patch("clo.agents.failure_analyst.get_openai_client", return_value=mock_client):
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
             asyncio.run(failure_analyst_executor._original_func(msg, ctx))
 
         result = ctx.messages[0]
@@ -166,7 +166,7 @@ class TestExperimentPlannerExecutor:
         )
         mock_client = _mock_agent_for(canned)
 
-        with patch("clo.agents.experiment_planner.get_openai_client", return_value=mock_client):
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
             asyncio.run(experiment_planner_executor._original_func(msg, ctx))
 
         assert len(ctx.messages) == 1
@@ -188,7 +188,7 @@ class TestExperimentPlannerExecutor:
         )
         mock_client = _mock_agent_for(canned)
 
-        with patch("clo.agents.experiment_planner.get_openai_client", return_value=mock_client):
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
             asyncio.run(experiment_planner_executor._original_func(msg, ctx))
 
         result = ctx.messages[0]
@@ -230,7 +230,7 @@ class TestPatchProposerExecutor:
         mock_client = MagicMock()
         mock_client.as_agent.return_value = mock_agent
 
-        with patch("clo.agents.patch_proposer.get_openai_client", return_value=mock_client):
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))
 
         assert len(ctx.messages) == 1
@@ -272,7 +272,7 @@ class TestPatchProposerExecutor:
         mock_client = _mock_agent_for(PatchResult())
         mock_client.as_agent.return_value.run = AsyncMock(return_value=MagicMock(value=None))
 
-        with patch("clo.agents.patch_proposer.get_openai_client", return_value=mock_client):
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))
 
         result = ctx.messages[0]

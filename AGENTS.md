@@ -32,14 +32,15 @@ Full diagrams and data flow: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 5. **CLIProcessAdapter** runs the plugin's evaluator subprocess, parses metrics
 6. **Memory Summarizer** writes lessons/failed directions for future iterations
 
-The same pipeline is also modeled as an async workflow graph in `src/clo/workflow/` using Microsoft Agent Framework (`@executor` + `WorkflowBuilder`). Currently the workflow executors wire mock agents; real LLM agents are constructed in each agent module's `create_*_agent()` function.
+The same pipeline is modeled as an async workflow graph in `src/clo/workflow/` using Microsoft Agent Framework (`@executor` + `WorkflowBuilder`). Executors construct real LLM agents via `agents/factory.py:create_agent()`, with dynamic per-iteration context injected through `IterationContextProvider` (a `ContextProvider` subclass).
 
 ### Key design decisions
 
 - **Git as state**: experiment history is reconstructed from commit messages via `get_experiment_log()` → `parse_commit_message()` in `git_ops.py`. No mutable promotion state — `derive_best_experiment()` queries history at read time.
 - **`passed: bool`** on `ExperimentRecord`, not an enum. Commits use `CLO-Passed: true/false` trailers.
 - **Surface boundary enforcement**: `Policy.surface_constraints` + `Manifest.surface` define which files agents may read/write. The validator and skills both enforce this.
-- **Dual agent API**: each agent module has `create_*_agent(deployment)` (real Azure OpenAI with Skills) and `mock_*()` (deterministic, used in tests and the current run loop). Tests never make LLM calls.
+- **Single agent factory**: `agents/factory.py:create_agent()` is the single entry point for agent construction. Each agent module (`failure_analyst.py`, `experiment_planner.py`, `patch_proposer.py`) is a thin wrapper that passes its name, system prompt, and optional `ContextProvider` instances. Tests mock at the LLM boundary (`clo.llm.get_openai_client`) and never make LLM calls.
+- **Externalized prompts**: system prompts live in `src/clo/prompts/*.md`, loaded via `importlib.resources`. Dynamic per-iteration context (metrics, history, surface descriptions) is injected via `IterationContextProvider` using `str.format_map()` on `*_user.md` templates.
 - **Skills** (`src/clo/skills/`) use `agent_framework.Skill` + `@skill.script()`. They provide structured tool access (history, memory, file read/write, validation) to agents via `SkillsProvider`.
 
 ### Layer boundaries (enforced by `tests/test_layer_boundaries.py`)
@@ -71,7 +72,7 @@ plugin-root/
 - Python 3.12+, Ruff lint/format, line-length 100.
 - `constraints` in Policy is `dict[str, float]` — keys are metric names, values are upper-bound thresholds.
 - Tests use `tests/conftest.py` fixtures for manifest/policy data. E2E tests use `examples/invoice-extractor/` as a real plugin.
-- Tests never make LLM calls. Each agent module has `create_*_agent()` (real) and `mock_*()` (tests).
+- Tests never make LLM calls. Tests mock at `clo.llm.get_openai_client` (ADR-0003).
 - Memory files are committed to the experiment branch, not the working tree.
 
 ## Further reading

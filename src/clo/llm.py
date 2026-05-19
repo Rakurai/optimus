@@ -62,10 +62,7 @@ def one_shot_structured_call[T: BaseModel](
     response_model: type[T],
     temperature: float = 0.2,
 ) -> tuple[T, TokenUsage]:
-    """Single LLM call that parses the response into a Pydantic model.
-
-    Used by memory_summarizer — no skills, no iteration.
-    """
+    """Single LLM call that parses the response into a Pydantic model."""
     response = client.chat.completions.create(  # type: ignore[attr-defined]
         model=client._deployment if hasattr(client, "_deployment") else "gpt-4o",
         messages=messages,

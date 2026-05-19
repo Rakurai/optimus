@@ -1,35 +1,27 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from importlib.resources import files
 from typing import TYPE_CHECKING
 
-from clo.llm import get_openai_client
+from clo.agents.factory import create_agent
 
 if TYPE_CHECKING:
-    from agent_framework import Agent, Skill
-
-SYSTEM_PROMPT = """You are an experiment planner for an optimization system. Given a failure analysis, experiment history, and the optimization surface, propose the next experiment hypothesis.
-
-Use your history-explorer and memory-reader skills to review past experiments and lessons before planning.
-
-If you believe further experiments will not yield improvement, set stop_recommendation to true with a reason.
-
-Respond with JSON matching this schema:
-- hypothesis: what you expect the change to achieve
-- target_surfaces: list of surface IDs to modify
-- change_strategy: how to implement the change
-- expected_impact: expected metric movement
-- stop_recommendation: boolean
-- stop_reason: null or reason to stop"""
+    from agent_framework import Agent, ContextProvider, Skill
 
 
-def create_experiment_planner_agent(deployment: str, skills: Sequence[Skill]) -> Agent:
-    from agent_framework import SkillsProvider
+SYSTEM_PROMPT = files("clo.prompts").joinpath("experiment_planner.md").read_text()
 
-    client = get_openai_client(deployment)
-    skills_provider = SkillsProvider(skills=list(skills))
-    return client.as_agent(
+
+def create_experiment_planner_agent(
+    deployment: str,
+    skills: Sequence[Skill],
+    context_providers: Sequence[ContextProvider] = (),
+) -> Agent:
+    return create_agent(
         name="experiment-planner",
         instructions=SYSTEM_PROMPT,
-        context_providers=[skills_provider],
+        deployment=deployment,
+        skills=skills,
+        context_providers=context_providers,
     )

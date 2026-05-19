@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -63,7 +64,7 @@ def _mock_agent_for(value: object) -> MagicMock:
 
 
 def _patch_agents():
-    """Context managers patching get_openai_client for the three agent modules."""
+    """Context manager patching get_openai_client in the agent factory."""
     analyst = _mock_agent_for(
         FailureAnalysis(
             root_causes=["Low recall"],
@@ -86,11 +87,25 @@ def _patch_agents():
             change_description="Added extraction directives",
         )
     )
-    return (
-        patch("clo.agents.failure_analyst.get_openai_client", return_value=analyst),
-        patch("clo.agents.experiment_planner.get_openai_client", return_value=planner),
-        patch("clo.agents.patch_proposer.get_openai_client", return_value=patcher),
-    )
+
+    agent_map = {
+        "failure-analyst": analyst,
+        "experiment-planner": planner,
+        "patch-proposer": patcher,
+    }
+
+    def side_effect(deployment: str) -> MagicMock:
+        client = MagicMock()
+
+        def as_agent(**kwargs: Any) -> Any:
+            name = kwargs.get("name", "")
+            real_client = agent_map.get(name, analyst)
+            return real_client.as_agent(**kwargs)
+
+        client.as_agent = as_agent
+        return client
+
+    return (patch("clo.agents.factory.get_openai_client", side_effect=side_effect),)
 
 
 class TestGoldenPath:
@@ -101,8 +116,8 @@ class TestGoldenPath:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 3
 
-        p1, p2, p3 = _patch_agents()
-        with p1, p2, p3:
+        (p1,) = _patch_agents()
+        with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
                 adapter=CLIProcessAdapter(),
@@ -123,8 +138,8 @@ class TestGoldenPath:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 2
 
-        p1, p2, p3 = _patch_agents()
-        with p1, p2, p3:
+        (p1,) = _patch_agents()
+        with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
                 adapter=CLIProcessAdapter(),
@@ -146,8 +161,8 @@ class TestGoldenPath:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 3
 
-        p1, p2, p3 = _patch_agents()
-        with p1, p2, p3:
+        (p1,) = _patch_agents()
+        with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
                 adapter=CLIProcessAdapter(),
@@ -167,8 +182,8 @@ class TestGoldenPath:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 2
 
-        p1, p2, p3 = _patch_agents()
-        with p1, p2, p3:
+        (p1,) = _patch_agents()
+        with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
                 adapter=CLIProcessAdapter(),
@@ -189,8 +204,8 @@ class TestStopConditions:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 2
 
-        p1, p2, p3 = _patch_agents()
-        with p1, p2, p3:
+        (p1,) = _patch_agents()
+        with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
                 adapter=CLIProcessAdapter(),
@@ -207,8 +222,8 @@ class TestStopConditions:
         ctx.policy.stop_conditions.max_iterations = 50
         ctx.policy.stop_conditions.no_improvement_after = 2
 
-        p1, p2, p3 = _patch_agents()
-        with p1, p2, p3:
+        (p1,) = _patch_agents()
+        with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
                 adapter=CLIProcessAdapter(),
