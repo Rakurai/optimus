@@ -33,7 +33,7 @@ def search_experiments(
     cwd = Path(repo_path)
     experiments = get_experiment_log(branch, cwd=cwd)
     if passed_only:
-        experiments = [e for e in experiments if e.passed]
+        experiments = [e for e in experiments if e.outcome == "success"]
     experiments = experiments[-limit:]
 
     if not experiments:
@@ -41,7 +41,7 @@ def search_experiments(
 
     lines = []
     for exp in experiments:
-        status = "PASSED" if exp.passed else "FAILED"
+        status = exp.outcome.upper()
         metric_str = f"{exp.primary_metric}={exp.primary_after}" if exp.primary_after else "N/A"
         lines.append(f"[{exp.experiment_id}] {status} | {metric_str} | {exp.hypothesis[:60]}")
     return "\n".join(lines)
@@ -61,7 +61,7 @@ def get_experiment_details(branch: str, repo_path: str, experiment_id: str) -> s
 
             parts = [
                 f"Experiment: {exp.experiment_id}",
-                f"Passed: {exp.passed}",
+                f"Outcome: {exp.outcome}",
                 f"Hypothesis: {exp.hypothesis}",
                 f"Change: {exp.change_description}",
                 f"Primary metric: {exp.primary_metric} {exp.primary_before} → {exp.primary_after}",
@@ -86,7 +86,7 @@ def get_metrics_trend(branch: str, repo_path: str) -> str:
     lines = []
     for exp in experiments:
         val = exp.primary_after if exp.primary_after is not None else "N/A"
-        status = "+" if exp.passed else "-"
+        status = "+" if exp.outcome == "success" else "-"
         lines.append(f"{status} {exp.experiment_id}: {exp.primary_metric}={val}")
     return "\n".join(lines)
 

@@ -152,7 +152,7 @@ def commit_experiment(
     *,
     run_id: str,
     experiment_id: str,
-    passed: bool,
+    outcome: str,
     hypothesis: str,
     change_description: str,
     primary_metric: str,
@@ -161,15 +161,12 @@ def commit_experiment(
     metrics_before: dict[str, float] | None = None,
     metrics_after: dict[str, float] | None = None,
     lesson: str = "",
-    failure_summary: str | None = None,
     cwd: Path,
 ) -> str:
     subject = f"clo-exp: {hypothesis[:60]}"
 
     result_lines = []
-    if not passed and failure_summary:
-        result_lines.append(failure_summary)
-    elif metrics_before and metrics_after:
+    if metrics_before and metrics_after:
         for key in metrics_after:
             before_val = metrics_before.get(key)
             after_val = metrics_after[key]
@@ -193,7 +190,7 @@ def commit_experiment(
         [
             f"CLO-Run: {run_id}",
             f"CLO-Experiment: {experiment_id}",
-            f"CLO-Passed: {str(passed).lower()}",
+            f"CLO-Outcome: {outcome}",
             f"CLO-Primary-Metric: {primary_metric}",
             f"CLO-Primary-Before: {primary_before_str}",
             f"CLO-Primary-After: {primary_after_str}",

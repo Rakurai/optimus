@@ -75,7 +75,6 @@ class TestEvaluate:
         )
         assert result.exit_code == 0
         data = json.loads(result.stdout)
-        assert data["passed"] is True
         assert "accuracy" in data["aggregate_metrics"]
 
 

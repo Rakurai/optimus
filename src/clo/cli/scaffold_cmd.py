@@ -78,7 +78,6 @@ def scaffold(
 
     (clo_dir / "policy.yaml").write_text(
         "objective:\n  primary_metric: accuracy\n  direction: maximize\n\n"
-        "constraints: {}\n\n"
         "stop_conditions:\n  max_iterations: 20\n"
     )
 

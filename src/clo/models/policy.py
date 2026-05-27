@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import warnings
 from enum import StrEnum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class Direction(StrEnum):
@@ -41,7 +42,19 @@ class OptimizerConfig(BaseModel):
 class Policy(BaseModel):
     objective: ObjectiveConfig
     surface_constraints: SurfaceConstraints | None = None
-    constraints: dict[str, float] = Field(default_factory=dict)
     stop_conditions: StopConditions = Field(default_factory=StopConditions)
     optimizer: OptimizerConfig = Field(default_factory=OptimizerConfig)
     secrets: SecretsPolicy = Field(default_factory=SecretsPolicy)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_deprecated_constraints(cls, data: object) -> object:
+        if isinstance(data, dict) and "constraints" in data:
+            warnings.warn(
+                "Policy 'constraints' field is deprecated and will be removed in the next major release. "
+                "The field is ignored.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            data = {k: v for k, v in data.items() if k != "constraints"}
+        return data

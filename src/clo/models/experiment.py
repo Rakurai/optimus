@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -8,7 +9,7 @@ from pydantic import BaseModel, Field
 class CommitTrailers(BaseModel):
     run_id: str = Field(alias="CLO-Run")
     experiment_id: str = Field(alias="CLO-Experiment")
-    passed: str = Field(alias="CLO-Passed")
+    outcome: str = Field(alias="CLO-Outcome")
     primary_metric: str = Field(alias="CLO-Primary-Metric")
     primary_before: str = Field(alias="CLO-Primary-Before")
     primary_after: str = Field(alias="CLO-Primary-After")
@@ -19,7 +20,7 @@ class CommitTrailers(BaseModel):
 class ExperimentRecord(BaseModel):
     run_id: str
     experiment_id: str
-    passed: bool
+    outcome: Literal["success", "revise", "abandoned"] = "success"
     hypothesis: str
     change_description: str
     metrics_before: dict[str, float] = Field(default_factory=dict)

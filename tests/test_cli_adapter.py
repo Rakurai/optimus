@@ -81,7 +81,6 @@ class TestRunAndEvaluate:
         config = _make_config(plugin_dir)
 
         result = adapter.run_and_evaluate(plugin_dir, manifest, config)
-        assert result.passed is True
         assert result.aggregate_metrics["accuracy"] == 0.85
         assert result.evaluator_version == "1.0.0"
 
@@ -94,8 +93,7 @@ class TestRunAndEvaluate:
         config = _make_config(plugin_dir)
 
         result = adapter.run_and_evaluate(plugin_dir, manifest, config)
-        assert result.passed is False
-        assert "exited with code 1" in (result.failure_summary or "")
+        assert result.aggregate_metrics == {}
 
     def test_invalid_json_output(self, plugin_dir: Path) -> None:
         (plugin_dir / "clo" / "evaluator.py").write_text("print('not json')\n")
@@ -105,5 +103,4 @@ class TestRunAndEvaluate:
         config = _make_config(plugin_dir)
 
         result = adapter.run_and_evaluate(plugin_dir, manifest, config)
-        assert result.passed is False
-        assert "parse" in (result.failure_summary or "").lower()
+        assert result.aggregate_metrics == {}

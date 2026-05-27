@@ -30,10 +30,7 @@ class FieldScore(BaseModel):
 
 class EvaluationResult(BaseModel):
     aggregate_metrics: dict[str, float]
-    passed: bool
     evaluator_version: str | None = None
-    failure_summary: str | None = None
-    failure_modes: list[str] | None = None
     details: dict[str, object] | None = None
     # details convention — evaluators may populate:
     #   "per_case":  list[CaseResult]  — per-document/test-case breakdown

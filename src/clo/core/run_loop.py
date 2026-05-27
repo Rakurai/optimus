@@ -105,21 +105,22 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         env=plugin_env,
     )
     baseline_eval = adapter.run_and_evaluate(repo_path, manifest, exec_config)
+    baseline_has_metrics = bool(baseline_eval.aggregate_metrics)
 
     progress.emit(
         ProgressEvent(
             run_id=run_id,
             phase="baseline",
-            message=f"Baseline evaluation: passed={baseline_eval.passed}",
+            message=f"Baseline evaluation: metrics={baseline_eval.aggregate_metrics}",
         )
     )
 
-    if not baseline_eval.passed:
+    if not baseline_has_metrics:
         checkout_branch(original_branch, cwd=repo_path)
         return RunResult(
             run_id=run_id,
             status=RunStatus.aborted,
-            stop_reason="Baseline evaluation failed",
+            stop_reason="Baseline evaluation returned no metrics",
         )
 
     cleanup_orphaned_worktrees(repo_path, active_run_id=run_id)
@@ -176,7 +177,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         sha = commit_experiment(
             run_id=run_id,
             experiment_id=exp_id,
-            passed=record.passed,
+            outcome=record.outcome,
             hypothesis=record.hypothesis,
             change_description=record.change_description,
             primary_metric=record.primary_metric,

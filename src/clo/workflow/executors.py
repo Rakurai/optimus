@@ -113,7 +113,7 @@ def _build_failure_analyst_prompt(iteration_ctx: IterationContext) -> str:
         last = iteration_ctx.history[-1]
         history = (
             f"Last experiment ({last.experiment_id}): "
-            f"passed={last.passed}, "
+            f"outcome={last.outcome}, "
             f"{last.primary_metric}: {last.primary_before} -> {last.primary_after}"
             f"\nHypothesis: {last.hypothesis}"
             f"\nChange: {last.change_description}"
@@ -279,7 +279,7 @@ async def evaluator_executor(msg: PatchOutput, ctx: WorkflowContext[EvalOutput])
     if msg.validation_failure or msg.patch_result is None:
         await ctx.send_message(
             EvalOutput(
-                evaluation_result=EvaluationResult(aggregate_metrics={}, passed=False),
+                evaluation_result=EvaluationResult(aggregate_metrics={}),
                 patch_result=msg.patch_result,
             )
         )
@@ -322,12 +322,13 @@ async def memory_summarizer_executor(
     primary_after = eval_result.aggregate_metrics.get(primary_metric)
 
     direction = iteration_ctx.policy.objective.direction.value
-    passed = eval_result.passed and _is_improvement(primary_before, primary_after, direction)
+    is_improvement = _is_improvement(primary_before, primary_after, direction)
+    outcome = "success" if is_improvement else "revise"
 
     record = ExperimentRecord(
         run_id=iteration_ctx.run_id,
         experiment_id=iteration_ctx.experiment_id,
-        passed=passed,
+        outcome=outcome,
         hypothesis=msg.patch_result.change_description,
         change_description=msg.patch_result.change_description,
         primary_metric=primary_metric,
@@ -340,7 +341,7 @@ async def memory_summarizer_executor(
     lessons: list[Lesson] = []
     failed_directions: list[FailedDirection] = []
 
-    if passed:
+    if outcome == "success":
         lessons.append(
             Lesson(
                 title=f"Successful: {record.hypothesis[:50]}",
@@ -352,7 +353,7 @@ async def memory_summarizer_executor(
             FailedDirection(
                 title=f"Failed: {record.hypothesis[:50]}",
                 body=record.change_description,
-                reason="Execution failure",
+                reason="No improvement",
             )
         )
 

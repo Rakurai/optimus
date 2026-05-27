@@ -53,7 +53,7 @@ def show(
         output_result(data, output)
     else:
         typer.echo(f"Experiment: {record.experiment_id}")
-        typer.echo(f"Passed: {record.passed}")
+        typer.echo(f"Outcome: {record.outcome}")
         typer.echo(f"Hypothesis: {record.hypothesis}")
         typer.echo(f"Change: {record.change_description}")
         typer.echo(

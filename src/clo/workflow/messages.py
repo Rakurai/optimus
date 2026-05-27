@@ -36,7 +36,7 @@ class IterationInput:
     history: list[ExperimentRecord] = field(default_factory=list)
     best_metrics: dict[str, float] = field(default_factory=dict)
     baseline_eval: EvaluationResult = field(
-        default_factory=lambda: EvaluationResult(aggregate_metrics={}, passed=True)
+        default_factory=lambda: EvaluationResult(aggregate_metrics={})
     )
     lessons: str = ""
     failed_directions: str = ""

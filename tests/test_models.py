@@ -54,14 +54,17 @@ class TestManifest:
 
 class TestPolicy:
     def test_valid_policy(self, sample_policy_data):
-        p = Policy(**sample_policy_data)
+        import warnings
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            p = Policy(**sample_policy_data)
+            assert any(issubclass(warning.category, DeprecationWarning) for warning in w)
         assert p.objective.primary_metric == "field_f1"
-        assert p.constraints["max_cost_per_case_usd"] == 0.10
         assert p.stop_conditions.max_iterations == 20
 
     def test_policy_defaults(self):
         p = Policy(objective={"primary_metric": "accuracy", "direction": "maximize"})
-        assert p.constraints == {}
         assert p.stop_conditions.max_iterations == 20
         assert p.optimizer.deployment == "gpt-4o"
         assert p.secrets.redact_in_logs is True
@@ -69,8 +72,23 @@ class TestPolicy:
     def test_policy_from_yaml(self, sample_policy_data):
         yaml_str = yaml.dump(sample_policy_data)
         data = yaml.safe_load(yaml_str)
-        p = Policy(**data)
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            p = Policy(**data)
         assert p.objective.direction.value == "maximize"
+
+    def test_constraints_deprecated_warning(self):
+        import warnings
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            Policy(
+                objective={"primary_metric": "f1"},
+                constraints={"latency_ms": 5000},
+            )
+            assert any(issubclass(warning.category, DeprecationWarning) for warning in w)
 
     def test_policy_with_surface_constraints(self):
         p = Policy(
@@ -83,34 +101,30 @@ class TestPolicy:
 
 class TestEvaluationResult:
     def test_minimal_result(self):
-        r = EvaluationResult(aggregate_metrics={"f1": 0.85}, passed=True)
+        r = EvaluationResult(aggregate_metrics={"f1": 0.85})
         assert r.aggregate_metrics["f1"] == 0.85
         assert r.evaluator_version is None
-        assert r.failure_modes is None
+        assert r.details is None
 
     def test_full_result(self):
         r = EvaluationResult(
             aggregate_metrics={"f1": 0.85, "latency": 1200},
-            passed=True,
             evaluator_version="1.2.0",
-            failure_summary="minor issues",
-            failure_modes=["format_error", "missing_field"],
             details={"traces": [{"case_id": "1", "output": "..."}]},
         )
-        assert len(r.failure_modes) == 2
         assert "traces" in r.details
 
     def test_rejects_missing_required(self):
         with pytest.raises(Exception):
-            EvaluationResult(passed=True)
+            EvaluationResult()
 
 
 class TestExperimentRecord:
-    def test_basic_record(self):
+    def test_success_record(self):
         r = ExperimentRecord(
             run_id="run-20260511-143022",
             experiment_id="exp-001",
-            passed=True,
+            outcome="success",
             hypothesis="Test hypothesis",
             change_description="Changed prompt",
             metrics_before={"f1": 0.8},
@@ -121,19 +135,29 @@ class TestExperimentRecord:
             primary_after=0.85,
             commit_sha="abc123",
         )
-        assert r.passed is True
+        assert r.outcome == "success"
         assert r.primary_after == 0.85
 
-    def test_failed_record(self):
+    def test_revise_record(self):
         r = ExperimentRecord(
             run_id="run-20260511-143022",
             experiment_id="exp-003",
-            passed=False,
+            outcome="revise",
             hypothesis="Reduce temperature",
             change_description="config.temperature: 0.7 -> 0.3",
         )
-        assert r.passed is False
+        assert r.outcome == "revise"
         assert r.primary_after is None
+
+    def test_abandoned_record(self):
+        r = ExperimentRecord(
+            run_id="run-20260511-143022",
+            experiment_id="exp-004",
+            outcome="abandoned",
+            hypothesis="Broken patch",
+            change_description="introduced syntax error",
+        )
+        assert r.outcome == "abandoned"
 
 
 class TestRunState:

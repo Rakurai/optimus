@@ -37,7 +37,6 @@ def main() -> None:
 
     result = {
         "aggregate_metrics": {"field_f1": round(score, 4), "latency_ms": 200.0},
-        "passed": True,
     }
     print(json.dumps(result))
 

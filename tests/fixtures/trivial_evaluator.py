@@ -14,7 +14,6 @@ def main() -> None:
 
     result = {
         "aggregate_metrics": {"accuracy": 0.85, "latency_ms": 200.0},
-        "passed": True,
         "evaluator_version": "1.0.0",
     }
     print(json.dumps(result))

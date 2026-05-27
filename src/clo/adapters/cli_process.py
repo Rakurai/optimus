@@ -73,26 +73,18 @@ class CLIProcessAdapter:
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            return EvaluationResult(
-                aggregate_metrics={},
-                passed=False,
-                failure_summary=f"Evaluator timed out after {timeout}s",
-            )
+            return EvaluationResult(aggregate_metrics={})
 
         if result.returncode != 0:
-            return EvaluationResult(
-                aggregate_metrics={},
-                passed=False,
-                failure_summary=f"Evaluator exited with code {result.returncode}: {result.stderr.strip()[:500]}",
-            )
+            return EvaluationResult(aggregate_metrics={})
 
         stdout = result.stdout.strip()
         try:
             data = json.loads(stdout)
+            # Strip legacy fields that plugins may still emit
+            data.pop("passed", None)
+            data.pop("failure_summary", None)
+            data.pop("failure_modes", None)
             return EvaluationResult.model_validate(data)
-        except Exception as e:
-            return EvaluationResult(
-                aggregate_metrics={},
-                passed=False,
-                failure_summary=f"Failed to parse evaluator output: {e}",
-            )
+        except Exception:
+            return EvaluationResult(aggregate_metrics={})

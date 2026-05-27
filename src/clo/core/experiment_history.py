@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Literal
 
 from clo.models.experiment import ExperimentRecord
 from clo.models.policy import Policy
@@ -17,8 +18,15 @@ _TRAILER_RE = re.compile(r"^(CLO-[\w-]+):\s*(.+)$")
 _SECTION_RE = re.compile(r"^(Hypothesis|Change|Result|Lesson):\s*$")
 _METRIC_LINE_RE = re.compile(r"^([\w_]+):\s*([\d.]+(?:e[+-]?\d+)?)\s*→\s*([\d.]+(?:e[+-]?\d+)?)$")
 
+_VALID_OUTCOMES: frozenset[str] = frozenset({"success", "revise", "abandoned"})
 
-def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord:
+
+def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | None:
+    """Parse a CLO experiment commit message.
+
+    Returns None for legacy commits that use the old CLO-Passed trailer,
+    so callers can skip them cleanly.
+    """
     lines = message.splitlines()
 
     trailers: dict[str, str] = {}
@@ -41,14 +49,20 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord:
         if current_section is not None:
             sections.setdefault(current_section, []).append(line)
 
+    # Legacy commits use CLO-Passed — skip them rather than crashing
+    if "CLO-Passed" in trailers:
+        return None
+
     run_id = trailers.get("CLO-Run", "")
     experiment_id = trailers.get("CLO-Experiment", "")
-    passed_str = trailers.get("CLO-Passed", "false")
+    outcome_str = trailers.get("CLO-Outcome", "success")
     primary_metric = trailers.get("CLO-Primary-Metric", "")
     primary_before_str = trailers.get("CLO-Primary-Before", "N/A")
     primary_after_str = trailers.get("CLO-Primary-After", "N/A")
 
-    passed = passed_str.lower() == "true"
+    outcome: Literal["success", "revise", "abandoned"] = (
+        outcome_str if outcome_str in _VALID_OUTCOMES else "success"  # type: ignore[assignment]
+    )
     primary_before = _parse_float(primary_before_str)
     primary_after = _parse_float(primary_after_str)
 
@@ -61,7 +75,7 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord:
     return ExperimentRecord(
         run_id=run_id,
         experiment_id=experiment_id,
-        passed=passed,
+        outcome=outcome,
         hypothesis=hypothesis,
         change_description=change_description,
         metrics_before=metrics_before,
@@ -98,7 +112,9 @@ def derive_experiment_log(raw_commits: list[RawCommit]) -> list[ExperimentRecord
     for commit in raw_commits:
         if "CLO-Run:" not in commit.message:
             continue
-        records.append(parse_commit_message(commit.message, sha=commit.sha))
+        record = parse_commit_message(commit.message, sha=commit.sha)
+        if record is not None:
+            records.append(record)
     return records
 
 
@@ -106,17 +122,14 @@ def derive_best_experiment(
     experiments: list[ExperimentRecord], policy: Policy
 ) -> ExperimentRecord | None:
     direction = policy.objective.direction.value
-    constraints = policy.constraints
 
     best: ExperimentRecord | None = None
     best_value: float | None = None
 
     for exp in experiments:
-        if not exp.passed:
+        if exp.outcome != "success":
             continue
         if exp.primary_after is None:
-            continue
-        if not _satisfies_constraints(exp.metrics_after, constraints):
             continue
         if best_value is None or _is_better(exp.primary_after, best_value, direction):
             best = exp
@@ -126,17 +139,19 @@ def derive_best_experiment(
 
 
 def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> int:
+    """Count consecutive non-improving committed iterations.
+
+    Revises count as stalls; abandons are invisible to the stall counter.
+    """
     direction = policy.objective.direction.value
-    constraints = policy.constraints
 
     best_value: float | None = None
     stall = 0
 
     for exp in experiments:
-        if not exp.passed or exp.primary_after is None:
-            stall += 1
+        if exp.outcome == "abandoned":
             continue
-        if not _satisfies_constraints(exp.metrics_after, constraints):
+        if exp.outcome != "success" or exp.primary_after is None:
             stall += 1
             continue
         if best_value is None or _is_better(exp.primary_after, best_value, direction):
@@ -146,16 +161,6 @@ def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> i
             stall += 1
 
     return stall
-
-
-def _satisfies_constraints(metrics: dict[str, float], constraints: dict[str, float]) -> bool:
-    for metric_name, threshold in constraints.items():
-        value = metrics.get(metric_name)
-        if value is None:
-            continue
-        if value > threshold:
-            return False
-    return True
 
 
 def _is_better(candidate: float, current_best: float, direction: str) -> bool:

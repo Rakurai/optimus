@@ -58,7 +58,7 @@ class TestDiff:
 
 
 class TestCommitExperiment:
-    def test_passed_experiment(self, git_repo: Path) -> None:
+    def test_success_experiment(self, git_repo: Path) -> None:
         branch = experiment_branch_name("run-20260511-143022")
         create_branch(branch, cwd=git_repo)
 
@@ -66,7 +66,7 @@ class TestCommitExperiment:
         sha = commit_experiment(
             run_id="run-20260511-143022",
             experiment_id="exp-001",
-            passed=True,
+            outcome="success",
             hypothesis="Preserve table row order in extraction prompt",
             change_description="Updated prompt.image_to_text with table instructions.",
             primary_metric="field_f1",
@@ -82,37 +82,35 @@ class TestCommitExperiment:
         message = git.Repo(git_repo).head.commit.message
         assert "CLO-Run: run-20260511-143022" in message
         assert "CLO-Experiment: exp-001" in message
-        assert "CLO-Passed: true" in message
+        assert "CLO-Outcome: success" in message
         assert "CLO-Primary-Metric: field_f1" in message
         assert "CLO-Primary-Before: 0.812" in message
         assert "CLO-Primary-After: 0.846" in message
         assert "Hypothesis:" in message
         assert "Preserve table row order" in message
 
-    def test_failed_experiment(self, git_repo: Path) -> None:
+    def test_revise_experiment(self, git_repo: Path) -> None:
         commit_experiment(
             run_id="run-20260511-143022",
             experiment_id="exp-003",
-            passed=False,
+            outcome="revise",
             hypothesis="Reduce extraction temperature",
             change_description="config.extraction.temperature: 0.7 → 0.3",
             primary_metric="field_f1",
             primary_before=0.846,
             primary_after=None,
-            failure_summary="plugin timed out after 120s",
             cwd=git_repo,
         )
         message = git.Repo(git_repo).head.commit.message
-        assert "CLO-Passed: false" in message
+        assert "CLO-Outcome: revise" in message
         assert "CLO-Primary-After: N/A" in message
-        assert "plugin timed out" in message
 
-    def test_not_passed_experiment(self, git_repo: Path) -> None:
+    def test_revise_with_metrics(self, git_repo: Path) -> None:
         (git_repo / "config.json").write_text('{"temp": 0.5}')
         commit_experiment(
             run_id="run-20260511-143022",
             experiment_id="exp-002",
-            passed=False,
+            outcome="revise",
             hypothesis="Lower temperature slightly",
             change_description="config.extraction.temperature: 0.7 → 0.5",
             primary_metric="field_f1",
@@ -123,7 +121,7 @@ class TestCommitExperiment:
             cwd=git_repo,
         )
         message = git.Repo(git_repo).head.commit.message
-        assert "CLO-Passed: false" in message
+        assert "CLO-Outcome: revise" in message
 
 
 class TestExperimentLog:
@@ -134,7 +132,7 @@ class TestExperimentLog:
         commit_experiment(
             run_id="run-test",
             experiment_id="exp-001",
-            passed=True,
+            outcome="success",
             hypothesis="First experiment",
             change_description="change 1",
             primary_metric="accuracy",
@@ -147,7 +145,7 @@ class TestExperimentLog:
         commit_experiment(
             run_id="run-test",
             experiment_id="exp-002",
-            passed=False,
+            outcome="revise",
             hypothesis="Second experiment",
             change_description="change 2",
             primary_metric="accuracy",
@@ -161,9 +159,9 @@ class TestExperimentLog:
         records = get_experiment_log(branch, cwd=git_repo)
         assert len(records) == 2
         assert records[0].experiment_id == "exp-001"
-        assert records[0].passed is True
+        assert records[0].outcome == "success"
         assert records[1].experiment_id == "exp-002"
-        assert records[1].passed is False
+        assert records[1].outcome == "revise"
 
     def test_empty_log_nonexistent_branch(self, git_repo: Path) -> None:
         records = get_experiment_log("nonexistent", cwd=git_repo)

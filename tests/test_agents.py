@@ -98,7 +98,7 @@ def _make_iteration_input(tmp_path: Path) -> IterationInput:
         policy=Policy(objective={"primary_metric": "f1", "direction": "maximize"}),
         adapter=object(),
         baseline_eval=EvaluationResult(
-            aggregate_metrics={"f1": 0.85, "latency": 200.0}, passed=True
+            aggregate_metrics={"f1": 0.85, "latency": 200.0},
         ),
         run_id="run-test",
         experiment_id="exp-001",
@@ -281,14 +281,14 @@ class TestPatchProposerExecutor:
 
 
 class TestMemorySummarizerExecutor:
-    def test_passed_produces_lesson(self, tmp_path: Path) -> None:
+    def test_improvement_produces_lesson(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
         patch_result = PatchResult(
             files_written=["prompt.md"],
             change_description="Improved prompt",
         )
         eval_result = EvaluationResult(
-            aggregate_metrics={"f1": 0.90, "latency": 200.0}, passed=True
+            aggregate_metrics={"f1": 0.90, "latency": 200.0},
         )
         msg = EvalOutput(
             evaluation_result=eval_result,
@@ -301,18 +301,18 @@ class TestMemorySummarizerExecutor:
         output = ctx.outputs[0]
         assert isinstance(output, IterationOutput)
         assert output.experiment_record is not None
-        assert output.experiment_record.passed is True
+        assert output.experiment_record.outcome == "success"
         assert output.memory_update is not None
         assert len(output.memory_update.lessons) > 0
 
-    def test_failed_produces_failed_direction(self, tmp_path: Path) -> None:
+    def test_no_improvement_produces_failed_direction(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
         patch_result = PatchResult(
             files_written=["prompt.md"],
             change_description="Bad change",
         )
         eval_result = EvaluationResult(
-            aggregate_metrics={"f1": 0.70, "latency": 200.0}, passed=True
+            aggregate_metrics={"f1": 0.70, "latency": 200.0},
         )
         msg = EvalOutput(
             evaluation_result=eval_result,
@@ -324,7 +324,7 @@ class TestMemorySummarizerExecutor:
         output = ctx.outputs[0]
         assert isinstance(output, IterationOutput)
         assert output.experiment_record is not None
-        assert output.experiment_record.passed is False
+        assert output.experiment_record.outcome == "revise"
         assert output.memory_update is not None
         assert len(output.memory_update.failed_directions) > 0
 

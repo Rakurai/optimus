@@ -53,6 +53,7 @@ def sample_manifest_data() -> dict:
 
 @pytest.fixture
 def sample_policy_data() -> dict:
+    # 'constraints' is deprecated; kept here to test the deprecation warning path
     return {
         "objective": {"primary_metric": "field_f1", "direction": "maximize"},
         "constraints": {"max_cost_per_case_usd": 0.10, "max_latency_p95_ms": 5000},

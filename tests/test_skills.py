@@ -39,7 +39,7 @@ def _setup_repo_with_experiments(tmp_path: Path) -> tuple[Path, str]:
     commit_experiment(
         run_id="run-test",
         experiment_id="exp-001",
-        passed=True,
+        outcome="success",
         hypothesis="Add table headers",
         change_description="Updated prompt",
         primary_metric="f1",
@@ -53,7 +53,7 @@ def _setup_repo_with_experiments(tmp_path: Path) -> tuple[Path, str]:
     commit_experiment(
         run_id="run-test",
         experiment_id="exp-002",
-        passed=False,
+        outcome="revise",
         hypothesis="Remove whitespace",
         change_description="Trimmed prompt",
         primary_metric="f1",
@@ -72,8 +72,8 @@ class TestHistoryExplorer:
         result = search_experiments(branch, str(repo))
         assert "exp-001" in result
         assert "exp-002" in result
-        assert "PASSED" in result
-        assert "FAILED" in result
+        assert "SUCCESS" in result
+        assert "REVISE" in result
 
     def test_search_experiments_passed_only(self, tmp_path: Path) -> None:
         repo, branch = _setup_repo_with_experiments(tmp_path)

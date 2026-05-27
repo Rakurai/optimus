@@ -40,7 +40,7 @@ def history(
             typer.echo("No experiments found.")
             return
         for r in records:
-            marker = "+" if r.passed else "-"
+            marker = "+" if r.outcome == "success" else "-"
             typer.echo(
                 f"[{marker}] {r.experiment_id}: {r.hypothesis} ({r.primary_metric}: {r.primary_before} → {r.primary_after})"
             )
