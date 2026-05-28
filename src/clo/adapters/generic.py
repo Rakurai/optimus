@@ -22,11 +22,11 @@ class GenericPlatformAdapter:
         return self._cli.validate(plugin_dir, manifest)
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
-        # In the generic adapter, run() calls the combined run_and_evaluate and stores
-        # the raw result for evaluate() to consume. The EvaluationResult is cached on
-        # the RunnerOutput via artifacts so evaluate() can reconstruct it without a
-        # second subprocess call.
+        runner_path = plugin_dir / "clo" / "runner.py"
+        if runner_path.exists():
+            return self._cli.run(plugin_dir, manifest, config)
 
+        # Legacy: plugin has only evaluator.py — run combined and stash result for evaluate()
         result = self._cli.run_and_evaluate(plugin_dir, manifest, config)
         return RunnerOutput(
             exit_code=0,
@@ -36,10 +36,16 @@ class GenericPlatformAdapter:
     def evaluate(
         self,
         output: RunnerOutput,
-        plugin_dir: Path,  # noqa: ARG002
-        manifest: Manifest,  # noqa: ARG002
+        plugin_dir: Path,
+        manifest: Manifest,
     ) -> EvaluationResult:
+        # New two-script path: delegate to cli.evaluate which passes runner output as stdin
+        evaluator_path = plugin_dir / "clo" / "evaluator.py"
+        runner_path = plugin_dir / "clo" / "runner.py"
+        if runner_path.exists() and evaluator_path.exists():
+            return self._cli.evaluate(output, plugin_dir, manifest)
 
+        # Legacy path: evaluator result was stashed in artifacts by run()
         raw = output.artifacts.get("_eval_result")
         if raw:
             return EvaluationResult.model_validate_json(raw)

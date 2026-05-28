@@ -47,5 +47,6 @@ class RunnerOutput(BaseModel):
 class ExecutionConfig(BaseModel):
     policy_path: Path
     trace_dir: Path
+    output_dir: Path | None = None
     timeout_seconds: int | None = None
     env: dict[str, str] = Field(default_factory=dict)

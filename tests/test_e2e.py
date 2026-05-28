@@ -256,6 +256,40 @@ class TestBaselineFailure:
         assert "Baseline evaluation" in result.stop_reason
 
 
+class TestOutputDirSurvival:
+    """Verify output_dir artifacts survive worktree teardown."""
+
+    def test_output_dir_survives_worktree_teardown(self, tmp_path: Path) -> None:
+        repo = _setup_plugin_repo(tmp_path)
+        ctx = PluginContext.load(repo)
+        ctx.policy.stop_conditions.max_iterations = 2
+
+        (p1,) = _patch_agents()
+        with p1:
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=GenericPlatformAdapter(),
+                run_id="e2e-output-001",
+            )
+            optimize(config)
+
+        # Worktrees torn down after each iteration
+        worktrees_dir = repo / ".clo-worktrees"
+        remaining = list(worktrees_dir.iterdir()) if worktrees_dir.exists() else []
+        assert remaining == [], f"Worktrees should be cleaned up, found: {remaining}"
+
+        # output_dir contents are committed to the experiment branch (rooted outside worktrees)
+        from clo.core.git_ops import checkout_branch
+
+        checkout_branch("clo/experiments/e2e-output-001", cwd=repo)
+        output_base = repo / "clo" / "output" / "e2e-output-001"
+        assert output_base.exists(), "output_dir root should be on experiment branch"
+        # Per-iteration artifacts persist
+        assert (output_base / "exp-001").exists(), "exp-001 artifacts should persist"
+        assert (output_base / "exp-001" / "runner_output.json").exists()
+        assert (output_base / "baseline").exists(), "baseline artifacts should persist"
+
+
 class TestExamplePluginStandalone:
     """Verify the example plugin works outside of the optimization loop."""
 
@@ -277,13 +311,13 @@ class TestExamplePluginStandalone:
         assert output["vendor"] == "Test Co"
         assert output["amount"] == "$100.00"
 
-    def test_evaluator_produces_valid_result(self) -> None:
+    def test_runner_produces_valid_output(self) -> None:
         import subprocess
 
         result = subprocess.run(
             [
                 "python",
-                "clo/evaluator.py",
+                "clo/runner.py",
                 "--plugin-dir",
                 str(EXAMPLES_DIR),
                 "--manifest",
@@ -293,6 +327,49 @@ class TestExamplePluginStandalone:
                 "--trace-dir",
                 "/tmp/clo-e2e-trace",
             ],
+            capture_output=True,
+            text=True,
+            cwd=EXAMPLES_DIR,
+        )
+        assert result.returncode == 0
+        data = json.loads(result.stdout)
+        assert data["exit_code"] == 0
+        assert "case_outputs" in json.loads(data["stdout"])
+
+    def test_evaluator_produces_valid_result(self) -> None:
+        import subprocess
+
+        # Run runner first to get RunnerOutput
+        runner_result = subprocess.run(
+            [
+                "python",
+                "clo/runner.py",
+                "--plugin-dir",
+                str(EXAMPLES_DIR),
+                "--manifest",
+                str(EXAMPLES_DIR / "clo" / "manifest.json"),
+                "--policy",
+                str(EXAMPLES_DIR / "clo" / "policy.yaml"),
+                "--trace-dir",
+                "/tmp/clo-e2e-trace",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=EXAMPLES_DIR,
+        )
+        assert runner_result.returncode == 0
+
+        # Pipe runner output into evaluator
+        result = subprocess.run(
+            [
+                "python",
+                "clo/evaluator.py",
+                "--plugin-dir",
+                str(EXAMPLES_DIR),
+                "--manifest",
+                str(EXAMPLES_DIR / "clo" / "manifest.json"),
+            ],
+            input=runner_result.stdout,
             capture_output=True,
             text=True,
             cwd=EXAMPLES_DIR,

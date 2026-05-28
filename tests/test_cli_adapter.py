@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from clo.adapters.cli_process import CLIProcessAdapter
-from clo.models.evaluation import ExecutionConfig
+from clo.models.evaluation import ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
 
 
@@ -24,12 +24,12 @@ def _make_manifest(
     )
 
 
-def _make_config(tmp_path: Path) -> ExecutionConfig:
+def _make_config(tmp_path: Path, *, output_dir: Path | None = None) -> ExecutionConfig:
     policy = tmp_path / "clo" / "policy.yaml"
     policy.parent.mkdir(parents=True, exist_ok=True)
     policy.write_text("objective:\n  primary_metric: accuracy\n")
     trace_dir = tmp_path / "clo" / "traces"
-    return ExecutionConfig(policy_path=policy, trace_dir=trace_dir)
+    return ExecutionConfig(policy_path=policy, trace_dir=trace_dir, output_dir=output_dir)
 
 
 @pytest.fixture
@@ -104,3 +104,74 @@ class TestRunAndEvaluate:
 
         result = adapter.run_and_evaluate(plugin_dir, manifest, config)
         assert result.aggregate_metrics == {}
+
+
+class TestRunSplit:
+    """Tests for the two-script run() / evaluate() contract."""
+
+    def test_run_returns_runner_output(self, plugin_dir: Path) -> None:
+        runner_src = FIXTURES_DIR / "trivial_runner.py"
+        (plugin_dir / "clo" / "runner.py").write_text(runner_src.read_text())
+
+        adapter = CLIProcessAdapter()
+        manifest = _make_manifest()
+        config = _make_config(plugin_dir)
+
+        output = adapter.run(plugin_dir, manifest, config)
+        assert output.exit_code == 0
+        assert output.stdout  # non-empty
+
+    def test_run_missing_runner_returns_error(self, plugin_dir: Path) -> None:
+        adapter = CLIProcessAdapter()
+        manifest = _make_manifest()
+        config = _make_config(plugin_dir)
+
+        output = adapter.run(plugin_dir, manifest, config)
+        assert output.exit_code != 0
+        assert "runner.py not found" in output.stderr
+
+    def test_evaluate_produces_metrics(self, plugin_dir: Path) -> None:
+        runner_src = FIXTURES_DIR / "trivial_runner.py"
+        evaluator_src = FIXTURES_DIR / "trivial_evaluator_new.py"
+        (plugin_dir / "clo" / "runner.py").write_text(runner_src.read_text())
+        (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_src.read_text())
+
+        adapter = CLIProcessAdapter()
+        manifest = _make_manifest()
+        config = _make_config(plugin_dir)
+
+        runner_output = adapter.run(plugin_dir, manifest, config)
+        result = adapter.evaluate(runner_output, plugin_dir, manifest)
+        assert result.aggregate_metrics["accuracy"] == 0.85
+        assert result.evaluator_version == "2.0.0"
+
+    def test_evaluate_with_failed_runner_returns_empty(self, plugin_dir: Path) -> None:
+        adapter = CLIProcessAdapter()
+        manifest = _make_manifest()
+        failed_output = RunnerOutput(exit_code=1, stderr="runner failed")
+        result = adapter.evaluate(failed_output, plugin_dir, manifest)
+        assert result.aggregate_metrics == {}
+
+    def test_output_dir_created_and_survives(self, plugin_dir: Path, tmp_path: Path) -> None:
+        runner_src = FIXTURES_DIR / "trivial_runner.py"
+        (plugin_dir / "clo" / "runner.py").write_text(runner_src.read_text())
+
+        output_dir = tmp_path / "artifacts" / "run-001" / "exp-001"
+        adapter = CLIProcessAdapter()
+        manifest = _make_manifest()
+        config = _make_config(plugin_dir, output_dir=output_dir)
+
+        output = adapter.run(plugin_dir, manifest, config)
+        assert output.exit_code == 0
+        assert output_dir.exists()
+
+    def test_output_dir_none_does_not_fail(self, plugin_dir: Path) -> None:
+        runner_src = FIXTURES_DIR / "trivial_runner.py"
+        (plugin_dir / "clo" / "runner.py").write_text(runner_src.read_text())
+
+        adapter = CLIProcessAdapter()
+        manifest = _make_manifest()
+        config = _make_config(plugin_dir, output_dir=None)
+
+        output = adapter.run(plugin_dir, manifest, config)
+        assert output.exit_code == 0

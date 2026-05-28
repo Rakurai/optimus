@@ -290,6 +290,7 @@ async def evaluator_executor(msg: PatchOutput, ctx: WorkflowContext[EvalOutput])
     exec_config = ExecutionConfig(
         policy_path=iteration_ctx.worktree_path / "clo" / "policy.yaml",
         trace_dir=iteration_ctx.worktree_path / "clo" / "traces",
+        output_dir=iteration_ctx.output_dir,
         env={},
     )
     runner_output = adapter.run(iteration_ctx.worktree_path, iteration_ctx.manifest, exec_config)

@@ -43,6 +43,7 @@ class IterationInput:
     run_id: str = ""
     experiment_id: str = ""
     baseline_ref: str = ""
+    output_dir: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,7 @@ class IterationContext:
     run_id: str
     experiment_id: str
     baseline_ref: str
+    output_dir: Path | None
 
 
 def store_iteration_context(
@@ -85,6 +87,7 @@ def store_iteration_context(
         run_id=msg.run_id,
         experiment_id=msg.experiment_id,
         baseline_ref=msg.baseline_ref,
+        output_dir=msg.output_dir,
     )
     ctx.set_state(ITERATION_CTX_KEY, iteration_ctx)
     return iteration_ctx
@@ -115,7 +118,7 @@ class PatchOutput:
 @dataclass
 class EvalOutput:
     evaluation_result: EvaluationResult = field(
-        default_factory=lambda: EvaluationResult(aggregate_metrics={}, passed=False)
+        default_factory=lambda: EvaluationResult(aggregate_metrics={})
     )
     patch_result: PatchResult | None = None
 

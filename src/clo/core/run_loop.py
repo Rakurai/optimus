@@ -99,9 +99,11 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         )
     )
 
+    output_base = repo_path / "clo" / "output"
     exec_config = ExecutionConfig(
         policy_path=config.plugin_ctx.paths.policy,
         trace_dir=config.plugin_ctx.paths.trace_dir,
+        output_dir=output_base / run_id / "baseline",
         env=plugin_env,
     )
     runner_output = adapter.run(repo_path, manifest, exec_config)
@@ -156,6 +158,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 run_id=run_id,
                 experiment_id=exp_id,
                 baseline_ref=baseline_ref,
+                output_dir=output_base / run_id / exp_id,
             )
 
             result = await run_iteration(iteration_input)

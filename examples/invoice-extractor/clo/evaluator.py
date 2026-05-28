@@ -1,37 +1,12 @@
 """Evaluator for the invoice-extractor plugin.
 
-Runs the plugin against test cases and computes field-level F1 score.
+Reads RunnerOutput JSON from stdin (produced by runner.py) and computes
+field-level F1 score, emitting an EvaluationResult JSON to stdout.
 """
 
 import argparse
 import json
-import subprocess
-from pathlib import Path
-
-TEST_CASES = [
-    {
-        "input": {
-            "text": "Invoice #: INV-2024-001\nVendor: Acme Corp\nDate: 2024-03-15\nAmount: $1,250.00"
-        },
-        "expected": {
-            "vendor": "Acme Corp",
-            "amount": "$1,250.00",
-            "date": "2024-03-15",
-            "invoice_number": "INV-2024-001",
-        },
-    },
-    {
-        "input": {
-            "text": "Invoice #: 99887\nVendor: Global Services LLC\nDate: 2024-01-20\nAmount: $500.00"
-        },
-        "expected": {
-            "vendor": "Global Services LLC",
-            "amount": "$500.00",
-            "date": "2024-01-20",
-            "invoice_number": "99887",
-        },
-    },
-]
+import sys
 
 
 def compute_field_f1(predicted: dict, expected: dict) -> float:
@@ -44,36 +19,42 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--plugin-dir", required=True)
     parser.add_argument("--manifest", required=True)
-    parser.add_argument("--policy", required=True)
-    parser.add_argument("--trace-dir", required=True)
-    args = parser.parse_args()
+    parser.parse_args()
 
-    plugin_dir = Path(args.plugin_dir)
-    manifest = json.loads(Path(args.manifest).read_text())
-    entrypoint = manifest["runtime"]["entrypoint"]
+    raw = sys.stdin.read().strip()
+    if not raw:
+        result = {"aggregate_metrics": {"field_f1": 0.0, "latency_ms": 0.0}}
+        print(json.dumps(result))
+        return
 
+    try:
+        runner_payload = json.loads(raw)
+    except json.JSONDecodeError:
+        result = {"aggregate_metrics": {"field_f1": 0.0, "latency_ms": 0.0}}
+        print(json.dumps(result))
+        return
+
+    # runner_output.stdout contains the JSON payload with case_outputs
+    stdout_str = runner_payload.get("stdout", "")
+    try:
+        payload = json.loads(stdout_str)
+    except (json.JSONDecodeError, TypeError):
+        result = {"aggregate_metrics": {"field_f1": 0.0, "latency_ms": 0.0}}
+        print(json.dumps(result))
+        return
+
+    case_outputs = payload.get("case_outputs", [])
     scores = []
-    for case in TEST_CASES:
-        proc = subprocess.run(
-            entrypoint.split(),
-            input=json.dumps(case["input"]),
-            capture_output=True,
-            text=True,
-            cwd=plugin_dir,
-            timeout=30,
-            check=False,
-        )
-        if proc.returncode != 0:
+    for case in case_outputs:
+        if case.get("exit_code", 1) != 0:
             scores.append(0.0)
             continue
-
         try:
-            output = json.loads(proc.stdout.strip())
-        except json.JSONDecodeError:
+            predicted = json.loads(case["stdout"].strip())
+        except (json.JSONDecodeError, KeyError):
             scores.append(0.0)
             continue
-
-        scores.append(compute_field_f1(output, case["expected"]))
+        scores.append(compute_field_f1(predicted, case["expected"]))
 
     avg_f1 = sum(scores) / len(scores) if scores else 0.0
 
