@@ -1,17 +1,50 @@
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from pydantic import BaseModel
 
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
+from clo.models.experiment import ExperimentRecord
 from clo.models.manifest import Manifest
+
+if TYPE_CHECKING:
+    from agent_framework import ContextProvider
+
+    from clo.models.policy import Policy
+
+AgentRole = Literal[
+    "patch_proposer",
+    "validator",
+    "success_evaluator",
+    "failure_evaluator",
+    "experiment_planner",
+    "memory_summarizer",
+]
+
+
+@dataclass(frozen=True)
+class RunContext:
+    """Per-iteration context passed to PlatformAdapter.context_provider."""
+
+    manifest: Manifest
+    policy: Policy
+    history: list[ExperimentRecord] = field(default_factory=list)
+    iteration_index: int = 0
+    repair_attempts: int = 0
 
 
 class PlatformAdapter(Protocol):
     platform_config_schema: type[BaseModel] | None
     platform_policy_schema: type[BaseModel] | None
+
+    def prompt_fragment(self, role: AgentRole) -> str: ...
+
+    def context_provider(
+        self, role: AgentRole, ctx: object, run: RunContext
+    ) -> ContextProvider | None: ...
 
     def validate(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]: ...
 
@@ -19,6 +52,10 @@ class PlatformAdapter(Protocol):
         self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
     ) -> RunnerOutput: ...
 
+    def has_comparable_output(self, output: RunnerOutput) -> bool: ...
+
     def evaluate(
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
     ) -> EvaluationResult: ...
+
+    def post_process(self, role: AgentRole, agent_output: BaseModel) -> BaseModel: ...

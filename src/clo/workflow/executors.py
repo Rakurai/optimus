@@ -17,8 +17,8 @@ from agent_framework import WorkflowContext, executor
 if TYPE_CHECKING:
     from agent_framework import Skill
 
-from clo.adapters.base import PlatformAdapter
-from clo.agents.context import IterationContextProvider
+from clo.adapters.base import AgentRole, PlatformAdapter, RunContext
+from clo.agents.context import CompositeContextProvider, IterationContextProvider
 from clo.agents.experiment_planner import create_experiment_planner_agent
 from clo.agents.failure_analyst import create_failure_analyst_agent
 from clo.agents.patch_proposer import create_patch_proposer_agent
@@ -257,10 +257,31 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
         ),
     ]
     dynamic_prompt = _build_patch_proposer_prompt(plan)
+    iteration_provider = IterationContextProvider(dynamic_prompt)
+
+    adapter = cast(PlatformAdapter, iteration_ctx.adapter)
+    run_ctx = RunContext(
+        manifest=iteration_ctx.manifest,
+        policy=iteration_ctx.policy,
+        history=list(iteration_ctx.history),
+        iteration_index=len(iteration_ctx.history),
+    )
+    role: AgentRole = "patch_proposer"
+    addendum = adapter.prompt_fragment(role)
+    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+
+    from agent_framework import ContextProvider as _ContextProvider
+
+    providers: list[_ContextProvider] = [iteration_provider]
+    if adapter_provider is not None:
+        providers.append(adapter_provider)
+    composite = CompositeContextProvider(providers)
+
     agent = create_patch_proposer_agent(
         deployment,
         skills,
-        context_providers=[IterationContextProvider(dynamic_prompt)],
+        context_providers=[composite],
+        addendum=addendum,
     )
 
     response = await agent.run(

@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
+from clo.adapters.base import AgentRole, RunContext
 from clo.adapters.cli_process import CLIProcessAdapter
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
+
+if TYPE_CHECKING:
+    from agent_framework import ContextProvider
 
 
 class GenericPlatformAdapter:
@@ -17,6 +22,20 @@ class GenericPlatformAdapter:
 
     def __init__(self) -> None:
         self._cli = CLIProcessAdapter()
+
+    def prompt_fragment(self, _role: AgentRole) -> str:
+        return ""
+
+    def context_provider(
+        self, _role: AgentRole, _ctx: object, _run: RunContext
+    ) -> ContextProvider | None:
+        return None
+
+    def has_comparable_output(self, output: RunnerOutput) -> bool:
+        return output.exit_code == 0
+
+    def post_process(self, _role: AgentRole, agent_output: BaseModel) -> BaseModel:
+        return agent_output
 
     def validate(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
         return self._cli.validate(plugin_dir, manifest)

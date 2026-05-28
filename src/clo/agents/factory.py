@@ -16,13 +16,15 @@ def create_agent(
     deployment: str,
     skills: Sequence[Skill],
     context_providers: Sequence[ContextProvider] = (),
+    addendum: str = "",
 ) -> Agent:
     from agent_framework import SkillsProvider
 
     client = get_openai_client(deployment)
     skills_provider = SkillsProvider(skills=list(skills))
+    full_instructions = instructions if not addendum else f"{instructions}\n\n{addendum}"
     return client.as_agent(
         name=name,
-        instructions=instructions,
+        instructions=full_instructions,
         context_providers=[skills_provider, *context_providers],
     )

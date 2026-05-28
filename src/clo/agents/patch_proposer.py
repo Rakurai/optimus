@@ -17,6 +17,7 @@ def create_patch_proposer_agent(
     deployment: str,
     skills: Sequence[Skill],
     context_providers: Sequence[ContextProvider] = (),
+    addendum: str = "",
 ) -> Agent:
     return create_agent(
         name="patch-proposer",
@@ -24,4 +25,5 @@ def create_patch_proposer_agent(
         deployment=deployment,
         skills=skills,
         context_providers=context_providers,
+        addendum=addendum,
     )

@@ -15,6 +15,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from pydantic import BaseModel
 
+from clo.adapters.base import AgentRole, RunContext
+from clo.adapters.generic import GenericPlatformAdapter
+from clo.agents.context import CompositeContextProvider, IterationContextProvider
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
@@ -96,7 +99,7 @@ def _make_iteration_input(tmp_path: Path) -> IterationInput:
         worktree_path=tmp_path,
         manifest=manifest,
         policy=Policy(objective={"primary_metric": "f1", "direction": "maximize"}),
-        adapter=object(),
+        adapter=GenericPlatformAdapter(),
         baseline_eval=EvaluationResult(
             aggregate_metrics={"f1": 0.85, "latency": 200.0},
         ),
@@ -337,3 +340,99 @@ class TestMemorySummarizerExecutor:
         output = ctx.outputs[0]
         assert isinstance(output, IterationOutput)
         assert output.stop_recommendation is True
+
+
+class TestCompositeContextProvider:
+    def test_delegates_to_all_providers(self) -> None:
+        calls: list[str] = []
+
+        class TrackingProvider(IterationContextProvider):
+            def __init__(self, label: str) -> None:
+                super().__init__(label)
+                self._label = label
+
+            async def before_run(self, **kwargs: Any) -> None:
+                calls.append(self._label)
+                await super().before_run(**kwargs)
+
+        p1 = TrackingProvider("first")
+        p2 = TrackingProvider("second")
+        composite = CompositeContextProvider([p1, p2])
+
+        session_ctx = MagicMock()
+        session_ctx.instructions = []
+        asyncio.run(
+            composite.before_run(
+                agent=MagicMock(),
+                session=MagicMock(),
+                context=session_ctx,
+                state={},
+            )
+        )
+
+        assert calls == ["first", "second"]
+
+    def test_empty_providers_is_noop(self) -> None:
+        composite = CompositeContextProvider([])
+        session_ctx = MagicMock()
+        asyncio.run(
+            composite.before_run(
+                agent=MagicMock(),
+                session=MagicMock(),
+                context=session_ctx,
+                state={},
+            )
+        )
+
+
+class TestPatchProposerAddendum:
+    def test_addendum_reaches_system_prompt(self, tmp_path: Path) -> None:
+        """An adapter-injected addendum is appended to the base system prompt."""
+
+        class CustomAdapter(GenericPlatformAdapter):
+            def prompt_fragment(self, role: AgentRole) -> str:
+                if role == "patch_proposer":
+                    return "## Domain rule\nDo not modify schema keys."
+                return ""
+
+        inp = _make_iteration_input(tmp_path)
+        inp = IterationInput(
+            repo_path=inp.repo_path,
+            worktree_path=inp.worktree_path,
+            manifest=inp.manifest,
+            policy=inp.policy,
+            adapter=CustomAdapter(),
+            baseline_eval=inp.baseline_eval,
+            run_id=inp.run_id,
+            experiment_id=inp.experiment_id,
+            baseline_ref=inp.baseline_ref,
+        )
+
+        plan = ExperimentPlan(
+            hypothesis="Improve prompt",
+            target_surfaces=["prompt.main"],
+            change_strategy="Add instructions",
+            expected_impact="+0.03 f1",
+        )
+        msg = PlanResult(experiment_plan=plan)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+
+        canned = PatchResult(
+            files_written=["plugin/prompts/main.md"],
+            change_description="Done",
+        )
+        mock_response = MagicMock()
+        mock_response.value = canned
+        mock_agent = MagicMock()
+        mock_agent.run = AsyncMock(return_value=mock_response)
+        mock_client = MagicMock()
+        mock_client.as_agent.return_value = mock_agent
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))
+
+        call_kwargs = mock_client.as_agent.call_args.kwargs
+        instructions = call_kwargs["instructions"]
+        assert "## Domain rule" in instructions
+        assert "Do not modify schema keys." in instructions
