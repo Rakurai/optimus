@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from clo.adapters.cli_process import CLIProcessAdapter
+from clo.adapters.generic import GenericPlatformAdapter
 from clo.core.git_ops import add_and_commit, branch_exists, get_experiment_log, init_repo
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, derive_run_state, optimize
@@ -189,7 +189,7 @@ class TestOptimizeLoop:
 
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=CLIProcessAdapter(),
+                adapter=GenericPlatformAdapter(),
                 run_id="run-test-001",
             )
 
@@ -215,7 +215,7 @@ class TestDeriveRunState:
 
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=CLIProcessAdapter(),
+                adapter=GenericPlatformAdapter(),
                 run_id="run-state-001",
             )
             optimize(config)

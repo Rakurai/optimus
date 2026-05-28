@@ -37,6 +37,13 @@ class EvaluationResult(BaseModel):
     #   "per_field": list[FieldScore]  — per-field precision/recall/F1
 
 
+class RunnerOutput(BaseModel):
+    exit_code: int = 0
+    stdout: str = ""
+    stderr: str = ""
+    artifacts: dict[str, str] = Field(default_factory=dict)
+
+
 class ExecutionConfig(BaseModel):
     policy_path: Path
     trace_dir: Path

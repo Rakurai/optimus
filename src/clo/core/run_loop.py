@@ -7,7 +7,7 @@ from pathlib import Path
 from pydantic import BaseModel
 from pydantic import Field as PydField
 
-from clo.adapters.base import RuntimeAdapter
+from clo.adapters.base import PlatformAdapter
 from clo.core.experiment_history import derive_best_experiment, derive_stall_count
 from clo.core.git_ops import (
     add_and_commit,
@@ -49,7 +49,7 @@ class RunResult(BaseModel):
 @dataclass
 class RunConfig:
     plugin_ctx: PluginContext
-    adapter: RuntimeAdapter
+    adapter: PlatformAdapter
     run_id: str | None = None
     json_output: bool = False
 
@@ -104,7 +104,8 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         trace_dir=config.plugin_ctx.paths.trace_dir,
         env=plugin_env,
     )
-    baseline_eval = adapter.run_and_evaluate(repo_path, manifest, exec_config)
+    runner_output = adapter.run(repo_path, manifest, exec_config)
+    baseline_eval = adapter.evaluate(runner_output, repo_path, manifest)
     baseline_has_metrics = bool(baseline_eval.aggregate_metrics)
 
     progress.emit(

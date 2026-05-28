@@ -5,7 +5,7 @@ from clo.models.agents import (
     PatchResult,
 )
 from clo.models.cli import CLIError
-from clo.models.evaluation import EvaluationResult, ExecutionConfig, ValidationError
+from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.experiment import (
     CommitTrailers,
     ExperimentRecord,
@@ -49,6 +49,7 @@ __all__ = [
     "Policy",
     "RunState",
     "RunStatus",
+    "RunnerOutput",
     "RuntimeConfig",
     "SecretsConfig",
     "SecretsPolicy",

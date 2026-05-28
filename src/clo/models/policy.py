@@ -45,6 +45,7 @@ class Policy(BaseModel):
     stop_conditions: StopConditions = Field(default_factory=StopConditions)
     optimizer: OptimizerConfig = Field(default_factory=OptimizerConfig)
     secrets: SecretsPolicy = Field(default_factory=SecretsPolicy)
+    platform_policy: dict[str, object] | None = None
 
     @model_validator(mode="before")
     @classmethod

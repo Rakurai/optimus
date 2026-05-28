@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from clo.adapters.cli_process import CLIProcessAdapter
+from clo.adapters.generic import GenericPlatformAdapter
 import git
 
 from clo.core.git_ops import (
@@ -120,7 +120,7 @@ class TestGoldenPath:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=CLIProcessAdapter(),
+                adapter=GenericPlatformAdapter(),
                 run_id="e2e-golden-001",
             )
             result = optimize(config)
@@ -142,7 +142,7 @@ class TestGoldenPath:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=CLIProcessAdapter(),
+                adapter=GenericPlatformAdapter(),
                 run_id="e2e-history-001",
             )
             optimize(config)
@@ -165,7 +165,7 @@ class TestGoldenPath:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=CLIProcessAdapter(),
+                adapter=GenericPlatformAdapter(),
                 run_id="e2e-state-001",
             )
             optimize(config)
@@ -186,7 +186,7 @@ class TestGoldenPath:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=CLIProcessAdapter(),
+                adapter=GenericPlatformAdapter(),
                 run_id="e2e-memory-001",
             )
             optimize(config)
@@ -208,7 +208,7 @@ class TestStopConditions:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=CLIProcessAdapter(),
+                adapter=GenericPlatformAdapter(),
                 run_id="e2e-stop-iter",
             )
             result = optimize(config)
@@ -226,7 +226,7 @@ class TestStopConditions:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=CLIProcessAdapter(),
+                adapter=GenericPlatformAdapter(),
                 run_id="e2e-stop-stall",
             )
             result = optimize(config)
@@ -247,7 +247,7 @@ class TestBaselineFailure:
 
         config = RunConfig(
             plugin_ctx=ctx,
-            adapter=CLIProcessAdapter(),
+            adapter=GenericPlatformAdapter(),
             run_id="e2e-abort-001",
         )
         result = optimize(config)
@@ -339,6 +339,6 @@ class TestScaffoldValidateRoundtrip:
             pytest.skip("scaffold created elsewhere")
 
         manifest = Manifest.model_validate_json((scaffolded / "clo" / "manifest.json").read_text())
-        adapter = CLIProcessAdapter()
+        adapter = GenericPlatformAdapter()
         errors = adapter.validate(scaffolded, manifest)
         assert errors == []

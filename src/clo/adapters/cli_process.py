@@ -13,34 +13,39 @@ class CLIProcessAdapter:
     def validate(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
         errors: list[ValidationError] = []
 
-        evaluator_path = plugin_dir / manifest.evaluation.evaluator
-        if not evaluator_path.exists():
-            errors.append(
-                ValidationError(
-                    path=str(evaluator_path),
-                    message=f"Evaluator not found: {manifest.evaluation.evaluator}",
-                    category="adapter",
-                )
-            )
-
-        entrypoint_cmd = manifest.runtime.entrypoint.split()
-        if entrypoint_cmd:
-            entrypoint_file = entrypoint_cmd[-1]
-            entrypoint_path = plugin_dir / entrypoint_file
-            if not entrypoint_path.exists():
+        if manifest.evaluation is not None:
+            evaluator_path = plugin_dir / manifest.evaluation.evaluator
+            if not evaluator_path.exists():
                 errors.append(
                     ValidationError(
-                        path=str(entrypoint_path),
-                        message=f"Entrypoint not found: {entrypoint_file}",
+                        path=str(evaluator_path),
+                        message=f"Evaluator not found: {manifest.evaluation.evaluator}",
                         category="adapter",
                     )
                 )
+
+        if manifest.runtime is not None:
+            entrypoint_cmd = manifest.runtime.entrypoint.split()
+            if entrypoint_cmd:
+                entrypoint_file = entrypoint_cmd[-1]
+                entrypoint_path = plugin_dir / entrypoint_file
+                if not entrypoint_path.exists():
+                    errors.append(
+                        ValidationError(
+                            path=str(entrypoint_path),
+                            message=f"Entrypoint not found: {entrypoint_file}",
+                            category="adapter",
+                        )
+                    )
 
         return errors
 
     def run_and_evaluate(
         self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
     ) -> EvaluationResult:
+        if manifest.evaluation is None:
+            return EvaluationResult(aggregate_metrics={})
+
         evaluator_path = plugin_dir / manifest.evaluation.evaluator
         manifest_path = plugin_dir / "clo" / "manifest.json"
         trace_dir = config.trace_dir

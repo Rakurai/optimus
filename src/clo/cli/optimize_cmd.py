@@ -32,11 +32,11 @@ def optimize_cmd(
         output_error(e.code, e.message, output)
         return
 
-    from clo.adapters.cli_process import CLIProcessAdapter
+    from clo.adapters.registry import load_adapter
 
     config = RunConfig(
         plugin_ctx=ctx,
-        adapter=CLIProcessAdapter(),
+        adapter=load_adapter(ctx.manifest, ctx.policy),
         run_id=run_id or None,
         json_output=(output == OutputFormat.json),
     )

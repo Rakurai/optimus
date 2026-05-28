@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from clo.adapters.cli_process import CLIProcessAdapter
+from clo.adapters.generic import GenericPlatformAdapter
 from clo.cli.app import (
     OutputFormat,
     OutputOption,
@@ -30,10 +30,11 @@ def evaluate(
         output_error(e.code, e.message, output)
         return
 
-    adapter = CLIProcessAdapter()
+    adapter = GenericPlatformAdapter()
     config = ExecutionConfig(
         policy_path=ctx.paths.policy,
         trace_dir=ctx.paths.trace_dir,
     )
-    result = adapter.run_and_evaluate(base, ctx.manifest, config)
+    runner_output = adapter.run(base, ctx.manifest, config)
+    result = adapter.evaluate(runner_output, base, ctx.manifest)
     output_result(result, output)

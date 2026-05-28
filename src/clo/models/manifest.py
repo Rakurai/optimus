@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -33,8 +35,10 @@ class SurfaceEntry(BaseModel):
 class Manifest(BaseModel):
     id: str
     name: str
-    runtime: RuntimeConfig
+    runtime: RuntimeConfig | None = None
     contracts: ContractsConfig = Field(default_factory=ContractsConfig)
-    evaluation: EvaluationConfig
-    surface: list[SurfaceEntry]
+    evaluation: EvaluationConfig | None = None
+    surface: list[SurfaceEntry] = Field(default_factory=list)
     secrets: SecretsConfig = Field(default_factory=SecretsConfig)
+    platform: str | None = None
+    platform_config: dict[str, Any] | None = None

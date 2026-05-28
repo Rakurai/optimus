@@ -17,7 +17,7 @@ from agent_framework import WorkflowContext, executor
 if TYPE_CHECKING:
     from agent_framework import Skill
 
-from clo.adapters.base import RuntimeAdapter
+from clo.adapters.base import PlatformAdapter
 from clo.agents.context import IterationContextProvider
 from clo.agents.experiment_planner import create_experiment_planner_agent
 from clo.agents.failure_analyst import create_failure_analyst_agent
@@ -286,14 +286,15 @@ async def evaluator_executor(msg: PatchOutput, ctx: WorkflowContext[EvalOutput])
         return
 
     iteration_ctx = get_iteration_context(ctx)
-    adapter = cast(RuntimeAdapter, iteration_ctx.adapter)
+    adapter = cast(PlatformAdapter, iteration_ctx.adapter)
     exec_config = ExecutionConfig(
         policy_path=iteration_ctx.worktree_path / "clo" / "policy.yaml",
         trace_dir=iteration_ctx.worktree_path / "clo" / "traces",
         env={},
     )
-    eval_result = adapter.run_and_evaluate(
-        iteration_ctx.worktree_path, iteration_ctx.manifest, exec_config
+    runner_output = adapter.run(iteration_ctx.worktree_path, iteration_ctx.manifest, exec_config)
+    eval_result = adapter.evaluate(
+        runner_output, iteration_ctx.worktree_path, iteration_ctx.manifest
     )
 
     await ctx.send_message(

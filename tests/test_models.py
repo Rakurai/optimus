@@ -36,9 +36,11 @@ class TestManifest:
         assert m.contracts.input_schema is None
         assert m.secrets.required == []
 
-    def test_manifest_rejects_missing_fields(self):
-        with pytest.raises(Exception):
-            Manifest(id="x", name="X")
+    def test_manifest_minimal_valid(self):
+        # runtime and evaluation are optional — platform adapters may omit them
+        m = Manifest(id="x", name="X")
+        assert m.runtime is None
+        assert m.evaluation is None
 
     def test_manifest_json_roundtrip(self, sample_manifest_data):
         m = Manifest(**sample_manifest_data)

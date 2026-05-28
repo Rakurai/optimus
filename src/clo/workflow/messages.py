@@ -32,7 +32,7 @@ class IterationInput:
     worktree_path: Path
     manifest: Manifest
     policy: Policy
-    adapter: object  # RuntimeAdapter — stored as object to avoid dataclass issues with Protocol
+    adapter: object  # PlatformAdapter — stored as object to avoid dataclass issues with Protocol
     history: list[ExperimentRecord] = field(default_factory=list)
     best_metrics: dict[str, float] = field(default_factory=dict)
     baseline_eval: EvaluationResult = field(
@@ -57,7 +57,7 @@ class IterationContext:
     worktree_path: Path
     manifest: Manifest
     policy: Policy
-    adapter: object  # RuntimeAdapter
+    adapter: object  # PlatformAdapter
     history: list[ExperimentRecord]
     best_metrics: dict[str, float]
     baseline_eval: EvaluationResult

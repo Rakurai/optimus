@@ -4,7 +4,7 @@ from pathlib import Path
 
 import typer
 
-from clo.adapters.cli_process import CLIProcessAdapter
+from clo.adapters.generic import GenericPlatformAdapter
 from clo.cli.app import (
     OutputFormat,
     OutputOption,
@@ -40,7 +40,7 @@ def validate(
             output_error(e2.code, e2.message, output)
             return
 
-    adapter = CLIProcessAdapter()
+    adapter = GenericPlatformAdapter()
     adapter_errors = adapter.validate(base, ctx.manifest)
     errors.extend(e.message for e in adapter_errors)
 

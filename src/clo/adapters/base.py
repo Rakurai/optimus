@@ -3,17 +3,22 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Protocol
 
-from clo.models.evaluation import EvaluationResult, ExecutionConfig, ValidationError
+from pydantic import BaseModel
+
+from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
 
-class RuntimeAdapter(Protocol):
-    def validate(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
-        """Check plugin is structurally valid for this runtime. Returns list of errors."""
-        ...
+class PlatformAdapter(Protocol):
+    platform_config_schema: type[BaseModel] | None
+    platform_policy_schema: type[BaseModel] | None
 
-    def run_and_evaluate(
+    def validate(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]: ...
+
+    def run(
         self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
-    ) -> EvaluationResult:
-        """Invoke the evaluator. Return structured metrics."""
-        ...
+    ) -> RunnerOutput: ...
+
+    def evaluate(
+        self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
+    ) -> EvaluationResult: ...
