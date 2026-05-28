@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from clo.models.agents import ExperimentPlan, FailureAnalysis, MemoryUpdate, PatchResult
-from clo.models.evaluation import EvaluationResult
+from clo.models.evaluation import EvaluationResult, RunnerOutput
 from clo.models.experiment import ExperimentRecord
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
@@ -113,6 +113,25 @@ class PlanResult:
 class PatchOutput:
     patch_result: PatchResult | None = None
     validation_failure: list[str] = field(default_factory=list)
+
+
+@dataclass
+class RunOutput:
+    """Output of the runner_executor: raw subprocess result."""
+
+    runner_output: RunnerOutput = field(default_factory=RunnerOutput)
+    patch_result: PatchResult | None = None
+    # Set when the patch step failed — runner never ran.
+    validation_failure: list[str] = field(default_factory=list)
+
+
+@dataclass
+class RouterOutput:
+    """Output of result_router_executor: routes to success or failure path."""
+
+    runner_output: RunnerOutput = field(default_factory=RunnerOutput)
+    patch_result: PatchResult | None = None
+    comparable: bool = False  # True → success path; False → failure path placeholder
 
 
 @dataclass

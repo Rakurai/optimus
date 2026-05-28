@@ -31,7 +31,7 @@ from clo.models.agents import (
     MemoryUpdate,
     PatchResult,
 )
-from clo.models.evaluation import EvaluationResult, ExecutionConfig
+from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord
 from clo.skills.history_explorer import build_history_explorer
 from clo.skills.memory_reader import build_memory_reader
@@ -47,6 +47,8 @@ from .messages import (
     IterationOutput,
     PatchOutput,
     PlanResult,
+    RouterOutput,
+    RunOutput,
     get_iteration_context,
     store_iteration_context,
 )
@@ -295,12 +297,12 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
     await ctx.send_message(PatchOutput(patch_result=patch_result))
 
 
-@executor(id="evaluator")
-async def evaluator_executor(msg: PatchOutput, ctx: WorkflowContext[EvalOutput]) -> None:
+@executor(id="runner")
+async def runner_executor(msg: PatchOutput, ctx: WorkflowContext[RunOutput]) -> None:
     if msg.validation_failure or msg.patch_result is None:
         await ctx.send_message(
-            EvalOutput(
-                evaluation_result=EvaluationResult(aggregate_metrics={}),
+            RunOutput(
+                validation_failure=msg.validation_failure or ["no_patch"],
                 patch_result=msg.patch_result,
             )
         )
@@ -315,10 +317,47 @@ async def evaluator_executor(msg: PatchOutput, ctx: WorkflowContext[EvalOutput])
         env={},
     )
     runner_output = adapter.run(iteration_ctx.worktree_path, iteration_ctx.manifest, exec_config)
-    eval_result = adapter.evaluate(
-        runner_output, iteration_ctx.worktree_path, iteration_ctx.manifest
+    await ctx.send_message(RunOutput(runner_output=runner_output, patch_result=msg.patch_result))
+
+
+@executor(id="result_router")
+async def result_router_executor(msg: RunOutput, ctx: WorkflowContext[RouterOutput]) -> None:
+    if msg.validation_failure:
+        await ctx.send_message(
+            RouterOutput(
+                runner_output=msg.runner_output,
+                patch_result=msg.patch_result,
+                comparable=False,
+            )
+        )
+        return
+
+    iteration_ctx = get_iteration_context(ctx)
+    adapter = cast(PlatformAdapter, iteration_ctx.adapter)
+    comparable = adapter.has_comparable_output(msg.runner_output)
+    await ctx.send_message(
+        RouterOutput(
+            runner_output=msg.runner_output,
+            patch_result=msg.patch_result,
+            comparable=comparable,
+        )
     )
 
+
+@executor(id="evaluation")
+async def evaluation_executor(msg: RouterOutput, ctx: WorkflowContext[EvalOutput]) -> None:
+    if not msg.comparable:
+        # Failure path placeholder — replaced in #6 with interpretive failure routing.
+        raise NotImplementedError(
+            "Failure path: runner produced no comparable output. "
+            "Interpretive failure routing lands in issue #6."
+        )
+
+    iteration_ctx = get_iteration_context(ctx)
+    adapter = cast(PlatformAdapter, iteration_ctx.adapter)
+    eval_result = adapter.evaluate(
+        msg.runner_output, iteration_ctx.worktree_path, iteration_ctx.manifest
+    )
     await ctx.send_message(
         EvalOutput(
             evaluation_result=eval_result,
