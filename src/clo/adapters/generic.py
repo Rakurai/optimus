@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from clo.adapters.base import AgentRole, RunContext
 from clo.adapters.cli_process import CLIProcessAdapter
+from clo.models.agents import Objection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
@@ -33,6 +34,9 @@ class GenericPlatformAdapter:
 
     def has_comparable_output(self, output: RunnerOutput) -> bool:
         return output.exit_code == 0
+
+    def precheck_diff(self, _diff_text: str, _run: RunContext) -> list[Objection]:
+        return []
 
     def post_process(self, _role: AgentRole, agent_output: BaseModel) -> BaseModel:
         return agent_output

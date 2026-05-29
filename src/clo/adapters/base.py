@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 
 from pydantic import BaseModel
 
+from clo.models.agents import Objection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.experiment import ExperimentRecord
 from clo.models.manifest import Manifest
@@ -63,6 +64,21 @@ class PlatformAdapter(Protocol):
         ...
 
     def has_comparable_output(self, output: RunnerOutput) -> bool: ...
+
+    def precheck_diff(self, diff_text: str, run: RunContext) -> list[Objection]:
+        """Adapter-owned mechanical pre-check on the unified diff.
+
+        Invoked from the validator's ``_mechanical_precheck`` after the
+        optimus-owned surface + syntax checks pass and before the
+        adversarial LLM validator runs. Returning a non-empty list blocks
+        the iteration on the same path as a surface/syntax violation
+        (no LLM call). Returning ``[]`` lets validation proceed.
+
+        ``diff_text`` is the unified diff of the iteration worktree
+        against the iteration baseline (``git diff <baseline>``). The
+        default in :class:`GenericPlatformAdapter` returns ``[]``.
+        """
+        ...
 
     def evaluate(
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest

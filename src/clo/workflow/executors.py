@@ -31,7 +31,7 @@ from clo.agents.memory_summarizer import create_memory_summarizer_agent
 from clo.agents.patch_proposer import create_patch_proposer_agent
 from clo.agents.success_evaluator import create_success_evaluator_agent
 from clo.agents.validator import create_validator_agent
-from clo.core.git_ops import experiment_branch_name, get_diff_stat
+from clo.core.git_ops import experiment_branch_name, get_diff_stat, get_diff_text
 from clo.core.validator import check_surface_compliance, check_syntax
 from clo.models.agents import (
     ExperimentPlan,
@@ -376,10 +376,15 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
 
 
 def _mechanical_precheck(iteration_ctx: IterationContext) -> list[str]:
-    """Run the mechanical pre-check: file syntax + surface-path compliance.
+    """Run the mechanical pre-check: surface compliance + syntax + adapter diff hook.
 
     Returns a list of error messages; empty list means the pre-check passed.
     The pre-check has no LLM dependency and fails in milliseconds.
+
+    Order matches the cost gradient — cheapest first:
+      1. surface-path compliance (optimus-owned)
+      2. file syntax (optimus-owned)
+      3. ``adapter.precheck_diff`` (adapter-owned, e.g. freeze-list rules)
     """
     errors: list[str] = []
     worktree = iteration_ctx.worktree_path
@@ -396,6 +401,30 @@ def _mechanical_precheck(iteration_ctx: IterationContext) -> list[str]:
         target = worktree / rel
         for syn_err in check_syntax(target):
             errors.append(f"{rel}: {syn_err.message}")
+
+    if errors:
+        return errors
+
+    if not changed_files:
+        # Nothing changed — adapter hook has no diff to police.
+        return errors
+
+    # Adapter-owned diff pre-check — only invoked when surface + syntax pass,
+    # so the diff text we hand it is structurally well-formed.
+    adapter = cast(PlatformAdapter, iteration_ctx.adapter)
+    try:
+        diff_text = get_diff_text(cwd=worktree, baseline=iteration_ctx.baseline_ref)
+    except Exception as e:
+        return [f"diff read failed: {e}"]
+
+    run_ctx = RunContext(
+        manifest=iteration_ctx.manifest,
+        policy=iteration_ctx.policy,
+        history=list(iteration_ctx.history),
+        iteration_index=len(iteration_ctx.history),
+    )
+    adapter_objections = adapter.precheck_diff(diff_text, run_ctx)
+    errors.extend(f"adapter.precheck_diff: {o.message}" for o in adapter_objections)
 
     return errors
 

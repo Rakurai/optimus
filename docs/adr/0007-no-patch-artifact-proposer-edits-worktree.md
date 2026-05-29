@@ -118,11 +118,17 @@ this split.
 - The `validate(plugin_dir, manifest)` adapter method (manifest-shape
   static validation) is unchanged.
 - The PRD's open question about `adapter.precheck_diff(diff, policy) ->
-  list[Objection]` is **not** resolved here. The mechanical pre-check
-  remains optimus-owned (`check_surface_compliance` + `check_syntax`)
-  for this iteration. Adapters needing diff-shape rules contribute via
-  the existing `prompt_fragment("validator")` addendum + adversarial
-  agent. A first-class adapter pre-check hook is future work.
+  list[Objection]` was deferred from this ADR. **Update (issue #14):**
+  the hook has since landed as
+  `PlatformAdapter.precheck_diff(diff_text, run) -> list[Objection]`,
+  invoked from `_mechanical_precheck` after the optimus-owned surface +
+  syntax checks pass and before the adversarial LLM validator runs.
+  A non-empty return value blocks the iteration on the same path as a
+  surface/syntax violation (no LLM call). `GenericPlatformAdapter`
+  returns `[]` by default, so adapters that don't need mechanical
+  diff-shape rules are unaffected. Adapters that *do* (freeze-list /
+  structural-mutation enforcement) no longer need to fall back to
+  prose rules in `prompt_fragment("validator")`.
 - No new adapter methods land in this ADR. The runner-seam ADR-0006
   governs role-execution extension; this ADR is purely about the
   message shape between executors.
@@ -143,9 +149,11 @@ These are constraints to keep this ADR aligned with the runner seam
    CLI failed mid-stream) must still leave the worktree consumable by
    the validator.
 3. **Do not introduce adapter methods that take `Patch`-shaped input.**
-   `adapter.precheck_diff(diff, …)`-style hooks (open question in the
-   PRD) take a string/structured-diff, not an agent artifact. We defer
-   them entirely from this ADR.
+   `adapter.precheck_diff(diff, …)`-style hooks take a string/structured-
+   diff, not an agent artifact. (Originally deferred; see "Adapter
+   implications" above for the landed shape: `diff_text: str` +
+   `RunContext`, returning `list[Objection]`. The constraint that the
+   hook does **not** take an agent artifact still holds.)
 4. **Repair worktree state stays on disk, not on workflow messages.**
    `run_role` (future) is stateless per call; coupling repair semantics
    to in-memory `PatchResult` would block that.

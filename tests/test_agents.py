@@ -945,6 +945,86 @@ class TestValidatorExecutor:
         assert isinstance(result, ValidatorOutput)
 
 
+class TestAdapterPrecheckDiff:
+    """Issue #14 / ADR-0007 follow-up: PlatformAdapter.precheck_diff hook.
+
+    Adapters that need mechanical enforcement of freeze-list / structural-mutation
+    rules contribute objections through `precheck_diff`, which runs after
+    surface+syntax checks and before the adversarial LLM validator. A non-empty
+    return value blocks the iteration without invoking the LLM.
+    """
+
+    def _setup_repo_with_edit(self, tmp_path: Path) -> tuple[IterationInput, str]:
+        from clo.core.git_ops import add_and_commit, get_head_sha, init_repo
+
+        # Build the manifest first — _make_manifest writes baseline content
+        # to plugin/prompts/main.md, so any later edit becomes the diff.
+        manifest = _make_manifest(tmp_path)
+        init_repo(tmp_path)
+        add_and_commit("baseline", cwd=tmp_path)
+        baseline_ref = get_head_sha(cwd=tmp_path)
+        # Real on-disk edit so get_diff_stat / get_diff_text both see something.
+        (tmp_path / "plugin" / "prompts" / "main.md").write_text("Modified prompt content")
+        inp = IterationInput(
+            repo_path=tmp_path,
+            worktree_path=tmp_path,
+            manifest=manifest,
+            policy=Policy(objective={"primary_metric": "f1", "direction": "maximize"}),
+            adapter=GenericPlatformAdapter(),
+            baseline_eval=EvaluationResult(aggregate_metrics={"f1": 0.85}),
+            run_id="run-test",
+            experiment_id="exp-001",
+            baseline_ref=baseline_ref,
+        )
+        return inp, baseline_ref
+
+    def test_objection_blocks_without_invoking_llm(self, tmp_path: Path) -> None:
+        inp, _ = self._setup_repo_with_edit(tmp_path)
+
+        class _StrictAdapter(GenericPlatformAdapter):
+            seen_diff: str = ""
+
+            def precheck_diff(self, diff_text: str, _run: object) -> list[Objection]:
+                # Record the diff to assert the hook sees real content.
+                _StrictAdapter.seen_diff = diff_text
+                return [Objection(severity="high", message="freeze-list violation")]
+
+        inp.adapter = _StrictAdapter()
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+        msg = PatchOutput(proposer_result=ProposerResult())
+
+        # If the LLM client were called this would raise — no mock is installed.
+        asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        # Hard rejection — same path as surface/syntax violations: loop back to proposer.
+        assert isinstance(result, PlanResult)
+        assert ctx.get_state("validator_attempts") == 1
+        directive = ctx.get_state("_validator_directive")
+        assert "freeze-list violation" in directive
+        # Hook saw the actual unified diff, not an empty string.
+        assert "Modified prompt content" in _StrictAdapter.seen_diff
+
+    def test_default_adapter_is_noop(self, tmp_path: Path) -> None:
+        inp, _ = self._setup_repo_with_edit(tmp_path)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+        msg = PatchOutput(proposer_result=ProposerResult())
+
+        mock_client = _mock_agent_for(ValidatorReport(objections=[]))
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        # GenericPlatformAdapter.precheck_diff returns []: pre-check passes,
+        # adversarial validator runs and (with no objections) emits ValidatorOutput.
+        result = ctx.messages[0]
+        assert isinstance(result, ValidatorOutput)
+        assert result.blocked is False
+
+
 class _RecordingAdapter(GenericPlatformAdapter):
     """Tracks every (role, output_type) pair seen by post_process and stamps a marker."""
 
