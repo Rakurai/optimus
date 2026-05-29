@@ -27,6 +27,8 @@ from clo.models.policy import Policy
 if TYPE_CHECKING:
     from agent_framework import WorkflowContext
 
+    from clo.llm import CostTracker
+
 
 ITERATION_CTX_KEY = "iteration_ctx"
 
@@ -52,6 +54,7 @@ class IterationInput:
     baseline_ref: str = ""
     output_dir: Path | None = None
     repair_attempts: int = 0  # tracks in-iteration repair loop count
+    cost_tracker: CostTracker | None = None  # threaded through to record per-call token usage
 
 
 @dataclass(frozen=True)
@@ -77,6 +80,7 @@ class IterationContext:
     baseline_ref: str
     output_dir: Path | None
     repair_attempts: int = 0
+    cost_tracker: CostTracker | None = None
 
 
 def store_iteration_context(
@@ -98,6 +102,7 @@ def store_iteration_context(
         baseline_ref=msg.baseline_ref,
         output_dir=msg.output_dir,
         repair_attempts=msg.repair_attempts,
+        cost_tracker=msg.cost_tracker,
     )
     ctx.set_state(ITERATION_CTX_KEY, iteration_ctx)
     return iteration_ctx

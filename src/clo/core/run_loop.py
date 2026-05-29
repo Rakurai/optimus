@@ -163,6 +163,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 experiment_id=exp_id,
                 baseline_ref=baseline_ref,
                 output_dir=output_base / run_id / exp_id,
+                cost_tracker=cost_tracker,
             )
 
             result = await run_iteration(iteration_input)

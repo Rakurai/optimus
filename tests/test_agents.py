@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from pydantic import BaseModel
 
 from clo.adapters.base import AgentRole
@@ -1136,3 +1137,233 @@ class TestPostProcessHook:
         result = ctx.messages[0]
         assert isinstance(result, FailureEvalOutput)
         assert result.failure_analysis.diagnosis == "[scrubbed-failure]"
+
+
+def _mock_agent_for_with_usage(
+    value: BaseModel, *, input_tokens: int, output_tokens: int
+) -> MagicMock:
+    """Like _mock_agent_for, but stamps ``usage_details`` on the response.
+
+    Mirrors the shape ``agent_framework`` exposes after a real run:
+    a TypedDict with ``input_token_count`` / ``output_token_count``.
+    """
+    mock_response = MagicMock()
+    mock_response.value = value
+    mock_response.usage_details = {
+        "input_token_count": input_tokens,
+        "output_token_count": output_tokens,
+        "total_token_count": input_tokens + output_tokens,
+    }
+    mock_agent = MagicMock()
+    mock_agent.run = AsyncMock(return_value=mock_response)
+    mock_client = MagicMock()
+    mock_client.as_agent.return_value = mock_agent
+    return mock_client
+
+
+class TestCostTrackerWiring:
+    """Issue #15: per-call agent token usage feeds the iteration's CostTracker.
+
+    Tests assert at the LLM boundary (ADR-0003): no real LLM calls. The mock
+    agent response stamps ``usage_details`` the way ``agent_framework`` does,
+    and the executor must read it and record cost via ``CostTracker``.
+    """
+
+    def test_planner_records_usage(self, tmp_path: Path) -> None:
+        from clo.llm import CostTracker
+
+        inp = _make_iteration_input(tmp_path)
+        tracker = CostTracker()
+        inp.cost_tracker = tracker
+        # gpt-4o pricing: 0.0025 / 0.01 per 1K tokens.
+        inp.policy.optimizer.deployment = "gpt-4o"
+
+        ctx = MockContext()
+        canned = ExperimentPlan(hypothesis="h")
+        mock_client = _mock_agent_for_with_usage(canned, input_tokens=1000, output_tokens=500)
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(experiment_planner_executor._original_func(inp, ctx))  # type: ignore[attr-defined]
+
+        assert tracker.total_calls == 1
+        assert tracker.total_input_tokens == 1000
+        assert tracker.total_output_tokens == 500
+        # 1000/1000 * 0.0025 + 500/1000 * 0.01 = 0.0025 + 0.005 = 0.0075
+        assert tracker.total_cost_usd > 0
+        assert tracker.total_cost_usd == pytest.approx(0.0075)
+
+    def test_proposer_records_usage(self, tmp_path: Path) -> None:
+        from clo.llm import CostTracker
+
+        inp = _make_iteration_input(tmp_path)
+        tracker = CostTracker()
+        inp.cost_tracker = tracker
+        inp.policy.optimizer.deployment = "gpt-4o"
+
+        plan = ExperimentPlan(
+            hypothesis="h",
+            target_surfaces=["prompt.main"],
+            change_strategy="s",
+            expected_impact="i",
+        )
+        msg = PlanResult(experiment_plan=plan)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+
+        mock_client = _mock_agent_for_with_usage(
+            ProposerResult(rationale="done"), input_tokens=200, output_tokens=100
+        )
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        assert tracker.total_calls == 1
+        assert tracker.total_cost_usd > 0
+
+    def test_validator_records_usage(self, tmp_path: Path) -> None:
+        from clo.llm import CostTracker
+
+        inp = _make_iteration_input(tmp_path)
+        tracker = CostTracker()
+        inp.cost_tracker = tracker
+        inp.policy.optimizer.deployment = "gpt-4o"
+
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+        msg = PatchOutput(proposer_result=ProposerResult())
+
+        mock_client = _mock_agent_for_with_usage(
+            ValidatorReport(objections=[]), input_tokens=300, output_tokens=50
+        )
+        with (
+            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+        ):
+            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        assert tracker.total_calls == 1
+        assert tracker.total_cost_usd > 0
+
+    def test_success_evaluator_records_usage(self, tmp_path: Path) -> None:
+        from clo.llm import CostTracker
+
+        inp = _make_iteration_input(tmp_path)
+        tracker = CostTracker()
+        inp.cost_tracker = tracker
+        inp.policy.optimizer.deployment = "gpt-4o"
+
+        msg = EvalOutput(
+            evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.9}),
+            proposer_result=ProposerResult(rationale="r"),
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+
+        mock_client = _mock_agent_for_with_usage(
+            SuccessAnalysis(lesson="l", success_summary="s"),
+            input_tokens=400,
+            output_tokens=100,
+        )
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        assert tracker.total_calls == 1
+        assert tracker.total_cost_usd > 0
+
+    def test_failure_evaluator_records_usage(self, tmp_path: Path) -> None:
+        from clo.llm import CostTracker
+
+        inp = _make_iteration_input(tmp_path)
+        tracker = CostTracker()
+        inp.cost_tracker = tracker
+        inp.policy.optimizer.deployment = "gpt-4o"
+
+        msg = RouterOutput(
+            runner_output=RunnerOutput(exit_code=1),
+            proposer_result=ProposerResult(rationale="d"),
+            comparable=False,
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+        ctx.set_state("repair_history", [])
+
+        mock_client = _mock_agent_for_with_usage(
+            FailureAnalysis(diagnosis="d", repair_target="revise", revise_direction="try other"),
+            input_tokens=600,
+            output_tokens=120,
+        )
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        assert tracker.total_calls == 1
+        assert tracker.total_cost_usd > 0
+
+    def test_memory_summarizer_records_usage(self, tmp_path: Path) -> None:
+        from clo.llm import CostTracker
+        from clo.models.agents import Lesson, MemoryUpdate
+
+        inp = _make_iteration_input(tmp_path)
+        tracker = CostTracker()
+        inp.cost_tracker = tracker
+        inp.policy.optimizer.deployment = "gpt-4o"
+
+        msg = SuccessEvalOutput(
+            success_analysis=SuccessAnalysis(lesson="l", success_summary="s"),
+            evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.9}),
+            proposer_result=ProposerResult(rationale="r"),
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+
+        mock_client = _mock_agent_for_with_usage(
+            MemoryUpdate(lessons=[Lesson(title="t", body="b")]),
+            input_tokens=800,
+            output_tokens=200,
+        )
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        assert tracker.total_calls == 1
+        assert tracker.total_cost_usd > 0
+
+    def test_no_tracker_does_not_raise(self, tmp_path: Path) -> None:
+        """Older callers that don't thread a tracker still work — silent no-op."""
+        inp = _make_iteration_input(tmp_path)
+        assert inp.cost_tracker is None
+        ctx = MockContext()
+        canned = ExperimentPlan(hypothesis="h")
+        mock_client = _mock_agent_for_with_usage(canned, input_tokens=10, output_tokens=5)
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(experiment_planner_executor._original_func(inp, ctx))  # type: ignore[attr-defined]
+
+        # No crash; planner produced its output normally.
+        assert isinstance(ctx.messages[0], PlanResult)
+
+    def test_missing_usage_details_no_op(self, tmp_path: Path) -> None:
+        """Responses without usage_details (some providers) don't poison the tracker."""
+        from clo.llm import CostTracker
+
+        inp = _make_iteration_input(tmp_path)
+        tracker = CostTracker()
+        inp.cost_tracker = tracker
+        ctx = MockContext()
+
+        # Default _mock_agent_for has no usage_details on the MagicMock response.
+        canned = ExperimentPlan(hypothesis="h")
+        mock_response = MagicMock(spec=["value"])  # explicitly omits usage_details
+        mock_response.value = canned
+        mock_agent = MagicMock()
+        mock_agent.run = AsyncMock(return_value=mock_response)
+        mock_client = MagicMock()
+        mock_client.as_agent.return_value = mock_agent
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(experiment_planner_executor._original_func(inp, ctx))  # type: ignore[attr-defined]
+
+        assert tracker.total_calls == 0
+        assert tracker.total_cost_usd == 0.0

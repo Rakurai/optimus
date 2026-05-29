@@ -33,6 +33,7 @@ from clo.agents.success_evaluator import create_success_evaluator_agent
 from clo.agents.validator import create_validator_agent
 from clo.core.git_ops import experiment_branch_name, get_diff_stat, get_diff_text
 from clo.core.validator import check_surface_compliance, check_syntax
+from clo.llm import CostTracker
 from clo.models.agents import (
     ExperimentPlan,
     FailedDirection,
@@ -85,6 +86,22 @@ _REPAIR_HISTORY_KEY = "repair_history"
 _VALIDATOR_ATTEMPTS_KEY = "validator_attempts"
 _NONBLOCKING_OBJECTIONS_KEY = "nonblocking_objections"
 _VALIDATOR_USER_TMPL = _PROMPTS.joinpath("validator_user.md").read_text()
+
+
+def _record_usage(iteration_ctx: IterationContext, response: object) -> None:
+    """Attribute token usage from an ``agent.run`` response to the iteration's tracker.
+
+    Centralizing the read keeps every executor's emit point uniform — a new
+    role can't forget to attribute its cost. Silently no-ops when no tracker
+    is threaded (older callers, unit tests that don't supply one) or when
+    the response carries no ``usage_details`` (some providers / mocked
+    responses). Issue #15.
+    """
+    tracker: CostTracker | None = iteration_ctx.cost_tracker
+    if tracker is None:
+        return
+    deployment = iteration_ctx.policy.optimizer.deployment
+    tracker.record_agent_response(deployment=deployment, response=response)
 
 
 def _build_analysis_skills(iteration_ctx: IterationContext) -> list[Skill]:
@@ -284,6 +301,7 @@ async def experiment_planner_executor(
     response = await agent.run(
         "Propose the next experiment.", options={"response_format": ExperimentPlan}
     )
+    _record_usage(iteration_ctx, response)
     plan = response.value
     if plan is None:
         plan = ExperimentPlan(
@@ -365,6 +383,7 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
     response = await agent.run(
         "Implement the experiment plan.", options={"response_format": ProposerResult}
     )
+    _record_usage(iteration_ctx, response)
     proposer_result = response.value
     if proposer_result is None:
         await ctx.send_message(PatchOutput(validation_failure=["agent_produced_no_output"]))
@@ -544,6 +563,7 @@ async def validator_executor(
     response = await agent.run(
         "Validate the proposed patch.", options={"response_format": ValidatorReport}
     )
+    _record_usage(iteration_ctx, response)
     report = response.value or ValidatorReport()
 
     high_objections = [o for o in report.objections if o.severity == "high"]
@@ -695,6 +715,7 @@ async def success_evaluator_executor(
     response = await agent.run(
         "Evaluate this successful run.", options={"response_format": SuccessAnalysis}
     )
+    _record_usage(iteration_ctx, response)
     analysis = response.value
     if analysis is None:
         analysis = SuccessAnalysis(
@@ -756,6 +777,7 @@ async def failure_evaluator_executor(
     response = await agent.run(
         "Diagnose this failure.", options={"response_format": FailureAnalysis}
     )
+    _record_usage(iteration_ctx, response)
     analysis = response.value
 
     if analysis is None:
@@ -987,6 +1009,7 @@ async def _run_memory_summarizer_agent(
         "Summarize this iteration into a memory update.",
         options={"response_format": MemoryUpdate},
     )
+    _record_usage(iteration_ctx, response)
     update = response.value
     if update is None:
         return None
