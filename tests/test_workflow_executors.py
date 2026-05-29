@@ -29,6 +29,7 @@ from clo.workflow.messages import (
     PatchOutput,
     RouterOutput,
     RunOutput,
+    ValidatorOutput,
     store_iteration_context,
 )
 from clo.workflow.workflow import build_iteration_workflow
@@ -84,19 +85,19 @@ def _make_ctx_with_adapter(tmp_path: Path, adapter: Any) -> MockContext:
 
 
 class TestRunnerExecutor:
-    def test_validation_failure_propagated(self, tmp_path: Path) -> None:
+    def test_burnout_propagated(self, tmp_path: Path) -> None:
         ctx = _make_ctx_with_adapter(tmp_path, GenericPlatformAdapter())
-        msg = PatchOutput(validation_failure=["parse_error"])
+        msg = ValidatorOutput(burnout=True)
 
         asyncio.run(runner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result: RunOutput = ctx.messages[0]
-        assert result.validation_failure == ["parse_error"]
+        assert result.validation_failure == ["validator_burnout"]
         assert result.patch_result is None
 
     def test_no_patch_propagated(self, tmp_path: Path) -> None:
         ctx = _make_ctx_with_adapter(tmp_path, GenericPlatformAdapter())
-        msg = PatchOutput()  # patch_result=None, no failure
+        msg = ValidatorOutput()  # patch_result=None
 
         asyncio.run(runner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
@@ -113,7 +114,7 @@ class TestRunnerExecutor:
             files_written=[],
             validation_passed=True,
         )
-        msg = PatchOutput(patch_result=patch_result)
+        msg = ValidatorOutput(patch_result=patch_result)
 
         asyncio.run(runner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 

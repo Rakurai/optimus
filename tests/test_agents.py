@@ -21,8 +21,10 @@ from clo.agents.context import CompositeContextProvider, IterationContextProvide
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
+    Objection,
     PatchResult,
     SuccessAnalysis,
+    ValidatorReport,
 )
 from clo.models.evaluation import EvaluationResult, RunnerOutput
 from clo.models.manifest import Manifest
@@ -33,6 +35,7 @@ from clo.workflow.executors import (
     memory_summarizer_executor,
     patch_proposer_executor,
     success_evaluator_executor,
+    validator_executor,
 )
 from clo.workflow.messages import (
     EvalOutput,
@@ -43,6 +46,7 @@ from clo.workflow.messages import (
     PlanResult,
     RouterOutput,
     SuccessEvalOutput,
+    ValidatorOutput,
     store_iteration_context,
 )
 
@@ -611,3 +615,196 @@ class TestPatchProposerAddendum:
         instructions = call_kwargs["instructions"]
         assert "## Domain rule" in instructions
         assert "Do not modify schema keys." in instructions
+
+
+class TestValidatorExecutor:
+    def test_no_patch_passes_through(self, tmp_path: Path) -> None:
+        ctx = MockContext()
+        store_iteration_context(ctx, _make_iteration_input(tmp_path))
+        msg = PatchOutput(validation_failure=["stop_recommended"])
+
+        asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        assert isinstance(result, ValidatorOutput)
+        assert result.blocked is False
+
+    def test_mechanical_fail_loops_back_to_proposer(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
+        msg = PatchOutput(patch_result=patch_result)
+
+        # Mechanical pre-check: changed file outside surface should fail.
+        with patch(
+            "clo.workflow.executors.get_diff_stat",
+            return_value=["plugin/forbidden.py"],
+        ):
+            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        # Mechanical fail loops back via PlanResult, NOT a ValidatorOutput.
+        assert isinstance(result, PlanResult)
+        assert ctx.get_state("validator_attempts") == 1
+
+    def test_mechanical_fail_burnout_emits_validator_output(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+        # Pre-set attempts to cap so next mechanical fail = burnout.
+        ctx.set_state("validator_attempts", inp.policy.stop_conditions.validator_retry_cap)
+        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
+        msg = PatchOutput(patch_result=patch_result)
+
+        with patch(
+            "clo.workflow.executors.get_diff_stat",
+            return_value=["plugin/forbidden.py"],
+        ):
+            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        assert isinstance(result, ValidatorOutput)
+        assert result.blocked is True
+        assert result.burnout is True
+
+    def test_adversarial_high_objection_loops_back(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
+        msg = PatchOutput(patch_result=patch_result)
+
+        canned = ValidatorReport(
+            objections=[Objection(severity="high", message="violates contract X")]
+        )
+        mock_client = _mock_agent_for(canned)
+
+        with (
+            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+        ):
+            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        assert isinstance(result, PlanResult)
+        assert ctx.get_state("validator_attempts") == 1
+
+    def test_adversarial_medium_does_not_block(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
+        msg = PatchOutput(patch_result=patch_result)
+
+        canned = ValidatorReport(
+            objections=[
+                Objection(severity="medium", message="style nit"),
+                Objection(severity="low", message="trivial"),
+            ]
+        )
+        mock_client = _mock_agent_for(canned)
+
+        with (
+            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+        ):
+            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        assert isinstance(result, ValidatorOutput)
+        assert result.blocked is False
+        assert len(result.nonblocking_objections) == 2
+
+    def test_adversarial_pass_emits_validator_output(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
+        msg = PatchOutput(patch_result=patch_result)
+
+        mock_client = _mock_agent_for(ValidatorReport(objections=[]))
+
+        with (
+            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+        ):
+            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        assert isinstance(result, ValidatorOutput)
+        assert result.blocked is False
+        assert result.nonblocking_objections == []
+        assert result.patch_result is patch_result
+
+    def test_high_objection_at_cap_emits_burnout(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+        ctx.set_state("validator_attempts", inp.policy.stop_conditions.validator_retry_cap)
+        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
+        msg = PatchOutput(patch_result=patch_result)
+
+        canned = ValidatorReport(
+            objections=[Objection(severity="high", message="still violates contract")]
+        )
+        mock_client = _mock_agent_for(canned)
+
+        with (
+            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+        ):
+            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        assert isinstance(result, ValidatorOutput)
+        assert result.burnout is True
+
+    def test_uses_adapter_addendum_and_post_process(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+
+        class _ScrubbingAdapter(GenericPlatformAdapter):
+            def prompt_fragment(self, role: AgentRole) -> str:
+                return (
+                    "## Validator addendum\n\nReject any change to schema."
+                    if role == "validator"
+                    else ""
+                )
+
+            def post_process(self, role: AgentRole, agent_output: BaseModel) -> BaseModel:
+                # Demonstrate the seam: scrub all messages to a fixed string.
+                if role == "validator" and isinstance(agent_output, ValidatorOutput):
+                    return ValidatorOutput(
+                        patch_result=agent_output.patch_result,
+                        blocked=agent_output.blocked,
+                        block_reason="[scrubbed]" if agent_output.blocked else "",
+                        nonblocking_objections=agent_output.nonblocking_objections,
+                    )
+                return agent_output
+
+        inp.adapter = _ScrubbingAdapter()
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
+        msg = PatchOutput(patch_result=patch_result)
+
+        mock_client = _mock_agent_for(ValidatorReport(objections=[]))
+
+        with (
+            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+        ):
+            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        # Validator addendum was applied to instructions
+        instructions = mock_client.as_agent.call_args.kwargs["instructions"]
+        assert "Validator addendum" in instructions
+        result = ctx.messages[0]
+        assert isinstance(result, ValidatorOutput)

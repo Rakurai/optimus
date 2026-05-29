@@ -15,6 +15,7 @@ from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
     MemoryUpdate,
+    Objection,
     PatchResult,
     SuccessAnalysis,
 )
@@ -142,6 +143,26 @@ class PlanResult:
 class PatchOutput:
     patch_result: PatchResult | None = None
     validation_failure: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ValidatorOutput:
+    """Output of validator_executor.
+
+    `blocked` is True when the patch must go back to the proposer (mechanical
+    pre-check failed or adversarial agent emitted a `high` objection). When
+    `blocked` is False, the patch is forwarded to the runner. `nonblocking_objections`
+    records medium/low severity findings on the iteration without halting.
+
+    `burnout` is True when the validator_retry_cap has been hit; the iteration
+    should halt cleanly (full abandon-with-marker-commit handling lands in #8).
+    """
+
+    patch_result: PatchResult | None = None
+    blocked: bool = False
+    block_reason: str = ""
+    nonblocking_objections: list[Objection] = field(default_factory=list)
+    burnout: bool = False
 
 
 @dataclass

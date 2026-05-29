@@ -29,15 +29,19 @@ from clo.agents.experiment_planner import create_experiment_planner_agent
 from clo.agents.failure_evaluator import create_failure_evaluator_agent
 from clo.agents.patch_proposer import create_patch_proposer_agent
 from clo.agents.success_evaluator import create_success_evaluator_agent
-from clo.core.git_ops import experiment_branch_name
+from clo.agents.validator import create_validator_agent
+from clo.core.git_ops import experiment_branch_name, get_diff_stat
+from clo.core.validator import check_surface_compliance, check_syntax
 from clo.models.agents import (
     ExperimentPlan,
     FailedDirection,
     FailureAnalysis,
     Lesson,
     MemoryUpdate,
+    Objection,
     PatchResult,
     SuccessAnalysis,
+    ValidatorReport,
 )
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord
@@ -58,6 +62,7 @@ from .messages import (
     RouterOutput,
     RunOutput,
     SuccessEvalOutput,
+    ValidatorOutput,
     get_iteration_context,
     store_iteration_context,
 )
@@ -71,6 +76,9 @@ _FAILURE_EVALUATOR_USER_TMPL = _PROMPTS.joinpath("failure_evaluator_user.md").re
 _PLAN_STATE_KEY = "experiment_plan"
 _REPAIR_ATTEMPTS_KEY = "repair_attempts"
 _REPAIR_HISTORY_KEY = "repair_history"
+_VALIDATOR_ATTEMPTS_KEY = "validator_attempts"
+_NONBLOCKING_OBJECTIONS_KEY = "nonblocking_objections"
+_VALIDATOR_USER_TMPL = _PROMPTS.joinpath("validator_user.md").read_text()
 
 
 def _build_analysis_skills(iteration_ctx: IterationContext) -> list[Skill]:
@@ -342,12 +350,190 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
     await ctx.send_message(PatchOutput(patch_result=patch_result))
 
 
-@executor(id="runner")
-async def runner_executor(msg: PatchOutput, ctx: WorkflowContext[RunOutput]) -> None:
+def _mechanical_precheck(iteration_ctx: IterationContext) -> list[str]:
+    """Run the mechanical pre-check: file syntax + surface-path compliance.
+
+    Returns a list of error messages; empty list means the pre-check passed.
+    The pre-check has no LLM dependency and fails in milliseconds.
+    """
+    errors: list[str] = []
+    worktree = iteration_ctx.worktree_path
+
+    try:
+        changed_files = get_diff_stat(cwd=worktree, baseline=iteration_ctx.baseline_ref)
+    except Exception as e:
+        return [f"diff failed: {e}"]
+
+    surface_errs = check_surface_compliance(changed_files, iteration_ctx.manifest.surface)
+    errors.extend(f"{e.path}: {e.message}" for e in surface_errs)
+
+    for rel in changed_files:
+        target = worktree / rel
+        for syn_err in check_syntax(target):
+            errors.append(f"{rel}: {syn_err.message}")
+
+    return errors
+
+
+def _build_validator_prompt(patch: PatchResult, plan: ExperimentPlan) -> str:
+    return _VALIDATOR_USER_TMPL.format_map(
+        {
+            "hypothesis": plan.hypothesis,
+            "change_strategy": plan.change_strategy,
+            "files_written": ", ".join(patch.files_written) or "(none recorded)",
+            "change_description": patch.change_description,
+        }
+    )
+
+
+@executor(id="validator")
+async def validator_executor(
+    msg: PatchOutput, ctx: WorkflowContext[ValidatorOutput | PlanResult]
+) -> None:
+    """Mechanical pre-check + adversarial LLM validator with bounded retry.
+
+    Order:
+      1. Mechanical pre-check (cheap, deterministic). On fail → return to proposer.
+      2. Adversarial LLM agent. `high` objections → return to proposer; medium/low recorded.
+
+    Mechanical-fail and adversarial-`high`-block share `validator_retry_cap`.
+    On burnout the executor emits a `ValidatorOutput(burnout=True)` so the iteration
+    can halt cleanly.
+    """
     if msg.validation_failure or msg.patch_result is None:
+        # No patch produced — skip validation, hand control downstream.
+        await ctx.send_message(
+            ValidatorOutput(
+                patch_result=msg.patch_result,
+                blocked=False,
+            )
+        )
+        return
+
+    iteration_ctx = get_iteration_context(ctx)
+    patch = msg.patch_result
+    cap: int = iteration_ctx.policy.stop_conditions.validator_retry_cap
+    attempts: int = ctx.get_state(_VALIDATOR_ATTEMPTS_KEY) or 0
+
+    def _block_and_retry(reason: str) -> ValidatorOutput | None:
+        nonlocal attempts
+        attempts += 1
+        ctx.set_state(_VALIDATOR_ATTEMPTS_KEY, attempts)
+        if attempts > cap:
+            return ValidatorOutput(
+                patch_result=patch,
+                blocked=True,
+                block_reason=reason,
+                burnout=True,
+            )
+        return None
+
+    # 1. Mechanical pre-check — fail fast, no LLM.
+    mech_errors = _mechanical_precheck(iteration_ctx)
+    if mech_errors:
+        reason = "Mechanical validation failed:\n" + "\n".join(f"- {e}" for e in mech_errors)
+        burnout_out = _block_and_retry(reason)
+        if burnout_out is not None:
+            await ctx.send_message(burnout_out)
+            return
+        # Loop back to proposer with the parser error as a directive.
+        plan: ExperimentPlan | None = ctx.get_state(_PLAN_STATE_KEY)
+        if plan is None:
+            plan = ExperimentPlan(hypothesis="Unknown — plan state lost")
+        ctx.set_state("_validator_directive", reason)
+        await ctx.send_message(PlanResult(experiment_plan=plan, stop_recommendation=False))
+        return
+
+    # 2. Adversarial LLM agent.
+    deployment = iteration_ctx.policy.optimizer.deployment
+    skills = [
+        build_patch_validator(
+            worktree_path=iteration_ctx.worktree_path,
+            manifest=iteration_ctx.manifest,
+            baseline_ref=iteration_ctx.baseline_ref,
+        ),
+    ]
+    plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
+    dynamic_prompt = _build_validator_prompt(patch, plan)
+
+    adapter = cast(PlatformAdapter, iteration_ctx.adapter)
+    run_ctx = RunContext(
+        manifest=iteration_ctx.manifest,
+        policy=iteration_ctx.policy,
+        history=list(iteration_ctx.history),
+        iteration_index=len(iteration_ctx.history),
+        repair_attempts=ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0,
+    )
+    role: AgentRole = "validator"
+    addendum = adapter.prompt_fragment(role)
+    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+
+    from agent_framework import ContextProvider as _ContextProvider
+
+    providers: list[_ContextProvider] = [IterationContextProvider(dynamic_prompt)]
+    if adapter_provider is not None:
+        providers.append(adapter_provider)
+    composite = CompositeContextProvider(providers)
+
+    agent = create_validator_agent(
+        deployment,
+        skills,
+        context_providers=[composite],
+        addendum=addendum,
+    )
+
+    response = await agent.run(
+        "Validate the proposed patch.", options={"response_format": ValidatorReport}
+    )
+    report = response.value or ValidatorReport()
+
+    high_objections = [o for o in report.objections if o.severity == "high"]
+    other_objections = [o for o in report.objections if o.severity != "high"]
+
+    # Record medium/low on iteration state for downstream visibility.
+    recorded: list[Objection] = ctx.get_state(_NONBLOCKING_OBJECTIONS_KEY) or []
+    recorded = [*recorded, *other_objections]
+    ctx.set_state(_NONBLOCKING_OBJECTIONS_KEY, recorded)
+
+    raw_output = ValidatorOutput(
+        patch_result=patch,
+        blocked=bool(high_objections),
+        block_reason="\n".join(o.message for o in high_objections),
+        nonblocking_objections=other_objections,
+    )
+    processed = adapter.post_process(role, raw_output)  # type: ignore[arg-type]
+    validator_out = cast(ValidatorOutput, processed)
+
+    if validator_out.blocked:
+        burnout_out = _block_and_retry(validator_out.block_reason)
+        if burnout_out is not None:
+            await ctx.send_message(burnout_out)
+            return
+        # Loop back to proposer with the high-severity objection as a directive.
+        plan_state: ExperimentPlan | None = ctx.get_state(_PLAN_STATE_KEY)
+        if plan_state is None:
+            plan_state = ExperimentPlan(hypothesis="Unknown — plan state lost")
+        ctx.set_state("_validator_directive", validator_out.block_reason)
+        await ctx.send_message(PlanResult(experiment_plan=plan_state, stop_recommendation=False))
+        return
+
+    await ctx.send_message(validator_out)
+
+
+@executor(id="runner")
+async def runner_executor(msg: ValidatorOutput, ctx: WorkflowContext[RunOutput]) -> None:
+    if msg.burnout:
         await ctx.send_message(
             RunOutput(
-                validation_failure=msg.validation_failure or ["no_patch"],
+                validation_failure=["validator_burnout"],
+                patch_result=msg.patch_result,
+            )
+        )
+        return
+    if msg.patch_result is None:
+        await ctx.send_message(
+            RunOutput(
+                validation_failure=["no_patch"],
                 patch_result=msg.patch_result,
             )
         )

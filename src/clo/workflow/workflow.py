@@ -13,8 +13,9 @@ from .executors import (
     result_router_executor,
     runner_executor,
     success_evaluator_executor,
+    validator_executor,
 )
-from .messages import IterationInput, IterationOutput, RouterOutput
+from .messages import IterationInput, IterationOutput, RouterOutput, ValidatorOutput
 
 
 def build_iteration_workflow() -> Workflow:
@@ -24,7 +25,18 @@ def build_iteration_workflow() -> Workflow:
             checkpoint_storage=InMemoryCheckpointStorage(),
         )
         .add_edge(experiment_planner_executor, patch_proposer_executor)
-        .add_edge(patch_proposer_executor, runner_executor)
+        .add_edge(patch_proposer_executor, validator_executor)
+        # Validator passes → runner; validator blocks → patch_proposer (bounded retry).
+        .add_edge(
+            validator_executor,
+            runner_executor,
+            condition=lambda msg: isinstance(msg, ValidatorOutput),
+        )
+        .add_edge(
+            validator_executor,
+            patch_proposer_executor,
+            condition=lambda msg: hasattr(msg, "experiment_plan"),
+        )
         .add_edge(runner_executor, result_router_executor)
         # Success path: comparable output → evaluation → success_evaluator → memory
         .add_edge(

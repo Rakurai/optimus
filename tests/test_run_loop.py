@@ -121,6 +121,19 @@ def _mock_planner_client() -> MagicMock:
     return client
 
 
+def _mock_validator_client() -> MagicMock:
+    """Mock client for validator: returns ValidatorReport with no objections."""
+    from clo.models.agents import ValidatorReport
+
+    response = MagicMock()
+    response.value = ValidatorReport(objections=[])
+    agent = MagicMock()
+    agent.run = AsyncMock(return_value=response)
+    client = MagicMock()
+    client.as_agent.return_value = agent
+    return client
+
+
 def _mock_patcher_client(repo_path: Path) -> MagicMock:
     """Mock client for patch_proposer: writes files to worktree and returns PatchResult."""
     iteration: list[int] = [0]
@@ -159,10 +172,13 @@ def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
     planner = _mock_planner_client()
     patcher = _mock_patcher_client(plugin_repo)
 
+    validator = _mock_validator_client()
+
     agent_map = {
         "success-evaluator": success_eval,
         "experiment-planner": planner,
         "patch-proposer": patcher,
+        "validator": validator,
     }
 
     def side_effect(deployment: str) -> MagicMock:

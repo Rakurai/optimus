@@ -86,10 +86,15 @@ def _patch_agents():
         )
     )
 
+    from clo.models.agents import ValidatorReport
+
+    validator = _mock_agent_for(ValidatorReport(objections=[]))
+
     agent_map = {
         "success-evaluator": success_eval,
         "experiment-planner": planner,
         "patch-proposer": patcher,
+        "validator": validator,
     }
 
     def side_effect(deployment: str) -> MagicMock:

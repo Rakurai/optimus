@@ -5,6 +5,23 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class Objection(BaseModel):
+    """Objection emitted by the adversarial validator agent.
+
+    Only `high` severity blocks the proposer; medium/low are recorded
+    on the iteration but do not stop progression.
+    """
+
+    severity: Literal["high", "medium", "low"]
+    message: str
+
+
+class ValidatorReport(BaseModel):
+    """Structured output of the adversarial validator agent."""
+
+    objections: list[Objection] = Field(default_factory=list)
+
+
 class FailureAnalysis(BaseModel):
     diagnosis: str
     repair_target: Literal["repair", "revise"]
