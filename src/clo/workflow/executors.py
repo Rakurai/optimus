@@ -46,6 +46,7 @@ from clo.models.agents import (
 )
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord
+from clo.skills.diff_reader import build_diff_reader
 from clo.skills.history_explorer import build_history_explorer
 from clo.skills.memory_reader import build_memory_reader
 from clo.skills.patch_validator import build_patch_validator
@@ -459,6 +460,10 @@ async def validator_executor(
         build_patch_validator(
             worktree_path=iteration_ctx.worktree_path,
             manifest=iteration_ctx.manifest,
+            baseline_ref=iteration_ctx.baseline_ref,
+        ),
+        build_diff_reader(
+            worktree_path=iteration_ctx.worktree_path,
             baseline_ref=iteration_ctx.baseline_ref,
         ),
     ]

@@ -38,6 +38,7 @@ __all__ = [
     "generate_run_id",
     "get_commit_diff",
     "get_diff_stat",
+    "get_diff_text",
     "get_experiment_log",
     "get_head_sha",
     "get_raw_experiment_commits",
@@ -130,6 +131,20 @@ def get_diff_stat(*, cwd: Path, baseline: str | None = None) -> list[str]:
     if not output:
         return []
     return str(output).splitlines()
+
+
+def get_diff_text(*, cwd: Path, baseline: str | None = None) -> str:
+    """Return the unified diff text against ``baseline`` (or HEAD if None).
+
+    Includes both committed and uncommitted (working-tree + staged) changes,
+    so the validator sees the iteration's full proposer-edit state regardless
+    of whether the proposer committed.
+    """
+    repo = _repo(cwd)
+    try:
+        return str(repo.git.diff(baseline or "HEAD"))
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
 
 
 def get_commit_diff(sha: str, *, cwd: Path) -> str:

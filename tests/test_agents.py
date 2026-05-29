@@ -823,6 +823,84 @@ class TestValidatorExecutor:
         assert isinstance(result, ValidatorOutput)
         assert result.burnout is True
 
+    def test_validator_reads_diff_independently_of_rationale(self, tmp_path: Path) -> None:
+        """Regression guard for ADR-0007: the adversarial validator's surface-
+        compliance reasoning is driven by the diff (via the `diff-reader` skill),
+        not by `ProposerResult.rationale`. The proposer can lie or be silent;
+        objection text must still ground in concrete diff content.
+        """
+        from clo.core.git_ops import add_and_commit, get_head_sha, init_repo
+
+        init_repo(tmp_path)
+        (tmp_path / "plugin" / "prompts").mkdir(parents=True)
+        (tmp_path / "plugin" / "prompts" / "main.md").write_text("Original prompt content")
+        add_and_commit("baseline", cwd=tmp_path)
+        baseline_ref = get_head_sha(cwd=tmp_path)
+
+        # Proposer edit: real change on disk; rationale deliberately omits any
+        # mention of what changed, so an objection grounded in the diff cannot
+        # be plagiarising the rationale.
+        (tmp_path / "plugin" / "prompts" / "main.md").write_text(
+            "Original prompt content\n<FORBIDDEN_TOKEN>"
+        )
+
+        manifest = _make_manifest(tmp_path)
+        # Re-write the surface file to match the edited path
+        (tmp_path / "plugin" / "prompts" / "main.md").write_text(
+            "Original prompt content\n<FORBIDDEN_TOKEN>"
+        )
+
+        inp = IterationInput(
+            repo_path=tmp_path,
+            worktree_path=tmp_path,
+            manifest=manifest,
+            policy=Policy(objective={"primary_metric": "f1", "direction": "maximize"}),
+            adapter=GenericPlatformAdapter(),
+            baseline_eval=EvaluationResult(aggregate_metrics={"f1": 0.85}),
+            run_id="run-test",
+            experiment_id="exp-001",
+            baseline_ref=baseline_ref,
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+
+        rationale_text = "made a small refinement"
+        proposer_result = ProposerResult(rationale=rationale_text)
+        msg = PatchOutput(proposer_result=proposer_result)
+
+        # Canned objection grounded in the actual diff (the FORBIDDEN_TOKEN line),
+        # with zero overlap with rationale_text.
+        objection_text = "diff introduces <FORBIDDEN_TOKEN> in plugin/prompts/main.md"
+        canned = ValidatorReport(objections=[Objection(severity="high", message=objection_text)])
+        mock_client = _mock_agent_for(canned)
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        # Validator agent was constructed with a `diff-reader` skill — the
+        # affordance that lets it read the diff independently of ProposerResult.
+        ctx_providers = mock_client.as_agent.call_args.kwargs["context_providers"]
+        skill_names: set[str] = set()
+        for provider in ctx_providers:
+            skills = getattr(provider, "_skills", None)
+            if isinstance(skills, dict):
+                skill_names.update(skills.keys())
+            elif skills:
+                for skill in skills:
+                    skill_names.add(getattr(skill, "name", ""))
+        assert "diff-reader" in skill_names
+
+        # Objection content is grounded in the diff and shares no token with
+        # the proposer's rationale — the validator did not parrot the proposer.
+        result = ctx.messages[0]
+        assert isinstance(result, PlanResult)  # high → loop back to proposer
+        directive = ctx.get_state("_validator_directive")
+        assert "<FORBIDDEN_TOKEN>" in directive
+        rationale_words = {w for w in rationale_text.split() if len(w) > 3}
+        directive_words = set(directive.split())
+        assert rationale_words.isdisjoint(directive_words)
+
     def test_uses_adapter_addendum_and_post_process(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
 
