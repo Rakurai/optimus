@@ -11,7 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from clo.models.agents import ExperimentPlan, FailureAnalysis, MemoryUpdate, PatchResult
+from clo.models.agents import (
+    ExperimentPlan,
+    FailureAnalysis,
+    MemoryUpdate,
+    PatchResult,
+    SuccessAnalysis,
+)
 from clo.models.evaluation import EvaluationResult, RunnerOutput
 from clo.models.experiment import ExperimentRecord
 from clo.models.manifest import Manifest
@@ -44,6 +50,7 @@ class IterationInput:
     experiment_id: str = ""
     baseline_ref: str = ""
     output_dir: Path | None = None
+    repair_attempts: int = 0  # tracks in-iteration repair loop count
 
 
 @dataclass(frozen=True)
@@ -68,6 +75,7 @@ class IterationContext:
     experiment_id: str
     baseline_ref: str
     output_dir: Path | None
+    repair_attempts: int = 0
 
 
 def store_iteration_context(
@@ -88,6 +96,7 @@ def store_iteration_context(
         experiment_id=msg.experiment_id,
         baseline_ref=msg.baseline_ref,
         output_dir=msg.output_dir,
+        repair_attempts=msg.repair_attempts,
     )
     ctx.set_state(ITERATION_CTX_KEY, iteration_ctx)
     return iteration_ctx
@@ -100,6 +109,26 @@ def get_iteration_context(ctx: WorkflowContext[Any, Any]) -> IterationContext:
 @dataclass
 class AnalysisResult:
     failure_analysis: FailureAnalysis
+
+
+@dataclass
+class SuccessEvalOutput:
+    """Output of success_evaluator_executor."""
+
+    success_analysis: SuccessAnalysis
+    patch_result: PatchResult | None = None
+    evaluation_result: EvaluationResult = field(
+        default_factory=lambda: EvaluationResult(aggregate_metrics={})
+    )
+
+
+@dataclass
+class FailureEvalOutput:
+    """Output of failure_evaluator_executor."""
+
+    failure_analysis: FailureAnalysis
+    patch_result: PatchResult | None = None
+    runner_output: RunnerOutput = field(default_factory=RunnerOutput)
 
 
 @dataclass

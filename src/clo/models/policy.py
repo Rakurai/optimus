@@ -26,6 +26,7 @@ class StopConditions(BaseModel):
     target_score: float | None = None
     no_improvement_after: int | None = None
     budget_exceeded_usd: float | None = None
+    repair_attempts_cap: int = 3
 
 
 class SecretsPolicy(BaseModel):

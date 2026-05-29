@@ -15,30 +15,34 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from pydantic import BaseModel
 
-from clo.adapters.base import AgentRole, RunContext
+from clo.adapters.base import AgentRole
 from clo.adapters.generic import GenericPlatformAdapter
 from clo.agents.context import CompositeContextProvider, IterationContextProvider
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
     PatchResult,
+    SuccessAnalysis,
 )
-from clo.models.evaluation import EvaluationResult
+from clo.models.evaluation import EvaluationResult, RunnerOutput
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 from clo.workflow.executors import (
     experiment_planner_executor,
-    failure_analyst_executor,
+    failure_evaluator_executor,
     memory_summarizer_executor,
     patch_proposer_executor,
+    success_evaluator_executor,
 )
 from clo.workflow.messages import (
-    AnalysisResult,
     EvalOutput,
+    FailureEvalOutput,
     IterationInput,
     IterationOutput,
     PatchOutput,
     PlanResult,
+    RouterOutput,
+    SuccessEvalOutput,
     store_iteration_context,
 )
 
@@ -59,7 +63,7 @@ class MockContext:
         self._state[key] = value
 
     def get_state(self, key: str) -> Any:
-        return self._state[key]
+        return self._state.get(key)
 
 
 def _mock_agent_for(value: BaseModel) -> MagicMock:
@@ -109,57 +113,10 @@ def _make_iteration_input(tmp_path: Path) -> IterationInput:
     )
 
 
-class TestFailureAnalystExecutor:
-    def test_produces_analysis(self, tmp_path: Path) -> None:
-        msg = _make_iteration_input(tmp_path)
-        ctx = MockContext()
-        canned = FailureAnalysis(
-            root_causes=["Low recall on structured data"],
-            failure_modes=["Missing table headers"],
-            metric_analysis="f1 at 0.85, room for improvement",
-            recommendations=["Add explicit table extraction instructions"],
-        )
-        mock_client = _mock_agent_for(canned)
-
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
-            asyncio.run(failure_analyst_executor._original_func(msg, ctx))
-
-        assert len(ctx.messages) == 1
-        result = ctx.messages[0]
-        assert isinstance(result, AnalysisResult)
-        assert isinstance(result.failure_analysis, FailureAnalysis)
-        assert result.failure_analysis.root_causes == ["Low recall on structured data"]
-
-        mock_client.as_agent.assert_called_once()
-        mock_agent = mock_client.as_agent.return_value
-        mock_agent.run.assert_called_once()
-
-    def test_handles_none_response(self, tmp_path: Path) -> None:
-        msg = _make_iteration_input(tmp_path)
-        ctx = MockContext()
-        mock_client = _mock_agent_for(FailureAnalysis())
-        mock_client.as_agent.return_value.run = AsyncMock(return_value=MagicMock(value=None))
-
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
-            asyncio.run(failure_analyst_executor._original_func(msg, ctx))
-
-        result = ctx.messages[0]
-        assert isinstance(result, AnalysisResult)
-        assert "Unable to produce analysis" in result.failure_analysis.root_causes
-
-
 class TestExperimentPlannerExecutor:
     def test_produces_plan(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        analysis = FailureAnalysis(
-            root_causes=["test"],
-            failure_modes=[],
-            metric_analysis="test",
-            recommendations=["test"],
-        )
-        msg = AnalysisResult(failure_analysis=analysis)
+        msg = _make_iteration_input(tmp_path)
         ctx = MockContext()
-        store_iteration_context(ctx, inp)
 
         canned = ExperimentPlan(
             hypothesis="Add table structure instructions to prompt",
@@ -170,7 +127,7 @@ class TestExperimentPlannerExecutor:
         mock_client = _mock_agent_for(canned)
 
         with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
-            asyncio.run(experiment_planner_executor._original_func(msg, ctx))
+            asyncio.run(experiment_planner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         assert len(ctx.messages) == 1
         result = ctx.messages[0]
@@ -178,11 +135,12 @@ class TestExperimentPlannerExecutor:
         assert result.experiment_plan.hypothesis == "Add table structure instructions to prompt"
         assert result.stop_recommendation is False
 
+        mock_client.as_agent.assert_called_once()
+        mock_client.as_agent.return_value.run.assert_called_once()
+
     def test_stop_recommendation(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        msg = AnalysisResult(failure_analysis=FailureAnalysis(metric_analysis="converged"))
+        msg = _make_iteration_input(tmp_path)
         ctx = MockContext()
-        store_iteration_context(ctx, inp)
 
         canned = ExperimentPlan(
             hypothesis="No further improvement possible",
@@ -192,12 +150,25 @@ class TestExperimentPlannerExecutor:
         mock_client = _mock_agent_for(canned)
 
         with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
-            asyncio.run(experiment_planner_executor._original_func(msg, ctx))
+            asyncio.run(experiment_planner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
         assert isinstance(result, PlanResult)
         assert result.stop_recommendation is True
         assert result.stop_reason == "Metrics have converged"
+
+    def test_handles_none_response(self, tmp_path: Path) -> None:
+        msg = _make_iteration_input(tmp_path)
+        ctx = MockContext()
+        mock_client = _mock_agent_for(ExperimentPlan(hypothesis="dummy"))
+        mock_client.as_agent.return_value.run = AsyncMock(return_value=MagicMock(value=None))
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(experiment_planner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        assert isinstance(result, PlanResult)
+        assert result.stop_recommendation is True
 
 
 class TestPatchProposerExecutor:
@@ -212,6 +183,7 @@ class TestPatchProposerExecutor:
         msg = PlanResult(experiment_plan=plan)
         ctx = MockContext()
         store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
 
         canned = PatchResult(
             files_written=["plugin/prompts/main.md"],
@@ -234,7 +206,7 @@ class TestPatchProposerExecutor:
         mock_client.as_agent.return_value = mock_agent
 
         with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
-            asyncio.run(patch_proposer_executor._original_func(msg, ctx))
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         assert len(ctx.messages) == 1
         result = ctx.messages[0]
@@ -254,7 +226,7 @@ class TestPatchProposerExecutor:
         msg = PlanResult(experiment_plan=plan, stop_recommendation=True)
         ctx = MockContext()
 
-        asyncio.run(patch_proposer_executor._original_func(msg, ctx))
+        asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
         assert isinstance(result, PatchOutput)
@@ -271,35 +243,206 @@ class TestPatchProposerExecutor:
         msg = PlanResult(experiment_plan=plan)
         ctx = MockContext()
         store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
 
         mock_client = _mock_agent_for(PatchResult())
         mock_client.as_agent.return_value.run = AsyncMock(return_value=MagicMock(value=None))
 
         with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
-            asyncio.run(patch_proposer_executor._original_func(msg, ctx))
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
         assert isinstance(result, PatchOutput)
         assert "agent_produced_no_output" in result.validation_failure
 
 
-class TestMemorySummarizerExecutor:
-    def test_improvement_produces_lesson(self, tmp_path: Path) -> None:
+class TestSuccessEvaluatorExecutor:
+    def test_produces_success_eval_output(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
         patch_result = PatchResult(
             files_written=["prompt.md"],
             change_description="Improved prompt",
         )
-        eval_result = EvaluationResult(
-            aggregate_metrics={"f1": 0.90, "latency": 200.0},
+        eval_result = EvaluationResult(aggregate_metrics={"f1": 0.92})
+        msg = EvalOutput(evaluation_result=eval_result, patch_result=patch_result)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+
+        canned = SuccessAnalysis(
+            lesson="Adding structure worked well.",
+            success_summary="f1 improved from 0.85 to 0.92.",
         )
+        mock_client = _mock_agent_for(canned)
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        assert len(ctx.messages) == 1
+        result = ctx.messages[0]
+        assert isinstance(result, SuccessEvalOutput)
+        assert result.success_analysis.lesson == "Adding structure worked well."
+        assert result.patch_result is patch_result
+
+    def test_handles_none_response(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
         msg = EvalOutput(
-            evaluation_result=eval_result,
-            patch_result=patch_result,
+            evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.9}),
+            patch_result=PatchResult(change_description="x"),
         )
         ctx = MockContext()
         store_iteration_context(ctx, inp)
-        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))
+        ctx.set_state("repair_attempts", 0)
+
+        mock_client = _mock_agent_for(SuccessAnalysis(lesson="x", success_summary="y"))
+        mock_client.as_agent.return_value.run = AsyncMock(return_value=MagicMock(value=None))
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        assert isinstance(result, SuccessEvalOutput)
+        assert result.success_analysis.lesson == "Approach worked."
+
+
+class TestFailureEvaluatorExecutor:
+    def test_repair_target_loops_back_to_proposer(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        patch_result = PatchResult(change_description="Bad impl")
+        msg = RouterOutput(
+            runner_output=RunnerOutput(exit_code=1, stderr="crash"),
+            patch_result=patch_result,
+            comparable=False,
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+        ctx.set_state("repair_history", [])
+        ctx.set_state(
+            "experiment_plan",
+            ExperimentPlan(hypothesis="Improve prompt", change_strategy="Add instructions"),
+        )
+
+        canned = FailureAnalysis(
+            diagnosis="Wrong regex pattern",
+            repair_target="repair",
+            repair_direction="Use r'\\d+' instead of '\\d+'",
+        )
+        mock_client = _mock_agent_for(canned)
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        assert len(ctx.messages) == 1
+        result = ctx.messages[0]
+        # Repair path returns PlanResult to loop back to patch_proposer
+        assert isinstance(result, PlanResult)
+        assert ctx.get_state("repair_attempts") == 1
+
+    def test_revise_target_sends_failure_eval_output(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        patch_result = PatchResult(change_description="Wrong hypothesis")
+        msg = RouterOutput(
+            runner_output=RunnerOutput(exit_code=1, stderr="wrong approach"),
+            patch_result=patch_result,
+            comparable=False,
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+        ctx.set_state("repair_history", [])
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="Bad idea"))
+
+        canned = FailureAnalysis(
+            diagnosis="Hypothesis was wrong",
+            repair_target="revise",
+            revise_direction="Try a completely different approach",
+        )
+        mock_client = _mock_agent_for(canned)
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        assert isinstance(result, FailureEvalOutput)
+        assert result.failure_analysis.repair_target == "revise"
+
+    def test_repair_burnout_sends_failure_eval_output(self, tmp_path: Path) -> None:
+        """When repair_attempts >= cap, route to revise even if repair_target==repair."""
+        inp = _make_iteration_input(tmp_path)
+        msg = RouterOutput(
+            runner_output=RunnerOutput(exit_code=1),
+            patch_result=PatchResult(change_description="repeated fail"),
+            comparable=False,
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 3)  # at the cap (default 3)
+        ctx.set_state("repair_history", ["attempt1", "attempt2", "attempt3"])
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="test"))
+
+        canned = FailureAnalysis(
+            diagnosis="Still failing",
+            repair_target="repair",
+            repair_direction="Try again",
+        )
+        mock_client = _mock_agent_for(canned)
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        # Burnout → revise path, not repair loop
+        assert isinstance(result, FailureEvalOutput)
+
+    def test_handles_none_response_as_revise(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        msg = RouterOutput(
+            runner_output=RunnerOutput(exit_code=1),
+            patch_result=PatchResult(change_description="x"),
+            comparable=False,
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+        ctx.set_state("repair_history", [])
+        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
+
+        mock_client = _mock_agent_for(
+            FailureAnalysis(diagnosis="x", repair_target="repair", repair_direction="y")
+        )
+        mock_client.as_agent.return_value.run = AsyncMock(return_value=MagicMock(value=None))
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        assert isinstance(result, FailureEvalOutput)
+        assert "analyst-malformed" in result.failure_analysis.diagnosis
+
+
+class TestMemorySummarizerExecutor:
+    def test_success_eval_produces_lesson(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        patch_result = PatchResult(
+            files_written=["prompt.md"],
+            change_description="Improved prompt",
+        )
+        eval_result = EvaluationResult(aggregate_metrics={"f1": 0.90, "latency": 200.0})
+        msg = SuccessEvalOutput(
+            success_analysis=SuccessAnalysis(
+                lesson="Structure helps.",
+                success_summary="Went from 0.85 to 0.90.",
+            ),
+            patch_result=patch_result,
+            evaluation_result=eval_result,
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+
+        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
         assert len(ctx.outputs) == 1
         output = ctx.outputs[0]
         assert isinstance(output, IterationOutput)
@@ -308,22 +451,27 @@ class TestMemorySummarizerExecutor:
         assert output.memory_update is not None
         assert len(output.memory_update.lessons) > 0
 
-    def test_no_improvement_produces_failed_direction(self, tmp_path: Path) -> None:
+    def test_failure_eval_produces_failed_direction(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
         patch_result = PatchResult(
             files_written=["prompt.md"],
             change_description="Bad change",
         )
-        eval_result = EvaluationResult(
-            aggregate_metrics={"f1": 0.70, "latency": 200.0},
-        )
-        msg = EvalOutput(
-            evaluation_result=eval_result,
+        msg = FailureEvalOutput(
+            failure_analysis=FailureAnalysis(
+                diagnosis="Wrong approach",
+                repair_target="revise",
+                revise_direction="Try something different",
+            ),
             patch_result=patch_result,
+            runner_output=RunnerOutput(exit_code=1),
         )
         ctx = MockContext()
         store_iteration_context(ctx, inp)
-        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))
+        ctx.set_state("repair_attempts", 0)
+
+        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
         output = ctx.outputs[0]
         assert isinstance(output, IterationOutput)
         assert output.experiment_record is not None
@@ -333,13 +481,39 @@ class TestMemorySummarizerExecutor:
 
     def test_no_patch_recommends_stop(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
-        msg = EvalOutput(patch_result=None)
+        msg = SuccessEvalOutput(
+            success_analysis=SuccessAnalysis(lesson="x", success_summary="y"),
+            patch_result=None,
+            evaluation_result=EvaluationResult(aggregate_metrics={}),
+        )
         ctx = MockContext()
         store_iteration_context(ctx, inp)
-        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))
+        ctx.set_state("repair_attempts", 0)
+
+        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
         output = ctx.outputs[0]
         assert isinstance(output, IterationOutput)
         assert output.stop_recommendation is True
+
+    def test_repair_attempts_recorded_on_record(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        patch_result = PatchResult(change_description="Fixed after repair")
+        eval_result = EvaluationResult(aggregate_metrics={"f1": 0.88})
+        msg = SuccessEvalOutput(
+            success_analysis=SuccessAnalysis(lesson="took 2 repairs", success_summary="done"),
+            patch_result=patch_result,
+            evaluation_result=eval_result,
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 2)
+
+        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        output = ctx.outputs[0]
+        assert output.experiment_record is not None
+        assert output.experiment_record.repair_attempts == 2
 
 
 class TestCompositeContextProvider:
@@ -417,6 +591,7 @@ class TestPatchProposerAddendum:
         msg = PlanResult(experiment_plan=plan)
         ctx = MockContext()
         store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
 
         canned = PatchResult(
             files_written=["plugin/prompts/main.md"],
@@ -430,7 +605,7 @@ class TestPatchProposerAddendum:
         mock_client.as_agent.return_value = mock_agent
 
         with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
-            asyncio.run(patch_proposer_executor._original_func(msg, ctx))
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         call_kwargs = mock_client.as_agent.call_args.kwargs
         instructions = call_kwargs["instructions"]

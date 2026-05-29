@@ -13,8 +13,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
-import pytest
-
 from clo.adapters.generic import GenericPlatformAdapter
 from clo.models.agents import PatchResult
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput
@@ -226,31 +224,25 @@ class TestEvaluationExecutor:
         assert result.evaluation_result.aggregate_metrics["accuracy"] == 0.9
         assert result.patch_result is patch_result
 
-    def test_failure_path_raises_not_implemented(self, tmp_path: Path) -> None:
-        ctx = _make_ctx_with_adapter(tmp_path, GenericPlatformAdapter())
-        msg = RouterOutput(
-            runner_output=RunnerOutput(exit_code=1),
-            comparable=False,
-        )
-
-        with pytest.raises(NotImplementedError, match="Failure path"):
-            asyncio.run(evaluation_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
 
 class TestWorkflowGraph:
     def test_graph_builds(self) -> None:
         workflow = build_iteration_workflow()
         assert workflow is not None
 
-    def test_graph_contains_runner_and_router(self) -> None:
+    def test_graph_contains_key_executors(self) -> None:
         from clo.workflow.executors import (
             evaluation_executor,
+            failure_evaluator_executor,
             result_router_executor,
             runner_executor,
+            success_evaluator_executor,
         )
 
-        workflow = build_iteration_workflow()
+        build_iteration_workflow()
         # Verify the executors are reachable (WorkflowBuilder would fail if wiring is broken)
         assert runner_executor is not None
         assert result_router_executor is not None
         assert evaluation_executor is not None
+        assert success_evaluator_executor is not None
+        assert failure_evaluator_executor is not None

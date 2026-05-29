@@ -177,12 +177,21 @@ class TestRunState:
 class TestAgentModels:
     def test_failure_analysis(self):
         fa = FailureAnalysis(
-            root_causes=["prompt too vague"],
-            failure_modes=["missing_field"],
-            metric_analysis="f1 dropped due to recall",
-            recommendations=["add explicit instructions"],
+            diagnosis="prompt too vague, missing explicit field instructions",
+            repair_target="repair",
+            repair_direction="Add explicit field extraction instructions",
         )
-        assert len(fa.root_causes) == 1
+        assert "vague" in fa.diagnosis
+        assert fa.repair_target == "repair"
+
+    def test_failure_analysis_revise(self):
+        fa = FailureAnalysis(
+            diagnosis="Hypothesis was wrong",
+            repair_target="revise",
+            revise_direction="Try a different approach",
+        )
+        assert fa.repair_target == "revise"
+        assert fa.repair_direction is None
 
     def test_experiment_plan(self):
         ep = ExperimentPlan(

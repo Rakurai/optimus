@@ -7,27 +7,51 @@ from agent_framework import InMemoryCheckpointStorage, Workflow, WorkflowBuilder
 from .executors import (
     evaluation_executor,
     experiment_planner_executor,
-    failure_analyst_executor,
+    failure_evaluator_executor,
     memory_summarizer_executor,
     patch_proposer_executor,
     result_router_executor,
     runner_executor,
+    success_evaluator_executor,
 )
-from .messages import IterationInput, IterationOutput
+from .messages import IterationInput, IterationOutput, RouterOutput
 
 
 def build_iteration_workflow() -> Workflow:
     return (
         WorkflowBuilder(
-            start_executor=failure_analyst_executor,
+            start_executor=experiment_planner_executor,
             checkpoint_storage=InMemoryCheckpointStorage(),
         )
-        .add_edge(failure_analyst_executor, experiment_planner_executor)
         .add_edge(experiment_planner_executor, patch_proposer_executor)
         .add_edge(patch_proposer_executor, runner_executor)
         .add_edge(runner_executor, result_router_executor)
-        .add_edge(result_router_executor, evaluation_executor)
-        .add_edge(evaluation_executor, memory_summarizer_executor)
+        # Success path: comparable output → evaluation → success_evaluator → memory
+        .add_edge(
+            result_router_executor,
+            evaluation_executor,
+            condition=lambda msg: isinstance(msg, RouterOutput) and msg.comparable,
+        )
+        .add_edge(evaluation_executor, success_evaluator_executor)
+        .add_edge(success_evaluator_executor, memory_summarizer_executor)
+        # Failure path: no comparable output → failure_evaluator
+        .add_edge(
+            result_router_executor,
+            failure_evaluator_executor,
+            condition=lambda msg: isinstance(msg, RouterOutput) and not msg.comparable,
+        )
+        # Repair loop: failure_evaluator → patch_proposer (when repair_target == "repair")
+        .add_edge(
+            failure_evaluator_executor,
+            patch_proposer_executor,
+            condition=lambda msg: hasattr(msg, "experiment_plan"),
+        )
+        # Revise / burnout path: failure_evaluator → memory_summarizer
+        .add_edge(
+            failure_evaluator_executor,
+            memory_summarizer_executor,
+            condition=lambda msg: hasattr(msg, "failure_analysis"),
+        )
         .build()
     )
 

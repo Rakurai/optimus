@@ -11,7 +11,7 @@ from clo.adapters.generic import GenericPlatformAdapter
 from clo.core.git_ops import add_and_commit, branch_exists, get_experiment_log, init_repo
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, derive_run_state, optimize
-from clo.models.agents import ExperimentPlan, FailureAnalysis, PatchResult
+from clo.models.agents import ExperimentPlan, PatchResult, SuccessAnalysis
 from clo.models.experiment import RunStatus
 
 
@@ -85,13 +85,11 @@ stop_conditions:
     return repo
 
 
-def _mock_analyst_client() -> MagicMock:
-    """Mock client for failure_analyst: returns canned FailureAnalysis."""
-    canned = FailureAnalysis(
-        root_causes=["Low recall on structured data"],
-        failure_modes=["Missing headers"],
-        metric_analysis="Baseline field_f1 at 0.82",
-        recommendations=["Add table extraction instructions"],
+def _mock_success_evaluator_client() -> MagicMock:
+    """Mock client for success_evaluator: returns canned SuccessAnalysis."""
+    canned = SuccessAnalysis(
+        lesson="Approach worked: more structured instructions improved extraction.",
+        success_summary="field_f1 improved after adding table extraction instructions.",
     )
     response = MagicMock()
     response.value = canned
@@ -157,12 +155,12 @@ def _mock_patcher_client(repo_path: Path) -> MagicMock:
 
 def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
     """Return a single context manager patching get_openai_client in the factory."""
-    analyst = _mock_analyst_client()
+    success_eval = _mock_success_evaluator_client()
     planner = _mock_planner_client()
     patcher = _mock_patcher_client(plugin_repo)
 
     agent_map = {
-        "failure-analyst": analyst,
+        "success-evaluator": success_eval,
         "experiment-planner": planner,
         "patch-proposer": patcher,
     }
@@ -172,7 +170,7 @@ def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
 
         def as_agent(**kwargs: Any) -> Any:
             name = kwargs.get("name", "")
-            real_client = agent_map.get(name, analyst)
+            real_client = agent_map.get(name, planner)
             return real_client.as_agent(**kwargs)
 
         client.as_agent = as_agent

@@ -189,6 +189,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
             primary_after=record.primary_after,
             metrics_before=record.metrics_before,
             metrics_after=record.metrics_after,
+            lesson=record.lesson,
             cwd=repo_path,
         )
         record.commit_sha = sha

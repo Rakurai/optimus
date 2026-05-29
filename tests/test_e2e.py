@@ -26,7 +26,7 @@ from clo.core.git_ops import (
 )
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, derive_run_state, optimize
-from clo.models.agents import ExperimentPlan, FailureAnalysis, PatchResult
+from clo.models.agents import ExperimentPlan, PatchResult, SuccessAnalysis
 from clo.models.experiment import RunStatus
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
@@ -65,12 +65,10 @@ def _mock_agent_for(value: object) -> MagicMock:
 
 def _patch_agents():
     """Context manager patching get_openai_client in the agent factory."""
-    analyst = _mock_agent_for(
-        FailureAnalysis(
-            root_causes=["Low recall"],
-            failure_modes=["Missing fields"],
-            metric_analysis="field_f1 at baseline",
-            recommendations=["Improve extraction"],
+    success_eval = _mock_agent_for(
+        SuccessAnalysis(
+            lesson="Adding extraction directives improved field_f1.",
+            success_summary="field_f1 improved after adding extraction directives.",
         )
     )
     planner = _mock_agent_for(
@@ -89,7 +87,7 @@ def _patch_agents():
     )
 
     agent_map = {
-        "failure-analyst": analyst,
+        "success-evaluator": success_eval,
         "experiment-planner": planner,
         "patch-proposer": patcher,
     }
@@ -99,7 +97,7 @@ def _patch_agents():
 
         def as_agent(**kwargs: Any) -> Any:
             name = kwargs.get("name", "")
-            real_client = agent_map.get(name, analyst)
+            real_client = agent_map.get(name, planner)
             return real_client.as_agent(**kwargs)
 
         client.as_agent = as_agent

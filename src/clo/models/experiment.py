@@ -30,6 +30,7 @@ class ExperimentRecord(BaseModel):
     primary_before: float | None = None
     primary_after: float | None = None
     commit_sha: str = ""
+    repair_attempts: int = 0
 
 
 class RunStatus(StrEnum):
