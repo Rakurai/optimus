@@ -29,6 +29,7 @@ __all__ = [
     "checkout_branch",
     "checkout_paths",
     "cleanup_orphaned_worktrees",
+    "commit_abandoned",
     "commit_experiment",
     "create_branch",
     "create_worktree",
@@ -161,6 +162,7 @@ def commit_experiment(
     metrics_before: dict[str, float] | None = None,
     metrics_after: dict[str, float] | None = None,
     lesson: str = "",
+    output_subpath: str = "",
     cwd: Path,
 ) -> str:
     subject = f"clo-exp: {hypothesis[:60]}"
@@ -186,18 +188,60 @@ def commit_experiment(
     if lesson:
         body_parts.append(f"Lesson:\n{lesson}")
 
-    trailers = "\n".join(
-        [
-            f"CLO-Run: {run_id}",
-            f"CLO-Experiment: {experiment_id}",
-            f"CLO-Outcome: {outcome}",
-            f"CLO-Primary-Metric: {primary_metric}",
-            f"CLO-Primary-Before: {primary_before_str}",
-            f"CLO-Primary-After: {primary_after_str}",
-        ]
-    )
+    trailer_lines = [
+        f"CLO-Run: {run_id}",
+        f"CLO-Experiment: {experiment_id}",
+        f"CLO-Outcome: {outcome}",
+        f"CLO-Primary-Metric: {primary_metric}",
+        f"CLO-Primary-Before: {primary_before_str}",
+        f"CLO-Primary-After: {primary_after_str}",
+    ]
+    if output_subpath:
+        trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
+    trailers = "\n".join(trailer_lines)
 
     message = f"{subject}\n\n" + "\n\n".join(body_parts) + "\n\n" + trailers
+
+    repo = _repo(cwd)
+    try:
+        repo.git.add("-A")
+        repo.git.commit(allow_empty=True, m=message)
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    return repo.head.commit.hexsha
+
+
+def commit_abandoned(
+    *,
+    run_id: str,
+    experiment_id: str,
+    reason: str,
+    diagnosis: str = "",
+    output_subpath: str = "",
+    cwd: Path,
+) -> str:
+    """Marker commit for an abandoned iteration.
+
+    Reasons: ``repair-burnout``, ``validator-burnout``, ``analyst-malformed``.
+    The marker carries `CLO-Outcome: abandoned`, `CLO-Abandoned: <reason>`,
+    and (when set) `CLO-Output-Dir: <subpath>` so forensic tooling can find
+    iteration artifacts after the worktree is torn down.
+    """
+    subject = f"clo-abandoned: {experiment_id} ({reason})"
+
+    body_parts = [f"Reason: {reason}"]
+    if diagnosis:
+        body_parts.append(f"Diagnosis:\n{diagnosis}")
+
+    trailer_lines = [
+        f"CLO-Run: {run_id}",
+        f"CLO-Experiment: {experiment_id}",
+        "CLO-Outcome: abandoned",
+        f"CLO-Abandoned: {reason}",
+    ]
+    if output_subpath:
+        trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
+    message = f"{subject}\n\n" + "\n\n".join(body_parts) + "\n\n" + "\n".join(trailer_lines)
 
     repo = _repo(cwd)
     try:

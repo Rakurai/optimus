@@ -14,6 +14,7 @@ from clo.core.git_ops import (
     branch_exists,
     checkout_branch,
     cleanup_orphaned_worktrees,
+    commit_abandoned,
     commit_experiment,
     create_branch,
     current_branch,
@@ -130,19 +131,22 @@ async def _optimize_async(config: RunConfig) -> RunResult:
 
     history = get_experiment_log(branch, cwd=repo_path)
     best_experiment = derive_best_experiment(history, policy) if history else None
-    experiment_count = len(history)
+    experiment_count = sum(1 for r in history if r.outcome != "abandoned")
+    abandoned_count = sum(1 for r in history if r.outcome == "abandoned")
     stall_count = derive_stall_count(history, policy) if history else 0
     stop_reason: str | None = None
 
     while True:
-        stop_reason = _check_stop_conditions(policy, experiment_count, stall_count, cost_tracker)
+        stop_reason = _check_stop_conditions(
+            policy, experiment_count, abandoned_count, stall_count, cost_tracker
+        )
         if stop_reason:
             progress.emit(
                 ProgressEvent(run_id=run_id, phase="stop", message=f"Stopped: {stop_reason}")
             )
             break
 
-        exp_id = f"exp-{experiment_count + 1:03d}"
+        exp_id = f"exp-{experiment_count + abandoned_count + 1:03d}"
         baseline_ref = get_head_sha(cwd=repo_path)
 
         with worktree_context(repo_path, branch, f"wt-{run_id}-{exp_id}") as worktree:
@@ -171,6 +175,43 @@ async def _optimize_async(config: RunConfig) -> RunResult:
             stop_reason = result.stop_reason or "Agent recommended stop"
             break
 
+        output_subpath = f"{run_id}/{exp_id}"
+
+        if result.kind == "abandoned":
+            # Marker commit; abandoned iterations do not consume max_iterations.
+            sha = commit_abandoned(
+                run_id=run_id,
+                experiment_id=exp_id,
+                reason=result.abandon_reason or "unknown",
+                diagnosis=result.failure_diagnosis,
+                output_subpath=output_subpath,
+                cwd=repo_path,
+            )
+            abandoned_count += 1
+            history.append(
+                ExperimentRecord(
+                    run_id=run_id,
+                    experiment_id=exp_id,
+                    outcome="abandoned",
+                    hypothesis="",
+                    change_description="",
+                    commit_sha=sha,
+                    abandon_reason=result.abandon_reason or "unknown",
+                    output_subpath=output_subpath,
+                )
+            )
+            progress.emit(
+                ProgressEvent(
+                    run_id=run_id,
+                    phase="abandoned",
+                    message=(
+                        f"{exp_id} abandoned ({result.abandon_reason}); "
+                        f"abandoned_count={abandoned_count}"
+                    ),
+                )
+            )
+            continue
+
         record = result.experiment_record
         if record is None:
             stop_reason = "No experiment record produced"
@@ -190,9 +231,11 @@ async def _optimize_async(config: RunConfig) -> RunResult:
             metrics_before=record.metrics_before,
             metrics_after=record.metrics_after,
             lesson=record.lesson,
+            output_subpath=output_subpath,
             cwd=repo_path,
         )
         record.commit_sha = sha
+        record.output_subpath = output_subpath
         history.append(record)
 
         best_experiment = derive_best_experiment(history, policy)
@@ -225,8 +268,9 @@ def derive_run_state(branch: str, policy: Policy, *, cwd: Path) -> RunState:
     stall = derive_stall_count(history, policy)
 
     run_id = history[0].run_id if history else ""
+    committed = sum(1 for r in history if r.outcome != "abandoned")
     remaining = (
-        policy.stop_conditions.max_iterations - len(history)
+        policy.stop_conditions.max_iterations - committed
         if policy.stop_conditions.max_iterations
         else None
     )
@@ -235,7 +279,7 @@ def derive_run_state(branch: str, policy: Policy, *, cwd: Path) -> RunState:
         run_id=run_id,
         status=RunStatus.running,
         branch=branch,
-        total_experiments=len(history),
+        total_experiments=committed,
         best_experiment=best,
         best_metrics=best.metrics_after if best else {},
         iterations_remaining=remaining,
@@ -244,12 +288,19 @@ def derive_run_state(branch: str, policy: Policy, *, cwd: Path) -> RunState:
 
 
 def _check_stop_conditions(
-    policy: Policy, experiment_count: int, stall_count: int, cost_tracker: CostTracker
+    policy: Policy,
+    experiment_count: int,
+    abandoned_count: int,
+    stall_count: int,
+    cost_tracker: CostTracker,
 ) -> str | None:
     sc = policy.stop_conditions
 
     if sc.max_iterations and experiment_count >= sc.max_iterations:
         return f"max_iterations reached ({sc.max_iterations})"
+
+    if sc.max_abandoned_iterations and abandoned_count >= sc.max_abandoned_iterations:
+        return f"max_abandoned_iterations reached ({sc.max_abandoned_iterations})"
 
     if sc.no_improvement_after and stall_count >= sc.no_improvement_after:
         return f"no_improvement_after reached ({sc.no_improvement_after} consecutive)"

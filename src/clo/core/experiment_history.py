@@ -59,6 +59,8 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
     primary_metric = trailers.get("CLO-Primary-Metric", "")
     primary_before_str = trailers.get("CLO-Primary-Before", "N/A")
     primary_after_str = trailers.get("CLO-Primary-After", "N/A")
+    abandon_reason = trailers.get("CLO-Abandoned", "")
+    output_subpath = trailers.get("CLO-Output-Dir", "")
 
     outcome: Literal["success", "revise", "abandoned"] = (
         outcome_str if outcome_str in _VALID_OUTCOMES else "success"  # type: ignore[assignment]
@@ -85,6 +87,8 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         primary_before=primary_before,
         primary_after=primary_after,
         commit_sha=sha,
+        abandon_reason=abandon_reason,
+        output_subpath=output_subpath,
     )
 
 

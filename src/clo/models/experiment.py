@@ -31,6 +31,8 @@ class ExperimentRecord(BaseModel):
     primary_after: float | None = None
     commit_sha: str = ""
     repair_attempts: int = 0
+    abandon_reason: str = ""
+    output_subpath: str = ""
 
 
 class RunStatus(StrEnum):

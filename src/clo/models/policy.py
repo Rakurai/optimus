@@ -28,6 +28,7 @@ class StopConditions(BaseModel):
     budget_exceeded_usd: float | None = None
     repair_attempts_cap: int = 3
     validator_retry_cap: int = 2
+    max_abandoned_iterations: int | None = 5
 
 
 class SecretsPolicy(BaseModel):

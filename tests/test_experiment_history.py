@@ -13,6 +13,7 @@ from clo.core.experiment_history import (
     parse_commit_message,
 )
 from clo.core.git_ops import (
+    commit_abandoned,
     commit_experiment,
     get_head_sha,
 )
@@ -97,6 +98,40 @@ class TestParseCommitMessage:
         assert record is not None
         assert record.outcome == "revise"
         assert record.primary_after is None
+
+    def test_roundtrip_abandoned(self, git_repo: Path) -> None:
+        commit_abandoned(
+            run_id="run-1",
+            experiment_id="exp-007",
+            reason="repair-burnout",
+            diagnosis="3 repair attempts all failed",
+            output_subpath="run-1/exp-007",
+            cwd=git_repo,
+        )
+        message = git.Repo(git_repo).head.commit.message
+        record = parse_commit_message(message)
+        assert record is not None
+        assert record.outcome == "abandoned"
+        assert record.abandon_reason == "repair-burnout"
+        assert record.output_subpath == "run-1/exp-007"
+
+    def test_output_dir_trailer_on_success(self, git_repo: Path) -> None:
+        commit_experiment(
+            run_id="run-2",
+            experiment_id="exp-001",
+            outcome="success",
+            hypothesis="h",
+            change_description="c",
+            primary_metric="f1",
+            primary_before=0.5,
+            primary_after=0.6,
+            output_subpath="run-2/exp-001",
+            cwd=git_repo,
+        )
+        message = git.Repo(git_repo).head.commit.message
+        record = parse_commit_message(message)
+        assert record is not None
+        assert record.output_subpath == "run-2/exp-001"
 
     def test_legacy_clo_passed_returns_none(self) -> None:
         message = (

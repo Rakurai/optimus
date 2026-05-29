@@ -124,6 +124,20 @@ class SuccessEvalOutput:
 
 
 @dataclass
+class AbandonSignal:
+    """Routes a burnout/abandon condition straight to the memory summarizer.
+
+    Emitted by validator-burnout (validator_executor), repair-burnout
+    (failure_evaluator_executor at the cap), and analyst-malformed
+    (failure_evaluator_executor when the LLM returns no parseable analysis).
+    """
+
+    reason: str  # "repair-burnout" | "validator-burnout" | "analyst-malformed"
+    diagnosis: str = ""
+    patch_result: PatchResult | None = None
+
+
+@dataclass
 class FailureEvalOutput:
     """Output of failure_evaluator_executor."""
 
@@ -194,7 +208,18 @@ class EvalOutput:
 
 @dataclass
 class IterationOutput:
+    """Workflow → run-loop iteration result.
+
+    Models the `IterationOutcome` discriminated union from the PRD:
+    `kind="committed"` carries an `experiment_record`; `kind="abandoned"`
+    carries an `abandon_reason` (`repair-burnout`, `validator-burnout`,
+    `analyst-malformed`). Both kinds may carry a `memory_update`.
+    """
+
     experiment_record: ExperimentRecord | None = None
     memory_update: MemoryUpdate | None = None
     stop_recommendation: bool = False
     stop_reason: str = ""
+    kind: str = "committed"  # "committed" | "abandoned"
+    abandon_reason: str = ""
+    failure_diagnosis: str = ""

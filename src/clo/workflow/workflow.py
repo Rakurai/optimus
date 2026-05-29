@@ -15,7 +15,13 @@ from .executors import (
     success_evaluator_executor,
     validator_executor,
 )
-from .messages import IterationInput, IterationOutput, RouterOutput, ValidatorOutput
+from .messages import (
+    AbandonSignal,
+    IterationInput,
+    IterationOutput,
+    RouterOutput,
+    ValidatorOutput,
+)
 
 
 def build_iteration_workflow() -> Workflow:
@@ -37,7 +43,18 @@ def build_iteration_workflow() -> Workflow:
             patch_proposer_executor,
             condition=lambda msg: hasattr(msg, "experiment_plan"),
         )
-        .add_edge(runner_executor, result_router_executor)
+        # Validator-burnout (emitted by runner_executor when its incoming
+        # ValidatorOutput carries burnout=True) routes straight to memory.
+        .add_edge(
+            runner_executor,
+            memory_summarizer_executor,
+            condition=lambda msg: isinstance(msg, AbandonSignal),
+        )
+        .add_edge(
+            runner_executor,
+            result_router_executor,
+            condition=lambda msg: not isinstance(msg, AbandonSignal),
+        )
         # Success path: comparable output → evaluation → success_evaluator → memory
         .add_edge(
             result_router_executor,
@@ -62,7 +79,9 @@ def build_iteration_workflow() -> Workflow:
         .add_edge(
             failure_evaluator_executor,
             memory_summarizer_executor,
-            condition=lambda msg: hasattr(msg, "failure_analysis"),
+            condition=lambda msg: (
+                hasattr(msg, "failure_analysis") or isinstance(msg, AbandonSignal)
+            ),
         )
         .build()
     )

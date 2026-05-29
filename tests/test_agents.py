@@ -38,6 +38,7 @@ from clo.workflow.executors import (
     validator_executor,
 )
 from clo.workflow.messages import (
+    AbandonSignal,
     EvalOutput,
     FailureEvalOutput,
     IterationInput,
@@ -371,8 +372,8 @@ class TestFailureEvaluatorExecutor:
         assert isinstance(result, FailureEvalOutput)
         assert result.failure_analysis.repair_target == "revise"
 
-    def test_repair_burnout_sends_failure_eval_output(self, tmp_path: Path) -> None:
-        """When repair_attempts >= cap, route to revise even if repair_target==repair."""
+    def test_repair_burnout_emits_abandon_signal(self, tmp_path: Path) -> None:
+        """When repair_attempts >= cap, abandon iteration with repair-burnout."""
         inp = _make_iteration_input(tmp_path)
         msg = RouterOutput(
             runner_output=RunnerOutput(exit_code=1),
@@ -396,8 +397,9 @@ class TestFailureEvaluatorExecutor:
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
-        # Burnout → revise path, not repair loop
-        assert isinstance(result, FailureEvalOutput)
+        # Burnout → AbandonSignal, not repair loop or commit.
+        assert isinstance(result, AbandonSignal)
+        assert result.reason == "repair-burnout"
 
     def test_handles_none_response_as_revise(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
@@ -421,8 +423,8 @@ class TestFailureEvaluatorExecutor:
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
-        assert isinstance(result, FailureEvalOutput)
-        assert "analyst-malformed" in result.failure_analysis.diagnosis
+        assert isinstance(result, AbandonSignal)
+        assert result.reason == "analyst-malformed"
 
 
 class TestMemorySummarizerExecutor:
@@ -499,6 +501,21 @@ class TestMemorySummarizerExecutor:
         output = ctx.outputs[0]
         assert isinstance(output, IterationOutput)
         assert output.stop_recommendation is True
+
+    def test_abandon_signal_emits_abandoned_iteration_output(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        msg = AbandonSignal(reason="validator-burnout", diagnosis="surface violation")
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+
+        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        output = ctx.outputs[0]
+        assert isinstance(output, IterationOutput)
+        assert output.kind == "abandoned"
+        assert output.abandon_reason == "validator-burnout"
+        assert output.failure_diagnosis == "surface violation"
+        assert output.experiment_record is None
 
     def test_repair_attempts_recorded_on_record(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)

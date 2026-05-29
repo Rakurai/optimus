@@ -221,6 +221,49 @@ class TestOptimizeLoop:
         assert len(records) >= 1
 
 
+class TestAbandonedOutcome:
+    def test_max_abandoned_iterations_stops_run(self, plugin_repo: Path, tmp_path: Path) -> None:
+        """All workflow iterations return Abandoned → loop stops at max_abandoned_iterations."""
+        from unittest.mock import AsyncMock
+
+        from clo.workflow.messages import IterationOutput
+
+        # Lower the cap so the test runs quickly.
+        policy_path = plugin_repo / "clo" / "policy.yaml"
+        policy_path.write_text(policy_path.read_text() + "  max_abandoned_iterations: 2\n")
+        add_and_commit("lower max_abandoned_iterations", cwd=plugin_repo)
+
+        async def always_abandon(_input: Any) -> IterationOutput:
+            return IterationOutput(
+                kind="abandoned",
+                abandon_reason="validator-burnout",
+                failure_diagnosis="forced abandon",
+            )
+
+        ctx = PluginContext.load(plugin_repo)
+        config = RunConfig(
+            plugin_ctx=ctx,
+            adapter=GenericPlatformAdapter(),
+            run_id="run-abandon-001",
+        )
+
+        with patch("clo.core.run_loop.run_iteration", new=AsyncMock(side_effect=always_abandon)):
+            result = optimize(config)
+
+        assert result.status == RunStatus.completed
+        assert "max_abandoned_iterations" in result.stop_reason
+        # Committed experiments stays at 0; abandons consumed the budget.
+        assert result.total_experiments == 0
+
+        branch = "clo/experiments/run-abandon-001"
+        records = get_experiment_log(branch, cwd=plugin_repo)
+        abandons = [r for r in records if r.outcome == "abandoned"]
+        assert len(abandons) == 2
+        assert all(r.abandon_reason == "validator-burnout" for r in abandons)
+        # CLO-Output-Dir is populated on the marker commit.
+        assert all(r.output_subpath.startswith("run-abandon-001/") for r in abandons)
+
+
 class TestDeriveRunState:
     def test_derive_from_committed_experiments(self, plugin_repo: Path) -> None:
         (p1,) = _patch_all_agents(plugin_repo)

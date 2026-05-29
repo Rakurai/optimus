@@ -52,6 +52,7 @@ from clo.skills.patch_writer import build_patch_writer
 from clo.skills.surface_reader import build_surface_reader
 
 from .messages import (
+    AbandonSignal,
     EvalOutput,
     FailureEvalOutput,
     IterationContext,
@@ -388,7 +389,7 @@ def _build_validator_prompt(patch: PatchResult, plan: ExperimentPlan) -> str:
 
 @executor(id="validator")
 async def validator_executor(
-    msg: PatchOutput, ctx: WorkflowContext[ValidatorOutput | PlanResult]
+    msg: PatchOutput, ctx: WorkflowContext[ValidatorOutput | PlanResult | AbandonSignal]
 ) -> None:
     """Mechanical pre-check + adversarial LLM validator with bounded retry.
 
@@ -521,11 +522,14 @@ async def validator_executor(
 
 
 @executor(id="runner")
-async def runner_executor(msg: ValidatorOutput, ctx: WorkflowContext[RunOutput]) -> None:
+async def runner_executor(
+    msg: ValidatorOutput, ctx: WorkflowContext[RunOutput | AbandonSignal]
+) -> None:
     if msg.burnout:
         await ctx.send_message(
-            RunOutput(
-                validation_failure=["validator_burnout"],
+            AbandonSignal(
+                reason="validator-burnout",
+                diagnosis=msg.block_reason,
                 patch_result=msg.patch_result,
             )
         )
@@ -648,7 +652,8 @@ async def success_evaluator_executor(
 
 @executor(id="failure_evaluator")
 async def failure_evaluator_executor(
-    msg: RouterOutput, ctx: WorkflowContext[FailureEvalOutput | PlanResult]
+    msg: RouterOutput,
+    ctx: WorkflowContext[FailureEvalOutput | PlanResult | AbandonSignal],
 ) -> None:
     iteration_ctx = get_iteration_context(ctx)
 
@@ -692,12 +697,15 @@ async def failure_evaluator_executor(
     analysis = response.value
 
     if analysis is None:
-        # Malformed output — emit FailureEvalOutput so memory_summarizer can record abandon
-        analysis = FailureAnalysis(
-            diagnosis="Failure evaluator produced no output (analyst-malformed)",
-            repair_target="revise",
-            revise_direction="Analyst produced no output; abandoning hypothesis.",
+        # Malformed output — abandon iteration with marker reason.
+        await ctx.send_message(
+            AbandonSignal(
+                reason="analyst-malformed",
+                diagnosis="Failure evaluator produced no parseable output.",
+                patch_result=msg.patch_result,
+            )
         )
+        return
 
     raw_output = FailureEvalOutput(
         failure_analysis=analysis,
@@ -706,6 +714,17 @@ async def failure_evaluator_executor(
     )
     processed = adapter.post_process(role, raw_output)  # type: ignore[arg-type]
     failure_eval = cast(FailureEvalOutput, processed)
+
+    if failure_eval.failure_analysis.repair_target == "repair" and repair_attempts >= repair_cap:
+        # Repair-burnout: abandon iteration rather than commit a forced revise.
+        await ctx.send_message(
+            AbandonSignal(
+                reason="repair-burnout",
+                diagnosis=failure_eval.failure_analysis.diagnosis,
+                patch_result=msg.patch_result,
+            )
+        )
+        return
 
     if failure_eval.failure_analysis.repair_target == "repair" and repair_attempts < repair_cap:
         # Repair path: loop back to patch_proposer with RepairContextProvider
@@ -745,9 +764,22 @@ async def failure_evaluator_executor(
 
 @executor(id="memory_summarizer")
 async def memory_summarizer_executor(
-    msg: SuccessEvalOutput | FailureEvalOutput, ctx: WorkflowContext[None, IterationOutput]
+    msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
+    ctx: WorkflowContext[None, IterationOutput],
 ) -> None:
     iteration_ctx = get_iteration_context(ctx)
+
+    if isinstance(msg, AbandonSignal):
+        # Abandoned outcome — emit IterationOutput with kind="abandoned".
+        # The run loop writes the marker commit; memory write is added in #9.
+        await ctx.yield_output(
+            IterationOutput(
+                kind="abandoned",
+                abandon_reason=msg.reason,
+                failure_diagnosis=msg.diagnosis,
+            )
+        )
+        return
 
     if not isinstance(msg, (SuccessEvalOutput, FailureEvalOutput)):
         await ctx.yield_output(IterationOutput(stop_recommendation=True, stop_reason="No output"))

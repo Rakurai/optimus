@@ -24,6 +24,7 @@ from clo.workflow.executors import (
     runner_executor,
 )
 from clo.workflow.messages import (
+    AbandonSignal,
     EvalOutput,
     IterationInput,
     PatchOutput,
@@ -85,15 +86,16 @@ def _make_ctx_with_adapter(tmp_path: Path, adapter: Any) -> MockContext:
 
 
 class TestRunnerExecutor:
-    def test_burnout_propagated(self, tmp_path: Path) -> None:
+    def test_burnout_emits_abandon_signal(self, tmp_path: Path) -> None:
         ctx = _make_ctx_with_adapter(tmp_path, GenericPlatformAdapter())
-        msg = ValidatorOutput(burnout=True)
+        msg = ValidatorOutput(burnout=True, block_reason="surface violations")
 
         asyncio.run(runner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-        result: RunOutput = ctx.messages[0]
-        assert result.validation_failure == ["validator_burnout"]
-        assert result.patch_result is None
+        result = ctx.messages[0]
+        assert isinstance(result, AbandonSignal)
+        assert result.reason == "validator-burnout"
+        assert "surface violations" in result.diagnosis
 
     def test_no_patch_propagated(self, tmp_path: Path) -> None:
         ctx = _make_ctx_with_adapter(tmp_path, GenericPlatformAdapter())
