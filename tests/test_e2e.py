@@ -90,11 +90,16 @@ def _patch_agents():
 
     validator = _mock_agent_for(ValidatorReport(objections=[]))
 
+    from clo.models.agents import Lesson, MemoryUpdate
+
+    memory = _mock_agent_for(MemoryUpdate(lessons=[Lesson(title="t", body="b")]))
+
     agent_map = {
         "success-evaluator": success_eval,
         "experiment-planner": planner,
         "patch-proposer": patcher,
         "validator": validator,
+        "memory-summarizer": memory,
     }
 
     def side_effect(deployment: str) -> MagicMock:

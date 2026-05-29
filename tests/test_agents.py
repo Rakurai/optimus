@@ -517,6 +517,51 @@ class TestMemorySummarizerExecutor:
         assert output.failure_diagnosis == "surface violation"
         assert output.experiment_record is None
 
+    def test_abandoned_outcome_produces_failed_direction_with_marker(self, tmp_path: Path) -> None:
+        """Abandoned iterations write to failed_directions.md with the [abandoned: <reason>] marker."""
+        inp = _make_iteration_input(tmp_path)
+        msg = AbandonSignal(reason="repair-burnout", diagnosis="three repairs all failed")
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+
+        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        output = ctx.outputs[0]
+        assert output.kind == "abandoned"
+        assert output.memory_update is not None
+        assert len(output.memory_update.failed_directions) >= 1
+        # Marker is the discriminator the planner reads to spot abandon patterns.
+        assert any(
+            d.title.startswith("[abandoned: repair-burnout]")
+            for d in output.memory_update.failed_directions
+        )
+
+    def test_summarizer_agent_invoked_when_llm_available(self, tmp_path: Path) -> None:
+        """When the LLM agent returns a MemoryUpdate, the executor uses it."""
+        inp = _make_iteration_input(tmp_path)
+        msg = SuccessEvalOutput(
+            success_analysis=SuccessAnalysis(lesson="x", success_summary="y"),
+            patch_result=PatchResult(change_description="ok"),
+            evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.9}),
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+
+        from clo.models.agents import Lesson, MemoryUpdate
+
+        canned = MemoryUpdate(lessons=[Lesson(title="LLM-derived", body="agent wrote this")])
+        mock_client = _mock_agent_for(canned)
+
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        output = ctx.outputs[0]
+        assert output.memory_update is not None
+        assert output.memory_update.lessons[0].title == "LLM-derived"
+        # Verify the agent was constructed (i.e. the role-specific provider was wired).
+        mock_client.as_agent.assert_called_once()
+
     def test_repair_attempts_recorded_on_record(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
         patch_result = PatchResult(change_description="Fixed after repair")

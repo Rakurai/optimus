@@ -166,11 +166,25 @@ def _mock_patcher_client(repo_path: Path) -> MagicMock:
     return client
 
 
+def _mock_memory_summarizer_client() -> MagicMock:
+    """Mock client for memory_summarizer: returns a MemoryUpdate with one lesson."""
+    from clo.models.agents import Lesson, MemoryUpdate
+
+    response = MagicMock()
+    response.value = MemoryUpdate(lessons=[Lesson(title="Test lesson", body="ok")])
+    agent = MagicMock()
+    agent.run = AsyncMock(return_value=response)
+    client = MagicMock()
+    client.as_agent.return_value = agent
+    return client
+
+
 def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
     """Return a single context manager patching get_openai_client in the factory."""
     success_eval = _mock_success_evaluator_client()
     planner = _mock_planner_client()
     patcher = _mock_patcher_client(plugin_repo)
+    memory = _mock_memory_summarizer_client()
 
     validator = _mock_validator_client()
 
@@ -179,6 +193,7 @@ def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
         "experiment-planner": planner,
         "patch-proposer": patcher,
         "validator": validator,
+        "memory-summarizer": memory,
     }
 
     def side_effect(deployment: str) -> MagicMock:

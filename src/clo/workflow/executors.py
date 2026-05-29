@@ -27,6 +27,7 @@ from clo.agents.context import (
 )
 from clo.agents.experiment_planner import create_experiment_planner_agent
 from clo.agents.failure_evaluator import create_failure_evaluator_agent
+from clo.agents.memory_summarizer import create_memory_summarizer_agent
 from clo.agents.patch_proposer import create_patch_proposer_agent
 from clo.agents.success_evaluator import create_success_evaluator_agent
 from clo.agents.validator import create_validator_agent
@@ -73,6 +74,9 @@ _EXPERIMENT_PLANNER_USER_TMPL = _PROMPTS.joinpath("experiment_planner_user.md").
 _PATCH_PROPOSER_USER_TMPL = _PROMPTS.joinpath("patch_proposer_user.md").read_text()
 _SUCCESS_EVALUATOR_USER_TMPL = _PROMPTS.joinpath("success_evaluator_user.md").read_text()
 _FAILURE_EVALUATOR_USER_TMPL = _PROMPTS.joinpath("failure_evaluator_user.md").read_text()
+_MEMORY_SUCCESS_USER_TMPL = _PROMPTS.joinpath("memory_summarizer_success_user.md").read_text()
+_MEMORY_REVISE_USER_TMPL = _PROMPTS.joinpath("memory_summarizer_revise_user.md").read_text()
+_MEMORY_ABANDONED_USER_TMPL = _PROMPTS.joinpath("memory_summarizer_abandoned_user.md").read_text()
 
 _PLAN_STATE_KEY = "experiment_plan"
 _REPAIR_ATTEMPTS_KEY = "repair_attempts"
@@ -762,6 +766,174 @@ async def failure_evaluator_executor(
     await ctx.send_message(failure_eval)
 
 
+class _SuccessMemoryContextProvider(IterationContextProvider):
+    """Outcome-specific context provider for successful iterations."""
+
+
+class _ReviseMemoryContextProvider(IterationContextProvider):
+    """Outcome-specific context provider for revise (committed-failure) iterations."""
+
+
+class _AbandonedMemoryContextProvider(IterationContextProvider):
+    """Outcome-specific context provider for abandoned iterations."""
+
+
+def _build_memory_summarizer_prompt(
+    msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
+    iteration_ctx: IterationContext,
+) -> tuple[str, IterationContextProvider]:
+    """Render the per-outcome user-prompt + return the role-specific context provider.
+
+    Three outcome-specific `ContextProvider`s are wired here; the provider class
+    encodes which outcome the prompt was built for (a per-issue-#9 requirement
+    that the provider, not just the prompt, is outcome-specific).
+    """
+    direction = iteration_ctx.policy.objective.direction.value
+    primary_metric = iteration_ctx.policy.objective.primary_metric
+
+    if isinstance(msg, SuccessEvalOutput):
+        patch = msg.patch_result
+        prompt = _MEMORY_SUCCESS_USER_TMPL.format_map(
+            {
+                "primary_metric": primary_metric,
+                "direction": direction,
+                "baseline_metrics": iteration_ctx.baseline_eval.aggregate_metrics,
+                "result_metrics": msg.evaluation_result.aggregate_metrics,
+                "hypothesis": patch.change_description if patch else "",
+                "change_description": patch.change_description if patch else "",
+                "lesson": msg.success_analysis.lesson,
+                "success_summary": msg.success_analysis.success_summary,
+            }
+        )
+        return prompt, _SuccessMemoryContextProvider(prompt)
+
+    if isinstance(msg, FailureEvalOutput):
+        patch = msg.patch_result
+        analysis = msg.failure_analysis
+        prompt = _MEMORY_REVISE_USER_TMPL.format_map(
+            {
+                "primary_metric": primary_metric,
+                "direction": direction,
+                "baseline_metrics": iteration_ctx.baseline_eval.aggregate_metrics,
+                "hypothesis": patch.change_description if patch else "",
+                "change_description": patch.change_description if patch else "",
+                "diagnosis": analysis.diagnosis,
+                "revise_direction": analysis.revise_direction or analysis.diagnosis,
+            }
+        )
+        return prompt, _ReviseMemoryContextProvider(prompt)
+
+    # AbandonSignal
+    prompt = _MEMORY_ABANDONED_USER_TMPL.format_map(
+        {
+            "reason": msg.reason,
+            "diagnosis": msg.diagnosis or "(no diagnosis)",
+        }
+    )
+    return prompt, _AbandonedMemoryContextProvider(prompt)
+
+
+def _fallback_memory_update(
+    msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
+    record_hypothesis: str,
+) -> MemoryUpdate:
+    """Deterministic fallback when the summarizer LLM returns no parseable output."""
+    if isinstance(msg, SuccessEvalOutput):
+        return MemoryUpdate(
+            lessons=[
+                Lesson(
+                    title=f"Successful: {record_hypothesis[:50]}",
+                    body=msg.success_analysis.lesson,
+                )
+            ]
+        )
+    if isinstance(msg, FailureEvalOutput):
+        analysis = msg.failure_analysis
+        revise_dir = analysis.revise_direction or analysis.diagnosis
+        return MemoryUpdate(
+            failed_directions=[
+                FailedDirection(
+                    title=f"Failed: {record_hypothesis[:50]}",
+                    body=analysis.diagnosis,
+                    reason=revise_dir,
+                )
+            ]
+        )
+    # AbandonSignal: marker line per PRD §"Workflow control flow".
+    return MemoryUpdate(
+        failed_directions=[
+            FailedDirection(
+                title=f"[abandoned: {msg.reason}]",
+                body=msg.diagnosis or "(no diagnosis)",
+                reason=msg.reason,
+            )
+        ]
+    )
+
+
+def _ensure_abandoned_marker(update: MemoryUpdate, reason: str, diagnosis: str) -> MemoryUpdate:
+    """Guarantee abandoned summaries carry a `[abandoned: <reason>]` titled entry."""
+    marker = f"[abandoned: {reason}]"
+    if any(d.title.startswith(marker) for d in update.failed_directions):
+        return update
+    update.failed_directions.append(
+        FailedDirection(
+            title=marker,
+            body=diagnosis or "(no diagnosis)",
+            reason=reason,
+        )
+    )
+    return update
+
+
+async def _run_memory_summarizer_agent(
+    msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
+    iteration_ctx: IterationContext,
+    ctx: WorkflowContext[None, IterationOutput],
+) -> MemoryUpdate | None:
+    """Invoke the LLM memory_summarizer agent and return its `MemoryUpdate` (or None)."""
+    deployment = iteration_ctx.policy.optimizer.deployment
+    skills = _build_analysis_skills(iteration_ctx)
+    _, outcome_provider = _build_memory_summarizer_prompt(msg, iteration_ctx)
+
+    adapter = cast(PlatformAdapter, iteration_ctx.adapter)
+    repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
+    run_ctx = RunContext(
+        manifest=iteration_ctx.manifest,
+        policy=iteration_ctx.policy,
+        history=list(iteration_ctx.history),
+        iteration_index=len(iteration_ctx.history),
+        repair_attempts=repair_attempts,
+    )
+    role: AgentRole = "memory_summarizer"
+    addendum = adapter.prompt_fragment(role)
+    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+
+    from agent_framework import ContextProvider as _ContextProvider
+
+    providers: list[_ContextProvider] = [outcome_provider]
+    if adapter_provider is not None:
+        providers.append(adapter_provider)
+    composite = CompositeContextProvider(providers)
+
+    agent = create_memory_summarizer_agent(
+        deployment,
+        skills,
+        context_providers=[composite],
+        addendum=addendum,
+    )
+
+    response = await agent.run(
+        "Summarize this iteration into a memory update.",
+        options={"response_format": MemoryUpdate},
+    )
+    update = response.value
+    if update is None:
+        return None
+    processed = adapter.post_process(role, update)
+    return cast(MemoryUpdate, processed)
+
+
 @executor(id="memory_summarizer")
 async def memory_summarizer_executor(
     msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
@@ -769,24 +941,16 @@ async def memory_summarizer_executor(
 ) -> None:
     iteration_ctx = get_iteration_context(ctx)
 
-    if isinstance(msg, AbandonSignal):
-        # Abandoned outcome — emit IterationOutput with kind="abandoned".
-        # The run loop writes the marker commit; memory write is added in #9.
-        await ctx.yield_output(
-            IterationOutput(
-                kind="abandoned",
-                abandon_reason=msg.reason,
-                failure_diagnosis=msg.diagnosis,
-            )
-        )
-        return
-
-    if not isinstance(msg, (SuccessEvalOutput, FailureEvalOutput)):
+    if not isinstance(msg, (SuccessEvalOutput, FailureEvalOutput, AbandonSignal)):
         await ctx.yield_output(IterationOutput(stop_recommendation=True, stop_reason="No output"))
         return
 
     repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
     primary_metric = iteration_ctx.policy.objective.primary_metric
+
+    # Build the experiment record (success/revise) — abandoned has none.
+    record: ExperimentRecord | None = None
+    record_hypothesis = ""
 
     if isinstance(msg, SuccessEvalOutput):
         patch = msg.patch_result
@@ -795,12 +959,11 @@ async def memory_summarizer_executor(
                 IterationOutput(stop_recommendation=True, stop_reason="No patch")
             )
             return
-
         primary_before = iteration_ctx.best_metrics.get(
             primary_metric
         ) or iteration_ctx.baseline_eval.aggregate_metrics.get(primary_metric)
         primary_after = msg.evaluation_result.aggregate_metrics.get(primary_metric)
-
+        record_hypothesis = patch.change_description
         record = ExperimentRecord(
             run_id=iteration_ctx.run_id,
             experiment_id=iteration_ctx.experiment_id,
@@ -815,31 +978,17 @@ async def memory_summarizer_executor(
             metrics_after=msg.evaluation_result.aggregate_metrics,
             repair_attempts=repair_attempts,
         )
-
-        mem_update = MemoryUpdate(
-            lessons=[
-                Lesson(
-                    title=f"Successful: {record.hypothesis[:50]}",
-                    body=msg.success_analysis.lesson,
-                )
-            ],
-        )
-
-    else:  # FailureEvalOutput
+    elif isinstance(msg, FailureEvalOutput):
         patch = msg.patch_result
         if not patch:
             await ctx.yield_output(
                 IterationOutput(stop_recommendation=True, stop_reason="No patch")
             )
             return
-
         primary_before = iteration_ctx.best_metrics.get(
             primary_metric
         ) or iteration_ctx.baseline_eval.aggregate_metrics.get(primary_metric)
-
-        analysis = msg.failure_analysis
-        revise_dir = analysis.revise_direction or analysis.diagnosis
-
+        record_hypothesis = patch.change_description
         record = ExperimentRecord(
             run_id=iteration_ctx.run_id,
             experiment_id=iteration_ctx.experiment_id,
@@ -855,15 +1004,25 @@ async def memory_summarizer_executor(
             repair_attempts=repair_attempts,
         )
 
-        mem_update = MemoryUpdate(
-            failed_directions=[
-                FailedDirection(
-                    title=f"Failed: {record.hypothesis[:50]}",
-                    body=analysis.diagnosis,
-                    reason=revise_dir,
-                )
-            ],
+    # Run the LLM summarizer; fall back to a deterministic update if it fails.
+    try:
+        mem_update = await _run_memory_summarizer_agent(msg, iteration_ctx, ctx)
+    except Exception:
+        mem_update = None
+    if mem_update is None:
+        mem_update = _fallback_memory_update(msg, record_hypothesis)
+
+    if isinstance(msg, AbandonSignal):
+        mem_update = _ensure_abandoned_marker(mem_update, msg.reason, msg.diagnosis)
+        await ctx.yield_output(
+            IterationOutput(
+                kind="abandoned",
+                abandon_reason=msg.reason,
+                failure_diagnosis=msg.diagnosis,
+                memory_update=mem_update,
+            )
         )
+        return
 
     await ctx.yield_output(
         IterationOutput(

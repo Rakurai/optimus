@@ -200,6 +200,12 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     output_subpath=output_subpath,
                 )
             )
+            if result.memory_update:
+                write_memory_update(repo_path, result.memory_update)
+                add_and_commit(
+                    f"clo: update memory after {exp_id} (abandoned)",
+                    cwd=repo_path,
+                )
             progress.emit(
                 ProgressEvent(
                     run_id=run_id,
