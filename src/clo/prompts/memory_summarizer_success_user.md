@@ -5,7 +5,7 @@ Baseline metrics: {baseline_metrics}
 Result metrics: {result_metrics}
 
 Hypothesis: {hypothesis}
-Change: {change_description}
+Proposer rationale: {rationale}
 
 Success-evaluator lesson: {lesson}
 Success-evaluator summary: {success_summary}

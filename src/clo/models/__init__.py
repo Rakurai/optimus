@@ -2,7 +2,7 @@ from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
     MemoryUpdate,
-    PatchResult,
+    ProposerResult,
 )
 from clo.models.cli import CLIError
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
@@ -45,8 +45,8 @@ __all__ = [
     "MemoryUpdate",
     "ObjectiveConfig",
     "OptimizerConfig",
-    "PatchResult",
     "Policy",
+    "ProposerResult",
     "RunState",
     "RunStatus",
     "RunnerOutput",

@@ -22,7 +22,7 @@ from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
     Objection,
-    PatchResult,
+    ProposerResult,
     SuccessAnalysis,
     ValidatorReport,
 )
@@ -190,9 +190,8 @@ class TestPatchProposerExecutor:
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
 
-        canned = PatchResult(
-            files_written=["plugin/prompts/main.md"],
-            change_description="Added table extraction instructions",
+        canned = ProposerResult(
+            rationale="Added table extraction instructions",
         )
 
         mock_response = MagicMock()
@@ -216,8 +215,8 @@ class TestPatchProposerExecutor:
         assert len(ctx.messages) == 1
         result = ctx.messages[0]
         assert isinstance(result, PatchOutput)
-        assert result.patch_result is not None
-        assert "plugin/prompts/main.md" in result.patch_result.files_written
+        assert result.proposer_result is not None
+        assert result.proposer_result.rationale == "Added table extraction instructions"
 
     def test_stop_recommendation_skips_patch(self, tmp_path: Path) -> None:
         plan = ExperimentPlan(
@@ -250,7 +249,7 @@ class TestPatchProposerExecutor:
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
 
-        mock_client = _mock_agent_for(PatchResult())
+        mock_client = _mock_agent_for(ProposerResult())
         mock_client.as_agent.return_value.run = AsyncMock(return_value=MagicMock(value=None))
 
         with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
@@ -264,12 +263,11 @@ class TestPatchProposerExecutor:
 class TestSuccessEvaluatorExecutor:
     def test_produces_success_eval_output(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
-        patch_result = PatchResult(
-            files_written=["prompt.md"],
-            change_description="Improved prompt",
+        proposer_result = ProposerResult(
+            rationale="Improved prompt",
         )
         eval_result = EvaluationResult(aggregate_metrics={"f1": 0.92})
-        msg = EvalOutput(evaluation_result=eval_result, patch_result=patch_result)
+        msg = EvalOutput(evaluation_result=eval_result, proposer_result=proposer_result)
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
@@ -287,13 +285,13 @@ class TestSuccessEvaluatorExecutor:
         result = ctx.messages[0]
         assert isinstance(result, SuccessEvalOutput)
         assert result.success_analysis.lesson == "Adding structure worked well."
-        assert result.patch_result is patch_result
+        assert result.proposer_result is proposer_result
 
     def test_handles_none_response(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
         msg = EvalOutput(
             evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.9}),
-            patch_result=PatchResult(change_description="x"),
+            proposer_result=ProposerResult(rationale="x"),
         )
         ctx = MockContext()
         store_iteration_context(ctx, inp)
@@ -313,10 +311,10 @@ class TestSuccessEvaluatorExecutor:
 class TestFailureEvaluatorExecutor:
     def test_repair_target_loops_back_to_proposer(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
-        patch_result = PatchResult(change_description="Bad impl")
+        proposer_result = ProposerResult(rationale="Bad impl")
         msg = RouterOutput(
             runner_output=RunnerOutput(exit_code=1, stderr="crash"),
-            patch_result=patch_result,
+            proposer_result=proposer_result,
             comparable=False,
         )
         ctx = MockContext()
@@ -346,10 +344,10 @@ class TestFailureEvaluatorExecutor:
 
     def test_revise_target_sends_failure_eval_output(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
-        patch_result = PatchResult(change_description="Wrong hypothesis")
+        proposer_result = ProposerResult(rationale="Wrong hypothesis")
         msg = RouterOutput(
             runner_output=RunnerOutput(exit_code=1, stderr="wrong approach"),
-            patch_result=patch_result,
+            proposer_result=proposer_result,
             comparable=False,
         )
         ctx = MockContext()
@@ -377,7 +375,7 @@ class TestFailureEvaluatorExecutor:
         inp = _make_iteration_input(tmp_path)
         msg = RouterOutput(
             runner_output=RunnerOutput(exit_code=1),
-            patch_result=PatchResult(change_description="repeated fail"),
+            proposer_result=ProposerResult(rationale="repeated fail"),
             comparable=False,
         )
         ctx = MockContext()
@@ -405,7 +403,7 @@ class TestFailureEvaluatorExecutor:
         inp = _make_iteration_input(tmp_path)
         msg = RouterOutput(
             runner_output=RunnerOutput(exit_code=1),
-            patch_result=PatchResult(change_description="x"),
+            proposer_result=ProposerResult(rationale="x"),
             comparable=False,
         )
         ctx = MockContext()
@@ -430,9 +428,8 @@ class TestFailureEvaluatorExecutor:
 class TestMemorySummarizerExecutor:
     def test_success_eval_produces_lesson(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
-        patch_result = PatchResult(
-            files_written=["prompt.md"],
-            change_description="Improved prompt",
+        proposer_result = ProposerResult(
+            rationale="Improved prompt",
         )
         eval_result = EvaluationResult(aggregate_metrics={"f1": 0.90, "latency": 200.0})
         msg = SuccessEvalOutput(
@@ -440,7 +437,7 @@ class TestMemorySummarizerExecutor:
                 lesson="Structure helps.",
                 success_summary="Went from 0.85 to 0.90.",
             ),
-            patch_result=patch_result,
+            proposer_result=proposer_result,
             evaluation_result=eval_result,
         )
         ctx = MockContext()
@@ -459,9 +456,8 @@ class TestMemorySummarizerExecutor:
 
     def test_failure_eval_produces_failed_direction(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
-        patch_result = PatchResult(
-            files_written=["prompt.md"],
-            change_description="Bad change",
+        proposer_result = ProposerResult(
+            rationale="Bad change",
         )
         msg = FailureEvalOutput(
             failure_analysis=FailureAnalysis(
@@ -469,7 +465,7 @@ class TestMemorySummarizerExecutor:
                 repair_target="revise",
                 revise_direction="Try something different",
             ),
-            patch_result=patch_result,
+            proposer_result=proposer_result,
             runner_output=RunnerOutput(exit_code=1),
         )
         ctx = MockContext()
@@ -489,7 +485,7 @@ class TestMemorySummarizerExecutor:
         inp = _make_iteration_input(tmp_path)
         msg = SuccessEvalOutput(
             success_analysis=SuccessAnalysis(lesson="x", success_summary="y"),
-            patch_result=None,
+            proposer_result=None,
             evaluation_result=EvaluationResult(aggregate_metrics={}),
         )
         ctx = MockContext()
@@ -541,7 +537,7 @@ class TestMemorySummarizerExecutor:
         inp = _make_iteration_input(tmp_path)
         msg = SuccessEvalOutput(
             success_analysis=SuccessAnalysis(lesson="x", success_summary="y"),
-            patch_result=PatchResult(change_description="ok"),
+            proposer_result=ProposerResult(rationale="ok"),
             evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.9}),
         )
         ctx = MockContext()
@@ -564,11 +560,11 @@ class TestMemorySummarizerExecutor:
 
     def test_repair_attempts_recorded_on_record(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
-        patch_result = PatchResult(change_description="Fixed after repair")
+        proposer_result = ProposerResult(rationale="Fixed after repair")
         eval_result = EvaluationResult(aggregate_metrics={"f1": 0.88})
         msg = SuccessEvalOutput(
             success_analysis=SuccessAnalysis(lesson="took 2 repairs", success_summary="done"),
-            patch_result=patch_result,
+            proposer_result=proposer_result,
             evaluation_result=eval_result,
         )
         ctx = MockContext()
@@ -659,9 +655,8 @@ class TestPatchProposerAddendum:
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
 
-        canned = PatchResult(
-            files_written=["plugin/prompts/main.md"],
-            change_description="Done",
+        canned = ProposerResult(
+            rationale="Done",
         )
         mock_response = MagicMock()
         mock_response.value = canned
@@ -696,8 +691,8 @@ class TestValidatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
-        msg = PatchOutput(patch_result=patch_result)
+        proposer_result = ProposerResult()
+        msg = PatchOutput(proposer_result=proposer_result)
 
         # Mechanical pre-check: changed file outside surface should fail.
         with patch(
@@ -718,8 +713,8 @@ class TestValidatorExecutor:
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
         # Pre-set attempts to cap so next mechanical fail = burnout.
         ctx.set_state("validator_attempts", inp.policy.stop_conditions.validator_retry_cap)
-        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
-        msg = PatchOutput(patch_result=patch_result)
+        proposer_result = ProposerResult()
+        msg = PatchOutput(proposer_result=proposer_result)
 
         with patch(
             "clo.workflow.executors.get_diff_stat",
@@ -737,8 +732,8 @@ class TestValidatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
-        msg = PatchOutput(patch_result=patch_result)
+        proposer_result = ProposerResult()
+        msg = PatchOutput(proposer_result=proposer_result)
 
         canned = ValidatorReport(
             objections=[Objection(severity="high", message="violates contract X")]
@@ -760,8 +755,8 @@ class TestValidatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
-        msg = PatchOutput(patch_result=patch_result)
+        proposer_result = ProposerResult()
+        msg = PatchOutput(proposer_result=proposer_result)
 
         canned = ValidatorReport(
             objections=[
@@ -787,8 +782,8 @@ class TestValidatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
-        msg = PatchOutput(patch_result=patch_result)
+        proposer_result = ProposerResult()
+        msg = PatchOutput(proposer_result=proposer_result)
 
         mock_client = _mock_agent_for(ValidatorReport(objections=[]))
 
@@ -802,7 +797,7 @@ class TestValidatorExecutor:
         assert isinstance(result, ValidatorOutput)
         assert result.blocked is False
         assert result.nonblocking_objections == []
-        assert result.patch_result is patch_result
+        assert result.proposer_result is proposer_result
 
     def test_high_objection_at_cap_emits_burnout(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
@@ -810,8 +805,8 @@ class TestValidatorExecutor:
         store_iteration_context(ctx, inp)
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
         ctx.set_state("validator_attempts", inp.policy.stop_conditions.validator_retry_cap)
-        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
-        msg = PatchOutput(patch_result=patch_result)
+        proposer_result = ProposerResult()
+        msg = PatchOutput(proposer_result=proposer_result)
 
         canned = ValidatorReport(
             objections=[Objection(severity="high", message="still violates contract")]
@@ -843,7 +838,7 @@ class TestValidatorExecutor:
                 # Demonstrate the seam: scrub all messages to a fixed string.
                 if role == "validator" and isinstance(agent_output, ValidatorOutput):
                     return ValidatorOutput(
-                        patch_result=agent_output.patch_result,
+                        proposer_result=agent_output.proposer_result,
                         blocked=agent_output.blocked,
                         block_reason="[scrubbed]" if agent_output.blocked else "",
                         nonblocking_objections=agent_output.nonblocking_objections,
@@ -854,8 +849,8 @@ class TestValidatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        patch_result = PatchResult(files_written=["plugin/prompts/main.md"])
-        msg = PatchOutput(patch_result=patch_result)
+        proposer_result = ProposerResult()
+        msg = PatchOutput(proposer_result=proposer_result)
 
         mock_client = _mock_agent_for(ValidatorReport(objections=[]))
 
@@ -883,8 +878,8 @@ class _RecordingAdapter(GenericPlatformAdapter):
         self.calls.append((role, type(agent_output).__name__))
         # Mutate role-specific scalar fields so downstream consumers can observe scrubbing.
         if role == "patch_proposer" and isinstance(agent_output, PatchOutput):
-            if agent_output.patch_result is not None:
-                agent_output.patch_result.change_description = "[scrubbed-proposer]"
+            if agent_output.proposer_result is not None:
+                agent_output.proposer_result.rationale = "[scrubbed-proposer]"
         elif role == "experiment_planner" and isinstance(agent_output, PlanResult):
             agent_output.experiment_plan.hypothesis = "[scrubbed-planner]"
         elif role == "success_evaluator" and isinstance(agent_output, SuccessEvalOutput):
@@ -928,16 +923,14 @@ class TestPostProcessHook:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
-        mock_client = _mock_agent_for(
-            PatchResult(files_written=["plugin/prompts/main.md"], change_description="raw")
-        )
+        mock_client = _mock_agent_for(ProposerResult(rationale="raw"))
         with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
         assert ("patch_proposer", "PatchOutput") in adapter.calls
         result = ctx.messages[0]
         assert isinstance(result, PatchOutput)
-        assert result.patch_result is not None
-        assert result.patch_result.change_description == "[scrubbed-proposer]"
+        assert result.proposer_result is not None
+        assert result.proposer_result.rationale == "[scrubbed-proposer]"
 
     def test_success_evaluator_post_processed(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
@@ -945,7 +938,7 @@ class TestPostProcessHook:
         inp.adapter = adapter
         msg = EvalOutput(
             evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.9}),
-            patch_result=PatchResult(files_written=["x"], change_description="d"),
+            proposer_result=ProposerResult(rationale="d"),
         )
         ctx = MockContext()
         store_iteration_context(ctx, inp)
@@ -964,7 +957,7 @@ class TestPostProcessHook:
         inp.adapter = adapter
         msg = RouterOutput(
             runner_output=RunnerOutput(exit_code=1),
-            patch_result=PatchResult(files_written=["x"], change_description="d"),
+            proposer_result=ProposerResult(rationale="d"),
             comparable=False,
         )
         ctx = MockContext()

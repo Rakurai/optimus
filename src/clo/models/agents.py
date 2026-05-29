@@ -52,9 +52,16 @@ class CommitEnvelope(BaseModel):
     failure_diagnosis: str | None = None  # populated when outcome == "revise"
 
 
-class PatchResult(BaseModel):
-    files_written: list[str] = Field(default_factory=list)
-    change_description: str = ""
+class ProposerResult(BaseModel):
+    """Free-text rationale emitted by the patch_proposer agent.
+
+    Per ADR-0007, the proposer edits the iteration worktree directly via
+    skills; the diff is the source of truth for *what* changed, the rationale
+    for *why*. Consumed by memory_summarizer and the commit envelope; the
+    validator does not consume it (it reads the diff).
+    """
+
+    rationale: str = ""
 
 
 class Lesson(BaseModel):

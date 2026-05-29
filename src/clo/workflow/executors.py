@@ -40,7 +40,7 @@ from clo.models.agents import (
     Lesson,
     MemoryUpdate,
     Objection,
-    PatchResult,
+    ProposerResult,
     SuccessAnalysis,
     ValidatorReport,
 )
@@ -177,15 +177,14 @@ def _build_patch_proposer_prompt(plan: ExperimentPlan) -> str:
 
 
 def _build_success_evaluator_prompt(
-    eval_output: EvalOutput, iteration_ctx: IterationContext
+    eval_output: EvalOutput, iteration_ctx: IterationContext, plan: ExperimentPlan
 ) -> str:
     best = (
         f"Current best metrics: {iteration_ctx.best_metrics}" if iteration_ctx.best_metrics else ""
     )
     detail_breakdown = _format_eval_details(eval_output.evaluation_result.details)
-    patch = eval_output.patch_result
-    hypothesis = patch.change_description if patch else "unknown"
-    change_description = patch.change_description if patch else "unknown"
+    proposer = eval_output.proposer_result
+    rationale = proposer.rationale if proposer else "unknown"
 
     return _SUCCESS_EVALUATOR_USER_TMPL.format_map(
         {
@@ -194,19 +193,21 @@ def _build_success_evaluator_prompt(
             "baseline_metrics": iteration_ctx.baseline_eval.aggregate_metrics,
             "best_metrics_section": best,
             "current_metrics": eval_output.evaluation_result.aggregate_metrics,
-            "hypothesis": hypothesis,
-            "change_description": change_description,
+            "hypothesis": plan.hypothesis,
+            "rationale": rationale,
             "detail_breakdown_section": detail_breakdown,
         }
     )
 
 
 def _build_failure_evaluator_prompt(
-    router_output: RouterOutput, iteration_ctx: IterationContext, repair_history: list[str]
+    router_output: RouterOutput,
+    iteration_ctx: IterationContext,
+    repair_history: list[str],
+    plan: ExperimentPlan,
 ) -> str:
-    patch = router_output.patch_result
-    hypothesis = patch.change_description if patch else "unknown"
-    change_description = patch.change_description if patch else "unknown"
+    proposer = router_output.proposer_result
+    rationale = proposer.rationale if proposer else "unknown"
     runner = router_output.runner_output
 
     repair_history_section = ""
@@ -219,8 +220,8 @@ def _build_failure_evaluator_prompt(
             "primary_metric": iteration_ctx.policy.objective.primary_metric,
             "direction": iteration_ctx.policy.objective.direction.value,
             "baseline_metrics": iteration_ctx.baseline_eval.aggregate_metrics,
-            "hypothesis": hypothesis,
-            "change_description": change_description,
+            "hypothesis": plan.hypothesis,
+            "rationale": rationale,
             "exit_code": runner.exit_code if runner else "N/A",
             "stdout": (runner.stdout[:500] if runner else ""),
             "stderr": (runner.stderr[:500] if runner else ""),
@@ -347,14 +348,14 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
     )
 
     response = await agent.run(
-        "Implement the experiment plan.", options={"response_format": PatchResult}
+        "Implement the experiment plan.", options={"response_format": ProposerResult}
     )
-    patch_result = response.value
-    if patch_result is None:
+    proposer_result = response.value
+    if proposer_result is None:
         await ctx.send_message(PatchOutput(validation_failure=["agent_produced_no_output"]))
         return
 
-    raw_patch_output = PatchOutput(patch_result=patch_result)
+    raw_patch_output = PatchOutput(proposer_result=proposer_result)
     processed = adapter.post_process(role, raw_patch_output)  # type: ignore[arg-type]
     await ctx.send_message(cast(PatchOutput, processed))
 
@@ -384,13 +385,12 @@ def _mechanical_precheck(iteration_ctx: IterationContext) -> list[str]:
     return errors
 
 
-def _build_validator_prompt(patch: PatchResult, plan: ExperimentPlan) -> str:
+def _build_validator_prompt(proposer: ProposerResult, plan: ExperimentPlan) -> str:
     return _VALIDATOR_USER_TMPL.format_map(
         {
             "hypothesis": plan.hypothesis,
             "change_strategy": plan.change_strategy,
-            "files_written": ", ".join(patch.files_written) or "(none recorded)",
-            "change_description": patch.change_description,
+            "rationale": proposer.rationale or "(no rationale)",
         }
     )
 
@@ -409,18 +409,18 @@ async def validator_executor(
     On burnout the executor emits a `ValidatorOutput(burnout=True)` so the iteration
     can halt cleanly.
     """
-    if msg.validation_failure or msg.patch_result is None:
+    if msg.validation_failure or msg.proposer_result is None:
         # No patch produced — skip validation, hand control downstream.
         await ctx.send_message(
             ValidatorOutput(
-                patch_result=msg.patch_result,
+                proposer_result=msg.proposer_result,
                 blocked=False,
             )
         )
         return
 
     iteration_ctx = get_iteration_context(ctx)
-    patch = msg.patch_result
+    proposer = msg.proposer_result
     cap: int = iteration_ctx.policy.stop_conditions.validator_retry_cap
     attempts: int = ctx.get_state(_VALIDATOR_ATTEMPTS_KEY) or 0
 
@@ -430,7 +430,7 @@ async def validator_executor(
         ctx.set_state(_VALIDATOR_ATTEMPTS_KEY, attempts)
         if attempts > cap:
             return ValidatorOutput(
-                patch_result=patch,
+                proposer_result=proposer,
                 blocked=True,
                 block_reason=reason,
                 burnout=True,
@@ -463,7 +463,9 @@ async def validator_executor(
         ),
     ]
     plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
-    dynamic_prompt = _build_validator_prompt(patch, plan)
+    dynamic_prompt = _build_validator_prompt(
+        proposer or ProposerResult(rationale="(no rationale)"), plan
+    )
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
     run_ctx = RunContext(
@@ -505,7 +507,7 @@ async def validator_executor(
     ctx.set_state(_NONBLOCKING_OBJECTIONS_KEY, recorded)
 
     raw_output = ValidatorOutput(
-        patch_result=patch,
+        proposer_result=proposer,
         blocked=bool(high_objections),
         block_reason="\n".join(o.message for o in high_objections),
         nonblocking_objections=other_objections,
@@ -538,15 +540,15 @@ async def runner_executor(
             AbandonSignal(
                 reason="validator-burnout",
                 diagnosis=msg.block_reason,
-                patch_result=msg.patch_result,
+                proposer_result=msg.proposer_result,
             )
         )
         return
-    if msg.patch_result is None:
+    if msg.proposer_result is None:
         await ctx.send_message(
             RunOutput(
                 validation_failure=["no_patch"],
-                patch_result=msg.patch_result,
+                proposer_result=msg.proposer_result,
             )
         )
         return
@@ -560,7 +562,9 @@ async def runner_executor(
         env={},
     )
     runner_output = adapter.run(iteration_ctx.worktree_path, iteration_ctx.manifest, exec_config)
-    await ctx.send_message(RunOutput(runner_output=runner_output, patch_result=msg.patch_result))
+    await ctx.send_message(
+        RunOutput(runner_output=runner_output, proposer_result=msg.proposer_result)
+    )
 
 
 @executor(id="result_router")
@@ -569,7 +573,7 @@ async def result_router_executor(msg: RunOutput, ctx: WorkflowContext[RouterOutp
         await ctx.send_message(
             RouterOutput(
                 runner_output=msg.runner_output,
-                patch_result=msg.patch_result,
+                proposer_result=msg.proposer_result,
                 comparable=False,
             )
         )
@@ -581,7 +585,7 @@ async def result_router_executor(msg: RunOutput, ctx: WorkflowContext[RouterOutp
     await ctx.send_message(
         RouterOutput(
             runner_output=msg.runner_output,
-            patch_result=msg.patch_result,
+            proposer_result=msg.proposer_result,
             comparable=comparable,
         )
     )
@@ -597,7 +601,7 @@ async def evaluation_executor(msg: RouterOutput, ctx: WorkflowContext[EvalOutput
     await ctx.send_message(
         EvalOutput(
             evaluation_result=eval_result,
-            patch_result=msg.patch_result,
+            proposer_result=msg.proposer_result,
         )
     )
 
@@ -610,7 +614,8 @@ async def success_evaluator_executor(
 
     deployment = iteration_ctx.policy.optimizer.deployment
     skills = _build_analysis_skills(iteration_ctx)
-    dynamic_prompt = _build_success_evaluator_prompt(msg, iteration_ctx)
+    plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
+    dynamic_prompt = _build_success_evaluator_prompt(msg, iteration_ctx, plan)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
     repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
@@ -651,7 +656,7 @@ async def success_evaluator_executor(
 
     raw_output = SuccessEvalOutput(
         success_analysis=analysis,
-        patch_result=msg.patch_result,
+        proposer_result=msg.proposer_result,
         evaluation_result=msg.evaluation_result,
     )
     processed = adapter.post_process(role, raw_output)  # type: ignore[arg-type]
@@ -671,7 +676,8 @@ async def failure_evaluator_executor(
 
     deployment = iteration_ctx.policy.optimizer.deployment
     skills = _build_analysis_skills(iteration_ctx)
-    dynamic_prompt = _build_failure_evaluator_prompt(msg, iteration_ctx, repair_history)
+    plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
+    dynamic_prompt = _build_failure_evaluator_prompt(msg, iteration_ctx, repair_history, plan)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
     run_ctx = RunContext(
@@ -710,14 +716,14 @@ async def failure_evaluator_executor(
             AbandonSignal(
                 reason="analyst-malformed",
                 diagnosis="Failure evaluator produced no parseable output.",
-                patch_result=msg.patch_result,
+                proposer_result=msg.proposer_result,
             )
         )
         return
 
     raw_output = FailureEvalOutput(
         failure_analysis=analysis,
-        patch_result=msg.patch_result,
+        proposer_result=msg.proposer_result,
         runner_output=msg.runner_output,
     )
     processed = adapter.post_process(role, raw_output)  # type: ignore[arg-type]
@@ -729,7 +735,7 @@ async def failure_evaluator_executor(
             AbandonSignal(
                 reason="repair-burnout",
                 diagnosis=failure_eval.failure_analysis.diagnosis,
-                patch_result=msg.patch_result,
+                proposer_result=msg.proposer_result,
             )
         )
         return
@@ -785,6 +791,7 @@ class _AbandonedMemoryContextProvider(IterationContextProvider):
 def _build_memory_summarizer_prompt(
     msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
     iteration_ctx: IterationContext,
+    plan: ExperimentPlan,
 ) -> tuple[str, IterationContextProvider]:
     """Render the per-outcome user-prompt + return the role-specific context provider.
 
@@ -796,15 +803,15 @@ def _build_memory_summarizer_prompt(
     primary_metric = iteration_ctx.policy.objective.primary_metric
 
     if isinstance(msg, SuccessEvalOutput):
-        patch = msg.patch_result
+        proposer = msg.proposer_result
         prompt = _MEMORY_SUCCESS_USER_TMPL.format_map(
             {
                 "primary_metric": primary_metric,
                 "direction": direction,
                 "baseline_metrics": iteration_ctx.baseline_eval.aggregate_metrics,
                 "result_metrics": msg.evaluation_result.aggregate_metrics,
-                "hypothesis": patch.change_description if patch else "",
-                "change_description": patch.change_description if patch else "",
+                "hypothesis": plan.hypothesis,
+                "rationale": proposer.rationale if proposer else "",
                 "lesson": msg.success_analysis.lesson,
                 "success_summary": msg.success_analysis.success_summary,
             }
@@ -812,15 +819,15 @@ def _build_memory_summarizer_prompt(
         return prompt, _SuccessMemoryContextProvider(prompt)
 
     if isinstance(msg, FailureEvalOutput):
-        patch = msg.patch_result
+        proposer = msg.proposer_result
         analysis = msg.failure_analysis
         prompt = _MEMORY_REVISE_USER_TMPL.format_map(
             {
                 "primary_metric": primary_metric,
                 "direction": direction,
                 "baseline_metrics": iteration_ctx.baseline_eval.aggregate_metrics,
-                "hypothesis": patch.change_description if patch else "",
-                "change_description": patch.change_description if patch else "",
+                "hypothesis": plan.hypothesis,
+                "rationale": proposer.rationale if proposer else "",
                 "diagnosis": analysis.diagnosis,
                 "revise_direction": analysis.revise_direction or analysis.diagnosis,
             }
@@ -898,7 +905,8 @@ async def _run_memory_summarizer_agent(
     """Invoke the LLM memory_summarizer agent and return its `MemoryUpdate` (or None)."""
     deployment = iteration_ctx.policy.optimizer.deployment
     skills = _build_analysis_skills(iteration_ctx)
-    _, outcome_provider = _build_memory_summarizer_prompt(msg, iteration_ctx)
+    plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
+    _, outcome_provider = _build_memory_summarizer_prompt(msg, iteration_ctx, plan)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
     repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
@@ -951,14 +959,16 @@ async def memory_summarizer_executor(
 
     repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
     primary_metric = iteration_ctx.policy.objective.primary_metric
+    plan: ExperimentPlan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
 
     # Build the experiment record (success/revise) — abandoned has none.
+    # Hypothesis comes from the planner; change_description from the proposer's rationale.
     record: ExperimentRecord | None = None
     record_hypothesis = ""
 
     if isinstance(msg, SuccessEvalOutput):
-        patch = msg.patch_result
-        if not patch:
+        proposer = msg.proposer_result
+        if not proposer:
             await ctx.yield_output(
                 IterationOutput(stop_recommendation=True, stop_reason="No patch")
             )
@@ -967,13 +977,13 @@ async def memory_summarizer_executor(
             primary_metric
         ) or iteration_ctx.baseline_eval.aggregate_metrics.get(primary_metric)
         primary_after = msg.evaluation_result.aggregate_metrics.get(primary_metric)
-        record_hypothesis = patch.change_description
+        record_hypothesis = plan.hypothesis
         record = ExperimentRecord(
             run_id=iteration_ctx.run_id,
             experiment_id=iteration_ctx.experiment_id,
             outcome="success",
-            hypothesis=patch.change_description,
-            change_description=patch.change_description,
+            hypothesis=plan.hypothesis,
+            change_description=proposer.rationale,
             lesson=msg.success_analysis.lesson,
             primary_metric=primary_metric,
             primary_before=primary_before,
@@ -983,8 +993,8 @@ async def memory_summarizer_executor(
             repair_attempts=repair_attempts,
         )
     elif isinstance(msg, FailureEvalOutput):
-        patch = msg.patch_result
-        if not patch:
+        proposer = msg.proposer_result
+        if not proposer:
             await ctx.yield_output(
                 IterationOutput(stop_recommendation=True, stop_reason="No patch")
             )
@@ -992,13 +1002,13 @@ async def memory_summarizer_executor(
         primary_before = iteration_ctx.best_metrics.get(
             primary_metric
         ) or iteration_ctx.baseline_eval.aggregate_metrics.get(primary_metric)
-        record_hypothesis = patch.change_description
+        record_hypothesis = plan.hypothesis
         record = ExperimentRecord(
             run_id=iteration_ctx.run_id,
             experiment_id=iteration_ctx.experiment_id,
             outcome="revise",
-            hypothesis=patch.change_description,
-            change_description=patch.change_description,
+            hypothesis=plan.hypothesis,
+            change_description=proposer.rationale,
             lesson="",
             primary_metric=primary_metric,
             primary_before=primary_before,

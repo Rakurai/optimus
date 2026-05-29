@@ -2,8 +2,7 @@ A patch has been proposed for this iteration. Review the changes against the man
 
 Hypothesis: {hypothesis}
 Change strategy: {change_strategy}
-Files written: {files_written}
-Change description: {change_description}
+Proposer rationale: {rationale}
 
 Use your patch-validator skill's `diff_summary` script to see what changed, and `validate_syntax` to inspect specific files. The mechanical pre-check has already passed; focus only on rule violations the mechanical layer cannot see.
 

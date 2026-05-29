@@ -11,7 +11,7 @@ from clo.adapters.generic import GenericPlatformAdapter
 from clo.core.git_ops import add_and_commit, branch_exists, get_experiment_log, init_repo
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, derive_run_state, optimize
-from clo.models.agents import ExperimentPlan, PatchResult, SuccessAnalysis
+from clo.models.agents import ExperimentPlan, ProposerResult, SuccessAnalysis
 from clo.models.experiment import RunStatus
 
 
@@ -135,13 +135,12 @@ def _mock_validator_client() -> MagicMock:
 
 
 def _mock_patcher_client(repo_path: Path) -> MagicMock:
-    """Mock client for patch_proposer: writes files to worktree and returns PatchResult."""
+    """Mock client for patch_proposer: writes files to worktree and returns ProposerResult."""
     iteration: list[int] = [0]
 
     response = MagicMock()
-    response.value = PatchResult(
-        files_written=["plugin/prompts/main.md"],
-        change_description="Improved prompt with table extraction",
+    response.value = ProposerResult(
+        rationale="Improved prompt with table extraction",
     )
 
     async def mock_run(*args: Any, **kwargs: Any) -> Any:

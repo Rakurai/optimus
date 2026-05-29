@@ -8,7 +8,7 @@ from clo.models import (
     FailureAnalysis,
     Manifest,
     MemoryUpdate,
-    PatchResult,
+    ProposerResult,
     Policy,
     RunState,
     RunStatus,
@@ -213,12 +213,9 @@ class TestAgentModels:
         )
         assert ep.stop_recommendation is True
 
-    def test_patch_result(self):
-        pr = PatchResult(
-            files_written=["plugin/prompts/main.md"],
-            change_description="Added table section",
-        )
-        assert len(pr.files_written) == 1
+    def test_proposer_result(self):
+        pr = ProposerResult(rationale="Added table section to improve extraction")
+        assert pr.rationale.startswith("Added table section")
 
     def test_memory_update(self):
         mu = MemoryUpdate(

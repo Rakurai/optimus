@@ -4,7 +4,7 @@ Primary metric: {primary_metric} ({direction})
 Baseline metrics: {baseline_metrics}
 
 Hypothesis: {hypothesis}
-Change: {change_description}
+Proposer rationale: {rationale}
 
 Failure-evaluator diagnosis: {diagnosis}
 Failure-evaluator revise direction: {revise_direction}

@@ -14,7 +14,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 from clo.adapters.generic import GenericPlatformAdapter
-from clo.models.agents import PatchResult
+from clo.models.agents import ProposerResult
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
@@ -99,7 +99,7 @@ class TestRunnerExecutor:
 
     def test_no_patch_propagated(self, tmp_path: Path) -> None:
         ctx = _make_ctx_with_adapter(tmp_path, GenericPlatformAdapter())
-        msg = ValidatorOutput()  # patch_result=None
+        msg = ValidatorOutput()  # proposer_result=None
 
         asyncio.run(runner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
@@ -111,12 +111,8 @@ class TestRunnerExecutor:
         adapter.run.return_value = RunnerOutput(exit_code=0, stdout="ok")
         ctx = _make_ctx_with_adapter(tmp_path, adapter)
 
-        patch_result = PatchResult(
-            change_description="test change",
-            files_written=[],
-            validation_passed=True,
-        )
-        msg = ValidatorOutput(patch_result=patch_result)
+        proposer_result = ProposerResult(rationale="test change")
+        msg = ValidatorOutput(proposer_result=proposer_result)
 
         asyncio.run(runner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
@@ -124,7 +120,7 @@ class TestRunnerExecutor:
         result: RunOutput = ctx.messages[0]
         assert isinstance(result, RunOutput)
         assert result.runner_output.exit_code == 0
-        assert result.patch_result is patch_result
+        assert result.proposer_result is proposer_result
 
 
 class TestResultRouterExecutor:
@@ -191,17 +187,17 @@ class TestResultRouterExecutor:
         result: RouterOutput = ctx.messages[0]
         assert result.comparable is False
 
-    def test_patch_result_threaded_through(self, tmp_path: Path) -> None:
+    def test_proposer_result_threaded_through(self, tmp_path: Path) -> None:
         adapter = MagicMock(spec=GenericPlatformAdapter)
         adapter.has_comparable_output.return_value = True
         ctx = _make_ctx_with_adapter(tmp_path, adapter)
-        patch_result = PatchResult(change_description="x", files_written=[], validation_passed=True)
-        msg = RunOutput(runner_output=RunnerOutput(exit_code=0), patch_result=patch_result)
+        proposer_result = ProposerResult(rationale="x")
+        msg = RunOutput(runner_output=RunnerOutput(exit_code=0), proposer_result=proposer_result)
 
         asyncio.run(result_router_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result: RouterOutput = ctx.messages[0]
-        assert result.patch_result is patch_result
+        assert result.proposer_result is proposer_result
 
 
 class TestEvaluationExecutor:
@@ -210,12 +206,10 @@ class TestEvaluationExecutor:
         adapter.evaluate.return_value = EvaluationResult(aggregate_metrics={"accuracy": 0.9})
         ctx = _make_ctx_with_adapter(tmp_path, adapter)
 
-        patch_result = PatchResult(
-            change_description="test", files_written=[], validation_passed=True
-        )
+        proposer_result = ProposerResult(rationale="test")
         msg = RouterOutput(
             runner_output=RunnerOutput(exit_code=0),
-            patch_result=patch_result,
+            proposer_result=proposer_result,
             comparable=True,
         )
 
@@ -225,7 +219,7 @@ class TestEvaluationExecutor:
         result: EvalOutput = ctx.messages[0]
         assert isinstance(result, EvalOutput)
         assert result.evaluation_result.aggregate_metrics["accuracy"] == 0.9
-        assert result.patch_result is patch_result
+        assert result.proposer_result is proposer_result
 
 
 class TestWorkflowGraph:

@@ -3,7 +3,7 @@ Optimization objective: {primary_metric} ({direction})
 Baseline metrics: {baseline_metrics}
 
 Hypothesis: {hypothesis}
-Change description: {change_description}
+Proposer rationale: {rationale}
 
 Runner output:
   exit_code: {exit_code}

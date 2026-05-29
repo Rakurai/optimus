@@ -16,7 +16,7 @@ from clo.models.agents import (
     FailureAnalysis,
     MemoryUpdate,
     Objection,
-    PatchResult,
+    ProposerResult,
     SuccessAnalysis,
 )
 from clo.models.evaluation import EvaluationResult, RunnerOutput
@@ -117,7 +117,7 @@ class SuccessEvalOutput:
     """Output of success_evaluator_executor."""
 
     success_analysis: SuccessAnalysis
-    patch_result: PatchResult | None = None
+    proposer_result: ProposerResult | None = None
     evaluation_result: EvaluationResult = field(
         default_factory=lambda: EvaluationResult(aggregate_metrics={})
     )
@@ -134,7 +134,7 @@ class AbandonSignal:
 
     reason: str  # "repair-burnout" | "validator-burnout" | "analyst-malformed"
     diagnosis: str = ""
-    patch_result: PatchResult | None = None
+    proposer_result: ProposerResult | None = None
 
 
 @dataclass
@@ -142,7 +142,7 @@ class FailureEvalOutput:
     """Output of failure_evaluator_executor."""
 
     failure_analysis: FailureAnalysis
-    patch_result: PatchResult | None = None
+    proposer_result: ProposerResult | None = None
     runner_output: RunnerOutput = field(default_factory=RunnerOutput)
 
 
@@ -155,7 +155,7 @@ class PlanResult:
 
 @dataclass
 class PatchOutput:
-    patch_result: PatchResult | None = None
+    proposer_result: ProposerResult | None = None
     validation_failure: list[str] = field(default_factory=list)
 
 
@@ -172,7 +172,7 @@ class ValidatorOutput:
     should halt cleanly (full abandon-with-marker-commit handling lands in #8).
     """
 
-    patch_result: PatchResult | None = None
+    proposer_result: ProposerResult | None = None
     blocked: bool = False
     block_reason: str = ""
     nonblocking_objections: list[Objection] = field(default_factory=list)
@@ -184,7 +184,7 @@ class RunOutput:
     """Output of the runner_executor: raw subprocess result."""
 
     runner_output: RunnerOutput = field(default_factory=RunnerOutput)
-    patch_result: PatchResult | None = None
+    proposer_result: ProposerResult | None = None
     # Set when the patch step failed — runner never ran.
     validation_failure: list[str] = field(default_factory=list)
 
@@ -194,7 +194,7 @@ class RouterOutput:
     """Output of result_router_executor: routes to success or failure path."""
 
     runner_output: RunnerOutput = field(default_factory=RunnerOutput)
-    patch_result: PatchResult | None = None
+    proposer_result: ProposerResult | None = None
     comparable: bool = False  # True → success path; False → failure path placeholder
 
 
@@ -203,7 +203,7 @@ class EvalOutput:
     evaluation_result: EvaluationResult = field(
         default_factory=lambda: EvaluationResult(aggregate_metrics={})
     )
-    patch_result: PatchResult | None = None
+    proposer_result: ProposerResult | None = None
 
 
 @dataclass

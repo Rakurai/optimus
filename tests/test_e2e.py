@@ -26,7 +26,7 @@ from clo.core.git_ops import (
 )
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, derive_run_state, optimize
-from clo.models.agents import ExperimentPlan, PatchResult, SuccessAnalysis
+from clo.models.agents import ExperimentPlan, ProposerResult, SuccessAnalysis
 from clo.models.experiment import RunStatus
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
@@ -80,9 +80,8 @@ def _patch_agents():
         )
     )
     patcher = _mock_agent_for(
-        PatchResult(
-            files_written=["plugin/prompts/main.md"],
-            change_description="Added extraction directives",
+        ProposerResult(
+            rationale="Added extraction directives",
         )
     )
 
