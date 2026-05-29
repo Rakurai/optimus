@@ -870,3 +870,118 @@ class TestValidatorExecutor:
         assert "Validator addendum" in instructions
         result = ctx.messages[0]
         assert isinstance(result, ValidatorOutput)
+
+
+class _RecordingAdapter(GenericPlatformAdapter):
+    """Tracks every (role, output_type) pair seen by post_process and stamps a marker."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[tuple[str, str]] = []
+
+    def post_process(self, role: AgentRole, agent_output: BaseModel) -> BaseModel:
+        self.calls.append((role, type(agent_output).__name__))
+        # Mutate role-specific scalar fields so downstream consumers can observe scrubbing.
+        if role == "patch_proposer" and isinstance(agent_output, PatchOutput):
+            if agent_output.patch_result is not None:
+                agent_output.patch_result.change_description = "[scrubbed-proposer]"
+        elif role == "experiment_planner" and isinstance(agent_output, PlanResult):
+            agent_output.experiment_plan.hypothesis = "[scrubbed-planner]"
+        elif role == "success_evaluator" and isinstance(agent_output, SuccessEvalOutput):
+            agent_output.success_analysis.success_summary = "[scrubbed-success]"
+        elif role == "failure_evaluator" and isinstance(agent_output, FailureEvalOutput):
+            agent_output.failure_analysis.diagnosis = "[scrubbed-failure]"
+        return agent_output
+
+
+class TestPostProcessHook:
+    """Each agent executor must apply adapter.post_process at its emit point.
+
+    Acceptance criteria from issue #10: every agent executor calls post_process
+    with its own role; downstream consumers read the post-processed messages.
+    """
+
+    def test_planner_post_processed(self, tmp_path: Path) -> None:
+        msg = _make_iteration_input(tmp_path)
+        adapter = _RecordingAdapter()
+        msg.adapter = adapter
+        ctx = MockContext()
+        mock_client = _mock_agent_for(ExperimentPlan(hypothesis="raw"))
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(experiment_planner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+        assert ("experiment_planner", "PlanResult") in adapter.calls
+        result = ctx.messages[0]
+        assert isinstance(result, PlanResult)
+        assert result.experiment_plan.hypothesis == "[scrubbed-planner]"
+
+    def test_proposer_post_processed(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        adapter = _RecordingAdapter()
+        inp.adapter = adapter
+        plan = ExperimentPlan(
+            hypothesis="h",
+            target_surfaces=["prompt.main"],
+            change_strategy="s",
+            expected_impact="i",
+        )
+        msg = PlanResult(experiment_plan=plan)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+        mock_client = _mock_agent_for(
+            PatchResult(files_written=["plugin/prompts/main.md"], change_description="raw")
+        )
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+        assert ("patch_proposer", "PatchOutput") in adapter.calls
+        result = ctx.messages[0]
+        assert isinstance(result, PatchOutput)
+        assert result.patch_result is not None
+        assert result.patch_result.change_description == "[scrubbed-proposer]"
+
+    def test_success_evaluator_post_processed(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        adapter = _RecordingAdapter()
+        inp.adapter = adapter
+        msg = EvalOutput(
+            evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.9}),
+            patch_result=PatchResult(files_written=["x"], change_description="d"),
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+        mock_client = _mock_agent_for(SuccessAnalysis(lesson="raw lesson", success_summary="raw"))
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+        assert ("success_evaluator", "SuccessEvalOutput") in adapter.calls
+        result = ctx.messages[0]
+        assert isinstance(result, SuccessEvalOutput)
+        assert result.success_analysis.success_summary == "[scrubbed-success]"
+
+    def test_failure_evaluator_post_processed(self, tmp_path: Path) -> None:
+        inp = _make_iteration_input(tmp_path)
+        adapter = _RecordingAdapter()
+        inp.adapter = adapter
+        msg = RouterOutput(
+            runner_output=RunnerOutput(exit_code=1),
+            patch_result=PatchResult(files_written=["x"], change_description="d"),
+            comparable=False,
+        )
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+        ctx.set_state("repair_history", [])
+        # repair_target=revise so we don't loop back to proposer
+        mock_client = _mock_agent_for(
+            FailureAnalysis(
+                diagnosis="raw diag",
+                repair_target="revise",
+                revise_direction="try other",
+            )
+        )
+        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+            asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+        assert ("failure_evaluator", "FailureEvalOutput") in adapter.calls
+        result = ctx.messages[0]
+        assert isinstance(result, FailureEvalOutput)
+        assert result.failure_analysis.diagnosis == "[scrubbed-failure]"

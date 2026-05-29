@@ -276,17 +276,19 @@ async def experiment_planner_executor(
             stop_reason="Planner could not generate a plan",
         )
 
-    ctx.set_state(_PLAN_STATE_KEY, plan)
+    raw_plan_result = PlanResult(
+        experiment_plan=plan,
+        stop_recommendation=plan.stop_recommendation,
+        stop_reason=plan.stop_reason or "",
+    )
+    processed = adapter.post_process(role, raw_plan_result)  # type: ignore[arg-type]
+    plan_result = cast(PlanResult, processed)
+
+    ctx.set_state(_PLAN_STATE_KEY, plan_result.experiment_plan)
     ctx.set_state(_REPAIR_ATTEMPTS_KEY, 0)
     ctx.set_state(_REPAIR_HISTORY_KEY, [])
 
-    await ctx.send_message(
-        PlanResult(
-            experiment_plan=plan,
-            stop_recommendation=plan.stop_recommendation,
-            stop_reason=plan.stop_reason or "",
-        )
-    )
+    await ctx.send_message(plan_result)
 
 
 @executor(id="patch_proposer")
@@ -352,7 +354,9 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
         await ctx.send_message(PatchOutput(validation_failure=["agent_produced_no_output"]))
         return
 
-    await ctx.send_message(PatchOutput(patch_result=patch_result))
+    raw_patch_output = PatchOutput(patch_result=patch_result)
+    processed = adapter.post_process(role, raw_patch_output)  # type: ignore[arg-type]
+    await ctx.send_message(cast(PatchOutput, processed))
 
 
 def _mechanical_precheck(iteration_ctx: IterationContext) -> list[str]:
