@@ -49,6 +49,8 @@ class GenericPlatformAdapter:
         result = self._cli.run_and_evaluate(plugin_dir, manifest, config)
         return RunnerOutput(
             exit_code=0,
+            stdout="",
+            stderr="",
             artifacts={"_eval_result": result.model_dump_json()},
         )
 

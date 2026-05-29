@@ -38,9 +38,26 @@ class EvaluationResult(BaseModel):
 
 
 class RunnerOutput(BaseModel):
+    """Result of a single platform-adapter execution.
+
+    The runner — not the evaluator — owns trace capture for the execution
+    window: it is the only component holding a live handle on the executing
+    process. ``stdout`` / ``stderr`` distinguish three states:
+
+    - ``None`` — the platform cannot capture this stream (e.g. a remote
+      server that exposes no logs API). Downstream agents should treat
+      silence as "no evidence available," not "process was silent."
+    - ``""`` — captured; the process produced no output on this stream.
+    - any string — captured trace text.
+
+    Adapters whose underlying execution genuinely cannot expose logs
+    return ``None``; adapters that exec a subprocess (the common case)
+    return strings.
+    """
+
     exit_code: int = 0
-    stdout: str = ""
-    stderr: str = ""
+    stdout: str | None = None
+    stderr: str | None = None
     artifacts: dict[str, str] = Field(default_factory=dict)
 
 

@@ -175,3 +175,26 @@ class TestRunSplit:
 
         output = adapter.run(plugin_dir, manifest, config)
         assert output.exit_code == 0
+
+    def test_run_captures_stderr_from_underlying_process(self, plugin_dir: Path) -> None:
+        """Runner contract (issue #13): adapters MUST surface the executing
+        process's stderr in ``RunnerOutput.stderr``. The runner is the only
+        component holding a live process handle; the failure_evaluator
+        relies on this trace to distinguish runtime-error from rejected
+        from output-missing failures.
+        """
+        runner = plugin_dir / "clo" / "runner.py"
+        runner.write_text(
+            "import sys\nsys.stderr.write('boom: synthetic failure trace\\n')\nsys.exit(2)\n"
+        )
+
+        adapter = CLIProcessAdapter()
+        manifest = _make_manifest()
+        config = _make_config(plugin_dir)
+
+        output = adapter.run(plugin_dir, manifest, config)
+        assert output.exit_code == 2
+        assert output.stderr is not None
+        assert "boom: synthetic failure trace" in output.stderr
+        # stdout was captured-and-empty, not uncaptured.
+        assert output.stdout == ""

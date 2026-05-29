@@ -48,9 +48,19 @@ class PlatformAdapter(Protocol):
 
     def validate(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]: ...
 
-    def run(
-        self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
-    ) -> RunnerOutput: ...
+    def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
+        """Execute the plugin and return its output, including a captured trace.
+
+        The runner owns trace capture for the execution window: it is the
+        only component holding a live handle on the executing process, so
+        log capture cannot be deferred to the evaluator. Adapters MUST
+        populate ``RunnerOutput.stdout`` and ``RunnerOutput.stderr`` with
+        the captured streams (use ``""`` if the process produced none) or
+        with ``None`` if the underlying platform genuinely cannot expose
+        them. The failure_evaluator distinguishes these cases when
+        diagnosing runtime failures.
+        """
+        ...
 
     def has_comparable_output(self, output: RunnerOutput) -> bool: ...
 

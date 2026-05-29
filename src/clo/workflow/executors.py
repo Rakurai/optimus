@@ -99,6 +99,20 @@ def _build_analysis_skills(iteration_ctx: IterationContext) -> list[Skill]:
     ]
 
 
+def _format_trace(stream: str | None, *, limit: int = 500) -> str:
+    """Render a runner stream for the failure-evaluator prompt.
+
+    Distinguishes uncaptured (``None`` → ``(not captured)``) from
+    captured-empty (``""`` → ``(empty)``) so the agent can tell silence
+    from missing evidence — see ``RunnerOutput`` docstring.
+    """
+    if stream is None:
+        return "(not captured)"
+    if stream == "":
+        return "(empty)"
+    return stream[:limit]
+
+
 def _format_eval_details(details: dict[str, object] | None) -> str:
     if not details:
         return ""
@@ -224,8 +238,8 @@ def _build_failure_evaluator_prompt(
             "hypothesis": plan.hypothesis,
             "rationale": rationale,
             "exit_code": runner.exit_code if runner else "N/A",
-            "stdout": (runner.stdout[:500] if runner else ""),
-            "stderr": (runner.stderr[:500] if runner else ""),
+            "stdout": _format_trace(runner.stdout) if runner else "(no runner output)",
+            "stderr": _format_trace(runner.stderr) if runner else "(no runner output)",
             "repair_history_section": repair_history_section,
         }
     )
