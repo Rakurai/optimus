@@ -20,25 +20,28 @@ v1 uses git worktrees for candidate isolation. For untrusted plugins or strict s
 - Each experiment candidate runs in a Docker container instead of a worktree.
 - Network access, filesystem mounts, and resource limits configurable per policy.
 
-## Coding-agent interfaces
+## Coding-agent role runners
 
-The CLI with `--output json` is the current interface. Future integrations:
+ADR-0006 records role execution as a seam. A future `RoleRunner` interface will let adapters swap individual agent roles to an external CLI harness (e.g. `claude -p`) without rewriting executors. The current in-process `agent_framework.Agent` is the default implementation.
+
+Additional integrations:
 
 - Thin wrappers for Claude Code, Codex, VS Code, Cursor.
 - Agent Skills wrapping CLI subcommands for use inside coding agents.
 
-## In-process evaluator interface
+## In-process runner/evaluator interface
 
-v1 evaluators are subprocess-only. Future:
+Runner and evaluator scripts are subprocess-only (two-script contract: `runner.py` + `evaluator.py`). Future:
 
-- Python callable evaluator interface for faster iteration.
-- Direct function call instead of subprocess invocation.
+- Python callable interface for faster iteration.
+- Direct function call instead of subprocess invocation for both runner and evaluator.
 
 ## Memory compaction
 
-v1 memory is append-only. Future:
+Memory is append-only. Future:
 
 - Automatic summarization of lessons when memory files grow large.
+- Suppression of trivial memory entries (currently always-write on all outcomes).
 - Commit squashing on experiment branches.
 - Branch pruning for abandoned exploration paths.
 
@@ -74,8 +77,8 @@ Ideas from the original MCP server design that could enhance skills:
 - Successful patterns tracking (beyond lessons and failed directions).
 - Branch-level summaries with metric trajectories and "still promising" assessment.
 
-## Additional adapter runtimes
+## Additional platform adapters
 
 - Microsoft Agent Framework native adapter.
 - Container-based adapter for arbitrary runtimes.
-- Adapter hints in the manifest for runtime-specific configuration.
+- Adapters for specific plugin frameworks (ComfyUI, LangChain, etc.).

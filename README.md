@@ -4,13 +4,15 @@
 
 ## How it works
 
-An optimization run creates a dedicated branch (`clo/experiments/{run-id}`) and iterates through five agent phases per experiment:
+An optimization run creates a dedicated branch (`clo/experiments/{run-id}`) and iterates through a branching workflow per experiment:
 
-1. **Failure Analyst** — diagnoses why the last experiment failed or underperformed
-2. **Experiment Planner** — proposes a hypothesis and target surfaces to change
-3. **Patch Proposer** — writes code changes in an isolated git worktree, self-validates
-4. **Evaluator** — runs the plugin's evaluator subprocess, collects metrics
-5. **Memory Summarizer** — extracts lessons for future iterations
+1. **Experiment Planner** — proposes a hypothesis and target surfaces to change
+2. **Patch Proposer** — edits files directly in an isolated git worktree, validated by an adversarial agent
+3. **Runner** — executes the plugin’s runner script, collects `RunnerOutput`
+4. **Result Router** — branches on whether the output is comparable
+5. **Success path** — plugin evaluator extracts metrics → success evaluator agent produces learnings → commit
+6. **Failure path** — failure evaluator agent decides: repair (loop back to proposer) or revise (commit as negative result)
+7. **Memory Summarizer** — extracts lessons for future iterations on all outcomes
 
 Every evaluated experiment is committed with structured `CLO-*` git trailers. The "best" experiment is derived from history at query time — no mutable state.
 
@@ -62,8 +64,6 @@ Edit `clo/policy.yaml` to set your optimization objective:
 objective:
   primary_metric: field_f1
   direction: maximize
-constraints:
-  max_latency_p95_ms: 5000
 stop_conditions:
   max_iterations: 20
 ```
@@ -130,7 +130,7 @@ src/clo/
 ├── workflow/     # Agent Framework graph (executors + messages)
 ├── agents/       # LLM agent setup (system prompts + skill wiring)
 ├── skills/       # Agent tools (history, file read/write, validation)
-├── adapters/     # RuntimeAdapter protocol + CLI subprocess adapter
+├── adapters/     # PlatformAdapter protocol + generic adapter + registry
 ├── models/       # Pydantic v2 data models
 └── llm.py        # Azure OpenAI client + cost tracking
 ```

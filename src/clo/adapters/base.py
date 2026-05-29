@@ -68,4 +68,23 @@ class PlatformAdapter(Protocol):
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
     ) -> EvaluationResult: ...
 
-    def post_process(self, role: AgentRole, agent_output: BaseModel) -> BaseModel: ...
+    def post_process(self, role: AgentRole, agent_output: BaseModel) -> BaseModel:
+        """Transform an agent's structured output before it is emitted.
+
+        Invoked at every agent executor's emit point (all six roles), after
+        the role's pydantic value is constructed and before it crosses the
+        executor boundary. The default in ``GenericPlatformAdapter`` is the
+        identity function.
+
+        Adapters typically dispatch on ``role`` to apply selective behavior
+        — e.g. PII scrubbing only for ``success_evaluator`` and
+        ``failure_evaluator`` outputs, leaving planner/proposer outputs
+        untouched. Returning a non-identity transform for every role is
+        almost always wrong: validator and memory_summarizer outputs feed
+        downstream logic that may rely on agent-supplied structure.
+
+        The hook is the optimus-side enforcement point for the
+        "commits carry insights, not logs" invariant on the durable commit
+        envelope (see ``ExecutionConfig`` docstring).
+        """
+        ...
