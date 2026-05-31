@@ -21,10 +21,10 @@ def create_proposer_critic(
 ) -> Agent:
     """Create the adversarial proposer-critic agent.
 
-    Run as the LLM portion of the proposer's Check stage. Reviews the
-    candidate diff for rule violations the mechanical pre-check cannot see.
-    The critic's structured output (``ValidatorReport``) is preserved
-    through Slice 1; Slice 4 switches it to free prose.
+    Invoked as the LLM portion of the proposer Role's Check stage (PRD #16).
+    Reviews the candidate diff for rule violations the mechanical pre-check
+    cannot see. Output is **free prose** (PRD #16 Slice 4) — advisory,
+    delivered verbatim as the proposer's next-attempt Feedback.
     """
     return create_agent(
         name="proposer-critic",

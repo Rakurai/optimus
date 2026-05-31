@@ -8,4 +8,4 @@ Consult the diff directly — `git diff <baseline>..HEAD` of the worktree is the
 
 Use your `diff-reader` skill: `read_diff` for the full unified diff, `list_changed_files` for a quick overview. Use `patch-validator`'s `validate_syntax` to inspect specific files. The mechanical pre-check (file syntax + surface-path compliance) has already passed; focus only on rule violations the mechanical layer cannot see.
 
-Ground every objection in concrete diff content (the file, the hunk) plus an explicit rule. Empty objections list is the correct answer when the patch is legal.
+Reply in free prose. If the patch is clean, say so in one short sentence containing the token `LGTM`. Otherwise name each concern specifically and ground every concern in concrete diff content (the file, the hunk) plus an explicit rule.

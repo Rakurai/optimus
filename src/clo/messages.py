@@ -11,9 +11,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from pydantic import BaseModel, Field
-
-from clo.adapters.base import ProposerCheckObjection
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
@@ -33,17 +30,6 @@ if TYPE_CHECKING:
 
 
 ITERATION_CTX_KEY = "iteration_ctx"
-
-
-class ValidatorReport(BaseModel):
-    """Structured output of the proposer-critic agent.
-
-    Slated for deletion in the Role-with-Check loop slice (PRD #16 Slice 4) —
-    the critic switches to free-prose output. Kept through Slice 1 so the
-    rename can land without touching call-site behavior.
-    """
-
-    objections: list[ProposerCheckObjection] = Field(default_factory=list)
 
 
 @dataclass
@@ -145,10 +131,10 @@ class SuccessEvalOutput:
 class AbandonSignal:
     """Routes a burnout/abandon condition straight to the memory summarizer.
 
-    Emitted by proposer-check burnout (validator_executor; renamed reason
-    ``proposer_check_burnout`` after Slice 1), repair-burnout
-    (failure_evaluator_executor at the cap), and analyst-malformed
-    (failure_evaluator_executor when the LLM returns no parseable analysis).
+    Emitted by the proposer Role's Check stage at burnout (PRD #16 Slice 4 —
+    ``proposer_check_burnout``), by the failure_evaluator at the repair cap
+    (``repair-burnout``), and by the failure_evaluator when the analyst LLM
+    returns no parseable output (``analyst-malformed``).
     """
 
     reason: str  # "repair-burnout" | "proposer_check_burnout" | "analyst-malformed"
@@ -183,29 +169,18 @@ class PlanResult:
 
 
 @dataclass
-class PatchOutput:
-    proposer_result: ProposerResult | None = None
-    validation_failure: list[str] = field(default_factory=list)
+class ProposerOutput:
+    """Output of the proposer Role — the patch is on disk and Check has passed.
 
-
-@dataclass
-class ValidatorOutput:
-    """Output of validator_executor.
-
-    `blocked` is True when the patch must go back to the proposer (mechanical
-    pre-check failed or adversarial agent emitted a `high` objection). When
-    `blocked` is False, the patch is forwarded to the runner. `nonblocking_objections`
-    records medium/low severity findings on the iteration without halting.
-
-    `burnout` is True when the proposer_check_retry_cap has been hit; the iteration
-    should halt cleanly.
+    The proposer's Check stage is run inline within ``patch_proposer_executor``
+    (PRD #16 Slice 4 — Role-with-Check loop). When this message is emitted, the
+    in-loop bounded-retry budget passed without burnout; the runner can execute.
+    On Check burnout the executor emits ``AbandonSignal(reason="proposer_check_burnout")``
+    instead and ``ProposerOutput`` is never produced for that iteration.
     """
 
     proposer_result: ProposerResult | None = None
-    blocked: bool = False
-    block_reason: str = ""
-    nonblocking_objections: list[ProposerCheckObjection] = field(default_factory=list)
-    burnout: bool = False
+    validation_failure: list[str] = field(default_factory=list)
 
 
 @dataclass

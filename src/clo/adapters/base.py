@@ -21,10 +21,10 @@ if TYPE_CHECKING:
         RouterOutput,
         SuccessEvalOutput,
     )
+    from clo.models.agents import ExperimentPlan
 
 AgentRole = Literal[
     "patch_proposer",
-    "validator",
     "success_evaluator",
     "failure_evaluator",
     "experiment_planner",
@@ -120,6 +120,36 @@ class PlatformAdapter(Protocol):
         Adapters cannot suppress the framework-floor checks (surface +
         syntax) — those rules are the framework's contract with the
         proposer agent. Adapters add to them rather than override them.
+        """
+        ...
+
+    def proposer_check(
+        self,
+        diff_text: str,
+        ctx: IterationContext,
+        plan: ExperimentPlan,
+        prior_failed_attempts: int,
+    ) -> str | None:
+        """Umbrella Check-stage hook for the proposer Role (PRD #16 Slice 4).
+
+        Called from inside the proposer Role's loop after the
+        framework-floor mechanical checks (surface + syntax) and the
+        adapter's :meth:`proposer_precheck` both pass. Adapters that need
+        to surface deeper concerns — typically by spawning their own
+        proposer-critic LLM — combine those concerns with any other
+        adapter-owned rules and return a single advisory feedback string.
+
+        Return value:
+            * ``None`` — Check passes; the loop hands the patch off to the
+              runner via the ``ProposerOutput → runner`` edge.
+            * ``str`` — A free-prose feedback message that becomes the
+              proposer's Feedback on its next attempt. The string is
+              advisory (not parsed); shape it however helps the proposer.
+
+        ``prior_failed_attempts`` is the count of in-loop retries that
+        have already happened in this iteration (mechanical + critic share
+        one budget). The :class:`GenericPlatformAdapter` default returns
+        ``None`` — no platform-specific rules.
         """
         ...
 

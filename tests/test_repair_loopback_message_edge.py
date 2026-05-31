@@ -174,14 +174,22 @@ def test_repair_direction_reaches_proposer_via_message_edge(tmp_path: Path) -> N
         agent.run = AsyncMock(return_value=MagicMock(value=ProposerResult(rationale="r")))
         return agent
 
-    with patch(
-        "clo.workflow.executors.create_patch_proposer_agent",
-        side_effect=_fake_create_patch_proposer_agent,
+    # The proposer Role's Check stage runs inline (PRD #16 Slice 4) and reads
+    # the worktree diff before invoking ``adapter.proposer_check``. Stub the
+    # diff calls so the mechanical pre-check passes on the first attempt and
+    # the agent is constructed exactly once.
+    with (
+        patch(
+            "clo.workflow.executors.create_patch_proposer_agent",
+            side_effect=_fake_create_patch_proposer_agent,
+        ),
+        patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+        patch("clo.workflow.executors.get_diff_text", return_value=""),
     ):
         asyncio.run(patch_proposer_executor._original_func(plan_msg, ctx))  # type: ignore[attr-defined]
 
-    # The proposer received exactly one composite provider; drive it to capture
-    # what gets pushed into context.instructions.
+    # The proposer received exactly one composite provider on the only Check
+    # attempt; drive it to capture what gets pushed into context.instructions.
     assert len(seen_providers) == 1
     composite = seen_providers[0]
 

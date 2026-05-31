@@ -24,13 +24,11 @@ from clo.workflow.executors import (
     runner_executor,
 )
 from clo.messages import (
-    AbandonSignal,
     EvalOutput,
     IterationInput,
-    PatchOutput,
+    ProposerOutput,
     RouterOutput,
     RunOutput,
-    ValidatorOutput,
     store_iteration_context,
 )
 from clo.workflow.workflow import build_iteration_workflow
@@ -86,20 +84,11 @@ def _make_ctx_with_adapter(tmp_path: Path, adapter: Any) -> MockContext:
 
 
 class TestRunnerExecutor:
-    def test_burnout_emits_abandon_signal(self, tmp_path: Path) -> None:
-        ctx = _make_ctx_with_adapter(tmp_path, GenericPlatformAdapter())
-        msg = ValidatorOutput(burnout=True, block_reason="surface violations")
-
-        asyncio.run(runner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        result = ctx.messages[0]
-        assert isinstance(result, AbandonSignal)
-        assert result.reason == "proposer_check_burnout"
-        assert "surface violations" in result.diagnosis
-
     def test_no_patch_propagated(self, tmp_path: Path) -> None:
         ctx = _make_ctx_with_adapter(tmp_path, GenericPlatformAdapter())
-        msg = ValidatorOutput()  # proposer_result=None
+        # Proposer Role's Check stage passed without producing a patch — runner
+        # propagates the empty result downstream.
+        msg = ProposerOutput()  # proposer_result=None
 
         asyncio.run(runner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
@@ -112,7 +101,7 @@ class TestRunnerExecutor:
         ctx = _make_ctx_with_adapter(tmp_path, adapter)
 
         proposer_result = ProposerResult(rationale="test change")
-        msg = ValidatorOutput(proposer_result=proposer_result)
+        msg = ProposerOutput(proposer_result=proposer_result)
 
         asyncio.run(runner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 

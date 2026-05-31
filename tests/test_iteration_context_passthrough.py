@@ -19,16 +19,11 @@ from clo.adapters.base import AgentRole
 from clo.adapters.generic import GenericPlatformAdapter
 from clo.messages import (
     EvalOutput,
-    FailureEvalOutput,
     IterationContext,
     IterationInput,
-    PatchOutput,
     PlanResult,
     RouterOutput,
-    SuccessEvalOutput,
-    ValidatorReport,
     get_iteration_context,
-    store_iteration_context,
 )
 from clo.models.agents import ExperimentPlan, FailureAnalysis, ProposerResult, SuccessAnalysis
 from clo.models.evaluation import EvaluationResult, RunnerOutput
@@ -39,7 +34,6 @@ from clo.workflow.executors import (
     failure_evaluator_executor,
     patch_proposer_executor,
     success_evaluator_executor,
-    validator_executor,
 )
 
 
@@ -161,29 +155,19 @@ def test_same_iteration_context_threaded_through_every_hook(tmp_path: Path) -> N
     plan_msg = PlanResult(experiment_plan=plan)
     ctx.set_state("experiment_plan", plan)
 
-    # 2. proposer
-    with patch(
-        "clo.agents.factory.get_openai_client",
-        return_value=_mock_for(ProposerResult(rationale="r")),
-    ):
-        asyncio.run(patch_proposer_executor._original_func(plan_msg, ctx))  # type: ignore[attr-defined]
-
-    # 3. validator (proposer-critic stage; reuses context_provider_for_proposer)
+    # 2. proposer (Check stage runs inline — context_provider_for_proposer is
+    # called once on the first attempt; mechanical pre-check passes when the
+    # diff is empty, and adapter.proposer_check returns None for Generic).
     with (
         patch(
             "clo.agents.factory.get_openai_client",
-            return_value=_mock_for(ValidatorReport(objections=[])),
+            return_value=_mock_for(ProposerResult(rationale="r")),
         ),
         patch("clo.workflow.executors.get_diff_stat", return_value=[]),
     ):
-        asyncio.run(
-            validator_executor._original_func(  # type: ignore[attr-defined]
-                PatchOutput(proposer_result=ProposerResult(rationale="r")),
-                ctx,
-            )
-        )
+        asyncio.run(patch_proposer_executor._original_func(plan_msg, ctx))  # type: ignore[attr-defined]
 
-    # 4. success evaluator
+    # 3. success evaluator
     with patch(
         "clo.agents.factory.get_openai_client",
         return_value=_mock_for(SuccessAnalysis(lesson="L", success_summary="S")),
@@ -198,7 +182,7 @@ def test_same_iteration_context_threaded_through_every_hook(tmp_path: Path) -> N
             )
         )
 
-    # 5. failure evaluator
+    # 4. failure evaluator
     with patch(
         "clo.agents.factory.get_openai_client",
         return_value=_mock_for(
@@ -228,6 +212,6 @@ def test_same_iteration_context_threaded_through_every_hook(tmp_path: Path) -> N
     # Sanity: every per-role context_provider hook fired at least once across the iteration.
     fired = set(adapter.hooks_called)
     assert "planner" in fired
-    assert "proposer" in fired  # patch_proposer + validator both call this
+    assert "proposer" in fired
     assert "success_evaluator" in fired
     assert "failure_evaluator" in fired

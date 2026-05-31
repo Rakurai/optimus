@@ -8,8 +8,8 @@ from clo.messages import (
     AbandonSignal,
     IterationInput,
     IterationOutput,
+    ProposerOutput,
     RouterOutput,
-    ValidatorOutput,
 )
 
 from .executors import (
@@ -21,41 +21,35 @@ from .executors import (
     result_router_executor,
     runner_executor,
     success_evaluator_executor,
-    validator_executor,
 )
 
 
 def build_iteration_workflow() -> Workflow:
+    """Wire the iteration graph.
+
+    The proposer Role's Check stage runs inline within ``patch_proposer_executor``
+    (PRD #16 Slice 4) — there is no separate validator node. The proposer
+    emits ``ProposerOutput`` to the runner on success or ``AbandonSignal``
+    straight to memory on Check burnout.
+    """
     return (
         WorkflowBuilder(
             start_executor=experiment_planner_executor,
             checkpoint_storage=InMemoryCheckpointStorage(),
         )
         .add_edge(experiment_planner_executor, patch_proposer_executor)
-        .add_edge(patch_proposer_executor, validator_executor)
-        # Validator passes → runner; validator blocks → patch_proposer (bounded retry).
+        # Proposer → runner on success; proposer → memory on Check burnout.
         .add_edge(
-            validator_executor,
-            runner_executor,
-            condition=lambda msg: isinstance(msg, ValidatorOutput),
-        )
-        .add_edge(
-            validator_executor,
             patch_proposer_executor,
-            condition=lambda msg: hasattr(msg, "experiment_plan"),
-        )
-        # Proposer-check burnout (emitted by runner_executor when its incoming
-        # ValidatorOutput carries burnout=True) routes straight to memory.
-        .add_edge(
             runner_executor,
+            condition=lambda msg: isinstance(msg, ProposerOutput),
+        )
+        .add_edge(
+            patch_proposer_executor,
             memory_summarizer_executor,
             condition=lambda msg: isinstance(msg, AbandonSignal),
         )
-        .add_edge(
-            runner_executor,
-            result_router_executor,
-            condition=lambda msg: not isinstance(msg, AbandonSignal),
-        )
+        .add_edge(runner_executor, result_router_executor)
         # Success path: comparable output → evaluation → success_evaluator → memory
         .add_edge(
             result_router_executor,

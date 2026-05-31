@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         RouterOutput,
         SuccessEvalOutput,
     )
+    from clo.models.agents import ExperimentPlan
 
 
 class GenericPlatformAdapter:
@@ -77,6 +78,23 @@ class GenericPlatformAdapter:
         platform-specific mechanical rules to layer on top.
         """
         return []
+
+    def proposer_check(
+        self,
+        _diff_text: str,
+        _ctx: IterationContext,
+        _plan: ExperimentPlan,
+        _prior_failed_attempts: int,
+    ) -> str | None:
+        """No-op for the generic adapter.
+
+        The framework-floor mechanical pre-check + ``proposer_precheck`` run
+        before this hook; the generic adapter has no platform-specific
+        deeper-concern rules (no domain rubric, no platform contract, no
+        adapter-spawned critic). Returning ``None`` lets the proposer's
+        Check stage hand the patch off to the runner.
+        """
+        return None
 
     def post_process(
         self, _role: AgentRole, _ctx: IterationContext, agent_output: BaseModel

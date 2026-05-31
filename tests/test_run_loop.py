@@ -121,19 +121,6 @@ def _mock_planner_client() -> MagicMock:
     return client
 
 
-def _mock_validator_client() -> MagicMock:
-    """Mock client for validator: returns ValidatorReport with no objections."""
-    from clo.messages import ValidatorReport
-
-    response = MagicMock()
-    response.value = ValidatorReport(objections=[])
-    agent = MagicMock()
-    agent.run = AsyncMock(return_value=response)
-    client = MagicMock()
-    client.as_agent.return_value = agent
-    return client
-
-
 def _mock_patcher_client(repo_path: Path) -> MagicMock:
     """Mock client for patch_proposer: writes files to worktree and returns ProposerResult."""
     iteration: list[int] = [0]
@@ -185,13 +172,12 @@ def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
     patcher = _mock_patcher_client(plugin_repo)
     memory = _mock_memory_summarizer_client()
 
-    validator = _mock_validator_client()
-
+    # Generic adapter's proposer_check returns None — no critic agent is
+    # spawned in the default flow (PRD #16 Slice 4).
     agent_map = {
         "success-evaluator": success_eval,
         "experiment-planner": planner,
         "patch-proposer": patcher,
-        "proposer-critic": validator,
         "memory-summarizer": memory,
     }
 
