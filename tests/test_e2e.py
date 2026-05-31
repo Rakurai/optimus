@@ -85,7 +85,7 @@ def _patch_agents():
         )
     )
 
-    from clo.workflow.messages import ValidatorReport
+    from clo.messages import ValidatorReport
 
     validator = _mock_agent_for(ValidatorReport(objections=[]))
 

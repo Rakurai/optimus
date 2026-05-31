@@ -36,7 +36,7 @@ from clo.workflow.executors import (
     success_evaluator_executor,
     validator_executor,
 )
-from clo.workflow.messages import (
+from clo.messages import (
     AbandonSignal,
     EvalOutput,
     FailureEvalOutput,
@@ -918,7 +918,9 @@ class TestValidatorExecutor:
                     else ""
                 )
 
-            def post_process(self, role: AgentRole, agent_output: BaseModel) -> BaseModel:
+            def post_process(
+                self, role: AgentRole, _ctx: object, agent_output: BaseModel
+            ) -> BaseModel:
                 # Demonstrate the seam: scrub all messages to a fixed string.
                 if role == "validator" and isinstance(agent_output, ValidatorOutput):
                     return ValidatorOutput(
@@ -1040,7 +1042,7 @@ class _RecordingAdapter(GenericPlatformAdapter):
         super().__init__()
         self.calls: list[tuple[str, str]] = []
 
-    def post_process(self, role: AgentRole, agent_output: BaseModel) -> BaseModel:
+    def post_process(self, role: AgentRole, _ctx: object, agent_output: BaseModel) -> BaseModel:
         self.calls.append((role, type(agent_output).__name__))
         # Mutate role-specific scalar fields so downstream consumers can observe scrubbing.
         if role == "patch_proposer" and isinstance(agent_output, PatchOutput):

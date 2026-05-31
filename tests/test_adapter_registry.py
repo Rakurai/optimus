@@ -129,6 +129,13 @@ class TestGenericPlatformAdapter:
         assert hasattr(adapter, "proposer_precheck")
         assert not hasattr(adapter, "validate")
         assert not hasattr(adapter, "precheck_diff")
+        # Single role-dispatching context_provider was split into per-role hooks (issue #19).
+        assert not hasattr(adapter, "context_provider")
+        assert hasattr(adapter, "context_provider_for_planner")
+        assert hasattr(adapter, "context_provider_for_proposer")
+        assert hasattr(adapter, "context_provider_for_success_evaluator")
+        assert hasattr(adapter, "context_provider_for_failure_evaluator")
+        assert hasattr(adapter, "context_provider_for_memory_summarizer")
         assert hasattr(adapter, "run")
         assert hasattr(adapter, "evaluate")
         assert adapter.platform_config_schema is None

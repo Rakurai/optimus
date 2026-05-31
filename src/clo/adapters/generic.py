@@ -5,13 +5,24 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from clo.adapters.base import AgentRole, ProposerCheckObjection, RunContext
+from clo.adapters.base import AgentRole, ProposerCheckObjection
 from clo.adapters.cli_process import CLIProcessAdapter
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
 if TYPE_CHECKING:
     from agent_framework import ContextProvider
+
+    from clo.messages import (
+        AbandonSignal,
+        EvalOutput,
+        FailureEvalOutput,
+        IterationContext,
+        IterationInput,
+        PlanResult,
+        RouterOutput,
+        SuccessEvalOutput,
+    )
 
 
 class GenericPlatformAdapter:
@@ -26,18 +37,50 @@ class GenericPlatformAdapter:
     def prompt_fragment(self, _role: AgentRole) -> str:
         return ""
 
-    def context_provider(
-        self, _role: AgentRole, _ctx: object, _run: RunContext
+    def context_provider_for_planner(
+        self, _ctx: IterationContext, _msg: IterationInput
+    ) -> ContextProvider | None:
+        return None
+
+    def context_provider_for_proposer(
+        self, _ctx: IterationContext, _msg: PlanResult
+    ) -> ContextProvider | None:
+        return None
+
+    def context_provider_for_success_evaluator(
+        self, _ctx: IterationContext, _msg: EvalOutput
+    ) -> ContextProvider | None:
+        return None
+
+    def context_provider_for_failure_evaluator(
+        self, _ctx: IterationContext, _msg: RouterOutput
+    ) -> ContextProvider | None:
+        return None
+
+    def context_provider_for_memory_summarizer(
+        self,
+        _ctx: IterationContext,
+        _msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
     ) -> ContextProvider | None:
         return None
 
     def has_comparable_output(self, output: RunnerOutput) -> bool:
         return output.exit_code == 0
 
-    def proposer_precheck(self, _diff_text: str, _run: RunContext) -> list[ProposerCheckObjection]:
+    def proposer_precheck(
+        self, _diff_text: str, _ctx: IterationContext
+    ) -> list[ProposerCheckObjection]:
+        """No-op for the generic adapter.
+
+        The framework-floor surface + syntax checks (in ``core/proposer_precheck``)
+        run unconditionally before this hook; the generic adapter has no
+        platform-specific mechanical rules to layer on top.
+        """
         return []
 
-    def post_process(self, _role: AgentRole, agent_output: BaseModel) -> BaseModel:
+    def post_process(
+        self, _role: AgentRole, _ctx: IterationContext, agent_output: BaseModel
+    ) -> BaseModel:
         return agent_output
 
     def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:

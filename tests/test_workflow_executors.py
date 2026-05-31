@@ -23,7 +23,7 @@ from clo.workflow.executors import (
     result_router_executor,
     runner_executor,
 )
-from clo.workflow.messages import (
+from clo.messages import (
     AbandonSignal,
     EvalOutput,
     IterationInput,

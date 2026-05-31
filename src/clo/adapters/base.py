@@ -1,19 +1,26 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from pydantic import BaseModel
 
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
-from clo.models.experiment import ExperimentRecord
 from clo.models.manifest import Manifest
 
 if TYPE_CHECKING:
     from agent_framework import ContextProvider
 
-    from clo.models.policy import Policy
+    from clo.messages import (
+        AbandonSignal,
+        EvalOutput,
+        FailureEvalOutput,
+        IterationContext,
+        IterationInput,
+        PlanResult,
+        RouterOutput,
+        SuccessEvalOutput,
+    )
 
 AgentRole = Literal[
     "patch_proposer",
@@ -39,25 +46,32 @@ class ProposerCheckObjection(BaseModel):
     message: str
 
 
-@dataclass(frozen=True)
-class RunContext:
-    """Per-iteration context passed to PlatformAdapter.context_provider."""
-
-    manifest: Manifest
-    policy: Policy
-    history: list[ExperimentRecord] = field(default_factory=list)
-    iteration_index: int = 0
-    repair_attempts: int = 0
-
-
 class PlatformAdapter(Protocol):
     platform_config_schema: type[BaseModel] | None
     platform_policy_schema: type[BaseModel] | None
 
     def prompt_fragment(self, role: AgentRole) -> str: ...
 
-    def context_provider(
-        self, role: AgentRole, ctx: object, run: RunContext
+    def context_provider_for_planner(
+        self, ctx: IterationContext, msg: IterationInput
+    ) -> ContextProvider | None: ...
+
+    def context_provider_for_proposer(
+        self, ctx: IterationContext, msg: PlanResult
+    ) -> ContextProvider | None: ...
+
+    def context_provider_for_success_evaluator(
+        self, ctx: IterationContext, msg: EvalOutput
+    ) -> ContextProvider | None: ...
+
+    def context_provider_for_failure_evaluator(
+        self, ctx: IterationContext, msg: RouterOutput
+    ) -> ContextProvider | None: ...
+
+    def context_provider_for_memory_summarizer(
+        self,
+        ctx: IterationContext,
+        msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
     ) -> ContextProvider | None: ...
 
     def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
@@ -87,7 +101,9 @@ class PlatformAdapter(Protocol):
 
     def has_comparable_output(self, output: RunnerOutput) -> bool: ...
 
-    def proposer_precheck(self, diff_text: str, run: RunContext) -> list[ProposerCheckObjection]:
+    def proposer_precheck(
+        self, diff_text: str, ctx: IterationContext
+    ) -> list[ProposerCheckObjection]:
         """Adapter-owned mechanical pre-check on the unified diff.
 
         Invoked from the proposer's Check stage after the optimus-owned
@@ -111,7 +127,9 @@ class PlatformAdapter(Protocol):
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
     ) -> EvaluationResult: ...
 
-    def post_process(self, role: AgentRole, agent_output: BaseModel) -> BaseModel:
+    def post_process(
+        self, role: AgentRole, ctx: IterationContext, agent_output: BaseModel
+    ) -> BaseModel:
         """Transform an agent's structured output before it is emitted.
 
         Invoked at every agent executor's emit point (all six roles), after
@@ -125,6 +143,9 @@ class PlatformAdapter(Protocol):
         untouched. Returning a non-identity transform for every role is
         almost always wrong: validator and memory_summarizer outputs feed
         downstream logic that may rely on agent-supplied structure.
+
+        ``ctx`` exposes ``cost_tracker`` so adapter-side LLM calls can
+        attribute their token usage to the same tracker as primary roles.
 
         The hook is the optimus-side enforcement point for the
         "commits carry insights, not logs" invariant on the durable commit

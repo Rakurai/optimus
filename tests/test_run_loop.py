@@ -123,7 +123,7 @@ def _mock_planner_client() -> MagicMock:
 
 def _mock_validator_client() -> MagicMock:
     """Mock client for validator: returns ValidatorReport with no objections."""
-    from clo.workflow.messages import ValidatorReport
+    from clo.messages import ValidatorReport
 
     response = MagicMock()
     response.value = ValidatorReport(objections=[])
@@ -240,7 +240,7 @@ class TestAbandonedOutcome:
         """All workflow iterations return Abandoned → loop stops at max_abandoned_iterations."""
         from unittest.mock import AsyncMock
 
-        from clo.workflow.messages import IterationOutput
+        from clo.messages import IterationOutput
 
         # Lower the cap so the test runs quickly.
         policy_path = plugin_repo / "clo" / "policy.yaml"

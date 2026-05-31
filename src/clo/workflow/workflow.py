@@ -4,6 +4,14 @@ from __future__ import annotations
 
 from agent_framework import InMemoryCheckpointStorage, Workflow, WorkflowBuilder
 
+from clo.messages import (
+    AbandonSignal,
+    IterationInput,
+    IterationOutput,
+    RouterOutput,
+    ValidatorOutput,
+)
+
 from .executors import (
     evaluation_executor,
     experiment_planner_executor,
@@ -14,13 +22,6 @@ from .executors import (
     runner_executor,
     success_evaluator_executor,
     validator_executor,
-)
-from .messages import (
-    AbandonSignal,
-    IterationInput,
-    IterationOutput,
-    RouterOutput,
-    ValidatorOutput,
 )
 
 

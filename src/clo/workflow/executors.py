@@ -19,7 +19,7 @@ from agent_framework import WorkflowContext, executor
 if TYPE_CHECKING:
     from agent_framework import Skill
 
-from clo.adapters.base import AgentRole, PlatformAdapter, ProposerCheckObjection, RunContext
+from clo.adapters.base import AgentRole, PlatformAdapter, ProposerCheckObjection
 from clo.agents.context import (
     CompositeContextProvider,
     IterationContextProvider,
@@ -34,6 +34,23 @@ from clo.agents.success_evaluator import create_success_evaluator_agent
 from clo.core.git_ops import experiment_branch_name, get_diff_stat, get_diff_text
 from clo.core.proposer_precheck import check_surface_compliance, check_syntax
 from clo.llm import CostTracker
+from clo.messages import (
+    AbandonSignal,
+    EvalOutput,
+    FailureEvalOutput,
+    IterationContext,
+    IterationInput,
+    IterationOutput,
+    PatchOutput,
+    PlanResult,
+    RouterOutput,
+    RunOutput,
+    SuccessEvalOutput,
+    ValidatorOutput,
+    ValidatorReport,
+    get_iteration_context,
+    store_iteration_context,
+)
 from clo.models.agents import (
     ExperimentPlan,
     FailedDirection,
@@ -51,24 +68,6 @@ from clo.skills.memory_reader import build_memory_reader
 from clo.skills.patch_validator import build_patch_validator
 from clo.skills.patch_writer import build_patch_writer
 from clo.skills.surface_reader import build_surface_reader
-
-from .messages import (
-    AbandonSignal,
-    EvalOutput,
-    FailureEvalOutput,
-    IterationContext,
-    IterationInput,
-    IterationOutput,
-    PatchOutput,
-    PlanResult,
-    RouterOutput,
-    RunOutput,
-    SuccessEvalOutput,
-    ValidatorOutput,
-    ValidatorReport,
-    get_iteration_context,
-    store_iteration_context,
-)
 
 _PROMPTS = files("clo.prompts")
 _EXPERIMENT_PLANNER_USER_TMPL = _PROMPTS.joinpath("experiment_planner_user.md").read_text()
@@ -272,16 +271,9 @@ async def experiment_planner_executor(
     dynamic_prompt = _build_experiment_planner_prompt(iteration_ctx)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-        repair_attempts=iteration_ctx.repair_attempts,
-    )
     role: AgentRole = "experiment_planner"
     addendum = adapter.prompt_fragment(role)
-    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+    adapter_provider = adapter.context_provider_for_planner(iteration_ctx, msg)
 
     from agent_framework import ContextProvider as _ContextProvider
 
@@ -314,7 +306,7 @@ async def experiment_planner_executor(
         stop_recommendation=plan.stop_recommendation,
         stop_reason=plan.stop_reason or "",
     )
-    processed = adapter.post_process(role, raw_plan_result)  # type: ignore[arg-type]
+    processed = adapter.post_process(role, iteration_ctx, raw_plan_result)  # type: ignore[arg-type]
     plan_result = cast(PlanResult, processed)
 
     ctx.set_state(_PLAN_STATE_KEY, plan_result.experiment_plan)
@@ -353,17 +345,9 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
     iteration_provider = IterationContextProvider(dynamic_prompt)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-        repair_attempts=repair_attempts,
-    )
     role: AgentRole = "patch_proposer"
     addendum = adapter.prompt_fragment(role)
-    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+    adapter_provider = adapter.context_provider_for_proposer(iteration_ctx, msg)
 
     from agent_framework import ContextProvider as _ContextProvider
 
@@ -389,7 +373,7 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
         return
 
     raw_patch_output = PatchOutput(proposer_result=proposer_result)
-    processed = adapter.post_process(role, raw_patch_output)  # type: ignore[arg-type]
+    processed = adapter.post_process(role, iteration_ctx, raw_patch_output)  # type: ignore[arg-type]
     await ctx.send_message(cast(PatchOutput, processed))
 
 
@@ -435,13 +419,7 @@ def _mechanical_precheck(iteration_ctx: IterationContext) -> list[str]:
     except Exception as e:
         return [f"diff read failed: {e}"]
 
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-    )
-    adapter_objections = adapter.proposer_precheck(diff_text, run_ctx)
+    adapter_objections = adapter.proposer_precheck(diff_text, iteration_ctx)
     errors.extend(f"adapter.proposer_precheck: {o.message}" for o in adapter_objections)
 
     return errors
@@ -534,16 +512,13 @@ async def validator_executor(
     )
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-        repair_attempts=ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0,
-    )
     role: AgentRole = "validator"
     addendum = adapter.prompt_fragment(role)
-    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+    # Validator is collapsed into the proposer Role's Check stage in slice 4 of
+    # PRD #16; until then, route adapter context through the proposer hook with
+    # the iteration's stored PlanResult so the symbol surface already matches.
+    proposer_msg = PlanResult(experiment_plan=plan)
+    adapter_provider = adapter.context_provider_for_proposer(iteration_ctx, proposer_msg)
 
     from agent_framework import ContextProvider as _ContextProvider
 
@@ -579,7 +554,7 @@ async def validator_executor(
         block_reason="\n".join(o.message for o in high_objections),
         nonblocking_objections=other_objections,
     )
-    processed = adapter.post_process(role, raw_output)  # type: ignore[arg-type]
+    processed = adapter.post_process(role, iteration_ctx, raw_output)  # type: ignore[arg-type]
     validator_out = cast(ValidatorOutput, processed)
 
     if validator_out.blocked:
@@ -685,17 +660,9 @@ async def success_evaluator_executor(
     dynamic_prompt = _build_success_evaluator_prompt(msg, iteration_ctx, plan)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-        repair_attempts=repair_attempts,
-    )
     role: AgentRole = "success_evaluator"
     addendum = adapter.prompt_fragment(role)
-    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+    adapter_provider = adapter.context_provider_for_success_evaluator(iteration_ctx, msg)
 
     from agent_framework import ContextProvider as _ContextProvider
 
@@ -727,7 +694,7 @@ async def success_evaluator_executor(
         proposer_result=msg.proposer_result,
         evaluation_result=msg.evaluation_result,
     )
-    processed = adapter.post_process(role, raw_output)  # type: ignore[arg-type]
+    processed = adapter.post_process(role, iteration_ctx, raw_output)  # type: ignore[arg-type]
     await ctx.send_message(processed)  # type: ignore[arg-type]
 
 
@@ -748,16 +715,9 @@ async def failure_evaluator_executor(
     dynamic_prompt = _build_failure_evaluator_prompt(msg, iteration_ctx, repair_history, plan)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-        repair_attempts=repair_attempts,
-    )
     role: AgentRole = "failure_evaluator"
     addendum = adapter.prompt_fragment(role)
-    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+    adapter_provider = adapter.context_provider_for_failure_evaluator(iteration_ctx, msg)
 
     from agent_framework import ContextProvider as _ContextProvider
 
@@ -795,7 +755,7 @@ async def failure_evaluator_executor(
         proposer_result=msg.proposer_result,
         runner_output=msg.runner_output,
     )
-    processed = adapter.post_process(role, raw_output)  # type: ignore[arg-type]
+    processed = adapter.post_process(role, iteration_ctx, raw_output)  # type: ignore[arg-type]
     failure_eval = cast(FailureEvalOutput, processed)
 
     if failure_eval.failure_analysis.repair_target == "repair" and repair_attempts >= repair_cap:
@@ -978,17 +938,9 @@ async def _run_memory_summarizer_agent(
     _, outcome_provider = _build_memory_summarizer_prompt(msg, iteration_ctx, plan)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-        repair_attempts=repair_attempts,
-    )
     role: AgentRole = "memory_summarizer"
     addendum = adapter.prompt_fragment(role)
-    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+    adapter_provider = adapter.context_provider_for_memory_summarizer(iteration_ctx, msg)
 
     from agent_framework import ContextProvider as _ContextProvider
 
@@ -1012,7 +964,7 @@ async def _run_memory_summarizer_agent(
     update = response.value
     if update is None:
         return None
-    processed = adapter.post_process(role, update)
+    processed = adapter.post_process(role, iteration_ctx, update)
     return cast(MemoryUpdate, processed)
 
 

@@ -29,10 +29,10 @@ from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
 from clo.llm import CostTracker
+from clo.messages import IterationInput
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord, RunState, RunStatus
 from clo.models.policy import Policy
-from clo.workflow.messages import IterationInput
 from clo.workflow.workflow import run_iteration
 
 
