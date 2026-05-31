@@ -15,11 +15,12 @@ from importlib.resources import files
 from typing import TYPE_CHECKING, cast
 
 from agent_framework import WorkflowContext, executor
+from pydantic import BaseModel
 
 if TYPE_CHECKING:
-    from agent_framework import Skill
+    from agent_framework import Agent, Skill
 
-from clo.adapters.base import AgentRole, PlatformAdapter, RunContext
+from clo.adapters.base import AgentRole, PlatformAdapter
 from clo.agents.context import (
     CompositeContextProvider,
     IterationContextProvider,
@@ -30,46 +31,53 @@ from clo.agents.failure_evaluator import create_failure_evaluator_agent
 from clo.agents.memory_summarizer import create_memory_summarizer_agent
 from clo.agents.patch_proposer import create_patch_proposer_agent
 from clo.agents.success_evaluator import create_success_evaluator_agent
-from clo.agents.validator import create_validator_agent
-from clo.core.git_ops import experiment_branch_name, get_diff_stat, get_diff_text
-from clo.core.validator import check_surface_compliance, check_syntax
-from clo.llm import CostTracker
-from clo.models.agents import (
-    ExperimentPlan,
-    FailedDirection,
-    FailureAnalysis,
-    Lesson,
-    MemoryUpdate,
-    Objection,
-    ProposerResult,
-    SuccessAnalysis,
-    ValidatorReport,
+from clo.core.abandon_envelope import (
+    AbandonedEnvelope,
+    ProposerCheckBurnoutPayload,
+    RepairBurnoutPayload,
+    RoleMalformedPayload,
 )
-from clo.models.evaluation import ExecutionConfig
-from clo.models.experiment import ExperimentRecord
-from clo.skills.diff_reader import build_diff_reader
-from clo.skills.history_explorer import build_history_explorer
-from clo.skills.memory_reader import build_memory_reader
-from clo.skills.patch_validator import build_patch_validator
-from clo.skills.patch_writer import build_patch_writer
-from clo.skills.surface_reader import build_surface_reader
-
-from .messages import (
+from clo.core.git_ops import experiment_branch_name, get_diff_stat, get_diff_text
+from clo.core.proposer_precheck import check_surface_compliance, check_syntax
+from clo.core.proposer_role_loop import (
+    ProposerCheckBurnout,
+    ProposerCheckPassed,
+    ProposerLoopInputs,
+    run_proposer_role_loop,
+)
+from clo.llm import CostTracker
+from clo.messages import (
     AbandonSignal,
     EvalOutput,
     FailureEvalOutput,
     IterationContext,
     IterationInput,
     IterationOutput,
-    PatchOutput,
     PlanResult,
+    ProposerOutput,
+    RepairRequest,
     RouterOutput,
     RunOutput,
     SuccessEvalOutput,
-    ValidatorOutput,
     get_iteration_context,
     store_iteration_context,
 )
+from clo.models.agents import (
+    ExperimentPlan,
+    FailedDirection,
+    FailureAnalysis,
+    Lesson,
+    MemoryUpdate,
+    ProposerResult,
+    SuccessAnalysis,
+)
+from clo.models.evaluation import ExecutionConfig
+from clo.models.experiment import ExperimentRecord
+from clo.skills.history_explorer import build_history_explorer
+from clo.skills.memory_reader import build_memory_reader
+from clo.skills.patch_validator import build_patch_validator
+from clo.skills.patch_writer import build_patch_writer
+from clo.skills.surface_reader import build_surface_reader
 
 _PROMPTS = files("clo.prompts")
 _EXPERIMENT_PLANNER_USER_TMPL = _PROMPTS.joinpath("experiment_planner_user.md").read_text()
@@ -81,11 +89,16 @@ _MEMORY_REVISE_USER_TMPL = _PROMPTS.joinpath("memory_summarizer_revise_user.md")
 _MEMORY_ABANDONED_USER_TMPL = _PROMPTS.joinpath("memory_summarizer_abandoned_user.md").read_text()
 
 _PLAN_STATE_KEY = "experiment_plan"
+# Read by ``memory_summarizer`` so ``ExperimentRecord`` carries
+# ``repair_attempts``. The actual repair-direction history rides on the
+# :class:`RepairRequest` edge — only the failure_evaluator owns the
+# accumulator slot below.
 _REPAIR_ATTEMPTS_KEY = "repair_attempts"
-_REPAIR_HISTORY_KEY = "repair_history"
-_VALIDATOR_ATTEMPTS_KEY = "validator_attempts"
-_NONBLOCKING_OBJECTIONS_KEY = "nonblocking_objections"
-_VALIDATOR_USER_TMPL = _PROMPTS.joinpath("validator_user.md").read_text()
+# Failure-evaluator-private accumulator. Each repair round appends the new
+# direction; the slot is never read by another executor — the proposer gets
+# its prior-attempts list from ``RepairRequest.prior_repair_attempts`` on
+# the message edge instead.
+_FAILURE_EVAL_REPAIR_HISTORY_KEY = "failure_evaluator.repair_history"
 
 
 def _record_usage(iteration_ctx: IterationContext, response: object) -> None:
@@ -102,6 +115,32 @@ def _record_usage(iteration_ctx: IterationContext, response: object) -> None:
         return
     deployment = iteration_ctx.policy.optimizer.deployment
     tracker.record_agent_response(deployment=deployment, response=response)
+
+
+async def _run_role_agent[RoleResponse: BaseModel](
+    agent: Agent,
+    trigger: str,
+    *,
+    response_format: type[RoleResponse],
+    iteration_ctx: IterationContext,
+) -> RoleResponse | None:
+    """Run an LLM role agent and return its parsed structured value.
+
+    Every Role's emit point in this module is the same three-line dance:
+    ``agent.run`` with a ``response_format`` option, then ``_record_usage``,
+    then read ``response.value``. Centralizing it here means a new role
+    can't forget to attribute cost, can't return the raw response by
+    mistake, and gets a single seam for the future ``DefaultRoleRunner.run_role``
+    migration described in ADR-0006.
+
+    Returns ``None`` when the agent emitted no parseable structured value;
+    each caller decides how to handle that (fallback default, abandon
+    envelope, …).
+    """
+    response = await agent.run(trigger, options={"response_format": response_format})
+    _record_usage(iteration_ctx, response)
+    value: RoleResponse | None = response.value
+    return value
 
 
 def _build_analysis_skills(iteration_ctx: IterationContext) -> list[Skill]:
@@ -273,16 +312,9 @@ async def experiment_planner_executor(
     dynamic_prompt = _build_experiment_planner_prompt(iteration_ctx)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-        repair_attempts=iteration_ctx.repair_attempts,
-    )
     role: AgentRole = "experiment_planner"
     addendum = adapter.prompt_fragment(role)
-    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+    adapter_provider = adapter.context_provider_for_planner(iteration_ctx, msg)
 
     from agent_framework import ContextProvider as _ContextProvider
 
@@ -298,11 +330,12 @@ async def experiment_planner_executor(
         addendum=addendum,
     )
 
-    response = await agent.run(
-        "Propose the next experiment.", options={"response_format": ExperimentPlan}
+    plan = await _run_role_agent(
+        agent,
+        "Propose the next experiment.",
+        response_format=ExperimentPlan,
+        iteration_ctx=iteration_ctx,
     )
-    _record_usage(iteration_ctx, response)
-    plan = response.value
     if plan is None:
         plan = ExperimentPlan(
             hypothesis="Unable to produce experiment plan",
@@ -315,20 +348,34 @@ async def experiment_planner_executor(
         stop_recommendation=plan.stop_recommendation,
         stop_reason=plan.stop_reason or "",
     )
-    processed = adapter.post_process(role, raw_plan_result)  # type: ignore[arg-type]
+    processed = adapter.post_process(role, iteration_ctx, raw_plan_result)  # type: ignore[arg-type]
     plan_result = cast(PlanResult, processed)
 
     ctx.set_state(_PLAN_STATE_KEY, plan_result.experiment_plan)
     ctx.set_state(_REPAIR_ATTEMPTS_KEY, 0)
-    ctx.set_state(_REPAIR_HISTORY_KEY, [])
 
     await ctx.send_message(plan_result)
 
 
 @executor(id="patch_proposer")
-async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOutput]) -> None:
-    if msg.stop_recommendation:
-        await ctx.send_message(PatchOutput(validation_failure=["stop_recommended"]))
+async def patch_proposer_executor(
+    msg: PlanResult | RepairRequest,
+    ctx: WorkflowContext[ProposerOutput | AbandonSignal],
+) -> None:
+    """Proposer Role: agent.run → mechanical → adapter.proposer_check → retry → burnout.
+
+    Two inbound edges land here: :class:`PlanResult` from the planner on a
+    fresh iteration, and :class:`RepairRequest` from the failure evaluator
+    on a repair attempt. The proposer dispatches on the message type — no
+    optional fields, no state-slot rehydration.
+
+    The Check stage (PRD #16 Slice 4) runs inline here — there is no separate
+    validator executor. The bounded-retry state machine lives in
+    :mod:`clo.core.proposer_role_loop`; this executor wires it to the agent
+    factory, mechanical pre-check, and the adapter's umbrella hook.
+    """
+    if isinstance(msg, PlanResult) and msg.stop_recommendation:
+        await ctx.send_message(ProposerOutput(validation_failure=["stop_recommended"]))
         return
 
     iteration_ctx = get_iteration_context(ctx)
@@ -350,48 +397,98 @@ async def patch_proposer_executor(msg: PlanResult, ctx: WorkflowContext[PatchOut
             baseline_ref=iteration_ctx.baseline_ref,
         ),
     ]
-    dynamic_prompt = _build_patch_proposer_prompt(plan)
-    iteration_provider = IterationContextProvider(dynamic_prompt)
-
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-        repair_attempts=repair_attempts,
-    )
     role: AgentRole = "patch_proposer"
     addendum = adapter.prompt_fragment(role)
-    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+    adapter_provider = adapter.context_provider_for_proposer(iteration_ctx, msg)
 
     from agent_framework import ContextProvider as _ContextProvider
 
-    providers: list[_ContextProvider] = [iteration_provider]
+    base_providers: list[_ContextProvider] = [
+        IterationContextProvider(_build_patch_proposer_prompt(plan))
+    ]
+
+    # Repair-loopback: every repair-direction the failure evaluator has tried
+    # so far rides on the RepairRequest itself. The proposer reads them
+    # straight off the edge — no state-bag handoff (PRD #16 Slice 3,
+    # ADR-0001 edges-carry-data).
+    if isinstance(msg, RepairRequest):
+        analysis = msg.failure_analysis
+        repair_direction = analysis.repair_direction or analysis.diagnosis
+        base_providers.append(
+            RepairContextProvider(
+                original_plan=(f"Hypothesis: {plan.hypothesis}\nStrategy: {plan.change_strategy}"),
+                repair_direction=repair_direction,
+                prior_repair_attempts=list(msg.prior_repair_attempts),
+            )
+        )
+
     if adapter_provider is not None:
-        providers.append(adapter_provider)
-    composite = CompositeContextProvider(providers)
+        base_providers.append(adapter_provider)
 
-    agent = create_patch_proposer_agent(
-        deployment,
-        skills,
-        context_providers=[composite],
-        addendum=addendum,
+    async def _run_proposer(feedback: str) -> ProposerResult | None:
+        # Reconstruct the agent on each attempt so feedback enters as a fresh
+        # context provider — the agent framework treats instructions as
+        # accumulating state across calls within a single agent.
+        providers = list(base_providers)
+        if feedback:
+            providers.append(IterationContextProvider(_format_proposer_feedback(feedback)))
+        agent = create_patch_proposer_agent(
+            deployment,
+            skills,
+            context_providers=[CompositeContextProvider(providers)],
+            addendum=addendum,
+        )
+        return await _run_role_agent(
+            agent,
+            "Implement the experiment plan.",
+            response_format=ProposerResult,
+            iteration_ctx=iteration_ctx,
+        )
+
+    def _run_mechanical_check() -> list[str]:
+        return _mechanical_precheck(iteration_ctx)
+
+    async def _run_adapter_check(plan: ExperimentPlan, prior_failed_attempts: int) -> str | None:
+        try:
+            diff_text = get_diff_text(
+                cwd=iteration_ctx.worktree_path,
+                baseline=iteration_ctx.baseline_ref,
+            )
+        except Exception as e:
+            return f"Could not read diff for adapter Check: {e}"
+        return adapter.proposer_check(diff_text, iteration_ctx, plan, prior_failed_attempts)
+
+    outcome = await run_proposer_role_loop(
+        ProposerLoopInputs(
+            run_proposer=_run_proposer,
+            run_mechanical_check=_run_mechanical_check,
+            run_adapter_check=_run_adapter_check,
+        ),
+        plan,
+        retry_cap=iteration_ctx.policy.stop_conditions.proposer_check_retry_cap,
     )
 
-    response = await agent.run(
-        "Implement the experiment plan.", options={"response_format": ProposerResult}
-    )
-    _record_usage(iteration_ctx, response)
-    proposer_result = response.value
-    if proposer_result is None:
-        await ctx.send_message(PatchOutput(validation_failure=["agent_produced_no_output"]))
+    if isinstance(outcome, ProposerCheckBurnout):
+        envelope = ProposerCheckBurnoutPayload(
+            llm_prose=outcome.final_feedback,
+            proposer_attempts=outcome.attempts_used,
+        )
+        await ctx.send_message(AbandonSignal(envelope=envelope))
         return
 
-    raw_patch_output = PatchOutput(proposer_result=proposer_result)
-    processed = adapter.post_process(role, raw_patch_output)  # type: ignore[arg-type]
-    await ctx.send_message(cast(PatchOutput, processed))
+    assert isinstance(outcome, ProposerCheckPassed)
+    raw_proposer_output = ProposerOutput(proposer_result=outcome.proposer_result)
+    processed = adapter.post_process(role, iteration_ctx, raw_proposer_output)  # type: ignore[arg-type]
+    await ctx.send_message(cast(ProposerOutput, processed))
+
+
+def _format_proposer_feedback(feedback: str) -> str:
+    """Wrap critic / mechanical feedback as a proposer-facing instruction."""
+    return (
+        "FEEDBACK from the Check stage on your last attempt — fix these "
+        "concerns and try again:\n\n" + feedback
+    )
 
 
 def _mechanical_precheck(iteration_ctx: IterationContext) -> list[str]:
@@ -403,7 +500,7 @@ def _mechanical_precheck(iteration_ctx: IterationContext) -> list[str]:
     Order matches the cost gradient — cheapest first:
       1. surface-path compliance (optimus-owned)
       2. file syntax (optimus-owned)
-      3. ``adapter.precheck_diff`` (adapter-owned, e.g. freeze-list rules)
+      3. ``adapter.proposer_precheck`` (adapter-owned, e.g. freeze-list rules)
     """
     errors: list[str] = []
     worktree = iteration_ctx.worktree_path
@@ -436,186 +533,25 @@ def _mechanical_precheck(iteration_ctx: IterationContext) -> list[str]:
     except Exception as e:
         return [f"diff read failed: {e}"]
 
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-    )
-    adapter_objections = adapter.precheck_diff(diff_text, run_ctx)
-    errors.extend(f"adapter.precheck_diff: {o.message}" for o in adapter_objections)
+    adapter_objections = adapter.proposer_precheck(diff_text, iteration_ctx)
+    errors.extend(f"adapter.proposer_precheck: {o.message}" for o in adapter_objections)
 
     return errors
 
 
-def _build_validator_prompt(proposer: ProposerResult, plan: ExperimentPlan) -> str:
-    return _VALIDATOR_USER_TMPL.format_map(
-        {
-            "hypothesis": plan.hypothesis,
-            "change_strategy": plan.change_strategy,
-            "rationale": proposer.rationale or "(no rationale)",
-        }
-    )
+@executor(id="runner")
+async def runner_executor(msg: ProposerOutput, ctx: WorkflowContext[RunOutput]) -> None:
+    """Execute the plugin against the worktree the proposer just edited.
 
-
-@executor(id="validator")
-async def validator_executor(
-    msg: PatchOutput, ctx: WorkflowContext[ValidatorOutput | PlanResult | AbandonSignal]
-) -> None:
-    """Mechanical pre-check + adversarial LLM validator with bounded retry.
-
-    Order:
-      1. Mechanical pre-check (cheap, deterministic). On fail → return to proposer.
-      2. Adversarial LLM agent. `high` objections → return to proposer; medium/low recorded.
-
-    Mechanical-fail and adversarial-`high`-block share `validator_retry_cap`.
-    On burnout the executor emits a `ValidatorOutput(burnout=True)` so the iteration
-    can halt cleanly.
+    The proposer Role's Check stage runs inline within ``patch_proposer_executor``
+    (PRD #16 Slice 4); a ProposerOutput message means the patch passed Check.
+    Burnout is emitted by the proposer as ``AbandonSignal`` and routed
+    straight to memory_summarizer — it never reaches the runner.
     """
     if msg.validation_failure or msg.proposer_result is None:
-        # No patch produced — skip validation, hand control downstream.
-        await ctx.send_message(
-            ValidatorOutput(
-                proposer_result=msg.proposer_result,
-                blocked=False,
-            )
-        )
-        return
-
-    iteration_ctx = get_iteration_context(ctx)
-    proposer = msg.proposer_result
-    cap: int = iteration_ctx.policy.stop_conditions.validator_retry_cap
-    attempts: int = ctx.get_state(_VALIDATOR_ATTEMPTS_KEY) or 0
-
-    def _block_and_retry(reason: str) -> ValidatorOutput | None:
-        nonlocal attempts
-        attempts += 1
-        ctx.set_state(_VALIDATOR_ATTEMPTS_KEY, attempts)
-        if attempts > cap:
-            return ValidatorOutput(
-                proposer_result=proposer,
-                blocked=True,
-                block_reason=reason,
-                burnout=True,
-            )
-        return None
-
-    # 1. Mechanical pre-check — fail fast, no LLM.
-    mech_errors = _mechanical_precheck(iteration_ctx)
-    if mech_errors:
-        reason = "Mechanical validation failed:\n" + "\n".join(f"- {e}" for e in mech_errors)
-        burnout_out = _block_and_retry(reason)
-        if burnout_out is not None:
-            await ctx.send_message(burnout_out)
-            return
-        # Loop back to proposer with the parser error as a directive.
-        plan: ExperimentPlan | None = ctx.get_state(_PLAN_STATE_KEY)
-        if plan is None:
-            plan = ExperimentPlan(hypothesis="Unknown — plan state lost")
-        ctx.set_state("_validator_directive", reason)
-        await ctx.send_message(PlanResult(experiment_plan=plan, stop_recommendation=False))
-        return
-
-    # 2. Adversarial LLM agent.
-    deployment = iteration_ctx.policy.optimizer.deployment
-    skills = [
-        build_patch_validator(
-            worktree_path=iteration_ctx.worktree_path,
-            manifest=iteration_ctx.manifest,
-            baseline_ref=iteration_ctx.baseline_ref,
-        ),
-        build_diff_reader(
-            worktree_path=iteration_ctx.worktree_path,
-            baseline_ref=iteration_ctx.baseline_ref,
-        ),
-    ]
-    plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
-    dynamic_prompt = _build_validator_prompt(
-        proposer or ProposerResult(rationale="(no rationale)"), plan
-    )
-
-    adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-        repair_attempts=ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0,
-    )
-    role: AgentRole = "validator"
-    addendum = adapter.prompt_fragment(role)
-    adapter_provider = adapter.context_provider(role, msg, run_ctx)
-
-    from agent_framework import ContextProvider as _ContextProvider
-
-    providers: list[_ContextProvider] = [IterationContextProvider(dynamic_prompt)]
-    if adapter_provider is not None:
-        providers.append(adapter_provider)
-    composite = CompositeContextProvider(providers)
-
-    agent = create_validator_agent(
-        deployment,
-        skills,
-        context_providers=[composite],
-        addendum=addendum,
-    )
-
-    response = await agent.run(
-        "Validate the proposed patch.", options={"response_format": ValidatorReport}
-    )
-    _record_usage(iteration_ctx, response)
-    report = response.value or ValidatorReport()
-
-    high_objections = [o for o in report.objections if o.severity == "high"]
-    other_objections = [o for o in report.objections if o.severity != "high"]
-
-    # Record medium/low on iteration state for downstream visibility.
-    recorded: list[Objection] = ctx.get_state(_NONBLOCKING_OBJECTIONS_KEY) or []
-    recorded = [*recorded, *other_objections]
-    ctx.set_state(_NONBLOCKING_OBJECTIONS_KEY, recorded)
-
-    raw_output = ValidatorOutput(
-        proposer_result=proposer,
-        blocked=bool(high_objections),
-        block_reason="\n".join(o.message for o in high_objections),
-        nonblocking_objections=other_objections,
-    )
-    processed = adapter.post_process(role, raw_output)  # type: ignore[arg-type]
-    validator_out = cast(ValidatorOutput, processed)
-
-    if validator_out.blocked:
-        burnout_out = _block_and_retry(validator_out.block_reason)
-        if burnout_out is not None:
-            await ctx.send_message(burnout_out)
-            return
-        # Loop back to proposer with the high-severity objection as a directive.
-        plan_state: ExperimentPlan | None = ctx.get_state(_PLAN_STATE_KEY)
-        if plan_state is None:
-            plan_state = ExperimentPlan(hypothesis="Unknown — plan state lost")
-        ctx.set_state("_validator_directive", validator_out.block_reason)
-        await ctx.send_message(PlanResult(experiment_plan=plan_state, stop_recommendation=False))
-        return
-
-    await ctx.send_message(validator_out)
-
-
-@executor(id="runner")
-async def runner_executor(
-    msg: ValidatorOutput, ctx: WorkflowContext[RunOutput | AbandonSignal]
-) -> None:
-    if msg.burnout:
-        await ctx.send_message(
-            AbandonSignal(
-                reason="validator-burnout",
-                diagnosis=msg.block_reason,
-                proposer_result=msg.proposer_result,
-            )
-        )
-        return
-    if msg.proposer_result is None:
         await ctx.send_message(
             RunOutput(
-                validation_failure=["no_patch"],
+                validation_failure=msg.validation_failure or ["no_patch"],
                 proposer_result=msg.proposer_result,
             )
         )
@@ -686,17 +622,9 @@ async def success_evaluator_executor(
     dynamic_prompt = _build_success_evaluator_prompt(msg, iteration_ctx, plan)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-        repair_attempts=repair_attempts,
-    )
     role: AgentRole = "success_evaluator"
     addendum = adapter.prompt_fragment(role)
-    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+    adapter_provider = adapter.context_provider_for_success_evaluator(iteration_ctx, msg)
 
     from agent_framework import ContextProvider as _ContextProvider
 
@@ -712,11 +640,12 @@ async def success_evaluator_executor(
         addendum=addendum,
     )
 
-    response = await agent.run(
-        "Evaluate this successful run.", options={"response_format": SuccessAnalysis}
+    analysis = await _run_role_agent(
+        agent,
+        "Evaluate this successful run.",
+        response_format=SuccessAnalysis,
+        iteration_ctx=iteration_ctx,
     )
-    _record_usage(iteration_ctx, response)
-    analysis = response.value
     if analysis is None:
         analysis = SuccessAnalysis(
             lesson="Approach worked.",
@@ -728,19 +657,19 @@ async def success_evaluator_executor(
         proposer_result=msg.proposer_result,
         evaluation_result=msg.evaluation_result,
     )
-    processed = adapter.post_process(role, raw_output)  # type: ignore[arg-type]
+    processed = adapter.post_process(role, iteration_ctx, raw_output)  # type: ignore[arg-type]
     await ctx.send_message(processed)  # type: ignore[arg-type]
 
 
 @executor(id="failure_evaluator")
 async def failure_evaluator_executor(
     msg: RouterOutput,
-    ctx: WorkflowContext[FailureEvalOutput | PlanResult | AbandonSignal],
+    ctx: WorkflowContext[FailureEvalOutput | RepairRequest | AbandonSignal],
 ) -> None:
     iteration_ctx = get_iteration_context(ctx)
 
     repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
-    repair_history: list[str] = ctx.get_state(_REPAIR_HISTORY_KEY) or []
+    repair_history: list[str] = ctx.get_state(_FAILURE_EVAL_REPAIR_HISTORY_KEY) or []
     repair_cap: int = iteration_ctx.policy.stop_conditions.repair_attempts_cap
 
     deployment = iteration_ctx.policy.optimizer.deployment
@@ -749,16 +678,9 @@ async def failure_evaluator_executor(
     dynamic_prompt = _build_failure_evaluator_prompt(msg, iteration_ctx, repair_history, plan)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-        repair_attempts=repair_attempts,
-    )
     role: AgentRole = "failure_evaluator"
     addendum = adapter.prompt_fragment(role)
-    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+    adapter_provider = adapter.context_provider_for_failure_evaluator(iteration_ctx, msg)
 
     from agent_framework import ContextProvider as _ContextProvider
 
@@ -774,19 +696,22 @@ async def failure_evaluator_executor(
         addendum=addendum,
     )
 
-    response = await agent.run(
-        "Diagnose this failure.", options={"response_format": FailureAnalysis}
+    analysis = await _run_role_agent(
+        agent,
+        "Diagnose this failure.",
+        response_format=FailureAnalysis,
+        iteration_ctx=iteration_ctx,
     )
-    _record_usage(iteration_ctx, response)
-    analysis = response.value
 
     if analysis is None:
-        # Malformed output — abandon iteration with marker reason.
+        # Malformed output — abandon iteration with the typed envelope.
         await ctx.send_message(
             AbandonSignal(
-                reason="analyst-malformed",
-                diagnosis="Failure evaluator produced no parseable output.",
-                proposer_result=msg.proposer_result,
+                envelope=RoleMalformedPayload(
+                    reason="failure_evaluator_malformed",
+                    last_raw_output="",
+                    retry_count=0,
+                ),
             )
         )
         return
@@ -796,48 +721,46 @@ async def failure_evaluator_executor(
         proposer_result=msg.proposer_result,
         runner_output=msg.runner_output,
     )
-    processed = adapter.post_process(role, raw_output)  # type: ignore[arg-type]
+    processed = adapter.post_process(role, iteration_ctx, raw_output)  # type: ignore[arg-type]
     failure_eval = cast(FailureEvalOutput, processed)
 
     if failure_eval.failure_analysis.repair_target == "repair" and repair_attempts >= repair_cap:
         # Repair-burnout: abandon iteration rather than commit a forced revise.
         await ctx.send_message(
             AbandonSignal(
-                reason="repair-burnout",
-                diagnosis=failure_eval.failure_analysis.diagnosis,
-                proposer_result=msg.proposer_result,
+                envelope=RepairBurnoutPayload(
+                    final_failure=failure_eval.failure_analysis,
+                    repair_attempts=repair_attempts,
+                ),
             )
         )
         return
 
     if failure_eval.failure_analysis.repair_target == "repair" and repair_attempts < repair_cap:
-        # Repair path: loop back to patch_proposer with RepairContextProvider
+        # Repair path: loop back to patch_proposer with a typed RepairRequest.
+        # The proposer reads the analysis + every prior repair-direction
+        # straight off the edge — no state-bag handoff (PRD #16 Slice 3,
+        # ADR-0001 edges-carry-data). The accumulator slot below is private
+        # to this executor; the proposer never touches it.
         repair_direction = (
             failure_eval.failure_analysis.repair_direction
             or failure_eval.failure_analysis.diagnosis
         )
-        repair_history = [*list(repair_history), repair_direction]
+        prior_repair_attempts = list(repair_history)
+        repair_history = [*prior_repair_attempts, repair_direction]
         repair_attempts += 1
         ctx.set_state(_REPAIR_ATTEMPTS_KEY, repair_attempts)
-        ctx.set_state(_REPAIR_HISTORY_KEY, repair_history)
+        ctx.set_state(_FAILURE_EVAL_REPAIR_HISTORY_KEY, repair_history)
 
         stored_plan: ExperimentPlan | None = ctx.get_state(_PLAN_STATE_KEY)
         if stored_plan is None:
             stored_plan = ExperimentPlan(hypothesis="Unknown — plan state lost")
 
-        repair_provider = RepairContextProvider(
-            original_plan=f"Hypothesis: {stored_plan.hypothesis}\nStrategy: {stored_plan.change_strategy}",
-            repair_direction=repair_direction,
-            prior_repair_attempts=repair_history[:-1],
-        )
-
-        # Attach repair provider to context so patch_proposer picks it up
-        ctx.set_state("_repair_provider", repair_provider)
-
         await ctx.send_message(
-            PlanResult(
+            RepairRequest(
                 experiment_plan=stored_plan,
-                stop_recommendation=False,
+                failure_analysis=failure_eval.failure_analysis,
+                prior_repair_attempts=prior_repair_attempts,
             )
         )
         return
@@ -846,35 +769,24 @@ async def failure_evaluator_executor(
     await ctx.send_message(failure_eval)
 
 
-class _SuccessMemoryContextProvider(IterationContextProvider):
-    """Outcome-specific context provider for successful iterations."""
-
-
-class _ReviseMemoryContextProvider(IterationContextProvider):
-    """Outcome-specific context provider for revise (committed-failure) iterations."""
-
-
-class _AbandonedMemoryContextProvider(IterationContextProvider):
-    """Outcome-specific context provider for abandoned iterations."""
-
-
 def _build_memory_summarizer_prompt(
     msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
     iteration_ctx: IterationContext,
     plan: ExperimentPlan,
-) -> tuple[str, IterationContextProvider]:
-    """Render the per-outcome user-prompt + return the role-specific context provider.
+) -> str:
+    """Render the per-outcome user-prompt for the memory_summarizer agent.
 
-    Three outcome-specific `ContextProvider`s are wired here; the provider class
-    encodes which outcome the prompt was built for (a per-issue-#9 requirement
-    that the provider, not just the prompt, is outcome-specific).
+    The outcome (success/revise/abandoned) is implicit in ``msg``'s type and
+    in the rendered prompt's contents — there is no separate per-outcome
+    context-provider class. A single :class:`IterationContextProvider`
+    wraps whichever string this returns.
     """
     direction = iteration_ctx.policy.objective.direction.value
     primary_metric = iteration_ctx.policy.objective.primary_metric
 
     if isinstance(msg, SuccessEvalOutput):
         proposer = msg.proposer_result
-        prompt = _MEMORY_SUCCESS_USER_TMPL.format_map(
+        return _MEMORY_SUCCESS_USER_TMPL.format_map(
             {
                 "primary_metric": primary_metric,
                 "direction": direction,
@@ -886,12 +798,11 @@ def _build_memory_summarizer_prompt(
                 "success_summary": msg.success_analysis.success_summary,
             }
         )
-        return prompt, _SuccessMemoryContextProvider(prompt)
 
     if isinstance(msg, FailureEvalOutput):
         proposer = msg.proposer_result
         analysis = msg.failure_analysis
-        prompt = _MEMORY_REVISE_USER_TMPL.format_map(
+        return _MEMORY_REVISE_USER_TMPL.format_map(
             {
                 "primary_metric": primary_metric,
                 "direction": direction,
@@ -902,16 +813,36 @@ def _build_memory_summarizer_prompt(
                 "revise_direction": analysis.revise_direction or analysis.diagnosis,
             }
         )
-        return prompt, _ReviseMemoryContextProvider(prompt)
 
-    # AbandonSignal
-    prompt = _MEMORY_ABANDONED_USER_TMPL.format_map(
+    # AbandonSignal — derive a free-prose diagnosis from the typed envelope.
+    return _MEMORY_ABANDONED_USER_TMPL.format_map(
         {
-            "reason": msg.reason,
-            "diagnosis": msg.diagnosis or "(no diagnosis)",
+            "reason": msg.envelope.reason,
+            "diagnosis": _envelope_diagnosis(msg.envelope) or "(no diagnosis)",
         }
     )
-    return prompt, _AbandonedMemoryContextProvider(prompt)
+
+
+def _envelope_diagnosis(envelope: AbandonedEnvelope) -> str:
+    """Render an abandon envelope as the free-prose ``diagnosis`` field that
+    the memory-summarizer prompt and the deterministic fallback marker use.
+
+    Each variant of the discriminated union owns slightly different fields;
+    this helper centralizes that rendering so callers never reach into the
+    union directly.
+    """
+    if isinstance(envelope, ProposerCheckBurnoutPayload):
+        return envelope.llm_prose
+    if isinstance(envelope, RepairBurnoutPayload):
+        return envelope.final_failure.diagnosis
+    if isinstance(envelope, RoleMalformedPayload):
+        snippet = envelope.last_raw_output[:200].replace("\n", " ").strip()
+        return (
+            f"{envelope.reason}: no parseable output (raw: {snippet})"
+            if snippet
+            else f"{envelope.reason}: no parseable output."
+        )
+    return ""
 
 
 def _fallback_memory_update(
@@ -941,12 +872,14 @@ def _fallback_memory_update(
             ]
         )
     # AbandonSignal: marker line per PRD §"Workflow control flow".
+    reason = msg.envelope.reason
+    diagnosis = _envelope_diagnosis(msg.envelope)
     return MemoryUpdate(
         failed_directions=[
             FailedDirection(
-                title=f"[abandoned: {msg.reason}]",
-                body=msg.diagnosis or "(no diagnosis)",
-                reason=msg.reason,
+                title=f"[abandoned: {reason}]",
+                body=diagnosis or "(no diagnosis)",
+                reason=reason,
             )
         ]
     )
@@ -976,24 +909,16 @@ async def _run_memory_summarizer_agent(
     deployment = iteration_ctx.policy.optimizer.deployment
     skills = _build_analysis_skills(iteration_ctx)
     plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
-    _, outcome_provider = _build_memory_summarizer_prompt(msg, iteration_ctx, plan)
+    prompt = _build_memory_summarizer_prompt(msg, iteration_ctx, plan)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
-    run_ctx = RunContext(
-        manifest=iteration_ctx.manifest,
-        policy=iteration_ctx.policy,
-        history=list(iteration_ctx.history),
-        iteration_index=len(iteration_ctx.history),
-        repair_attempts=repair_attempts,
-    )
     role: AgentRole = "memory_summarizer"
     addendum = adapter.prompt_fragment(role)
-    adapter_provider = adapter.context_provider(role, msg, run_ctx)
+    adapter_provider = adapter.context_provider_for_memory_summarizer(iteration_ctx, msg)
 
     from agent_framework import ContextProvider as _ContextProvider
 
-    providers: list[_ContextProvider] = [outcome_provider]
+    providers: list[_ContextProvider] = [IterationContextProvider(prompt)]
     if adapter_provider is not None:
         providers.append(adapter_provider)
     composite = CompositeContextProvider(providers)
@@ -1005,15 +930,15 @@ async def _run_memory_summarizer_agent(
         addendum=addendum,
     )
 
-    response = await agent.run(
+    update = await _run_role_agent(
+        agent,
         "Summarize this iteration into a memory update.",
-        options={"response_format": MemoryUpdate},
+        response_format=MemoryUpdate,
+        iteration_ctx=iteration_ctx,
     )
-    _record_usage(iteration_ctx, response)
-    update = response.value
     if update is None:
         return None
-    processed = adapter.post_process(role, update)
+    processed = adapter.post_process(role, iteration_ctx, update)
     return cast(MemoryUpdate, processed)
 
 
@@ -1098,13 +1023,14 @@ async def memory_summarizer_executor(
         mem_update = _fallback_memory_update(msg, record_hypothesis)
 
     if isinstance(msg, AbandonSignal):
-        mem_update = _ensure_abandoned_marker(mem_update, msg.reason, msg.diagnosis)
+        mem_update = _ensure_abandoned_marker(
+            mem_update, msg.envelope.reason, _envelope_diagnosis(msg.envelope)
+        )
         await ctx.yield_output(
             IterationOutput(
                 kind="abandoned",
-                abandon_reason=msg.reason,
-                failure_diagnosis=msg.diagnosis,
                 memory_update=mem_update,
+                abandon_envelope=msg.envelope,
             )
         )
         return

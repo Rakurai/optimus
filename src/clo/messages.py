@@ -11,11 +11,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from clo.models.abandon_envelope import AbandonedEnvelope
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
     MemoryUpdate,
-    Objection,
     ProposerResult,
     SuccessAnalysis,
 )
@@ -128,18 +128,20 @@ class SuccessEvalOutput:
     )
 
 
-@dataclass
+@dataclass(frozen=True)
 class AbandonSignal:
     """Routes a burnout/abandon condition straight to the memory summarizer.
 
-    Emitted by validator-burnout (validator_executor), repair-burnout
-    (failure_evaluator_executor at the cap), and analyst-malformed
-    (failure_evaluator_executor when the LLM returns no parseable analysis).
+    Emitted by the proposer Role's Check stage at burnout (PRD #16 Slice 4),
+    by the failure_evaluator at the repair cap, and by an LLM role when it
+    returns no parseable output. The discriminated-union ``envelope`` is the
+    single source of truth for *why* the iteration was abandoned — its
+    ``reason`` literal drives the ``CLO-Abandoned`` trailer, the prompt
+    template, and the memory marker title. There is no parallel free-prose
+    ``reason``/``diagnosis`` to drift away from it.
     """
 
-    reason: str  # "repair-burnout" | "validator-burnout" | "analyst-malformed"
-    diagnosis: str = ""
-    proposer_result: ProposerResult | None = None
+    envelope: AbandonedEnvelope
 
 
 @dataclass
@@ -153,35 +155,48 @@ class FailureEvalOutput:
 
 @dataclass
 class PlanResult:
+    """Edge from the experiment planner into ``patch_proposer_executor``.
+
+    Carries the fresh-iteration experiment plan. The repair-loopback edge
+    (``failure_evaluator → patch_proposer``) is a different message —
+    :class:`RepairRequest` — so the proposer can dispatch on type rather
+    than on the presence-or-absence of a ``failure_analysis`` field.
+    """
+
     experiment_plan: ExperimentPlan
     stop_recommendation: bool = False
     stop_reason: str = ""
 
 
 @dataclass
-class PatchOutput:
-    proposer_result: ProposerResult | None = None
-    validation_failure: list[str] = field(default_factory=list)
+class RepairRequest:
+    """Edge from the failure evaluator back into ``patch_proposer_executor``.
+
+    The proposer consumes this on a repair attempt. The analyst's diagnosis
+    + repair direction live on the typed ``failure_analysis`` field, and
+    every prior round's repair direction lives on ``prior_repair_attempts`` —
+    no state-bag handoff (PRD #16 Slice 3, ADR-0001 edges-carry-data).
+    """
+
+    experiment_plan: ExperimentPlan
+    failure_analysis: FailureAnalysis
+    prior_repair_attempts: list[str] = field(default_factory=list)
 
 
 @dataclass
-class ValidatorOutput:
-    """Output of validator_executor.
+class ProposerOutput:
+    """Output of the proposer Role — the patch is on disk and Check has passed.
 
-    `blocked` is True when the patch must go back to the proposer (mechanical
-    pre-check failed or adversarial agent emitted a `high` objection). When
-    `blocked` is False, the patch is forwarded to the runner. `nonblocking_objections`
-    records medium/low severity findings on the iteration without halting.
-
-    `burnout` is True when the validator_retry_cap has been hit; the iteration
-    should halt cleanly (full abandon-with-marker-commit handling lands in #8).
+    The proposer's Check stage is run inline within ``patch_proposer_executor``
+    (PRD #16 Slice 4 — Role-with-Check loop). When this message is emitted, the
+    in-loop bounded-retry budget passed without burnout; the runner can execute.
+    On Check burnout the executor emits ``AbandonSignal`` carrying a
+    ``ProposerCheckBurnoutPayload`` instead and ``ProposerOutput`` is never
+    produced for that iteration.
     """
 
     proposer_result: ProposerResult | None = None
-    blocked: bool = False
-    block_reason: str = ""
-    nonblocking_objections: list[Objection] = field(default_factory=list)
-    burnout: bool = False
+    validation_failure: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -215,10 +230,16 @@ class EvalOutput:
 class IterationOutput:
     """Workflow → run-loop iteration result.
 
-    Models the `IterationOutcome` discriminated union from the PRD:
-    `kind="committed"` carries an `experiment_record`; `kind="abandoned"`
-    carries an `abandon_reason` (`repair-burnout`, `validator-burnout`,
-    `analyst-malformed`). Both kinds may carry a `memory_update`.
+    Models the ``IterationOutcome`` discriminated union from the PRD:
+
+    * ``kind="committed"`` carries an ``experiment_record``.
+    * ``kind="abandoned"`` carries an ``abandon_envelope`` — the typed
+      payload whose ``reason`` literal is the on-disk discriminator. The
+      run-loop derives the ``CLO-Abandoned`` trailer and progress text from
+      ``abandon_envelope.reason``; there is no separate prose ``reason`` /
+      ``diagnosis`` field to keep in sync.
+
+    Both kinds may carry a ``memory_update``.
     """
 
     experiment_record: ExperimentRecord | None = None
@@ -226,5 +247,4 @@ class IterationOutput:
     stop_recommendation: bool = False
     stop_reason: str = ""
     kind: str = "committed"  # "committed" | "abandoned"
-    abandon_reason: str = ""
-    failure_diagnosis: str = ""
+    abandon_envelope: AbandonedEnvelope | None = None

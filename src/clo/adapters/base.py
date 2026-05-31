@@ -1,40 +1,43 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from pydantic import BaseModel
 
-from clo.models.agents import Objection
+from clo.models.abandon_envelope import ProposerCheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
-from clo.models.experiment import ExperimentRecord
 from clo.models.manifest import Manifest
+
+__all__ = [
+    "AgentRole",
+    "PlatformAdapter",
+    "ProposerCheckObjection",
+]
 
 if TYPE_CHECKING:
     from agent_framework import ContextProvider
 
-    from clo.models.policy import Policy
+    from clo.messages import (
+        AbandonSignal,
+        EvalOutput,
+        FailureEvalOutput,
+        IterationContext,
+        IterationInput,
+        PlanResult,
+        RepairRequest,
+        RouterOutput,
+        SuccessEvalOutput,
+    )
+    from clo.models.agents import ExperimentPlan
 
 AgentRole = Literal[
     "patch_proposer",
-    "validator",
     "success_evaluator",
     "failure_evaluator",
     "experiment_planner",
     "memory_summarizer",
 ]
-
-
-@dataclass(frozen=True)
-class RunContext:
-    """Per-iteration context passed to PlatformAdapter.context_provider."""
-
-    manifest: Manifest
-    policy: Policy
-    history: list[ExperimentRecord] = field(default_factory=list)
-    iteration_index: int = 0
-    repair_attempts: int = 0
 
 
 class PlatformAdapter(Protocol):
@@ -43,11 +46,38 @@ class PlatformAdapter(Protocol):
 
     def prompt_fragment(self, role: AgentRole) -> str: ...
 
-    def context_provider(
-        self, role: AgentRole, ctx: object, run: RunContext
+    def context_provider_for_planner(
+        self, ctx: IterationContext, msg: IterationInput
     ) -> ContextProvider | None: ...
 
-    def validate(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]: ...
+    def context_provider_for_proposer(
+        self, ctx: IterationContext, msg: PlanResult | RepairRequest
+    ) -> ContextProvider | None: ...
+
+    def context_provider_for_success_evaluator(
+        self, ctx: IterationContext, msg: EvalOutput
+    ) -> ContextProvider | None: ...
+
+    def context_provider_for_failure_evaluator(
+        self, ctx: IterationContext, msg: RouterOutput
+    ) -> ContextProvider | None: ...
+
+    def context_provider_for_memory_summarizer(
+        self,
+        ctx: IterationContext,
+        msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
+    ) -> ContextProvider | None: ...
+
+    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
+        """Static plugin-scaffold check (file existence, basic shape).
+
+        Run by the ``clo scaffold-check`` CLI subcommand on a plugin directory
+        before any optimization run, and at run start. Distinct from the
+        proposer's Check stage (``proposer_precheck`` / ``proposer_check``):
+        scaffold_check inspects the plugin's authored layout, not a candidate
+        diff.
+        """
+        ...
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         """Execute the plugin and return its output, including a captured trace.
@@ -65,18 +95,55 @@ class PlatformAdapter(Protocol):
 
     def has_comparable_output(self, output: RunnerOutput) -> bool: ...
 
-    def precheck_diff(self, diff_text: str, run: RunContext) -> list[Objection]:
+    def proposer_precheck(
+        self, diff_text: str, ctx: IterationContext
+    ) -> list[ProposerCheckObjection]:
         """Adapter-owned mechanical pre-check on the unified diff.
 
-        Invoked from the validator's ``_mechanical_precheck`` after the
-        optimus-owned surface + syntax checks pass and before the
-        adversarial LLM validator runs. Returning a non-empty list blocks
-        the iteration on the same path as a surface/syntax violation
-        (no LLM call). Returning ``[]`` lets validation proceed.
+        Invoked from the proposer's Check stage after the optimus-owned
+        framework-floor surface + syntax checks pass and before the
+        adversarial proposer-critic LLM runs. Returning a non-empty list
+        contributes objections to the proposer's Feedback on the next
+        attempt; returning ``[]`` lets the proposer's Check stage proceed
+        to the critic.
 
-        ``diff_text`` is the unified diff of the iteration worktree
-        against the iteration baseline (``git diff <baseline>``). The
-        default in :class:`GenericPlatformAdapter` returns ``[]``.
+        ``diff_text`` is the unified diff of the iteration worktree against
+        the iteration baseline (``git diff <baseline>``). The default in
+        :class:`GenericPlatformAdapter` returns ``[]``.
+
+        Adapters cannot suppress the framework-floor checks (surface +
+        syntax) — those rules are the framework's contract with the
+        proposer agent. Adapters add to them rather than override them.
+        """
+        ...
+
+    def proposer_check(
+        self,
+        diff_text: str,
+        ctx: IterationContext,
+        plan: ExperimentPlan,
+        prior_failed_attempts: int,
+    ) -> str | None:
+        """Umbrella Check-stage hook for the proposer Role (PRD #16 Slice 4).
+
+        Called from inside the proposer Role's loop after the
+        framework-floor mechanical checks (surface + syntax) and the
+        adapter's :meth:`proposer_precheck` both pass. Adapters that need
+        to surface deeper concerns — typically by spawning their own
+        proposer-critic LLM — combine those concerns with any other
+        adapter-owned rules and return a single advisory feedback string.
+
+        Return value:
+            * ``None`` — Check passes; the loop hands the patch off to the
+              runner via the ``ProposerOutput → runner`` edge.
+            * ``str`` — A free-prose feedback message that becomes the
+              proposer's Feedback on its next attempt. The string is
+              advisory (not parsed); shape it however helps the proposer.
+
+        ``prior_failed_attempts`` is the count of in-loop retries that
+        have already happened in this iteration (mechanical + critic share
+        one budget). The :class:`GenericPlatformAdapter` default returns
+        ``None`` — no platform-specific rules.
         """
         ...
 
@@ -84,7 +151,9 @@ class PlatformAdapter(Protocol):
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
     ) -> EvaluationResult: ...
 
-    def post_process(self, role: AgentRole, agent_output: BaseModel) -> BaseModel:
+    def post_process(
+        self, role: AgentRole, ctx: IterationContext, agent_output: BaseModel
+    ) -> BaseModel:
         """Transform an agent's structured output before it is emitted.
 
         Invoked at every agent executor's emit point (all six roles), after
@@ -98,6 +167,9 @@ class PlatformAdapter(Protocol):
         untouched. Returning a non-identity transform for every role is
         almost always wrong: validator and memory_summarizer outputs feed
         downstream logic that may rely on agent-supplied structure.
+
+        ``ctx`` exposes ``cost_tracker`` so adapter-side LLM calls can
+        attribute their token usage to the same tracker as primary roles.
 
         The hook is the optimus-side enforcement point for the
         "commits carry insights, not logs" invariant on the durable commit

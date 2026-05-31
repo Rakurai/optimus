@@ -100,11 +100,20 @@ class TestParseCommitMessage:
         assert record.primary_after is None
 
     def test_roundtrip_abandoned(self, git_repo: Path) -> None:
+        from clo.core.abandon_envelope import RepairBurnoutPayload
+        from clo.models.agents import FailureAnalysis
+
         commit_abandoned(
             run_id="run-1",
             experiment_id="exp-007",
-            reason="repair-burnout",
-            diagnosis="3 repair attempts all failed",
+            envelope=RepairBurnoutPayload(
+                final_failure=FailureAnalysis(
+                    diagnosis="3 repair attempts all failed",
+                    repair_target="repair",
+                    repair_direction="give up",
+                ),
+                repair_attempts=3,
+            ),
             output_subpath="run-1/exp-007",
             cwd=git_repo,
         )
@@ -112,8 +121,10 @@ class TestParseCommitMessage:
         record = parse_commit_message(message)
         assert record is not None
         assert record.outcome == "abandoned"
-        assert record.abandon_reason == "repair-burnout"
+        assert record.abandon_reason == "repair_burnout"
         assert record.output_subpath == "run-1/exp-007"
+        assert isinstance(record.abandon_envelope, RepairBurnoutPayload)
+        assert record.abandon_envelope.repair_attempts == 3
 
     def test_output_dir_trailer_on_success(self, git_repo: Path) -> None:
         commit_experiment(

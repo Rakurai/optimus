@@ -16,16 +16,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import BaseModel
 
-from clo.adapters.base import AgentRole
+from clo.adapters.base import AgentRole, ProposerCheckObjection
 from clo.adapters.generic import GenericPlatformAdapter
 from clo.agents.context import CompositeContextProvider, IterationContextProvider
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
-    Objection,
     ProposerResult,
     SuccessAnalysis,
-    ValidatorReport,
 )
 from clo.models.evaluation import EvaluationResult, RunnerOutput
 from clo.models.manifest import Manifest
@@ -36,19 +34,18 @@ from clo.workflow.executors import (
     memory_summarizer_executor,
     patch_proposer_executor,
     success_evaluator_executor,
-    validator_executor,
 )
-from clo.workflow.messages import (
+from clo.messages import (
     AbandonSignal,
     EvalOutput,
     FailureEvalOutput,
     IterationInput,
     IterationOutput,
-    PatchOutput,
     PlanResult,
+    ProposerOutput,
+    RepairRequest,
     RouterOutput,
     SuccessEvalOutput,
-    ValidatorOutput,
     store_iteration_context,
 )
 
@@ -210,12 +207,18 @@ class TestPatchProposerExecutor:
         mock_client = MagicMock()
         mock_client.as_agent.return_value = mock_agent
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with (
+            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+            # Stub the mechanical pre-check's diff reads — tmp_path is not a real
+            # git repo, and the proposer Role's Check stage runs inline now.
+            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+            patch("clo.workflow.executors.get_diff_text", return_value=""),
+        ):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         assert len(ctx.messages) == 1
         result = ctx.messages[0]
-        assert isinstance(result, PatchOutput)
+        assert isinstance(result, ProposerOutput)
         assert result.proposer_result is not None
         assert result.proposer_result.rationale == "Added table extraction instructions"
 
@@ -234,10 +237,15 @@ class TestPatchProposerExecutor:
         asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
-        assert isinstance(result, PatchOutput)
+        assert isinstance(result, ProposerOutput)
         assert result.validation_failure == ["stop_recommended"]
 
-    def test_none_response_sends_validation_failure(self, tmp_path: Path) -> None:
+    def test_none_response_emits_check_burnout(self, tmp_path: Path) -> None:
+        """When the proposer agent returns None, the inline Check loop treats
+        it as immediate burnout (PRD #16 Slice 4): an ``AbandonSignal`` with
+        ``reason="proposer_check_burnout"`` is emitted, not a validation
+        failure on a ProposerOutput.
+        """
         inp = _make_iteration_input(tmp_path)
         plan = ExperimentPlan(
             hypothesis="Improve prompt",
@@ -257,8 +265,12 @@ class TestPatchProposerExecutor:
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
-        assert isinstance(result, PatchOutput)
-        assert "agent_produced_no_output" in result.validation_failure
+        assert isinstance(result, AbandonSignal)
+        assert result.envelope.reason == "proposer_check_burnout"
+        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
+
+        assert isinstance(result.envelope, ProposerCheckBurnoutPayload)
+        assert "no parseable output" in result.envelope.llm_prose
 
 
 class TestSuccessEvaluatorExecutor:
@@ -321,7 +333,7 @@ class TestFailureEvaluatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
-        ctx.set_state("repair_history", [])
+        ctx.set_state("failure_evaluator.repair_history", [])
         ctx.set_state(
             "experiment_plan",
             ExperimentPlan(hypothesis="Improve prompt", change_strategy="Add instructions"),
@@ -339,8 +351,9 @@ class TestFailureEvaluatorExecutor:
 
         assert len(ctx.messages) == 1
         result = ctx.messages[0]
-        # Repair path returns PlanResult to loop back to patch_proposer
-        assert isinstance(result, PlanResult)
+        # Repair path emits a typed RepairRequest to loop back to patch_proposer.
+        assert isinstance(result, RepairRequest)
+        assert result.failure_analysis.repair_direction == "Use r'\\d+' instead of '\\d+'"
         assert ctx.get_state("repair_attempts") == 1
 
     def test_revise_target_sends_failure_eval_output(self, tmp_path: Path) -> None:
@@ -354,7 +367,7 @@ class TestFailureEvaluatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
-        ctx.set_state("repair_history", [])
+        ctx.set_state("failure_evaluator.repair_history", [])
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="Bad idea"))
 
         canned = FailureAnalysis(
@@ -382,7 +395,7 @@ class TestFailureEvaluatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 3)  # at the cap (default 3)
-        ctx.set_state("repair_history", ["attempt1", "attempt2", "attempt3"])
+        ctx.set_state("failure_evaluator.repair_history", ["attempt1", "attempt2", "attempt3"])
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="test"))
 
         canned = FailureAnalysis(
@@ -398,7 +411,7 @@ class TestFailureEvaluatorExecutor:
         result = ctx.messages[0]
         # Burnout → AbandonSignal, not repair loop or commit.
         assert isinstance(result, AbandonSignal)
-        assert result.reason == "repair-burnout"
+        assert result.envelope.reason == "repair_burnout"
 
     def test_handles_none_response_as_revise(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
@@ -410,7 +423,7 @@ class TestFailureEvaluatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
-        ctx.set_state("repair_history", [])
+        ctx.set_state("failure_evaluator.repair_history", [])
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
 
         mock_client = _mock_agent_for(
@@ -423,7 +436,7 @@ class TestFailureEvaluatorExecutor:
 
         result = ctx.messages[0]
         assert isinstance(result, AbandonSignal)
-        assert result.reason == "analyst-malformed"
+        assert result.envelope.reason == "failure_evaluator_malformed"
 
 
 class TestMemorySummarizerExecutor:
@@ -500,8 +513,11 @@ class TestMemorySummarizerExecutor:
         assert output.stop_recommendation is True
 
     def test_abandon_signal_emits_abandoned_iteration_output(self, tmp_path: Path) -> None:
+        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
+
         inp = _make_iteration_input(tmp_path)
-        msg = AbandonSignal(reason="validator-burnout", diagnosis="surface violation")
+        envelope = ProposerCheckBurnoutPayload(llm_prose="surface violation")
+        msg = AbandonSignal(envelope=envelope)
         ctx = MockContext()
         store_iteration_context(ctx, inp)
 
@@ -510,14 +526,24 @@ class TestMemorySummarizerExecutor:
         output = ctx.outputs[0]
         assert isinstance(output, IterationOutput)
         assert output.kind == "abandoned"
-        assert output.abandon_reason == "validator-burnout"
-        assert output.failure_diagnosis == "surface violation"
+        assert output.abandon_envelope is envelope
         assert output.experiment_record is None
 
     def test_abandoned_outcome_produces_failed_direction_with_marker(self, tmp_path: Path) -> None:
         """Abandoned iterations write to failed_directions.md with the [abandoned: <reason>] marker."""
+        from clo.models.abandon_envelope import RepairBurnoutPayload
+        from clo.models.agents import FailureAnalysis as _FA
+
         inp = _make_iteration_input(tmp_path)
-        msg = AbandonSignal(reason="repair-burnout", diagnosis="three repairs all failed")
+        msg = AbandonSignal(
+            envelope=RepairBurnoutPayload(
+                final_failure=_FA(
+                    diagnosis="three repairs all failed",
+                    repair_target="repair",
+                ),
+                repair_attempts=3,
+            )
+        )
         ctx = MockContext()
         store_iteration_context(ctx, inp)
 
@@ -529,7 +555,7 @@ class TestMemorySummarizerExecutor:
         assert len(output.memory_update.failed_directions) >= 1
         # Marker is the discriminator the planner reads to spot abandon patterns.
         assert any(
-            d.title.startswith("[abandoned: repair-burnout]")
+            d.title.startswith("[abandoned: repair_burnout]")
             for d in output.memory_update.failed_directions
         )
 
@@ -675,355 +701,178 @@ class TestPatchProposerAddendum:
         assert "Do not modify schema keys." in instructions
 
 
-class TestValidatorExecutor:
-    def test_no_patch_passes_through(self, tmp_path: Path) -> None:
-        ctx = MockContext()
-        store_iteration_context(ctx, _make_iteration_input(tmp_path))
-        msg = PatchOutput(validation_failure=["stop_recommended"])
+class TestProposerRoleCheckStage:
+    """Integration tests for the proposer Role's Check stage running inline
+    within ``patch_proposer_executor`` (PRD #16 Slice 4).
 
-        asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        result = ctx.messages[0]
-        assert isinstance(result, ValidatorOutput)
-        assert result.blocked is False
-
-    def test_mechanical_fail_loops_back_to_proposer(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        proposer_result = ProposerResult()
-        msg = PatchOutput(proposer_result=proposer_result)
-
-        # Mechanical pre-check: changed file outside surface should fail.
-        with patch(
-            "clo.workflow.executors.get_diff_stat",
-            return_value=["plugin/forbidden.py"],
-        ):
-            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        result = ctx.messages[0]
-        # Mechanical fail loops back via PlanResult, NOT a ValidatorOutput.
-        assert isinstance(result, PlanResult)
-        assert ctx.get_state("validator_attempts") == 1
-
-    def test_mechanical_fail_burnout_emits_validator_output(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        # Pre-set attempts to cap so next mechanical fail = burnout.
-        ctx.set_state("validator_attempts", inp.policy.stop_conditions.validator_retry_cap)
-        proposer_result = ProposerResult()
-        msg = PatchOutput(proposer_result=proposer_result)
-
-        with patch(
-            "clo.workflow.executors.get_diff_stat",
-            return_value=["plugin/forbidden.py"],
-        ):
-            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        result = ctx.messages[0]
-        assert isinstance(result, ValidatorOutput)
-        assert result.blocked is True
-        assert result.burnout is True
-
-    def test_adversarial_high_objection_loops_back(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        proposer_result = ProposerResult()
-        msg = PatchOutput(proposer_result=proposer_result)
-
-        canned = ValidatorReport(
-            objections=[Objection(severity="high", message="violates contract X")]
-        )
-        mock_client = _mock_agent_for(canned)
-
-        with (
-            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
-            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
-        ):
-            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        result = ctx.messages[0]
-        assert isinstance(result, PlanResult)
-        assert ctx.get_state("validator_attempts") == 1
-
-    def test_adversarial_medium_does_not_block(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        proposer_result = ProposerResult()
-        msg = PatchOutput(proposer_result=proposer_result)
-
-        canned = ValidatorReport(
-            objections=[
-                Objection(severity="medium", message="style nit"),
-                Objection(severity="low", message="trivial"),
-            ]
-        )
-        mock_client = _mock_agent_for(canned)
-
-        with (
-            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
-            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
-        ):
-            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        result = ctx.messages[0]
-        assert isinstance(result, ValidatorOutput)
-        assert result.blocked is False
-        assert len(result.nonblocking_objections) == 2
-
-    def test_adversarial_pass_emits_validator_output(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        proposer_result = ProposerResult()
-        msg = PatchOutput(proposer_result=proposer_result)
-
-        mock_client = _mock_agent_for(ValidatorReport(objections=[]))
-
-        with (
-            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
-            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
-        ):
-            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        result = ctx.messages[0]
-        assert isinstance(result, ValidatorOutput)
-        assert result.blocked is False
-        assert result.nonblocking_objections == []
-        assert result.proposer_result is proposer_result
-
-    def test_high_objection_at_cap_emits_burnout(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        ctx.set_state("validator_attempts", inp.policy.stop_conditions.validator_retry_cap)
-        proposer_result = ProposerResult()
-        msg = PatchOutput(proposer_result=proposer_result)
-
-        canned = ValidatorReport(
-            objections=[Objection(severity="high", message="still violates contract")]
-        )
-        mock_client = _mock_agent_for(canned)
-
-        with (
-            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
-            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
-        ):
-            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        result = ctx.messages[0]
-        assert isinstance(result, ValidatorOutput)
-        assert result.burnout is True
-
-    def test_validator_reads_diff_independently_of_rationale(self, tmp_path: Path) -> None:
-        """Regression guard for ADR-0007: the adversarial validator's surface-
-        compliance reasoning is driven by the diff (via the `diff-reader` skill),
-        not by `ProposerResult.rationale`. The proposer can lie or be silent;
-        objection text must still ground in concrete diff content.
-        """
-        from clo.core.git_ops import add_and_commit, get_head_sha, init_repo
-
-        init_repo(tmp_path)
-        (tmp_path / "plugin" / "prompts").mkdir(parents=True)
-        (tmp_path / "plugin" / "prompts" / "main.md").write_text("Original prompt content")
-        add_and_commit("baseline", cwd=tmp_path)
-        baseline_ref = get_head_sha(cwd=tmp_path)
-
-        # Proposer edit: real change on disk; rationale deliberately omits any
-        # mention of what changed, so an objection grounded in the diff cannot
-        # be plagiarising the rationale.
-        (tmp_path / "plugin" / "prompts" / "main.md").write_text(
-            "Original prompt content\n<FORBIDDEN_TOKEN>"
-        )
-
-        manifest = _make_manifest(tmp_path)
-        # Re-write the surface file to match the edited path
-        (tmp_path / "plugin" / "prompts" / "main.md").write_text(
-            "Original prompt content\n<FORBIDDEN_TOKEN>"
-        )
-
-        inp = IterationInput(
-            repo_path=tmp_path,
-            worktree_path=tmp_path,
-            manifest=manifest,
-            policy=Policy(objective={"primary_metric": "f1", "direction": "maximize"}),
-            adapter=GenericPlatformAdapter(),
-            baseline_eval=EvaluationResult(aggregate_metrics={"f1": 0.85}),
-            run_id="run-test",
-            experiment_id="exp-001",
-            baseline_ref=baseline_ref,
-        )
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-
-        rationale_text = "made a small refinement"
-        proposer_result = ProposerResult(rationale=rationale_text)
-        msg = PatchOutput(proposer_result=proposer_result)
-
-        # Canned objection grounded in the actual diff (the FORBIDDEN_TOKEN line),
-        # with zero overlap with rationale_text.
-        objection_text = "diff introduces <FORBIDDEN_TOKEN> in plugin/prompts/main.md"
-        canned = ValidatorReport(objections=[Objection(severity="high", message=objection_text)])
-        mock_client = _mock_agent_for(canned)
-
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
-            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        # Validator agent was constructed with a `diff-reader` skill — the
-        # affordance that lets it read the diff independently of ProposerResult.
-        ctx_providers = mock_client.as_agent.call_args.kwargs["context_providers"]
-        skill_names: set[str] = set()
-        for provider in ctx_providers:
-            skills = getattr(provider, "_skills", None)
-            if isinstance(skills, dict):
-                skill_names.update(skills.keys())
-            elif skills:
-                for skill in skills:
-                    skill_names.add(getattr(skill, "name", ""))
-        assert "diff-reader" in skill_names
-
-        # Objection content is grounded in the diff and shares no token with
-        # the proposer's rationale — the validator did not parrot the proposer.
-        result = ctx.messages[0]
-        assert isinstance(result, PlanResult)  # high → loop back to proposer
-        directive = ctx.get_state("_validator_directive")
-        assert "<FORBIDDEN_TOKEN>" in directive
-        rationale_words = {w for w in rationale_text.split() if len(w) > 3}
-        directive_words = set(directive.split())
-        assert rationale_words.isdisjoint(directive_words)
-
-    def test_uses_adapter_addendum_and_post_process(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-
-        class _ScrubbingAdapter(GenericPlatformAdapter):
-            def prompt_fragment(self, role: AgentRole) -> str:
-                return (
-                    "## Validator addendum\n\nReject any change to schema."
-                    if role == "validator"
-                    else ""
-                )
-
-            def post_process(self, role: AgentRole, agent_output: BaseModel) -> BaseModel:
-                # Demonstrate the seam: scrub all messages to a fixed string.
-                if role == "validator" and isinstance(agent_output, ValidatorOutput):
-                    return ValidatorOutput(
-                        proposer_result=agent_output.proposer_result,
-                        blocked=agent_output.blocked,
-                        block_reason="[scrubbed]" if agent_output.blocked else "",
-                        nonblocking_objections=agent_output.nonblocking_objections,
-                    )
-                return agent_output
-
-        inp.adapter = _ScrubbingAdapter()
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        proposer_result = ProposerResult()
-        msg = PatchOutput(proposer_result=proposer_result)
-
-        mock_client = _mock_agent_for(ValidatorReport(objections=[]))
-
-        with (
-            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
-            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
-        ):
-            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        # Validator addendum was applied to instructions
-        instructions = mock_client.as_agent.call_args.kwargs["instructions"]
-        assert "Validator addendum" in instructions
-        result = ctx.messages[0]
-        assert isinstance(result, ValidatorOutput)
-
-
-class TestAdapterPrecheckDiff:
-    """Issue #14 / ADR-0007 follow-up: PlatformAdapter.precheck_diff hook.
-
-    Adapters that need mechanical enforcement of freeze-list / structural-mutation
-    rules contribute objections through `precheck_diff`, which runs after
-    surface+syntax checks and before the adversarial LLM validator. A non-empty
-    return value blocks the iteration without invoking the LLM.
+    The Check loop's state-machine transitions are unit-tested in
+    ``test_proposer_role_loop.py``. These tests verify the executor's wiring
+    of that loop to: the agent factory, the framework-floor mechanical
+    pre-check, and the adapter's umbrella ``proposer_check`` hook. The
+    legacy ``validator_executor`` is gone; an iteration that today would
+    have produced a Check-stage burnout emits ``AbandonSignal`` directly.
     """
 
-    def _setup_repo_with_edit(self, tmp_path: Path) -> tuple[IterationInput, str]:
-        from clo.core.git_ops import add_and_commit, get_head_sha, init_repo
+    def test_check_burnout_emits_abandon_signal(self, tmp_path: Path) -> None:
+        """When the adapter's ``proposer_check`` keeps returning feedback
+        past the retry cap, the executor emits ``AbandonSignal`` with
+        ``reason="proposer_check_burnout"`` carrying the final feedback.
+        """
+        inp = _make_iteration_input(tmp_path)
+        # Tighten the budget so this test runs in a few attempts.
+        inp.policy.stop_conditions.proposer_check_retry_cap = 1
 
-        # Build the manifest first — _make_manifest writes baseline content
-        # to plugin/prompts/main.md, so any later edit becomes the diff.
-        manifest = _make_manifest(tmp_path)
-        init_repo(tmp_path)
-        add_and_commit("baseline", cwd=tmp_path)
-        baseline_ref = get_head_sha(cwd=tmp_path)
-        # Real on-disk edit so get_diff_stat / get_diff_text both see something.
-        (tmp_path / "plugin" / "prompts" / "main.md").write_text("Modified prompt content")
-        inp = IterationInput(
-            repo_path=tmp_path,
-            worktree_path=tmp_path,
-            manifest=manifest,
-            policy=Policy(objective={"primary_metric": "f1", "direction": "maximize"}),
-            adapter=GenericPlatformAdapter(),
-            baseline_eval=EvaluationResult(aggregate_metrics={"f1": 0.85}),
-            run_id="run-test",
-            experiment_id="exp-001",
-            baseline_ref=baseline_ref,
+        class _AlwaysObjectsAdapter(GenericPlatformAdapter):
+            def proposer_check(self, _diff_text, _ctx, _plan, _prior) -> str | None:
+                return "still bad — please rework"
+
+        inp.adapter = _AlwaysObjectsAdapter()
+        plan = ExperimentPlan(
+            hypothesis="h",
+            target_surfaces=["prompt.main"],
+            change_strategy="s",
+            expected_impact="i",
         )
-        return inp, baseline_ref
-
-    def test_objection_blocks_without_invoking_llm(self, tmp_path: Path) -> None:
-        inp, _ = self._setup_repo_with_edit(tmp_path)
-
-        class _StrictAdapter(GenericPlatformAdapter):
-            seen_diff: str = ""
-
-            def precheck_diff(self, diff_text: str, _run: object) -> list[Objection]:
-                # Record the diff to assert the hook sees real content.
-                _StrictAdapter.seen_diff = diff_text
-                return [Objection(severity="high", message="freeze-list violation")]
-
-        inp.adapter = _StrictAdapter()
+        msg = PlanResult(experiment_plan=plan)
         ctx = MockContext()
         store_iteration_context(ctx, inp)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        msg = PatchOutput(proposer_result=ProposerResult())
+        ctx.set_state("repair_attempts", 0)
 
-        # If the LLM client were called this would raise — no mock is installed.
-        asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+        mock_client = _mock_agent_for(ProposerResult(rationale="x"))
+        with (
+            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+            patch("clo.workflow.executors.get_diff_text", return_value=""),
+            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+        ):
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
-        # Hard rejection — same path as surface/syntax violations: loop back to proposer.
-        assert isinstance(result, PlanResult)
-        assert ctx.get_state("validator_attempts") == 1
-        directive = ctx.get_state("_validator_directive")
-        assert "freeze-list violation" in directive
-        # Hook saw the actual unified diff, not an empty string.
-        assert "Modified prompt content" in _StrictAdapter.seen_diff
+        assert isinstance(result, AbandonSignal)
+        assert result.envelope.reason == "proposer_check_burnout"
+        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
 
-    def test_default_adapter_is_noop(self, tmp_path: Path) -> None:
-        inp, _ = self._setup_repo_with_edit(tmp_path)
+        assert isinstance(result.envelope, ProposerCheckBurnoutPayload)
+        assert "still bad" in result.envelope.llm_prose
+
+    def test_adapter_objection_is_retried_then_passes(self, tmp_path: Path) -> None:
+        """First adapter call returns feedback, second returns None — the
+        proposer agent runs twice, the second ProposerOutput is emitted.
+        """
+        inp = _make_iteration_input(tmp_path)
+        inp.policy.stop_conditions.proposer_check_retry_cap = 2
+
+        feedback_seq: list[str | None] = ["fix the rationale", None]
+        seen_priors: list[int] = []
+
+        class _OnceObjectsAdapter(GenericPlatformAdapter):
+            def proposer_check(
+                self, _diff_text, _ctx, _plan, prior_failed_attempts: int
+            ) -> str | None:
+                seen_priors.append(prior_failed_attempts)
+                return feedback_seq.pop(0) if feedback_seq else None
+
+        inp.adapter = _OnceObjectsAdapter()
+        plan = ExperimentPlan(
+            hypothesis="h",
+            target_surfaces=["prompt.main"],
+            change_strategy="s",
+            expected_impact="i",
+        )
+        msg = PlanResult(experiment_plan=plan)
         ctx = MockContext()
         store_iteration_context(ctx, inp)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        msg = PatchOutput(proposer_result=ProposerResult())
+        ctx.set_state("repair_attempts", 0)
 
-        mock_client = _mock_agent_for(ValidatorReport(objections=[]))
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
-            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+        mock_client = _mock_agent_for(ProposerResult(rationale="x"))
+        with (
+            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+            patch("clo.workflow.executors.get_diff_text", return_value=""),
+            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+        ):
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-        # GenericPlatformAdapter.precheck_diff returns []: pre-check passes,
-        # adversarial validator runs and (with no objections) emits ValidatorOutput.
         result = ctx.messages[0]
-        assert isinstance(result, ValidatorOutput)
-        assert result.blocked is False
+        assert isinstance(result, ProposerOutput)
+        # Adapter saw prior_failed_attempts=0 then =1.
+        assert seen_priors == [0, 1]
+        # Proposer agent invoked twice — once for the original try, once after feedback.
+        assert mock_client.as_agent.return_value.run.call_count == 2
+
+    def test_adapter_proposer_precheck_failure_retries_then_passes(self, tmp_path: Path) -> None:
+        """When ``proposer_precheck`` returns objections on the first attempt
+        but is empty on the second, the executor retries and emits
+        ``ProposerOutput`` from the clean attempt — driven by the inline
+        Check loop, not a separate validator node.
+        """
+        inp = _make_iteration_input(tmp_path)
+        inp.policy.stop_conditions.proposer_check_retry_cap = 2
+
+        objection_seq: list[list[ProposerCheckObjection]] = [
+            [ProposerCheckObjection(severity="high", message="freeze-list violation")],
+            [],
+        ]
+
+        class _RetryingAdapter(GenericPlatformAdapter):
+            def proposer_precheck(self, _diff_text, _ctx) -> list[ProposerCheckObjection]:
+                return objection_seq.pop(0) if objection_seq else []
+
+        inp.adapter = _RetryingAdapter()
+        plan = ExperimentPlan(
+            hypothesis="h",
+            target_surfaces=["prompt.main"],
+            change_strategy="s",
+            expected_impact="i",
+        )
+        msg = PlanResult(experiment_plan=plan)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+
+        mock_client = _mock_agent_for(ProposerResult(rationale="ok"))
+        with (
+            patch(
+                "clo.workflow.executors.get_diff_stat",
+                return_value=["plugin/prompts/main.md"],
+            ),
+            patch(
+                "clo.workflow.executors.get_diff_text",
+                return_value="diff content",
+            ),
+            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+        ):
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        assert isinstance(result, ProposerOutput)
+        # Two proposer runs: the second was triggered by the mechanical objection.
+        assert mock_client.as_agent.return_value.run.call_count == 2
+
+    def test_clean_first_attempt_emits_proposer_output_no_retry(self, tmp_path: Path) -> None:
+        """Generic adapter + clean diff = single attempt, ProposerOutput emitted."""
+        inp = _make_iteration_input(tmp_path)
+        plan = ExperimentPlan(
+            hypothesis="h",
+            target_surfaces=["prompt.main"],
+            change_strategy="s",
+            expected_impact="i",
+        )
+        msg = PlanResult(experiment_plan=plan)
+        ctx = MockContext()
+        store_iteration_context(ctx, inp)
+        ctx.set_state("repair_attempts", 0)
+
+        mock_client = _mock_agent_for(ProposerResult(rationale="ok"))
+        with (
+            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+            patch("clo.workflow.executors.get_diff_text", return_value=""),
+            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+        ):
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result = ctx.messages[0]
+        assert isinstance(result, ProposerOutput)
+        # Single proposer run when the first attempt is clean.
+        assert mock_client.as_agent.return_value.run.call_count == 1
 
 
 class _RecordingAdapter(GenericPlatformAdapter):
@@ -1033,10 +882,10 @@ class _RecordingAdapter(GenericPlatformAdapter):
         super().__init__()
         self.calls: list[tuple[str, str]] = []
 
-    def post_process(self, role: AgentRole, agent_output: BaseModel) -> BaseModel:
+    def post_process(self, role: AgentRole, _ctx: object, agent_output: BaseModel) -> BaseModel:
         self.calls.append((role, type(agent_output).__name__))
         # Mutate role-specific scalar fields so downstream consumers can observe scrubbing.
-        if role == "patch_proposer" and isinstance(agent_output, PatchOutput):
+        if role == "patch_proposer" and isinstance(agent_output, ProposerOutput):
             if agent_output.proposer_result is not None:
                 agent_output.proposer_result.rationale = "[scrubbed-proposer]"
         elif role == "experiment_planner" and isinstance(agent_output, PlanResult):
@@ -1083,11 +932,15 @@ class TestPostProcessHook:
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
         mock_client = _mock_agent_for(ProposerResult(rationale="raw"))
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with (
+            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+            patch("clo.workflow.executors.get_diff_text", return_value=""),
+        ):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-        assert ("patch_proposer", "PatchOutput") in adapter.calls
+        assert ("patch_proposer", "ProposerOutput") in adapter.calls
         result = ctx.messages[0]
-        assert isinstance(result, PatchOutput)
+        assert isinstance(result, ProposerOutput)
         assert result.proposer_result is not None
         assert result.proposer_result.rationale == "[scrubbed-proposer]"
 
@@ -1122,7 +975,7 @@ class TestPostProcessHook:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
-        ctx.set_state("repair_history", [])
+        ctx.set_state("failure_evaluator.repair_history", [])
         # repair_target=revise so we don't loop back to proposer
         mock_client = _mock_agent_for(
             FailureAnalysis(
@@ -1214,33 +1067,12 @@ class TestCostTrackerWiring:
         mock_client = _mock_agent_for_with_usage(
             ProposerResult(rationale="done"), input_tokens=200, output_tokens=100
         )
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
-            asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        assert tracker.total_calls == 1
-        assert tracker.total_cost_usd > 0
-
-    def test_validator_records_usage(self, tmp_path: Path) -> None:
-        from clo.llm import CostTracker
-
-        inp = _make_iteration_input(tmp_path)
-        tracker = CostTracker()
-        inp.cost_tracker = tracker
-        inp.policy.optimizer.deployment = "gpt-4o"
-
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        msg = PatchOutput(proposer_result=ProposerResult())
-
-        mock_client = _mock_agent_for_with_usage(
-            ValidatorReport(objections=[]), input_tokens=300, output_tokens=50
-        )
         with (
-            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
             patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+            patch("clo.workflow.executors.get_diff_stat", return_value=[]),
+            patch("clo.workflow.executors.get_diff_text", return_value=""),
         ):
-            asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         assert tracker.total_calls == 1
         assert tracker.total_cost_usd > 0
@@ -1288,7 +1120,7 @@ class TestCostTrackerWiring:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
-        ctx.set_state("repair_history", [])
+        ctx.set_state("failure_evaluator.repair_history", [])
 
         mock_client = _mock_agent_for_with_usage(
             FailureAnalysis(diagnosis="d", repair_target="revise", revise_direction="try other"),

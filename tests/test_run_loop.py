@@ -121,19 +121,6 @@ def _mock_planner_client() -> MagicMock:
     return client
 
 
-def _mock_validator_client() -> MagicMock:
-    """Mock client for validator: returns ValidatorReport with no objections."""
-    from clo.models.agents import ValidatorReport
-
-    response = MagicMock()
-    response.value = ValidatorReport(objections=[])
-    agent = MagicMock()
-    agent.run = AsyncMock(return_value=response)
-    client = MagicMock()
-    client.as_agent.return_value = agent
-    return client
-
-
 def _mock_patcher_client(repo_path: Path) -> MagicMock:
     """Mock client for patch_proposer: writes files to worktree and returns ProposerResult."""
     iteration: list[int] = [0]
@@ -185,13 +172,12 @@ def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
     patcher = _mock_patcher_client(plugin_repo)
     memory = _mock_memory_summarizer_client()
 
-    validator = _mock_validator_client()
-
+    # Generic adapter's proposer_check returns None — no critic agent is
+    # spawned in the default flow (PRD #16 Slice 4).
     agent_map = {
         "success-evaluator": success_eval,
         "experiment-planner": planner,
         "patch-proposer": patcher,
-        "validator": validator,
         "memory-summarizer": memory,
     }
 
@@ -240,18 +226,19 @@ class TestAbandonedOutcome:
         """All workflow iterations return Abandoned → loop stops at max_abandoned_iterations."""
         from unittest.mock import AsyncMock
 
-        from clo.workflow.messages import IterationOutput
+        from clo.messages import IterationOutput
 
         # Lower the cap so the test runs quickly.
         policy_path = plugin_repo / "clo" / "policy.yaml"
         policy_path.write_text(policy_path.read_text() + "  max_abandoned_iterations: 2\n")
         add_and_commit("lower max_abandoned_iterations", cwd=plugin_repo)
 
+        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
+
         async def always_abandon(_input: Any) -> IterationOutput:
             return IterationOutput(
                 kind="abandoned",
-                abandon_reason="validator-burnout",
-                failure_diagnosis="forced abandon",
+                abandon_envelope=ProposerCheckBurnoutPayload(llm_prose="forced abandon"),
             )
 
         ctx = PluginContext.load(plugin_repo)
@@ -273,7 +260,7 @@ class TestAbandonedOutcome:
         records = get_experiment_log(branch, cwd=plugin_repo)
         abandons = [r for r in records if r.outcome == "abandoned"]
         assert len(abandons) == 2
-        assert all(r.abandon_reason == "validator-burnout" for r in abandons)
+        assert all(r.abandon_reason == "proposer_check_burnout" for r in abandons)
         # CLO-Output-Dir is populated on the marker commit.
         assert all(r.output_subpath.startswith("run-abandon-001/") for r in abandons)
 

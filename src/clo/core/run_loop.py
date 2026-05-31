@@ -29,10 +29,10 @@ from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
 from clo.llm import CostTracker
+from clo.messages import IterationInput
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord, RunState, RunStatus
 from clo.models.policy import Policy
-from clo.workflow.messages import IterationInput
 from clo.workflow.workflow import run_iteration
 
 
@@ -180,11 +180,18 @@ async def _optimize_async(config: RunConfig) -> RunResult:
 
         if result.kind == "abandoned":
             # Marker commit; abandoned iterations do not consume max_iterations.
+            # The envelope is the single source of truth for the reason — its
+            # discriminator drives the CLO-Abandoned trailer and the progress
+            # log, so workflow and run-loop can never drift on the spelling.
+            envelope = result.abandon_envelope
+            if envelope is None:
+                stop_reason = "Workflow abandoned iteration without envelope"
+                break
+            reason = envelope.reason
             sha = commit_abandoned(
                 run_id=run_id,
                 experiment_id=exp_id,
-                reason=result.abandon_reason or "unknown",
-                diagnosis=result.failure_diagnosis,
+                envelope=envelope,
                 output_subpath=output_subpath,
                 cwd=repo_path,
             )
@@ -197,7 +204,8 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     hypothesis="",
                     change_description="",
                     commit_sha=sha,
-                    abandon_reason=result.abandon_reason or "unknown",
+                    abandon_reason=reason,
+                    abandon_envelope=envelope,
                     output_subpath=output_subpath,
                 )
             )
@@ -211,10 +219,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 ProgressEvent(
                     run_id=run_id,
                     phase="abandoned",
-                    message=(
-                        f"{exp_id} abandoned ({result.abandon_reason}); "
-                        f"abandoned_count={abandoned_count}"
-                    ),
+                    message=(f"{exp_id} abandoned ({reason}); abandoned_count={abandoned_count}"),
                 )
             )
             continue

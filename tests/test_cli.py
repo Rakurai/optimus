@@ -43,24 +43,29 @@ class TestScaffold:
 
     def test_scaffold_passes_validate(self, work_dir: Path) -> None:
         runner.invoke(app, ["scaffold", "test-plugin"])
-        result = runner.invoke(app, ["validate", "--plugin-dir", str(work_dir / "test-plugin")])
+        result = runner.invoke(
+            app, ["scaffold-check", "--plugin-dir", str(work_dir / "test-plugin")]
+        )
         assert result.exit_code == 0
 
 
 class TestValidate:
     def test_valid_plugin(self, work_dir: Path) -> None:
         runner.invoke(app, ["scaffold", "valid-plugin"])
-        result = runner.invoke(app, ["validate", "--plugin-dir", str(work_dir / "valid-plugin")])
+        result = runner.invoke(
+            app, ["scaffold-check", "--plugin-dir", str(work_dir / "valid-plugin")]
+        )
         assert result.exit_code == 0
 
     def test_missing_manifest(self, work_dir: Path) -> None:
-        result = runner.invoke(app, ["validate", "--plugin-dir", str(work_dir)])
+        result = runner.invoke(app, ["scaffold-check", "--plugin-dir", str(work_dir)])
         assert result.exit_code == 1
 
     def test_json_output(self, work_dir: Path) -> None:
         runner.invoke(app, ["scaffold", "json-plugin"])
         result = runner.invoke(
-            app, ["validate", "--plugin-dir", str(work_dir / "json-plugin"), "--output", "json"]
+            app,
+            ["scaffold-check", "--plugin-dir", str(work_dir / "json-plugin"), "--output", "json"],
         )
         assert result.exit_code == 0
         data = json.loads(result.stdout)

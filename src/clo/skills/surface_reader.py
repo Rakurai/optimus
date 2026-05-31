@@ -4,7 +4,7 @@ from pathlib import Path
 
 from agent_framework import Skill
 
-from clo.core.validator import is_path_in_surface
+from clo.core.proposer_precheck import is_path_in_surface
 from clo.models.manifest import Manifest
 
 surface_reader = Skill(

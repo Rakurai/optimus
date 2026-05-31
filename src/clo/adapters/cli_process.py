@@ -10,7 +10,7 @@ from clo.models.manifest import Manifest
 
 
 class CLIProcessAdapter:
-    def validate(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
+    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
         errors: list[ValidationError] = []
 
         # Check for runner.py first (new two-script contract), fall back to evaluator.py

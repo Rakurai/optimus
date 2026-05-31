@@ -10,17 +10,24 @@ if TYPE_CHECKING:
     from agent_framework import Agent, ContextProvider, Skill
 
 
-SYSTEM_PROMPT = files("clo.prompts").joinpath("validator.md").read_text()
+SYSTEM_PROMPT = files("clo.prompts").joinpath("proposer_critic.md").read_text()
 
 
-def create_validator_agent(
+def create_proposer_critic(
     deployment: str,
     skills: Sequence[Skill],
     context_providers: Sequence[ContextProvider] = (),
     addendum: str = "",
 ) -> Agent:
+    """Create the adversarial proposer-critic agent.
+
+    Invoked as the LLM portion of the proposer Role's Check stage (PRD #16).
+    Reviews the candidate diff for rule violations the mechanical pre-check
+    cannot see. Output is **free prose** (PRD #16 Slice 4) — advisory,
+    delivered verbatim as the proposer's next-attempt Feedback.
+    """
     return create_agent(
-        name="validator",
+        name="proposer-critic",
         instructions=SYSTEM_PROMPT,
         deployment=deployment,
         skills=skills,

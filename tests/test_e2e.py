@@ -85,19 +85,17 @@ def _patch_agents():
         )
     )
 
-    from clo.models.agents import ValidatorReport
-
-    validator = _mock_agent_for(ValidatorReport(objections=[]))
-
     from clo.models.agents import Lesson, MemoryUpdate
 
     memory = _mock_agent_for(MemoryUpdate(lessons=[Lesson(title="t", body="b")]))
 
+    # GenericPlatformAdapter.proposer_check returns None — no critic LLM is
+    # invoked from the proposer Role's Check stage in the default flow
+    # (PRD #16 Slice 4). Adapters that want a critic spawn one themselves.
     agent_map = {
         "success-evaluator": success_eval,
         "experiment-planner": planner,
         "patch-proposer": patcher,
-        "validator": validator,
         "memory-summarizer": memory,
     }
 
@@ -424,5 +422,5 @@ class TestScaffoldValidateRoundtrip:
 
         manifest = Manifest.model_validate_json((scaffolded / "clo" / "manifest.json").read_text())
         adapter = GenericPlatformAdapter()
-        errors = adapter.validate(scaffolded, manifest)
+        errors = adapter.scaffold_check(scaffolded, manifest)
         assert errors == []

@@ -50,13 +50,13 @@ class TestValidate:
 
         adapter = CLIProcessAdapter()
         manifest = _make_manifest()
-        errors = adapter.validate(plugin_dir, manifest)
+        errors = adapter.scaffold_check(plugin_dir, manifest)
         assert errors == []
 
     def test_missing_evaluator(self, plugin_dir: Path) -> None:
         adapter = CLIProcessAdapter()
         manifest = _make_manifest(evaluator="clo/missing.py")
-        errors = adapter.validate(plugin_dir, manifest)
+        errors = adapter.scaffold_check(plugin_dir, manifest)
         assert len(errors) == 1
         assert "not found" in errors[0].message.lower()
 
@@ -66,7 +66,7 @@ class TestValidate:
 
         adapter = CLIProcessAdapter()
         manifest = _make_manifest(entrypoint="plugin/missing.py")
-        errors = adapter.validate(plugin_dir, manifest)
+        errors = adapter.scaffold_check(plugin_dir, manifest)
         assert len(errors) == 1
         assert "entrypoint" in errors[0].message.lower()
 

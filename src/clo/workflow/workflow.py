@@ -4,6 +4,16 @@ from __future__ import annotations
 
 from agent_framework import InMemoryCheckpointStorage, Workflow, WorkflowBuilder
 
+from clo.messages import (
+    AbandonSignal,
+    FailureEvalOutput,
+    IterationInput,
+    IterationOutput,
+    ProposerOutput,
+    RepairRequest,
+    RouterOutput,
+)
+
 from .executors import (
     evaluation_executor,
     experiment_planner_executor,
@@ -13,48 +23,35 @@ from .executors import (
     result_router_executor,
     runner_executor,
     success_evaluator_executor,
-    validator_executor,
-)
-from .messages import (
-    AbandonSignal,
-    IterationInput,
-    IterationOutput,
-    RouterOutput,
-    ValidatorOutput,
 )
 
 
 def build_iteration_workflow() -> Workflow:
+    """Wire the iteration graph.
+
+    The proposer Role's Check stage runs inline within ``patch_proposer_executor``
+    (PRD #16 Slice 4) — there is no separate validator node. The proposer
+    emits ``ProposerOutput`` to the runner on success or ``AbandonSignal``
+    straight to memory on Check burnout.
+    """
     return (
         WorkflowBuilder(
             start_executor=experiment_planner_executor,
             checkpoint_storage=InMemoryCheckpointStorage(),
         )
         .add_edge(experiment_planner_executor, patch_proposer_executor)
-        .add_edge(patch_proposer_executor, validator_executor)
-        # Validator passes → runner; validator blocks → patch_proposer (bounded retry).
+        # Proposer → runner on success; proposer → memory on Check burnout.
         .add_edge(
-            validator_executor,
-            runner_executor,
-            condition=lambda msg: isinstance(msg, ValidatorOutput),
-        )
-        .add_edge(
-            validator_executor,
             patch_proposer_executor,
-            condition=lambda msg: hasattr(msg, "experiment_plan"),
-        )
-        # Validator-burnout (emitted by runner_executor when its incoming
-        # ValidatorOutput carries burnout=True) routes straight to memory.
-        .add_edge(
             runner_executor,
+            condition=lambda msg: isinstance(msg, ProposerOutput),
+        )
+        .add_edge(
+            patch_proposer_executor,
             memory_summarizer_executor,
             condition=lambda msg: isinstance(msg, AbandonSignal),
         )
-        .add_edge(
-            runner_executor,
-            result_router_executor,
-            condition=lambda msg: not isinstance(msg, AbandonSignal),
-        )
+        .add_edge(runner_executor, result_router_executor)
         # Success path: comparable output → evaluation → success_evaluator → memory
         .add_edge(
             result_router_executor,
@@ -69,19 +66,17 @@ def build_iteration_workflow() -> Workflow:
             failure_evaluator_executor,
             condition=lambda msg: isinstance(msg, RouterOutput) and not msg.comparable,
         )
-        # Repair loop: failure_evaluator → patch_proposer (when repair_target == "repair")
+        # Repair loop: failure_evaluator → patch_proposer (typed RepairRequest)
         .add_edge(
             failure_evaluator_executor,
             patch_proposer_executor,
-            condition=lambda msg: hasattr(msg, "experiment_plan"),
+            condition=lambda msg: isinstance(msg, RepairRequest),
         )
         # Revise / burnout path: failure_evaluator → memory_summarizer
         .add_edge(
             failure_evaluator_executor,
             memory_summarizer_executor,
-            condition=lambda msg: (
-                hasattr(msg, "failure_analysis") or isinstance(msg, AbandonSignal)
-            ),
+            condition=lambda msg: isinstance(msg, AbandonSignal | FailureEvalOutput),
         )
         .build()
     )

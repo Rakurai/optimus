@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 
-from clo.core.validator import (
+from clo.core.proposer_precheck import (
     check_surface_compliance,
     check_syntax,
     is_path_in_surface,

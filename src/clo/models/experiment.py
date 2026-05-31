@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from clo.models.abandon_envelope import AbandonedEnvelope
+
 
 class CommitTrailers(BaseModel):
     run_id: str = Field(alias="CLO-Run")
@@ -32,6 +34,7 @@ class ExperimentRecord(BaseModel):
     commit_sha: str = ""
     repair_attempts: int = 0
     abandon_reason: str = ""
+    abandon_envelope: AbandonedEnvelope | None = None
     output_subpath: str = ""
 
 
