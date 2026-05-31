@@ -233,11 +233,12 @@ class TestAbandonedOutcome:
         policy_path.write_text(policy_path.read_text() + "  max_abandoned_iterations: 2\n")
         add_and_commit("lower max_abandoned_iterations", cwd=plugin_repo)
 
+        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
+
         async def always_abandon(_input: Any) -> IterationOutput:
             return IterationOutput(
                 kind="abandoned",
-                abandon_reason="proposer_check_burnout",
-                failure_diagnosis="forced abandon",
+                abandon_envelope=ProposerCheckBurnoutPayload(llm_prose="forced abandon"),
             )
 
         ctx = PluginContext.load(plugin_repo)

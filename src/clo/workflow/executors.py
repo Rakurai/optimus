@@ -31,6 +31,7 @@ from clo.agents.memory_summarizer import create_memory_summarizer_agent
 from clo.agents.patch_proposer import create_patch_proposer_agent
 from clo.agents.success_evaluator import create_success_evaluator_agent
 from clo.core.abandon_envelope import (
+    AbandonedEnvelope,
     ProposerCheckBurnoutPayload,
     RepairBurnoutPayload,
     RoleMalformedPayload,
@@ -432,14 +433,7 @@ async def patch_proposer_executor(
             llm_prose=outcome.final_feedback,
             proposer_attempts=outcome.attempts_used,
         )
-        await ctx.send_message(
-            AbandonSignal(
-                reason="proposer_check_burnout",
-                diagnosis=outcome.final_feedback,
-                proposer_result=outcome.proposer_result,
-                envelope=envelope,
-            )
-        )
+        await ctx.send_message(AbandonSignal(envelope=envelope))
         return
 
     assert isinstance(outcome, ProposerCheckPassed)
@@ -667,12 +661,9 @@ async def failure_evaluator_executor(
     analysis = response.value
 
     if analysis is None:
-        # Malformed output — abandon iteration with marker reason.
+        # Malformed output — abandon iteration with the typed envelope.
         await ctx.send_message(
             AbandonSignal(
-                reason="analyst-malformed",
-                diagnosis="Failure evaluator produced no parseable output.",
-                proposer_result=msg.proposer_result,
                 envelope=RoleMalformedPayload(
                     reason="failure_evaluator_malformed",
                     last_raw_output="",
@@ -694,9 +685,6 @@ async def failure_evaluator_executor(
         # Repair-burnout: abandon iteration rather than commit a forced revise.
         await ctx.send_message(
             AbandonSignal(
-                reason="repair-burnout",
-                diagnosis=failure_eval.failure_analysis.diagnosis,
-                proposer_result=msg.proposer_result,
                 envelope=RepairBurnoutPayload(
                     final_failure=failure_eval.failure_analysis,
                     repair_attempts=repair_attempts,
@@ -793,14 +781,36 @@ def _build_memory_summarizer_prompt(
         )
         return prompt, _ReviseMemoryContextProvider(prompt)
 
-    # AbandonSignal
+    # AbandonSignal — derive a free-prose diagnosis from the typed envelope.
     prompt = _MEMORY_ABANDONED_USER_TMPL.format_map(
         {
-            "reason": msg.reason,
-            "diagnosis": msg.diagnosis or "(no diagnosis)",
+            "reason": msg.envelope.reason,
+            "diagnosis": _envelope_diagnosis(msg.envelope) or "(no diagnosis)",
         }
     )
     return prompt, _AbandonedMemoryContextProvider(prompt)
+
+
+def _envelope_diagnosis(envelope: AbandonedEnvelope) -> str:
+    """Render an abandon envelope as the free-prose ``diagnosis`` field that
+    the memory-summarizer prompt and the deterministic fallback marker use.
+
+    Each variant of the discriminated union owns slightly different fields;
+    this helper centralizes that rendering so callers never reach into the
+    union directly.
+    """
+    if isinstance(envelope, ProposerCheckBurnoutPayload):
+        return envelope.llm_prose
+    if isinstance(envelope, RepairBurnoutPayload):
+        return envelope.final_failure.diagnosis
+    if isinstance(envelope, RoleMalformedPayload):
+        snippet = envelope.last_raw_output[:200].replace("\n", " ").strip()
+        return (
+            f"{envelope.reason}: no parseable output (raw: {snippet})"
+            if snippet
+            else f"{envelope.reason}: no parseable output."
+        )
+    return ""
 
 
 def _fallback_memory_update(
@@ -830,12 +840,14 @@ def _fallback_memory_update(
             ]
         )
     # AbandonSignal: marker line per PRD §"Workflow control flow".
+    reason = msg.envelope.reason
+    diagnosis = _envelope_diagnosis(msg.envelope)
     return MemoryUpdate(
         failed_directions=[
             FailedDirection(
-                title=f"[abandoned: {msg.reason}]",
-                body=msg.diagnosis or "(no diagnosis)",
-                reason=msg.reason,
+                title=f"[abandoned: {reason}]",
+                body=diagnosis or "(no diagnosis)",
+                reason=reason,
             )
         ]
     )
@@ -979,12 +991,12 @@ async def memory_summarizer_executor(
         mem_update = _fallback_memory_update(msg, record_hypothesis)
 
     if isinstance(msg, AbandonSignal):
-        mem_update = _ensure_abandoned_marker(mem_update, msg.reason, msg.diagnosis)
+        mem_update = _ensure_abandoned_marker(
+            mem_update, msg.envelope.reason, _envelope_diagnosis(msg.envelope)
+        )
         await ctx.yield_output(
             IterationOutput(
                 kind="abandoned",
-                abandon_reason=msg.reason,
-                failure_diagnosis=msg.diagnosis,
                 memory_update=mem_update,
                 abandon_envelope=msg.envelope,
             )

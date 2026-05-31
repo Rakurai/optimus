@@ -265,8 +265,11 @@ class TestPatchProposerExecutor:
 
         result = ctx.messages[0]
         assert isinstance(result, AbandonSignal)
-        assert result.reason == "proposer_check_burnout"
-        assert "no parseable output" in (result.diagnosis or "")
+        assert result.envelope.reason == "proposer_check_burnout"
+        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
+
+        assert isinstance(result.envelope, ProposerCheckBurnoutPayload)
+        assert "no parseable output" in result.envelope.llm_prose
 
 
 class TestSuccessEvaluatorExecutor:
@@ -406,7 +409,7 @@ class TestFailureEvaluatorExecutor:
         result = ctx.messages[0]
         # Burnout → AbandonSignal, not repair loop or commit.
         assert isinstance(result, AbandonSignal)
-        assert result.reason == "repair-burnout"
+        assert result.envelope.reason == "repair_burnout"
 
     def test_handles_none_response_as_revise(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
@@ -431,7 +434,7 @@ class TestFailureEvaluatorExecutor:
 
         result = ctx.messages[0]
         assert isinstance(result, AbandonSignal)
-        assert result.reason == "analyst-malformed"
+        assert result.envelope.reason == "failure_evaluator_malformed"
 
 
 class TestMemorySummarizerExecutor:
@@ -508,8 +511,11 @@ class TestMemorySummarizerExecutor:
         assert output.stop_recommendation is True
 
     def test_abandon_signal_emits_abandoned_iteration_output(self, tmp_path: Path) -> None:
+        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
+
         inp = _make_iteration_input(tmp_path)
-        msg = AbandonSignal(reason="proposer_check_burnout", diagnosis="surface violation")
+        envelope = ProposerCheckBurnoutPayload(llm_prose="surface violation")
+        msg = AbandonSignal(envelope=envelope)
         ctx = MockContext()
         store_iteration_context(ctx, inp)
 
@@ -518,14 +524,24 @@ class TestMemorySummarizerExecutor:
         output = ctx.outputs[0]
         assert isinstance(output, IterationOutput)
         assert output.kind == "abandoned"
-        assert output.abandon_reason == "proposer_check_burnout"
-        assert output.failure_diagnosis == "surface violation"
+        assert output.abandon_envelope is envelope
         assert output.experiment_record is None
 
     def test_abandoned_outcome_produces_failed_direction_with_marker(self, tmp_path: Path) -> None:
         """Abandoned iterations write to failed_directions.md with the [abandoned: <reason>] marker."""
+        from clo.models.abandon_envelope import RepairBurnoutPayload
+        from clo.models.agents import FailureAnalysis as _FA
+
         inp = _make_iteration_input(tmp_path)
-        msg = AbandonSignal(reason="repair-burnout", diagnosis="three repairs all failed")
+        msg = AbandonSignal(
+            envelope=RepairBurnoutPayload(
+                final_failure=_FA(
+                    diagnosis="three repairs all failed",
+                    repair_target="repair",
+                ),
+                repair_attempts=3,
+            )
+        )
         ctx = MockContext()
         store_iteration_context(ctx, inp)
 
@@ -537,7 +553,7 @@ class TestMemorySummarizerExecutor:
         assert len(output.memory_update.failed_directions) >= 1
         # Marker is the discriminator the planner reads to spot abandon patterns.
         assert any(
-            d.title.startswith("[abandoned: repair-burnout]")
+            d.title.startswith("[abandoned: repair_burnout]")
             for d in output.memory_update.failed_directions
         )
 
@@ -730,8 +746,11 @@ class TestProposerRoleCheckStage:
 
         result = ctx.messages[0]
         assert isinstance(result, AbandonSignal)
-        assert result.reason == "proposer_check_burnout"
-        assert "still bad" in (result.diagnosis or "")
+        assert result.envelope.reason == "proposer_check_burnout"
+        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
+
+        assert isinstance(result.envelope, ProposerCheckBurnoutPayload)
+        assert "still bad" in result.envelope.llm_prose
 
     def test_adapter_objection_is_retried_then_passes(self, tmp_path: Path) -> None:
         """First adapter call returns feedback, second returns None — the

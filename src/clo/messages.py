@@ -128,25 +128,20 @@ class SuccessEvalOutput:
     )
 
 
-@dataclass
+@dataclass(frozen=True)
 class AbandonSignal:
     """Routes a burnout/abandon condition straight to the memory summarizer.
 
-    Emitted by the proposer Role's Check stage at burnout (PRD #16 Slice 4 —
-    ``proposer_check_burnout``), by the failure_evaluator at the repair cap
-    (``repair-burnout``), and by an LLM role when it returns no parseable
-    output (``*_malformed``).
-
-    ``envelope`` carries the structured discriminated-union payload (PRD
-    Slice 5) that the run-loop hands to ``commit_abandoned``. ``reason`` /
-    ``diagnosis`` remain as free-prose summaries for the memory summarizer
-    prompt and progress log.
+    Emitted by the proposer Role's Check stage at burnout (PRD #16 Slice 4),
+    by the failure_evaluator at the repair cap, and by an LLM role when it
+    returns no parseable output. The discriminated-union ``envelope`` is the
+    single source of truth for *why* the iteration was abandoned — its
+    ``reason`` literal drives the ``CLO-Abandoned`` trailer, the prompt
+    template, and the memory marker title. There is no parallel free-prose
+    ``reason``/``diagnosis`` to drift away from it.
     """
 
-    reason: str
-    diagnosis: str = ""
-    proposer_result: ProposerResult | None = None
-    envelope: AbandonedEnvelope | None = None
+    envelope: AbandonedEnvelope
 
 
 @dataclass
@@ -182,8 +177,9 @@ class ProposerOutput:
     The proposer's Check stage is run inline within ``patch_proposer_executor``
     (PRD #16 Slice 4 — Role-with-Check loop). When this message is emitted, the
     in-loop bounded-retry budget passed without burnout; the runner can execute.
-    On Check burnout the executor emits ``AbandonSignal(reason="proposer_check_burnout")``
-    instead and ``ProposerOutput`` is never produced for that iteration.
+    On Check burnout the executor emits ``AbandonSignal`` carrying a
+    ``ProposerCheckBurnoutPayload`` instead and ``ProposerOutput`` is never
+    produced for that iteration.
     """
 
     proposer_result: ProposerResult | None = None
@@ -221,10 +217,16 @@ class EvalOutput:
 class IterationOutput:
     """Workflow → run-loop iteration result.
 
-    Models the `IterationOutcome` discriminated union from the PRD:
-    `kind="committed"` carries an `experiment_record`; `kind="abandoned"`
-    carries an `abandon_reason` (`repair-burnout`, `proposer_check_burnout`,
-    `analyst-malformed`). Both kinds may carry a `memory_update`.
+    Models the ``IterationOutcome`` discriminated union from the PRD:
+
+    * ``kind="committed"`` carries an ``experiment_record``.
+    * ``kind="abandoned"`` carries an ``abandon_envelope`` — the typed
+      payload whose ``reason`` literal is the on-disk discriminator. The
+      run-loop derives the ``CLO-Abandoned`` trailer and progress text from
+      ``abandon_envelope.reason``; there is no separate prose ``reason`` /
+      ``diagnosis`` field to keep in sync.
+
+    Both kinds may carry a ``memory_update``.
     """
 
     experiment_record: ExperimentRecord | None = None
@@ -232,6 +234,4 @@ class IterationOutput:
     stop_recommendation: bool = False
     stop_reason: str = ""
     kind: str = "committed"  # "committed" | "abandoned"
-    abandon_reason: str = ""
-    failure_diagnosis: str = ""
     abandon_envelope: AbandonedEnvelope | None = None
