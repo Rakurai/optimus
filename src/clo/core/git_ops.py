@@ -10,6 +10,8 @@ from pathlib import Path
 
 import git
 
+from clo.core.abandon_envelope import AbandonedEnvelope
+from clo.core.abandon_envelope import write as write_abandon_envelope
 from clo.core.experiment_history import (
     RawCommit,
     derive_experiment_log,
@@ -230,23 +232,21 @@ def commit_abandoned(
     *,
     run_id: str,
     experiment_id: str,
-    reason: str,
-    diagnosis: str = "",
+    envelope: AbandonedEnvelope,
     output_subpath: str = "",
     cwd: Path,
 ) -> str:
-    """Marker commit for an abandoned iteration.
+    """Marker commit for an abandoned iteration (PRD #16 Slice 5).
 
-    Reasons: ``repair-burnout``, ``proposer_check_burnout``, ``analyst-malformed``.
-    The marker carries `CLO-Outcome: abandoned`, `CLO-Abandoned: <reason>`,
-    and (when set) `CLO-Output-Dir: <subpath>` so forensic tooling can find
-    iteration artifacts after the worktree is torn down.
+    The body is a fenced JSON block produced by ``abandon_envelope.write``;
+    the ``CLO-Outcome: abandoned`` and ``CLO-Abandoned: <reason>`` trailers
+    survive for cheap routing. ``CLO-Output-Dir`` (when set) lets forensic
+    tooling locate iteration artifacts after the worktree is torn down.
     """
+    reason = envelope.reason
     subject = f"clo-abandoned: {experiment_id} ({reason})"
 
-    body_parts = [f"Reason: {reason}"]
-    if diagnosis:
-        body_parts.append(f"Diagnosis:\n{diagnosis}")
+    body = write_abandon_envelope(envelope)
 
     trailer_lines = [
         f"CLO-Run: {run_id}",
@@ -256,7 +256,7 @@ def commit_abandoned(
     ]
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
-    message = f"{subject}\n\n" + "\n\n".join(body_parts) + "\n\n" + "\n".join(trailer_lines)
+    message = f"{subject}\n\n{body}\n\n" + "\n".join(trailer_lines)
 
     repo = _repo(cwd)
     try:

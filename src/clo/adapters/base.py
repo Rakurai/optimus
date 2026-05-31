@@ -5,8 +5,15 @@ from typing import TYPE_CHECKING, Literal, Protocol
 
 from pydantic import BaseModel
 
+from clo.models.abandon_envelope import ProposerCheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
+
+__all__ = [
+    "AgentRole",
+    "PlatformAdapter",
+    "ProposerCheckObjection",
+]
 
 if TYPE_CHECKING:
     from agent_framework import ContextProvider
@@ -30,20 +37,6 @@ AgentRole = Literal[
     "experiment_planner",
     "memory_summarizer",
 ]
-
-
-class ProposerCheckObjection(BaseModel):
-    """Objection emitted by an adapter's ``proposer_precheck`` hook (and by
-    the framework-floor mechanical pre-check rendered through the same shape).
-
-    Schema is intentionally minimal: ``severity`` + ``message``. Platform
-    adapters render any structured detail (frozen-key violations, freeze-list
-    drift, node renumber) into ``message``. ``high`` severity blocks the
-    proposer; medium/low are recorded but do not stop progression.
-    """
-
-    severity: Literal["high", "medium", "low"]
-    message: str
 
 
 class PlatformAdapter(Protocol):

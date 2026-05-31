@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from clo.models.abandon_envelope import AbandonedEnvelope
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
@@ -133,13 +134,19 @@ class AbandonSignal:
 
     Emitted by the proposer Role's Check stage at burnout (PRD #16 Slice 4 —
     ``proposer_check_burnout``), by the failure_evaluator at the repair cap
-    (``repair-burnout``), and by the failure_evaluator when the analyst LLM
-    returns no parseable output (``analyst-malformed``).
+    (``repair-burnout``), and by an LLM role when it returns no parseable
+    output (``*_malformed``).
+
+    ``envelope`` carries the structured discriminated-union payload (PRD
+    Slice 5) that the run-loop hands to ``commit_abandoned``. ``reason`` /
+    ``diagnosis`` remain as free-prose summaries for the memory summarizer
+    prompt and progress log.
     """
 
-    reason: str  # "repair-burnout" | "proposer_check_burnout" | "analyst-malformed"
+    reason: str
     diagnosis: str = ""
     proposer_result: ProposerResult | None = None
+    envelope: AbandonedEnvelope | None = None
 
 
 @dataclass
@@ -227,3 +234,4 @@ class IterationOutput:
     kind: str = "committed"  # "committed" | "abandoned"
     abandon_reason: str = ""
     failure_diagnosis: str = ""
+    abandon_envelope: AbandonedEnvelope | None = None

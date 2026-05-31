@@ -30,6 +30,11 @@ from clo.agents.failure_evaluator import create_failure_evaluator_agent
 from clo.agents.memory_summarizer import create_memory_summarizer_agent
 from clo.agents.patch_proposer import create_patch_proposer_agent
 from clo.agents.success_evaluator import create_success_evaluator_agent
+from clo.core.abandon_envelope import (
+    ProposerCheckBurnoutPayload,
+    RepairBurnoutPayload,
+    RoleMalformedPayload,
+)
 from clo.core.git_ops import experiment_branch_name, get_diff_stat, get_diff_text
 from clo.core.proposer_precheck import check_surface_compliance, check_syntax
 from clo.core.proposer_role_loop import (
@@ -423,11 +428,16 @@ async def patch_proposer_executor(
     )
 
     if isinstance(outcome, ProposerCheckBurnout):
+        envelope = ProposerCheckBurnoutPayload(
+            llm_prose=outcome.final_feedback,
+            proposer_attempts=outcome.attempts_used,
+        )
         await ctx.send_message(
             AbandonSignal(
                 reason="proposer_check_burnout",
                 diagnosis=outcome.final_feedback,
                 proposer_result=outcome.proposer_result,
+                envelope=envelope,
             )
         )
         return
@@ -663,6 +673,11 @@ async def failure_evaluator_executor(
                 reason="analyst-malformed",
                 diagnosis="Failure evaluator produced no parseable output.",
                 proposer_result=msg.proposer_result,
+                envelope=RoleMalformedPayload(
+                    reason="failure_evaluator_malformed",
+                    last_raw_output="",
+                    retry_count=0,
+                ),
             )
         )
         return
@@ -682,6 +697,10 @@ async def failure_evaluator_executor(
                 reason="repair-burnout",
                 diagnosis=failure_eval.failure_analysis.diagnosis,
                 proposer_result=msg.proposer_result,
+                envelope=RepairBurnoutPayload(
+                    final_failure=failure_eval.failure_analysis,
+                    repair_attempts=repair_attempts,
+                ),
             )
         )
         return
@@ -967,6 +986,7 @@ async def memory_summarizer_executor(
                 abandon_reason=msg.reason,
                 failure_diagnosis=msg.diagnosis,
                 memory_update=mem_update,
+                abandon_envelope=msg.envelope,
             )
         )
         return

@@ -40,7 +40,29 @@ def history(
             typer.echo("No experiments found.")
             return
         for r in records:
+            if r.outcome == "abandoned":
+                detail = _format_abandoned_history_line(r.abandon_envelope, r.abandon_reason)
+                typer.echo(f"[!] {r.experiment_id}: abandoned ({r.abandon_reason}) — {detail}")
+                continue
             marker = "+" if r.outcome == "success" else "-"
             typer.echo(
                 f"[{marker}] {r.experiment_id}: {r.hypothesis} ({r.primary_metric}: {r.primary_before} → {r.primary_after})"
             )
+
+
+def _format_abandoned_history_line(envelope: object, reason: str) -> str:
+    from clo.models.abandon_envelope import (
+        ProposerCheckBurnoutPayload,
+        RepairBurnoutPayload,
+        RoleMalformedPayload,
+    )
+
+    if isinstance(envelope, ProposerCheckBurnoutPayload):
+        n_objections = len(envelope.objections)
+        return f"{envelope.proposer_attempts} attempts, {n_objections} objection(s)"
+    if isinstance(envelope, RepairBurnoutPayload):
+        return f"{envelope.repair_attempts} repairs: {envelope.final_failure.diagnosis[:60]}"
+    if isinstance(envelope, RoleMalformedPayload):
+        snippet = envelope.last_raw_output[:60].replace("\n", " ")
+        return f"malformed output: {snippet}"
+    return reason or "unknown"

@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from clo.core.abandon_envelope import AbandonEnvelopeDecodeError
+from clo.core.abandon_envelope import read as read_abandon_envelope
 from clo.models.experiment import ExperimentRecord
 from clo.models.policy import Policy
 
@@ -74,6 +76,16 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
 
     metrics_before, metrics_after = _parse_result_section(sections.get("Result", []))
 
+    envelope = None
+    if outcome == "abandoned":
+        try:
+            envelope = read_abandon_envelope(message)
+        except AbandonEnvelopeDecodeError:
+            # Pre-cutover prose-only abandoned commits: trailers still tell us
+            # the iteration was abandoned and why; the structured payload is
+            # simply unavailable.
+            envelope = None
+
     return ExperimentRecord(
         run_id=run_id,
         experiment_id=experiment_id,
@@ -88,6 +100,7 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         primary_after=primary_after,
         commit_sha=sha,
         abandon_reason=abandon_reason,
+        abandon_envelope=envelope,
         output_subpath=output_subpath,
     )
 

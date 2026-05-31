@@ -8,6 +8,12 @@ from pydantic import BaseModel
 from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
+from clo.core.abandon_envelope import (
+    AbandonedEnvelope,
+    ProposerCheckBurnoutPayload,
+    RepairBurnoutPayload,
+    RoleMalformedPayload,
+)
 from clo.core.experiment_history import derive_best_experiment, derive_stall_count
 from clo.core.git_ops import (
     add_and_commit,
@@ -30,6 +36,7 @@ from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
 from clo.llm import CostTracker
 from clo.messages import IterationInput
+from clo.models.agents import FailureAnalysis
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord, RunState, RunStatus
 from clo.models.policy import Policy
@@ -180,11 +187,14 @@ async def _optimize_async(config: RunConfig) -> RunResult:
 
         if result.kind == "abandoned":
             # Marker commit; abandoned iterations do not consume max_iterations.
+            envelope = result.abandon_envelope or _envelope_from_legacy_reason(
+                result.abandon_reason or "unknown",
+                result.failure_diagnosis,
+            )
             sha = commit_abandoned(
                 run_id=run_id,
                 experiment_id=exp_id,
-                reason=result.abandon_reason or "unknown",
-                diagnosis=result.failure_diagnosis,
+                envelope=envelope,
                 output_subpath=output_subpath,
                 cwd=repo_path,
             )
@@ -267,6 +277,26 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         total_cost_usd=cost_tracker.total_cost_usd,
         experiments=history,
     )
+
+
+def _envelope_from_legacy_reason(reason: str, diagnosis: str) -> AbandonedEnvelope:
+    """Map a workflow-emitted ``abandon_reason`` string onto the typed envelope.
+
+    The workflow only sets ``IterationOutput.abandon_envelope`` when it has
+    the structured payload at hand. This fallback covers older test stubs
+    and any future callsite that hasn't been threaded through yet, so that
+    ``commit_abandoned`` always sees a typed envelope.
+    """
+    if reason == "proposer_check_burnout":
+        return ProposerCheckBurnoutPayload(llm_prose=diagnosis)
+    if reason in ("repair-burnout", "repair_burnout"):
+        return RepairBurnoutPayload(
+            final_failure=FailureAnalysis(diagnosis=diagnosis or "unknown", repair_target="repair")
+        )
+    # Default: treat anything else (analyst-malformed, unknown) as a
+    # role-malformed payload.
+    role_reason = "failure_evaluator_malformed" if "analyst" in reason else "proposer_malformed"
+    return RoleMalformedPayload(reason=role_reason, last_raw_output=diagnosis)
 
 
 def derive_run_state(branch: str, policy: Policy, *, cwd: Path) -> RunState:
