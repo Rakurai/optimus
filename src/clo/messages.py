@@ -167,9 +167,19 @@ class FailureEvalOutput:
 
 @dataclass
 class PlanResult:
+    """Edge into ``patch_proposer_executor``.
+
+    Carries the experiment plan from the planner. On the repair-loopback edge
+    (``failure_evaluator → patch_proposer``), ``failure_analysis`` is populated
+    with the analyst's diagnosis + repair direction; the proposer constructs
+    its ``RepairContextProvider`` from this field rather than from a state slot
+    (PRD #16 Slice 3).
+    """
+
     experiment_plan: ExperimentPlan
     stop_recommendation: bool = False
     stop_reason: str = ""
+    failure_analysis: FailureAnalysis | None = None
 
 
 @dataclass
