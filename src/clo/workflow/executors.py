@@ -54,6 +54,7 @@ from clo.messages import (
     IterationOutput,
     PlanResult,
     ProposerOutput,
+    RepairRequest,
     RouterOutput,
     RunOutput,
     SuccessEvalOutput,
@@ -87,8 +88,16 @@ _MEMORY_REVISE_USER_TMPL = _PROMPTS.joinpath("memory_summarizer_revise_user.md")
 _MEMORY_ABANDONED_USER_TMPL = _PROMPTS.joinpath("memory_summarizer_abandoned_user.md").read_text()
 
 _PLAN_STATE_KEY = "experiment_plan"
+# Read by ``memory_summarizer`` so ``ExperimentRecord`` carries
+# ``repair_attempts``. The actual repair-direction history rides on the
+# :class:`RepairRequest` edge — only the failure_evaluator owns the
+# accumulator slot below.
 _REPAIR_ATTEMPTS_KEY = "repair_attempts"
-_REPAIR_HISTORY_KEY = "repair_history"
+# Failure-evaluator-private accumulator. Each repair round appends the new
+# direction; the slot is never read by another executor — the proposer gets
+# its prior-attempts list from ``RepairRequest.prior_repair_attempts`` on
+# the message edge instead.
+_FAILURE_EVAL_REPAIR_HISTORY_KEY = "failure_evaluator.repair_history"
 
 
 def _record_usage(iteration_ctx: IterationContext, response: object) -> None:
@@ -316,23 +325,28 @@ async def experiment_planner_executor(
 
     ctx.set_state(_PLAN_STATE_KEY, plan_result.experiment_plan)
     ctx.set_state(_REPAIR_ATTEMPTS_KEY, 0)
-    ctx.set_state(_REPAIR_HISTORY_KEY, [])
 
     await ctx.send_message(plan_result)
 
 
 @executor(id="patch_proposer")
 async def patch_proposer_executor(
-    msg: PlanResult, ctx: WorkflowContext[ProposerOutput | AbandonSignal]
+    msg: PlanResult | RepairRequest,
+    ctx: WorkflowContext[ProposerOutput | AbandonSignal],
 ) -> None:
     """Proposer Role: agent.run → mechanical → adapter.proposer_check → retry → burnout.
+
+    Two inbound edges land here: :class:`PlanResult` from the planner on a
+    fresh iteration, and :class:`RepairRequest` from the failure evaluator
+    on a repair attempt. The proposer dispatches on the message type — no
+    optional fields, no state-slot rehydration.
 
     The Check stage (PRD #16 Slice 4) runs inline here — there is no separate
     validator executor. The bounded-retry state machine lives in
     :mod:`clo.core.proposer_role_loop`; this executor wires it to the agent
     factory, mechanical pre-check, and the adapter's umbrella hook.
     """
-    if msg.stop_recommendation:
+    if isinstance(msg, PlanResult) and msg.stop_recommendation:
         await ctx.send_message(ProposerOutput(validation_failure=["stop_recommended"]))
         return
 
@@ -366,20 +380,18 @@ async def patch_proposer_executor(
         IterationContextProvider(_build_patch_proposer_prompt(plan))
     ]
 
-    # Repair-loopback: failure_evaluator put the FailureAnalysis on the edge.
-    # Build the RepairContextProvider locally from that typed field — no state
-    # slot handoff (PRD #16 Slice 3, ADR-0001 edges-carry-data).
-    repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
-    if repair_attempts > 0 and msg.failure_analysis is not None:
-        repair_history: list[str] = ctx.get_state(_REPAIR_HISTORY_KEY) or []
-        repair_direction = msg.failure_analysis.repair_direction or msg.failure_analysis.diagnosis
+    # Repair-loopback: every repair-direction the failure evaluator has tried
+    # so far rides on the RepairRequest itself. The proposer reads them
+    # straight off the edge — no state-bag handoff (PRD #16 Slice 3,
+    # ADR-0001 edges-carry-data).
+    if isinstance(msg, RepairRequest):
+        analysis = msg.failure_analysis
+        repair_direction = analysis.repair_direction or analysis.diagnosis
         base_providers.append(
             RepairContextProvider(
                 original_plan=(f"Hypothesis: {plan.hypothesis}\nStrategy: {plan.change_strategy}"),
                 repair_direction=repair_direction,
-                # repair_history was just appended by failure_evaluator, so the
-                # "prior" attempts are everything before this one.
-                prior_repair_attempts=repair_history[:-1],
+                prior_repair_attempts=list(msg.prior_repair_attempts),
             )
         )
 
@@ -622,12 +634,12 @@ async def success_evaluator_executor(
 @executor(id="failure_evaluator")
 async def failure_evaluator_executor(
     msg: RouterOutput,
-    ctx: WorkflowContext[FailureEvalOutput | PlanResult | AbandonSignal],
+    ctx: WorkflowContext[FailureEvalOutput | RepairRequest | AbandonSignal],
 ) -> None:
     iteration_ctx = get_iteration_context(ctx)
 
     repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
-    repair_history: list[str] = ctx.get_state(_REPAIR_HISTORY_KEY) or []
+    repair_history: list[str] = ctx.get_state(_FAILURE_EVAL_REPAIR_HISTORY_KEY) or []
     repair_cap: int = iteration_ctx.policy.stop_conditions.repair_attempts_cap
 
     deployment = iteration_ctx.policy.optimizer.deployment
@@ -694,27 +706,30 @@ async def failure_evaluator_executor(
         return
 
     if failure_eval.failure_analysis.repair_target == "repair" and repair_attempts < repair_cap:
-        # Repair path: loop back to patch_proposer carrying the FailureAnalysis on
-        # the message edge. The proposer constructs its RepairContextProvider from
-        # the typed field — no state-bag handoff (PRD #16 Slice 3).
+        # Repair path: loop back to patch_proposer with a typed RepairRequest.
+        # The proposer reads the analysis + every prior repair-direction
+        # straight off the edge — no state-bag handoff (PRD #16 Slice 3,
+        # ADR-0001 edges-carry-data). The accumulator slot below is private
+        # to this executor; the proposer never touches it.
         repair_direction = (
             failure_eval.failure_analysis.repair_direction
             or failure_eval.failure_analysis.diagnosis
         )
-        repair_history = [*list(repair_history), repair_direction]
+        prior_repair_attempts = list(repair_history)
+        repair_history = [*prior_repair_attempts, repair_direction]
         repair_attempts += 1
         ctx.set_state(_REPAIR_ATTEMPTS_KEY, repair_attempts)
-        ctx.set_state(_REPAIR_HISTORY_KEY, repair_history)
+        ctx.set_state(_FAILURE_EVAL_REPAIR_HISTORY_KEY, repair_history)
 
         stored_plan: ExperimentPlan | None = ctx.get_state(_PLAN_STATE_KEY)
         if stored_plan is None:
             stored_plan = ExperimentPlan(hypothesis="Unknown — plan state lost")
 
         await ctx.send_message(
-            PlanResult(
+            RepairRequest(
                 experiment_plan=stored_plan,
-                stop_recommendation=False,
                 failure_analysis=failure_eval.failure_analysis,
+                prior_repair_attempts=prior_repair_attempts,
             )
         )
         return

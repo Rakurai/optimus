@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         IterationContext,
         IterationInput,
         PlanResult,
+        RepairRequest,
         RouterOutput,
         SuccessEvalOutput,
     )
@@ -44,7 +45,7 @@ class GenericPlatformAdapter:
         return None
 
     def context_provider_for_proposer(
-        self, _ctx: IterationContext, _msg: PlanResult
+        self, _ctx: IterationContext, _msg: PlanResult | RepairRequest
     ) -> ContextProvider | None:
         return None
 

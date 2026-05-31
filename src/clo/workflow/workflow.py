@@ -6,9 +6,11 @@ from agent_framework import InMemoryCheckpointStorage, Workflow, WorkflowBuilder
 
 from clo.messages import (
     AbandonSignal,
+    FailureEvalOutput,
     IterationInput,
     IterationOutput,
     ProposerOutput,
+    RepairRequest,
     RouterOutput,
 )
 
@@ -64,19 +66,17 @@ def build_iteration_workflow() -> Workflow:
             failure_evaluator_executor,
             condition=lambda msg: isinstance(msg, RouterOutput) and not msg.comparable,
         )
-        # Repair loop: failure_evaluator → patch_proposer (when repair_target == "repair")
+        # Repair loop: failure_evaluator → patch_proposer (typed RepairRequest)
         .add_edge(
             failure_evaluator_executor,
             patch_proposer_executor,
-            condition=lambda msg: hasattr(msg, "experiment_plan"),
+            condition=lambda msg: isinstance(msg, RepairRequest),
         )
         # Revise / burnout path: failure_evaluator → memory_summarizer
         .add_edge(
             failure_evaluator_executor,
             memory_summarizer_executor,
-            condition=lambda msg: (
-                hasattr(msg, "failure_analysis") or isinstance(msg, AbandonSignal)
-            ),
+            condition=lambda msg: isinstance(msg, AbandonSignal | FailureEvalOutput),
         )
         .build()
     )

@@ -155,19 +155,32 @@ class FailureEvalOutput:
 
 @dataclass
 class PlanResult:
-    """Edge into ``patch_proposer_executor``.
+    """Edge from the experiment planner into ``patch_proposer_executor``.
 
-    Carries the experiment plan from the planner. On the repair-loopback edge
-    (``failure_evaluator → patch_proposer``), ``failure_analysis`` is populated
-    with the analyst's diagnosis + repair direction; the proposer constructs
-    its ``RepairContextProvider`` from this field rather than from a state slot
-    (PRD #16 Slice 3).
+    Carries the fresh-iteration experiment plan. The repair-loopback edge
+    (``failure_evaluator → patch_proposer``) is a different message —
+    :class:`RepairRequest` — so the proposer can dispatch on type rather
+    than on the presence-or-absence of a ``failure_analysis`` field.
     """
 
     experiment_plan: ExperimentPlan
     stop_recommendation: bool = False
     stop_reason: str = ""
-    failure_analysis: FailureAnalysis | None = None
+
+
+@dataclass
+class RepairRequest:
+    """Edge from the failure evaluator back into ``patch_proposer_executor``.
+
+    The proposer consumes this on a repair attempt. The analyst's diagnosis
+    + repair direction live on the typed ``failure_analysis`` field, and
+    every prior round's repair direction lives on ``prior_repair_attempts`` —
+    no state-bag handoff (PRD #16 Slice 3, ADR-0001 edges-carry-data).
+    """
+
+    experiment_plan: ExperimentPlan
+    failure_analysis: FailureAnalysis
+    prior_repair_attempts: list[str] = field(default_factory=list)
 
 
 @dataclass

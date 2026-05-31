@@ -1,11 +1,10 @@
 """Issue #20 acceptance: repair-direction text reaches the proposer via a
-typed ``FailureAnalysis`` field on the ``failure_evaluator → patch_proposer``
-message edge — not via a state-bag slot.
+typed ``RepairRequest`` message — not via a state-bag slot.
 
 Runs ``failure_evaluator_executor`` with a ``repair`` analysis, then runs
-``patch_proposer_executor`` with the message it emitted, and asserts the
-proposer's session instructions contain the ``repair_direction`` text. The
-adapter context provider records what the proposer sees.
+``patch_proposer_executor`` with the ``RepairRequest`` it emitted, and asserts
+the proposer's session instructions contain the ``repair_direction`` text.
+The adapter context provider records what the proposer sees.
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ from pydantic import BaseModel
 from clo.adapters.generic import GenericPlatformAdapter
 from clo.messages import (
     IterationInput,
-    PlanResult,
+    RepairRequest,
     RouterOutput,
     store_iteration_context,
 )
@@ -29,9 +28,9 @@ from clo.models.evaluation import EvaluationResult, RunnerOutput
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 from clo.workflow.executors import (
+    _FAILURE_EVAL_REPAIR_HISTORY_KEY,
     _PLAN_STATE_KEY,
     _REPAIR_ATTEMPTS_KEY,
-    _REPAIR_HISTORY_KEY,
     failure_evaluator_executor,
     patch_proposer_executor,
 )
@@ -128,16 +127,18 @@ def test_repair_direction_reaches_proposer_via_message_edge(tmp_path: Path) -> N
         )
 
     assert len(ctx.messages) == 1
-    plan_msg = ctx.messages[0]
-    assert isinstance(plan_msg, PlanResult)
-    assert plan_msg.failure_analysis is not None
-    assert plan_msg.failure_analysis.repair_direction == repair_direction
+    repair_msg = ctx.messages[0]
+    assert isinstance(repair_msg, RepairRequest)
+    assert repair_msg.failure_analysis.repair_direction == repair_direction
+    # First repair attempt → no prior attempts on the edge.
+    assert repair_msg.prior_repair_attempts == []
 
-    # No state-slot handoff.
+    # No state-slot handoff to the proposer.
     assert ctx.get_state("_repair_provider") is None
-    # repair counters should have advanced.
+    # repair counters should have advanced; the repair-history slot is
+    # private to failure_evaluator (proposer reads from the message edge).
     assert ctx.get_state(_REPAIR_ATTEMPTS_KEY) == 1
-    assert ctx.get_state(_REPAIR_HISTORY_KEY) == [repair_direction]
+    assert ctx.get_state(_FAILURE_EVAL_REPAIR_HISTORY_KEY) == [repair_direction]
 
     # Now drive patch_proposer with the loopback PlanResult and capture what the
     # composed context provider injects into the agent's session instructions.
@@ -186,7 +187,7 @@ def test_repair_direction_reaches_proposer_via_message_edge(tmp_path: Path) -> N
         patch("clo.workflow.executors.get_diff_stat", return_value=[]),
         patch("clo.workflow.executors.get_diff_text", return_value=""),
     ):
-        asyncio.run(patch_proposer_executor._original_func(plan_msg, ctx))  # type: ignore[attr-defined]
+        asyncio.run(patch_proposer_executor._original_func(repair_msg, ctx))  # type: ignore[attr-defined]
 
     # The proposer received exactly one composite provider on the only Check
     # attempt; drive it to capture what gets pushed into context.instructions.

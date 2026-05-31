@@ -25,6 +25,7 @@ if TYPE_CHECKING:
         IterationContext,
         IterationInput,
         PlanResult,
+        RepairRequest,
         RouterOutput,
         SuccessEvalOutput,
     )
@@ -50,7 +51,7 @@ class PlatformAdapter(Protocol):
     ) -> ContextProvider | None: ...
 
     def context_provider_for_proposer(
-        self, ctx: IterationContext, msg: PlanResult
+        self, ctx: IterationContext, msg: PlanResult | RepairRequest
     ) -> ContextProvider | None: ...
 
     def context_provider_for_success_evaluator(

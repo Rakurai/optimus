@@ -41,8 +41,9 @@ from clo.messages import (
     FailureEvalOutput,
     IterationInput,
     IterationOutput,
-    ProposerOutput,
     PlanResult,
+    ProposerOutput,
+    RepairRequest,
     RouterOutput,
     SuccessEvalOutput,
     store_iteration_context,
@@ -332,7 +333,7 @@ class TestFailureEvaluatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
-        ctx.set_state("repair_history", [])
+        ctx.set_state("failure_evaluator.repair_history", [])
         ctx.set_state(
             "experiment_plan",
             ExperimentPlan(hypothesis="Improve prompt", change_strategy="Add instructions"),
@@ -350,8 +351,9 @@ class TestFailureEvaluatorExecutor:
 
         assert len(ctx.messages) == 1
         result = ctx.messages[0]
-        # Repair path returns PlanResult to loop back to patch_proposer
-        assert isinstance(result, PlanResult)
+        # Repair path emits a typed RepairRequest to loop back to patch_proposer.
+        assert isinstance(result, RepairRequest)
+        assert result.failure_analysis.repair_direction == "Use r'\\d+' instead of '\\d+'"
         assert ctx.get_state("repair_attempts") == 1
 
     def test_revise_target_sends_failure_eval_output(self, tmp_path: Path) -> None:
@@ -365,7 +367,7 @@ class TestFailureEvaluatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
-        ctx.set_state("repair_history", [])
+        ctx.set_state("failure_evaluator.repair_history", [])
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="Bad idea"))
 
         canned = FailureAnalysis(
@@ -393,7 +395,7 @@ class TestFailureEvaluatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 3)  # at the cap (default 3)
-        ctx.set_state("repair_history", ["attempt1", "attempt2", "attempt3"])
+        ctx.set_state("failure_evaluator.repair_history", ["attempt1", "attempt2", "attempt3"])
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="test"))
 
         canned = FailureAnalysis(
@@ -421,7 +423,7 @@ class TestFailureEvaluatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
-        ctx.set_state("repair_history", [])
+        ctx.set_state("failure_evaluator.repair_history", [])
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
 
         mock_client = _mock_agent_for(
@@ -973,7 +975,7 @@ class TestPostProcessHook:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
-        ctx.set_state("repair_history", [])
+        ctx.set_state("failure_evaluator.repair_history", [])
         # repair_target=revise so we don't loop back to proposer
         mock_client = _mock_agent_for(
             FailureAnalysis(
@@ -1118,7 +1120,7 @@ class TestCostTrackerWiring:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
-        ctx.set_state("repair_history", [])
+        ctx.set_state("failure_evaluator.repair_history", [])
 
         mock_client = _mock_agent_for_with_usage(
             FailureAnalysis(diagnosis="d", repair_target="revise", revise_direction="try other"),
