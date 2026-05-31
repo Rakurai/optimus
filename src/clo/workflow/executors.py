@@ -738,35 +738,24 @@ async def failure_evaluator_executor(
     await ctx.send_message(failure_eval)
 
 
-class _SuccessMemoryContextProvider(IterationContextProvider):
-    """Outcome-specific context provider for successful iterations."""
-
-
-class _ReviseMemoryContextProvider(IterationContextProvider):
-    """Outcome-specific context provider for revise (committed-failure) iterations."""
-
-
-class _AbandonedMemoryContextProvider(IterationContextProvider):
-    """Outcome-specific context provider for abandoned iterations."""
-
-
 def _build_memory_summarizer_prompt(
     msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
     iteration_ctx: IterationContext,
     plan: ExperimentPlan,
-) -> tuple[str, IterationContextProvider]:
-    """Render the per-outcome user-prompt + return the role-specific context provider.
+) -> str:
+    """Render the per-outcome user-prompt for the memory_summarizer agent.
 
-    Three outcome-specific `ContextProvider`s are wired here; the provider class
-    encodes which outcome the prompt was built for (a per-issue-#9 requirement
-    that the provider, not just the prompt, is outcome-specific).
+    The outcome (success/revise/abandoned) is implicit in ``msg``'s type and
+    in the rendered prompt's contents — there is no separate per-outcome
+    context-provider class. A single :class:`IterationContextProvider`
+    wraps whichever string this returns.
     """
     direction = iteration_ctx.policy.objective.direction.value
     primary_metric = iteration_ctx.policy.objective.primary_metric
 
     if isinstance(msg, SuccessEvalOutput):
         proposer = msg.proposer_result
-        prompt = _MEMORY_SUCCESS_USER_TMPL.format_map(
+        return _MEMORY_SUCCESS_USER_TMPL.format_map(
             {
                 "primary_metric": primary_metric,
                 "direction": direction,
@@ -778,12 +767,11 @@ def _build_memory_summarizer_prompt(
                 "success_summary": msg.success_analysis.success_summary,
             }
         )
-        return prompt, _SuccessMemoryContextProvider(prompt)
 
     if isinstance(msg, FailureEvalOutput):
         proposer = msg.proposer_result
         analysis = msg.failure_analysis
-        prompt = _MEMORY_REVISE_USER_TMPL.format_map(
+        return _MEMORY_REVISE_USER_TMPL.format_map(
             {
                 "primary_metric": primary_metric,
                 "direction": direction,
@@ -794,16 +782,14 @@ def _build_memory_summarizer_prompt(
                 "revise_direction": analysis.revise_direction or analysis.diagnosis,
             }
         )
-        return prompt, _ReviseMemoryContextProvider(prompt)
 
     # AbandonSignal — derive a free-prose diagnosis from the typed envelope.
-    prompt = _MEMORY_ABANDONED_USER_TMPL.format_map(
+    return _MEMORY_ABANDONED_USER_TMPL.format_map(
         {
             "reason": msg.envelope.reason,
             "diagnosis": _envelope_diagnosis(msg.envelope) or "(no diagnosis)",
         }
     )
-    return prompt, _AbandonedMemoryContextProvider(prompt)
 
 
 def _envelope_diagnosis(envelope: AbandonedEnvelope) -> str:
@@ -892,7 +878,7 @@ async def _run_memory_summarizer_agent(
     deployment = iteration_ctx.policy.optimizer.deployment
     skills = _build_analysis_skills(iteration_ctx)
     plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
-    _, outcome_provider = _build_memory_summarizer_prompt(msg, iteration_ctx, plan)
+    prompt = _build_memory_summarizer_prompt(msg, iteration_ctx, plan)
 
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
     role: AgentRole = "memory_summarizer"
@@ -901,7 +887,7 @@ async def _run_memory_summarizer_agent(
 
     from agent_framework import ContextProvider as _ContextProvider
 
-    providers: list[_ContextProvider] = [outcome_provider]
+    providers: list[_ContextProvider] = [IterationContextProvider(prompt)]
     if adapter_provider is not None:
         providers.append(adapter_provider)
     composite = CompositeContextProvider(providers)
