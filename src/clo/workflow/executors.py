@@ -15,9 +15,10 @@ from importlib.resources import files
 from typing import TYPE_CHECKING, cast
 
 from agent_framework import WorkflowContext, executor
+from pydantic import BaseModel
 
 if TYPE_CHECKING:
-    from agent_framework import Skill
+    from agent_framework import Agent, Skill
 
 from clo.adapters.base import AgentRole, PlatformAdapter
 from clo.agents.context import (
@@ -114,6 +115,32 @@ def _record_usage(iteration_ctx: IterationContext, response: object) -> None:
         return
     deployment = iteration_ctx.policy.optimizer.deployment
     tracker.record_agent_response(deployment=deployment, response=response)
+
+
+async def _run_role_agent[RoleResponse: BaseModel](
+    agent: Agent,
+    trigger: str,
+    *,
+    response_format: type[RoleResponse],
+    iteration_ctx: IterationContext,
+) -> RoleResponse | None:
+    """Run an LLM role agent and return its parsed structured value.
+
+    Every Role's emit point in this module is the same three-line dance:
+    ``agent.run`` with a ``response_format`` option, then ``_record_usage``,
+    then read ``response.value``. Centralizing it here means a new role
+    can't forget to attribute cost, can't return the raw response by
+    mistake, and gets a single seam for the future ``DefaultRoleRunner.run_role``
+    migration described in ADR-0006.
+
+    Returns ``None`` when the agent emitted no parseable structured value;
+    each caller decides how to handle that (fallback default, abandon
+    envelope, …).
+    """
+    response = await agent.run(trigger, options={"response_format": response_format})
+    _record_usage(iteration_ctx, response)
+    value: RoleResponse | None = response.value
+    return value
 
 
 def _build_analysis_skills(iteration_ctx: IterationContext) -> list[Skill]:
@@ -303,11 +330,12 @@ async def experiment_planner_executor(
         addendum=addendum,
     )
 
-    response = await agent.run(
-        "Propose the next experiment.", options={"response_format": ExperimentPlan}
+    plan = await _run_role_agent(
+        agent,
+        "Propose the next experiment.",
+        response_format=ExperimentPlan,
+        iteration_ctx=iteration_ctx,
     )
-    _record_usage(iteration_ctx, response)
-    plan = response.value
     if plan is None:
         plan = ExperimentPlan(
             hypothesis="Unable to produce experiment plan",
@@ -411,11 +439,12 @@ async def patch_proposer_executor(
             context_providers=[CompositeContextProvider(providers)],
             addendum=addendum,
         )
-        response = await agent.run(
-            "Implement the experiment plan.", options={"response_format": ProposerResult}
+        return await _run_role_agent(
+            agent,
+            "Implement the experiment plan.",
+            response_format=ProposerResult,
+            iteration_ctx=iteration_ctx,
         )
-        _record_usage(iteration_ctx, response)
-        return response.value
 
     def _run_mechanical_check() -> list[str]:
         return _mechanical_precheck(iteration_ctx)
@@ -611,11 +640,12 @@ async def success_evaluator_executor(
         addendum=addendum,
     )
 
-    response = await agent.run(
-        "Evaluate this successful run.", options={"response_format": SuccessAnalysis}
+    analysis = await _run_role_agent(
+        agent,
+        "Evaluate this successful run.",
+        response_format=SuccessAnalysis,
+        iteration_ctx=iteration_ctx,
     )
-    _record_usage(iteration_ctx, response)
-    analysis = response.value
     if analysis is None:
         analysis = SuccessAnalysis(
             lesson="Approach worked.",
@@ -666,11 +696,12 @@ async def failure_evaluator_executor(
         addendum=addendum,
     )
 
-    response = await agent.run(
-        "Diagnose this failure.", options={"response_format": FailureAnalysis}
+    analysis = await _run_role_agent(
+        agent,
+        "Diagnose this failure.",
+        response_format=FailureAnalysis,
+        iteration_ctx=iteration_ctx,
     )
-    _record_usage(iteration_ctx, response)
-    analysis = response.value
 
     if analysis is None:
         # Malformed output — abandon iteration with the typed envelope.
@@ -899,12 +930,12 @@ async def _run_memory_summarizer_agent(
         addendum=addendum,
     )
 
-    response = await agent.run(
+    update = await _run_role_agent(
+        agent,
         "Summarize this iteration into a memory update.",
-        options={"response_format": MemoryUpdate},
+        response_format=MemoryUpdate,
+        iteration_ctx=iteration_ctx,
     )
-    _record_usage(iteration_ctx, response)
-    update = response.value
     if update is None:
         return None
     processed = adapter.post_process(role, iteration_ctx, update)
