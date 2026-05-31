@@ -125,7 +125,10 @@ class TestGenericPlatformAdapter:
     def test_implements_platform_adapter_protocol(self) -> None:
         adapter = GenericPlatformAdapter()
         assert isinstance(adapter, GenericPlatformAdapter)
-        assert hasattr(adapter, "validate")
+        assert hasattr(adapter, "scaffold_check")
+        assert hasattr(adapter, "proposer_precheck")
+        assert not hasattr(adapter, "validate")
+        assert not hasattr(adapter, "precheck_diff")
         assert hasattr(adapter, "run")
         assert hasattr(adapter, "evaluate")
         assert adapter.platform_config_schema is None
@@ -139,7 +142,7 @@ class TestGenericPlatformAdapter:
         (tmp_path / "plugin" / "run.py").write_text("pass\n")
 
         adapter = GenericPlatformAdapter()
-        errors = adapter.validate(tmp_path, manifest)
+        errors = adapter.scaffold_check(tmp_path, manifest)
         assert any("not found" in e.message.lower() for e in errors)
 
     def test_run_and_evaluate_round_trip(self, tmp_path: Path) -> None:

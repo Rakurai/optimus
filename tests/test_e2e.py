@@ -85,7 +85,7 @@ def _patch_agents():
         )
     )
 
-    from clo.models.agents import ValidatorReport
+    from clo.workflow.messages import ValidatorReport
 
     validator = _mock_agent_for(ValidatorReport(objections=[]))
 
@@ -97,7 +97,7 @@ def _patch_agents():
         "success-evaluator": success_eval,
         "experiment-planner": planner,
         "patch-proposer": patcher,
-        "validator": validator,
+        "proposer-critic": validator,
         "memory-summarizer": memory,
     }
 
@@ -424,5 +424,5 @@ class TestScaffoldValidateRoundtrip:
 
         manifest = Manifest.model_validate_json((scaffolded / "clo" / "manifest.json").read_text())
         adapter = GenericPlatformAdapter()
-        errors = adapter.validate(scaffolded, manifest)
+        errors = adapter.scaffold_check(scaffolded, manifest)
         assert errors == []

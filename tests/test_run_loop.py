@@ -123,7 +123,7 @@ def _mock_planner_client() -> MagicMock:
 
 def _mock_validator_client() -> MagicMock:
     """Mock client for validator: returns ValidatorReport with no objections."""
-    from clo.models.agents import ValidatorReport
+    from clo.workflow.messages import ValidatorReport
 
     response = MagicMock()
     response.value = ValidatorReport(objections=[])
@@ -191,7 +191,7 @@ def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
         "success-evaluator": success_eval,
         "experiment-planner": planner,
         "patch-proposer": patcher,
-        "validator": validator,
+        "proposer-critic": validator,
         "memory-summarizer": memory,
     }
 
@@ -250,7 +250,7 @@ class TestAbandonedOutcome:
         async def always_abandon(_input: Any) -> IterationOutput:
             return IterationOutput(
                 kind="abandoned",
-                abandon_reason="validator-burnout",
+                abandon_reason="proposer_check_burnout",
                 failure_diagnosis="forced abandon",
             )
 
@@ -273,7 +273,7 @@ class TestAbandonedOutcome:
         records = get_experiment_log(branch, cwd=plugin_repo)
         abandons = [r for r in records if r.outcome == "abandoned"]
         assert len(abandons) == 2
-        assert all(r.abandon_reason == "validator-burnout" for r in abandons)
+        assert all(r.abandon_reason == "proposer_check_burnout" for r in abandons)
         # CLO-Output-Dir is populated on the marker commit.
         assert all(r.output_subpath.startswith("run-abandon-001/") for r in abandons)
 

@@ -94,7 +94,7 @@ class TestRunnerExecutor:
 
         result = ctx.messages[0]
         assert isinstance(result, AbandonSignal)
-        assert result.reason == "validator-burnout"
+        assert result.reason == "proposer_check_burnout"
         assert "surface violations" in result.diagnosis
 
     def test_no_patch_propagated(self, tmp_path: Path) -> None:

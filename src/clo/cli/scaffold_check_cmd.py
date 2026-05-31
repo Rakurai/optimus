@@ -17,12 +17,12 @@ from clo.cli.app import (
 from clo.core.plugin_context import PluginContext, PluginError
 
 
-@app.command()
-def validate(
+@app.command(name="scaffold-check")
+def scaffold_check(
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Check manifest, surface, evaluator, policy, secrets."""
+    """Check manifest, surface, evaluator, policy, secrets — plugin scaffold static shape."""
     base = Path(get_plugin_dir(plugin_dir))
     errors: list[str] = []
 
@@ -41,7 +41,7 @@ def validate(
             return
 
     adapter = GenericPlatformAdapter()
-    adapter_errors = adapter.validate(base, ctx.manifest)
+    adapter_errors = adapter.scaffold_check(base, ctx.manifest)
     errors.extend(e.message for e in adapter_errors)
 
     for entry in ctx.manifest.surface:
@@ -56,11 +56,11 @@ def validate(
         if output == OutputFormat.json:
             output_result({"valid": False, "errors": errors}, output)
         else:
-            typer.echo("Validation failed:")
+            typer.echo("Scaffold check failed:")
             for err in errors:
                 typer.echo(f"  - {err}")
             raise typer.Exit(1)
     elif output == OutputFormat.json:
         output_result({"valid": True, "errors": []}, output)
     else:
-        typer.echo("Validation passed.")
+        typer.echo("Scaffold check passed.")

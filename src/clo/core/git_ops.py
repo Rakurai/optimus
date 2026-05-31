@@ -237,7 +237,7 @@ def commit_abandoned(
 ) -> str:
     """Marker commit for an abandoned iteration.
 
-    Reasons: ``repair-burnout``, ``validator-burnout``, ``analyst-malformed``.
+    Reasons: ``repair-burnout``, ``proposer_check_burnout``, ``analyst-malformed``.
     The marker carries `CLO-Outcome: abandoned`, `CLO-Abandoned: <reason>`,
     and (when set) `CLO-Output-Dir: <subpath>` so forensic tooling can find
     iteration artifacts after the worktree is torn down.

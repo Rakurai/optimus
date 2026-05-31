@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Literal, Protocol
 
 from pydantic import BaseModel
 
-from clo.models.agents import Objection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.experiment import ExperimentRecord
 from clo.models.manifest import Manifest
@@ -24,6 +23,20 @@ AgentRole = Literal[
     "experiment_planner",
     "memory_summarizer",
 ]
+
+
+class ProposerCheckObjection(BaseModel):
+    """Objection emitted by an adapter's ``proposer_precheck`` hook (and by
+    the framework-floor mechanical pre-check rendered through the same shape).
+
+    Schema is intentionally minimal: ``severity`` + ``message``. Platform
+    adapters render any structured detail (frozen-key violations, freeze-list
+    drift, node renumber) into ``message``. ``high`` severity blocks the
+    proposer; medium/low are recorded but do not stop progression.
+    """
+
+    severity: Literal["high", "medium", "low"]
+    message: str
 
 
 @dataclass(frozen=True)
@@ -47,7 +60,16 @@ class PlatformAdapter(Protocol):
         self, role: AgentRole, ctx: object, run: RunContext
     ) -> ContextProvider | None: ...
 
-    def validate(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]: ...
+    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
+        """Static plugin-scaffold check (file existence, basic shape).
+
+        Run by the ``clo scaffold-check`` CLI subcommand on a plugin directory
+        before any optimization run, and at run start. Distinct from the
+        proposer's Check stage (``proposer_precheck`` / ``proposer_check``):
+        scaffold_check inspects the plugin's authored layout, not a candidate
+        diff.
+        """
+        ...
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         """Execute the plugin and return its output, including a captured trace.
@@ -65,18 +87,23 @@ class PlatformAdapter(Protocol):
 
     def has_comparable_output(self, output: RunnerOutput) -> bool: ...
 
-    def precheck_diff(self, diff_text: str, run: RunContext) -> list[Objection]:
+    def proposer_precheck(self, diff_text: str, run: RunContext) -> list[ProposerCheckObjection]:
         """Adapter-owned mechanical pre-check on the unified diff.
 
-        Invoked from the validator's ``_mechanical_precheck`` after the
-        optimus-owned surface + syntax checks pass and before the
-        adversarial LLM validator runs. Returning a non-empty list blocks
-        the iteration on the same path as a surface/syntax violation
-        (no LLM call). Returning ``[]`` lets validation proceed.
+        Invoked from the proposer's Check stage after the optimus-owned
+        framework-floor surface + syntax checks pass and before the
+        adversarial proposer-critic LLM runs. Returning a non-empty list
+        contributes objections to the proposer's Feedback on the next
+        attempt; returning ``[]`` lets the proposer's Check stage proceed
+        to the critic.
 
-        ``diff_text`` is the unified diff of the iteration worktree
-        against the iteration baseline (``git diff <baseline>``). The
-        default in :class:`GenericPlatformAdapter` returns ``[]``.
+        ``diff_text`` is the unified diff of the iteration worktree against
+        the iteration baseline (``git diff <baseline>``). The default in
+        :class:`GenericPlatformAdapter` returns ``[]``.
+
+        Adapters cannot suppress the framework-floor checks (surface +
+        syntax) — those rules are the framework's contract with the
+        proposer agent. Adapters add to them rather than override them.
         """
         ...
 

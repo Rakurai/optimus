@@ -16,16 +16,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import BaseModel
 
-from clo.adapters.base import AgentRole
+from clo.adapters.base import AgentRole, ProposerCheckObjection
 from clo.adapters.generic import GenericPlatformAdapter
 from clo.agents.context import CompositeContextProvider, IterationContextProvider
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
-    Objection,
     ProposerResult,
     SuccessAnalysis,
-    ValidatorReport,
 )
 from clo.models.evaluation import EvaluationResult, RunnerOutput
 from clo.models.manifest import Manifest
@@ -49,6 +47,7 @@ from clo.workflow.messages import (
     RouterOutput,
     SuccessEvalOutput,
     ValidatorOutput,
+    ValidatorReport,
     store_iteration_context,
 )
 
@@ -501,7 +500,7 @@ class TestMemorySummarizerExecutor:
 
     def test_abandon_signal_emits_abandoned_iteration_output(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
-        msg = AbandonSignal(reason="validator-burnout", diagnosis="surface violation")
+        msg = AbandonSignal(reason="proposer_check_burnout", diagnosis="surface violation")
         ctx = MockContext()
         store_iteration_context(ctx, inp)
 
@@ -510,7 +509,7 @@ class TestMemorySummarizerExecutor:
         output = ctx.outputs[0]
         assert isinstance(output, IterationOutput)
         assert output.kind == "abandoned"
-        assert output.abandon_reason == "validator-burnout"
+        assert output.abandon_reason == "proposer_check_burnout"
         assert output.failure_diagnosis == "surface violation"
         assert output.experiment_record is None
 
@@ -705,7 +704,7 @@ class TestValidatorExecutor:
         result = ctx.messages[0]
         # Mechanical fail loops back via PlanResult, NOT a ValidatorOutput.
         assert isinstance(result, PlanResult)
-        assert ctx.get_state("validator_attempts") == 1
+        assert ctx.get_state("proposer_check_attempts") == 1
 
     def test_mechanical_fail_burnout_emits_validator_output(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
@@ -713,7 +712,9 @@ class TestValidatorExecutor:
         store_iteration_context(ctx, inp)
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
         # Pre-set attempts to cap so next mechanical fail = burnout.
-        ctx.set_state("validator_attempts", inp.policy.stop_conditions.validator_retry_cap)
+        ctx.set_state(
+            "proposer_check_attempts", inp.policy.stop_conditions.proposer_check_retry_cap
+        )
         proposer_result = ProposerResult()
         msg = PatchOutput(proposer_result=proposer_result)
 
@@ -737,7 +738,7 @@ class TestValidatorExecutor:
         msg = PatchOutput(proposer_result=proposer_result)
 
         canned = ValidatorReport(
-            objections=[Objection(severity="high", message="violates contract X")]
+            objections=[ProposerCheckObjection(severity="high", message="violates contract X")]
         )
         mock_client = _mock_agent_for(canned)
 
@@ -749,7 +750,7 @@ class TestValidatorExecutor:
 
         result = ctx.messages[0]
         assert isinstance(result, PlanResult)
-        assert ctx.get_state("validator_attempts") == 1
+        assert ctx.get_state("proposer_check_attempts") == 1
 
     def test_adversarial_medium_does_not_block(self, tmp_path: Path) -> None:
         inp = _make_iteration_input(tmp_path)
@@ -761,8 +762,8 @@ class TestValidatorExecutor:
 
         canned = ValidatorReport(
             objections=[
-                Objection(severity="medium", message="style nit"),
-                Objection(severity="low", message="trivial"),
+                ProposerCheckObjection(severity="medium", message="style nit"),
+                ProposerCheckObjection(severity="low", message="trivial"),
             ]
         )
         mock_client = _mock_agent_for(canned)
@@ -805,12 +806,14 @@ class TestValidatorExecutor:
         ctx = MockContext()
         store_iteration_context(ctx, inp)
         ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="x"))
-        ctx.set_state("validator_attempts", inp.policy.stop_conditions.validator_retry_cap)
+        ctx.set_state(
+            "proposer_check_attempts", inp.policy.stop_conditions.proposer_check_retry_cap
+        )
         proposer_result = ProposerResult()
         msg = PatchOutput(proposer_result=proposer_result)
 
         canned = ValidatorReport(
-            objections=[Objection(severity="high", message="still violates contract")]
+            objections=[ProposerCheckObjection(severity="high", message="still violates contract")]
         )
         mock_client = _mock_agent_for(canned)
 
@@ -873,7 +876,9 @@ class TestValidatorExecutor:
         # Canned objection grounded in the actual diff (the FORBIDDEN_TOKEN line),
         # with zero overlap with rationale_text.
         objection_text = "diff introduces <FORBIDDEN_TOKEN> in plugin/prompts/main.md"
-        canned = ValidatorReport(objections=[Objection(severity="high", message=objection_text)])
+        canned = ValidatorReport(
+            objections=[ProposerCheckObjection(severity="high", message=objection_text)]
+        )
         mock_client = _mock_agent_for(canned)
 
         with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
@@ -947,10 +952,10 @@ class TestValidatorExecutor:
 
 
 class TestAdapterPrecheckDiff:
-    """Issue #14 / ADR-0007 follow-up: PlatformAdapter.precheck_diff hook.
+    """Issue #14 / ADR-0007 follow-up: PlatformAdapter.proposer_precheck hook.
 
     Adapters that need mechanical enforcement of freeze-list / structural-mutation
-    rules contribute objections through `precheck_diff`, which runs after
+    rules contribute objections through `proposer_precheck`, which runs after
     surface+syntax checks and before the adversarial LLM validator. A non-empty
     return value blocks the iteration without invoking the LLM.
     """
@@ -985,10 +990,12 @@ class TestAdapterPrecheckDiff:
         class _StrictAdapter(GenericPlatformAdapter):
             seen_diff: str = ""
 
-            def precheck_diff(self, diff_text: str, _run: object) -> list[Objection]:
+            def proposer_precheck(
+                self, diff_text: str, _run: object
+            ) -> list[ProposerCheckObjection]:
                 # Record the diff to assert the hook sees real content.
                 _StrictAdapter.seen_diff = diff_text
-                return [Objection(severity="high", message="freeze-list violation")]
+                return [ProposerCheckObjection(severity="high", message="freeze-list violation")]
 
         inp.adapter = _StrictAdapter()
         ctx = MockContext()
@@ -1002,7 +1009,7 @@ class TestAdapterPrecheckDiff:
         result = ctx.messages[0]
         # Hard rejection — same path as surface/syntax violations: loop back to proposer.
         assert isinstance(result, PlanResult)
-        assert ctx.get_state("validator_attempts") == 1
+        assert ctx.get_state("proposer_check_attempts") == 1
         directive = ctx.get_state("_validator_directive")
         assert "freeze-list violation" in directive
         # Hook saw the actual unified diff, not an empty string.
@@ -1019,7 +1026,7 @@ class TestAdapterPrecheckDiff:
         with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
             asyncio.run(validator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-        # GenericPlatformAdapter.precheck_diff returns []: pre-check passes,
+        # GenericPlatformAdapter.proposer_precheck returns []: pre-check passes,
         # adversarial validator runs and (with no objections) emits ValidatorOutput.
         result = ctx.messages[0]
         assert isinstance(result, ValidatorOutput)

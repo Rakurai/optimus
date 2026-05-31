@@ -11,11 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from pydantic import BaseModel, Field
+
+from clo.adapters.base import ProposerCheckObjection
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
     MemoryUpdate,
-    Objection,
     ProposerResult,
     SuccessAnalysis,
 )
@@ -31,6 +33,17 @@ if TYPE_CHECKING:
 
 
 ITERATION_CTX_KEY = "iteration_ctx"
+
+
+class ValidatorReport(BaseModel):
+    """Structured output of the proposer-critic agent.
+
+    Slated for deletion in the Role-with-Check loop slice (PRD #16 Slice 4) —
+    the critic switches to free-prose output. Kept through Slice 1 so the
+    rename can land without touching call-site behavior.
+    """
+
+    objections: list[ProposerCheckObjection] = Field(default_factory=list)
 
 
 @dataclass
@@ -132,12 +145,13 @@ class SuccessEvalOutput:
 class AbandonSignal:
     """Routes a burnout/abandon condition straight to the memory summarizer.
 
-    Emitted by validator-burnout (validator_executor), repair-burnout
+    Emitted by proposer-check burnout (validator_executor; renamed reason
+    ``proposer_check_burnout`` after Slice 1), repair-burnout
     (failure_evaluator_executor at the cap), and analyst-malformed
     (failure_evaluator_executor when the LLM returns no parseable analysis).
     """
 
-    reason: str  # "repair-burnout" | "validator-burnout" | "analyst-malformed"
+    reason: str  # "repair-burnout" | "proposer_check_burnout" | "analyst-malformed"
     diagnosis: str = ""
     proposer_result: ProposerResult | None = None
 
@@ -173,14 +187,14 @@ class ValidatorOutput:
     `blocked` is False, the patch is forwarded to the runner. `nonblocking_objections`
     records medium/low severity findings on the iteration without halting.
 
-    `burnout` is True when the validator_retry_cap has been hit; the iteration
-    should halt cleanly (full abandon-with-marker-commit handling lands in #8).
+    `burnout` is True when the proposer_check_retry_cap has been hit; the iteration
+    should halt cleanly.
     """
 
     proposer_result: ProposerResult | None = None
     blocked: bool = False
     block_reason: str = ""
-    nonblocking_objections: list[Objection] = field(default_factory=list)
+    nonblocking_objections: list[ProposerCheckObjection] = field(default_factory=list)
     burnout: bool = False
 
 
@@ -217,7 +231,7 @@ class IterationOutput:
 
     Models the `IterationOutcome` discriminated union from the PRD:
     `kind="committed"` carries an `experiment_record`; `kind="abandoned"`
-    carries an `abandon_reason` (`repair-burnout`, `validator-burnout`,
+    carries an `abandon_reason` (`repair-burnout`, `proposer_check_burnout`,
     `analyst-malformed`). Both kinds may carry a `memory_update`.
     """
 

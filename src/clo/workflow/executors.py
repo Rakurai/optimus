@@ -19,7 +19,7 @@ from agent_framework import WorkflowContext, executor
 if TYPE_CHECKING:
     from agent_framework import Skill
 
-from clo.adapters.base import AgentRole, PlatformAdapter, RunContext
+from clo.adapters.base import AgentRole, PlatformAdapter, ProposerCheckObjection, RunContext
 from clo.agents.context import (
     CompositeContextProvider,
     IterationContextProvider,
@@ -29,10 +29,10 @@ from clo.agents.experiment_planner import create_experiment_planner_agent
 from clo.agents.failure_evaluator import create_failure_evaluator_agent
 from clo.agents.memory_summarizer import create_memory_summarizer_agent
 from clo.agents.patch_proposer import create_patch_proposer_agent
+from clo.agents.proposer_critic import create_proposer_critic
 from clo.agents.success_evaluator import create_success_evaluator_agent
-from clo.agents.validator import create_validator_agent
 from clo.core.git_ops import experiment_branch_name, get_diff_stat, get_diff_text
-from clo.core.validator import check_surface_compliance, check_syntax
+from clo.core.proposer_precheck import check_surface_compliance, check_syntax
 from clo.llm import CostTracker
 from clo.models.agents import (
     ExperimentPlan,
@@ -40,10 +40,8 @@ from clo.models.agents import (
     FailureAnalysis,
     Lesson,
     MemoryUpdate,
-    Objection,
     ProposerResult,
     SuccessAnalysis,
-    ValidatorReport,
 )
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord
@@ -67,6 +65,7 @@ from .messages import (
     RunOutput,
     SuccessEvalOutput,
     ValidatorOutput,
+    ValidatorReport,
     get_iteration_context,
     store_iteration_context,
 )
@@ -83,9 +82,9 @@ _MEMORY_ABANDONED_USER_TMPL = _PROMPTS.joinpath("memory_summarizer_abandoned_use
 _PLAN_STATE_KEY = "experiment_plan"
 _REPAIR_ATTEMPTS_KEY = "repair_attempts"
 _REPAIR_HISTORY_KEY = "repair_history"
-_VALIDATOR_ATTEMPTS_KEY = "validator_attempts"
+_PROPOSER_CHECK_ATTEMPTS_KEY = "proposer_check_attempts"
 _NONBLOCKING_OBJECTIONS_KEY = "nonblocking_objections"
-_VALIDATOR_USER_TMPL = _PROMPTS.joinpath("validator_user.md").read_text()
+_PROPOSER_CRITIC_USER_TMPL = _PROMPTS.joinpath("proposer_critic_user.md").read_text()
 
 
 def _record_usage(iteration_ctx: IterationContext, response: object) -> None:
@@ -403,7 +402,7 @@ def _mechanical_precheck(iteration_ctx: IterationContext) -> list[str]:
     Order matches the cost gradient — cheapest first:
       1. surface-path compliance (optimus-owned)
       2. file syntax (optimus-owned)
-      3. ``adapter.precheck_diff`` (adapter-owned, e.g. freeze-list rules)
+      3. ``adapter.proposer_precheck`` (adapter-owned, e.g. freeze-list rules)
     """
     errors: list[str] = []
     worktree = iteration_ctx.worktree_path
@@ -442,14 +441,14 @@ def _mechanical_precheck(iteration_ctx: IterationContext) -> list[str]:
         history=list(iteration_ctx.history),
         iteration_index=len(iteration_ctx.history),
     )
-    adapter_objections = adapter.precheck_diff(diff_text, run_ctx)
-    errors.extend(f"adapter.precheck_diff: {o.message}" for o in adapter_objections)
+    adapter_objections = adapter.proposer_precheck(diff_text, run_ctx)
+    errors.extend(f"adapter.proposer_precheck: {o.message}" for o in adapter_objections)
 
     return errors
 
 
-def _build_validator_prompt(proposer: ProposerResult, plan: ExperimentPlan) -> str:
-    return _VALIDATOR_USER_TMPL.format_map(
+def _build_proposer_critic_prompt(proposer: ProposerResult, plan: ExperimentPlan) -> str:
+    return _PROPOSER_CRITIC_USER_TMPL.format_map(
         {
             "hypothesis": plan.hypothesis,
             "change_strategy": plan.change_strategy,
@@ -468,7 +467,7 @@ async def validator_executor(
       1. Mechanical pre-check (cheap, deterministic). On fail → return to proposer.
       2. Adversarial LLM agent. `high` objections → return to proposer; medium/low recorded.
 
-    Mechanical-fail and adversarial-`high`-block share `validator_retry_cap`.
+    Mechanical-fail and adversarial-`high`-block share `proposer_check_retry_cap`.
     On burnout the executor emits a `ValidatorOutput(burnout=True)` so the iteration
     can halt cleanly.
     """
@@ -484,13 +483,13 @@ async def validator_executor(
 
     iteration_ctx = get_iteration_context(ctx)
     proposer = msg.proposer_result
-    cap: int = iteration_ctx.policy.stop_conditions.validator_retry_cap
-    attempts: int = ctx.get_state(_VALIDATOR_ATTEMPTS_KEY) or 0
+    cap: int = iteration_ctx.policy.stop_conditions.proposer_check_retry_cap
+    attempts: int = ctx.get_state(_PROPOSER_CHECK_ATTEMPTS_KEY) or 0
 
     def _block_and_retry(reason: str) -> ValidatorOutput | None:
         nonlocal attempts
         attempts += 1
-        ctx.set_state(_VALIDATOR_ATTEMPTS_KEY, attempts)
+        ctx.set_state(_PROPOSER_CHECK_ATTEMPTS_KEY, attempts)
         if attempts > cap:
             return ValidatorOutput(
                 proposer_result=proposer,
@@ -530,7 +529,7 @@ async def validator_executor(
         ),
     ]
     plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
-    dynamic_prompt = _build_validator_prompt(
+    dynamic_prompt = _build_proposer_critic_prompt(
         proposer or ProposerResult(rationale="(no rationale)"), plan
     )
 
@@ -553,7 +552,7 @@ async def validator_executor(
         providers.append(adapter_provider)
     composite = CompositeContextProvider(providers)
 
-    agent = create_validator_agent(
+    agent = create_proposer_critic(
         deployment,
         skills,
         context_providers=[composite],
@@ -561,7 +560,7 @@ async def validator_executor(
     )
 
     response = await agent.run(
-        "Validate the proposed patch.", options={"response_format": ValidatorReport}
+        "Review the proposed patch.", options={"response_format": ValidatorReport}
     )
     _record_usage(iteration_ctx, response)
     report = response.value or ValidatorReport()
@@ -570,7 +569,7 @@ async def validator_executor(
     other_objections = [o for o in report.objections if o.severity != "high"]
 
     # Record medium/low on iteration state for downstream visibility.
-    recorded: list[Objection] = ctx.get_state(_NONBLOCKING_OBJECTIONS_KEY) or []
+    recorded: list[ProposerCheckObjection] = ctx.get_state(_NONBLOCKING_OBJECTIONS_KEY) or []
     recorded = [*recorded, *other_objections]
     ctx.set_state(_NONBLOCKING_OBJECTIONS_KEY, recorded)
 
@@ -606,7 +605,7 @@ async def runner_executor(
     if msg.burnout:
         await ctx.send_message(
             AbandonSignal(
-                reason="validator-burnout",
+                reason="proposer_check_burnout",
                 diagnosis=msg.block_reason,
                 proposer_result=msg.proposer_result,
             )

@@ -43,7 +43,7 @@ def build_iteration_workflow() -> Workflow:
             patch_proposer_executor,
             condition=lambda msg: hasattr(msg, "experiment_plan"),
         )
-        # Validator-burnout (emitted by runner_executor when its incoming
+        # Proposer-check burnout (emitted by runner_executor when its incoming
         # ValidatorOutput carries burnout=True) routes straight to memory.
         .add_edge(
             runner_executor,
