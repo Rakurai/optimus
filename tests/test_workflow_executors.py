@@ -30,8 +30,8 @@ from clo.models.agents import ExperimentPlan, ProposerResult
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
+from clo.agents.prompts import build_failure_evaluator_prompt
 from clo.workflow.executors import (
-    _build_failure_evaluator_prompt,
     evaluation_executor,
     patch_proposer_executor,
     result_router_executor,
@@ -135,7 +135,7 @@ class TestFailureEvaluatorPromptRouting:
             proposer_result=ProposerResult(rationale="r"),
             comparable=False,
         )
-        return _build_failure_evaluator_prompt(
+        return build_failure_evaluator_prompt(
             msg, iteration_ctx, [], ExperimentPlan(hypothesis="h")
         )
 
