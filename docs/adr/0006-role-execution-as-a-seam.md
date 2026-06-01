@@ -48,15 +48,31 @@ override the runner per-role.
 ### Sketch (not yet implemented)
 
 ```python
+class SkillSpec(Protocol):
+    """Framework-owned skill protocol that crosses the runner seam.
+
+    A spec is exactly one of:
+      - Shape 1 (optimus-executed): carries ``invoke``; the runner bridges
+        harness tool-call traffic back into optimus's process.
+      - Shape 2 (harness-executed): carries ``harness_alias`` (e.g.
+        ``"claude-code:Read"``); the harness runs the tool itself.
+    """
+    name: str
+    description: str
+    input_schema: dict[str, Any] | None
+    invoke: Callable[..., Any] | None         # set iff Shape 1
+    harness_alias: str | None                 # set iff Shape 2
+
 class RoleRunner(Protocol):
+    supported_harness_aliases: set[str]       # for chain-start reconciliation
+
     async def run_role(
         self,
-        role: AgentRole,
         instructions: str,        # base prompt + adapter addendum, pre-merged
         dynamic_prompt: str,      # per-iteration content + trigger, pre-merged
-        skills: Sequence[Skill],  # tools the role may use
+        skills: Sequence[SkillSpec],
         response_format: type[T], # pydantic shape to parse back
-        run_ctx: RunContext,
+        ctx: IterationContext,
     ) -> T: ...
 
 class PlatformAdapter(Protocol):
@@ -64,30 +80,69 @@ class PlatformAdapter(Protocol):
     def role_runner(self, role: AgentRole) -> RoleRunner: ...  # default: DefaultRoleRunner
 ```
 
-`DefaultRoleRunner` wraps today's `agent_framework.Agent` construction.
-`ClaudeCLIRoleRunner` (future) shells out to a CLI harness, maps the skill
-set to `--allowed-tools` flags, and parses the JSON response against
-`response_format`. `BasePlatformAdapter` returns `DefaultRoleRunner` for
-every role.
+`DefaultRoleRunner` wraps today's `agent_framework.Agent` construction and
+adapts `SkillSpec` to `agent_framework.Skill` internally. `ClaudeCLIRoleRunner`
+(future) shells out to a CLI harness, declares `claude-code:*` aliases as
+supported, bridges Shape-1 specs as harness tools, and parses the JSON
+response against `response_format`. `BasePlatformAdapter` returns
+`DefaultRoleRunner` for every role.
 
 ### Boundary rules this seam imposes
 
-- `RoleRunner` receives **strings**, not `ContextProvider` objects. Resolving
-  the `CompositeContextProvider` into a final `dynamic_prompt: str` happens
-  on the optimus side of the seam, before `run_role` is called.
-- `Skill` closures (ADR-0004) cross the seam as `Sequence[Skill]`. Translating
-  them into a CLI harness's tool-permission flags is the runner's job, not
-  the executor's.
-- `adapter.post_process(role, output)` runs **after** `RoleRunner.run_role`
-  returns, so post-processing is independent of which runner produced the
+- **Two strings cross, not objects.** Resolving the `CompositeContextProvider`
+  into a final `dynamic_prompt: str` happens on the optimus side of the seam,
+  before `run_role` is called. The framework hands the runner two strings —
+  `instructions` (system/base + adapter addendum) and `dynamic_prompt`
+  (per-iteration content + trigger) — and the runner translates the split
+  idiomatically (`Agent(instructions=...)` + trigger; Ollama
+  `messages[system]` + `messages[user]`; Claude CLI `--system-prompt` + body).
+- **Skills cross as `SkillSpec`, not `agent_framework.Skill`.** The framework
+  owns the protocol so non-`agent_framework` runners aren't forced to import it.
+  See [CONTEXT.md § Skills](../../CONTEXT.md) for the Shape 1 / Shape 2 split
+  and the namespaced `harness_alias` convention.
+- **Runners receive `IterationContext`, not a narrower wrapper.** Same context
+  type every other adapter hook receives. Runners legitimately read
+  `iteration_index` and `worktree_path` (for tracing and Shape-2 bridging);
+  reading `history` / `manifest` / `policy` is a smell — it means
+  dynamic-prompt rendering missed something the Role needs.
+- **Retry locus is split.** The framework owns **Check retry** in
+  `core/role_loop.py` — calling the runner once per attempt and splicing
+  Feedback into the next attempt's `dynamic_prompt`. The runner owns **schema
+  retry** for `response_format` — its own bounded loop around the underlying
+  LLM call. Runners surface schema-retry exhaustion by raising the framework's
+  `StructuredOutputError`; the framework re-emits as `CLO-Abandoned: <role>_malformed`.
+  Runners must use the framework's `TransientCallError` / `StructuredOutputError`
+  types — they don't invent new error classes — so the abandon-reason
+  vocabulary stays uniform across runners.
+- **Runner cost reporting is out of scope.** The framework no longer carries
+  cost tracking (issue #37); runners and adapters handle their own cost
+  observability in whatever shape suits the execution medium.
+- **Chain-start lifecycle.** The framework calls `adapter.role_runner(role)`
+  once per Role at chain start; the returned runner is cached on the adapter
+  for the chain's lifetime. Mid-chain runner-config edits do not take effect
+  until the next `clo optimize`. Same lifecycle as composed Role prompts and
+  the Output transform prompt.
+- **Skill reconciliation is framework-side.** At chain start, after
+  `adapter.role_runner(role)` is resolved, the framework filters that Role's
+  declared skills against the runner's `supported_harness_aliases`. Shape-2
+  skills whose alias is unsupported are dropped with a warning; Shape-1 skills
+  always cross. Adapters declare skills naively; the framework reconciles
+  per runner.
+- **Trust posture is permissive.** The framework does not maintain a per-Role
+  allowlist of "dangerous" harness aliases. The security boundary is the
+  per-iteration worktree (torn down after the iteration) plus
+  `proposer_precheck`'s post-hoc surface-compliance floor. Adapters that want
+  narrower trust postures declare narrow skill sets themselves.
+- **`adapter.post_process(role, output)` runs after `RoleRunner.run_role`
+  returns**, so post-processing is independent of which runner produced the
   output. (#10 — the post_process hook at every emit point — composes with
   this seam without modification.)
-- Inter-executor messages (`PlanResult`, `ProposerOutput`, `RunOutput`,
-  `RouterOutput`, `EvalOutput`, `SuccessEvalOutput`, `FailureEvalOutput`,
-  `RepairRequest`, `AbandonSignal`, `IterationOutput`) carry only plain
-  dataclasses and pydantic models. No `agent_framework` types may leak
-  into messages — that invariant is what lets a single role swap to a
-  subprocess runner without rippling into the workflow graph.
+- **Inter-executor messages carry only plain dataclasses and pydantic models**
+  (`PlanResult`, `ProposerOutput`, `RunOutput`, `RouterOutput`, `EvalOutput`,
+  `SuccessEvalOutput`, `FailureEvalOutput`, `RepairRequest`, `AbandonSignal`,
+  `IterationOutput`). No `agent_framework` types may leak into messages —
+  that invariant is what lets a single role swap to a subprocess runner
+  without rippling into the workflow graph.
 
 ### What this means for in-flight work
 
@@ -101,9 +156,13 @@ every role.
   it is invoked by adapters from inside `adapter.proposer_check` as part
   of the proposer Role's Check stage. Its output is free prose, advisory,
   delivered verbatim as the proposer's next-attempt Feedback.
-- **Do not introduce `RoleRunner` ahead of a second concrete runner.** One
-  implementation is a hypothetical seam. The trigger to land it is "we are
-  about to write `ClaudeCLIRoleRunner`," not "we have time."
+- **Land `RoleRunner` and `SkillSpec` together when the second runner is
+  written.** comfy-opt's planned Claude CLI / Ollama runners (consumed by
+  `ComfyOptPlatformAdapter`) make the seam concrete, not hypothetical.
+  `SkillSpec` ships in the same PR — crossing `agent_framework.Skill` would
+  force every non-`agent_framework` runner to import it, defeating the seam.
+  The deepenings filed against ADR-0006 (issues #32, #33) shrink the eventual
+  seam diff; they do not pre-introduce the protocol.
 
 ### What this rules out
 
