@@ -42,6 +42,7 @@ if TYPE_CHECKING:
         SuccessEvalOutput,
     )
     from clo.models.agents import ExperimentPlan
+    from clo.role_runner import RoleRunner
 
 
 RUNNER_STREAM_TRACE_LIMIT = 500
@@ -74,6 +75,12 @@ class BasePlatformAdapter(abc.ABC):
 
     platform_config_schema: type[BaseModel] | None = None
     platform_policy_schema: type[BaseModel] | None = None
+
+    def __init__(self) -> None:
+        # Lazy per-Role cache populated on first ``role_runner(role)`` call.
+        # "Once per chain" is "once per adapter instance" since ``run_loop``
+        # holds one adapter per run (ADR-0006).
+        self._runner_cache: dict[AgentRole, RoleRunner] = {}
 
     # --- advisory hooks: concrete no-op defaults ---------------------------
 
@@ -138,6 +145,16 @@ class BasePlatformAdapter(abc.ABC):
         self, _role: AgentRole, _ctx: IterationContext, agent_output: BaseModel
     ) -> BaseModel:
         return agent_output
+
+    def role_runner(self, role: AgentRole) -> RoleRunner:
+        """Return a :class:`DefaultRoleRunner` (lazily cached per Role)."""
+        from clo.role_runner import DefaultRoleRunner
+
+        if role not in self._runner_cache:
+            # Use the kebab-case role identifier as the agent display name —
+            # it's what observability tooling and ADR-0003 test mocks key on.
+            self._runner_cache[role] = DefaultRoleRunner(agent_name=role.replace("_", "-"))
+        return self._runner_cache[role]
 
     def describe_runner_output(self, output: RunnerOutput) -> str:
         """Render stdout/stderr + an artifacts summary for the failure prompt.

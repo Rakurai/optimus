@@ -7,7 +7,8 @@ from agent_framework import Skill
 from clo.core.git_ops import get_diff_stat
 from clo.core.proposer_precheck import check_surface_compliance, check_syntax
 from clo.models.manifest import Manifest
-from clo.skills._helper import build_skill
+from clo.role_runner import SkillSpec
+from clo.skills._helper import ScriptEntry, build_skill, build_skill_specs
 
 _DESCRIPTION = (
     "Validate proposed file changes for syntax correctness and surface compliance. "
@@ -69,7 +70,9 @@ def diff_summary(worktree_path: str, baseline_ref: str) -> str:
     return "\n".join(f"- {f}" for f in changed)
 
 
-def build_patch_validator(*, worktree_path: Path, manifest: Manifest, baseline_ref: str) -> Skill:
+def _validator_scripts(
+    worktree_path: Path, manifest: Manifest, baseline_ref: str
+) -> list[ScriptEntry]:
     manifest_json = manifest.model_dump_json()
 
     def _syntax(file_path: str) -> str:
@@ -81,13 +84,26 @@ def build_patch_validator(*, worktree_path: Path, manifest: Manifest, baseline_r
     def _diff() -> str:
         return diff_summary(str(worktree_path), baseline_ref)
 
+    return [
+        ("validate_syntax", "Check syntax", _syntax),
+        ("validate_surface_compliance", "Check surface compliance", _compliance),
+        ("diff_summary", "Show changed files", _diff),
+    ]
+
+
+def build_patch_validator(*, worktree_path: Path, manifest: Manifest, baseline_ref: str) -> Skill:
     return build_skill(
         name="patch-validator",
         description=_DESCRIPTION,
         content=_CONTENT,
-        scripts=[
-            ("validate_syntax", "Check syntax", _syntax),
-            ("validate_surface_compliance", "Check surface compliance", _compliance),
-            ("diff_summary", "Show changed files", _diff),
-        ],
+        scripts=_validator_scripts(worktree_path, manifest, baseline_ref),
+    )
+
+
+def build_patch_validator_specs(
+    *, worktree_path: Path, manifest: Manifest, baseline_ref: str
+) -> list[SkillSpec]:
+    return build_skill_specs(
+        name="patch-validator",
+        scripts=_validator_scripts(worktree_path, manifest, baseline_ref),
     )

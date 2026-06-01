@@ -91,37 +91,28 @@ def test_first_attempt_passes_with_no_checks() -> None:
     assert stubs.feedback_seen == [""]
 
 
-def test_schema_error_recovers_within_budget() -> None:
-    err = StructuredOutputError(
-        "bad", last_raw_output='{"raw":"x"}', validation_error="missing field"
-    )
-    stubs = _Stubs(
-        agent_responses=[err, _ResultStub(tag="recovered")],
-        check_returns_per_attempt=[[]],  # second attempt has no checks needed
-    )
-    outcome = _run(stubs, num_checks=0, retry_cap=2)
-
-    assert isinstance(outcome, RolePassed)
-    assert outcome.attempts_used == 2
-    assert outcome.result.tag == "recovered"
-    # The retry's Feedback carries the validation error verbatim.
-    assert "missing field" in stubs.feedback_seen[1]
-
-
-def test_schema_burnout_returns_typed_terminal() -> None:
+def test_schema_error_terminates_immediately() -> None:
+    """Per ADR-0006 the runner owns schema retry. By the time
+    ``StructuredOutputError`` reaches ``run_role_loop`` the runner has
+    already exhausted its own budget — the framework loop must surface
+    that as a one-shot ``RoleSchemaBurnout`` without attempting another
+    retry of its own."""
     err = StructuredOutputError(
         "bad", last_raw_output='{"final":"raw"}', validation_error="schema mismatch"
     )
     stubs = _Stubs(
-        agent_responses=[err, err, err],
+        agent_responses=[err, _ResultStub(tag="never-reached")],
         check_returns_per_attempt=[],
     )
-    outcome = _run(stubs, num_checks=0, retry_cap=2)
+    outcome = _run(stubs, num_checks=0, retry_cap=5)
 
     assert isinstance(outcome, RoleSchemaBurnout)
-    assert outcome.attempts_used == 3
+    assert outcome.attempts_used == 1
     assert outcome.last_raw_output == '{"final":"raw"}'
     assert "schema mismatch" in outcome.final_feedback
+    # The framework loop did NOT call the agent a second time on its own;
+    # schema retry is the runner's responsibility.
+    assert len(stubs.feedback_seen) == 1
 
 
 def test_check_objection_recovers_within_budget() -> None:
@@ -171,20 +162,28 @@ def test_first_check_short_circuits_later_stages() -> None:
     assert stubs.check_calls == [(0, 0), (1, 0), (1, 1)]
 
 
-def test_schema_and_check_share_one_budget() -> None:
-    """A schema retry and a check retry both consume the same cap."""
+def test_schema_and_check_have_split_budgets() -> None:
+    """Per ADR-0006 schema retry and Check retry are budgeted separately.
+
+    The runner owns ``schema_retry_cap`` (consumed before
+    ``StructuredOutputError`` ever reaches the framework loop). The
+    framework owns ``proposer_check_retry_cap`` for Check stage objections.
+    A schema burnout must NOT consume Check budget — it surfaces as
+    ``RoleSchemaBurnout`` immediately and the Check stages never run.
+    """
     err = StructuredOutputError("bad", validation_error="x")
     stubs = _Stubs(
-        agent_responses=[err, _ResultStub(tag="r1")],
-        check_returns_per_attempt=[[], ["check-fail"]],
+        agent_responses=[err, _ResultStub(tag="never-reached")],
+        check_returns_per_attempt=[],
     )
-    # cap=1 → 2 attempts. Attempt 0: schema fail (consumes the retry).
-    # Attempt 1: check fails → no budget left → check burnout.
-    outcome = _run(stubs, num_checks=1, retry_cap=1)
+    # Even with a generous Check budget, a schema burnout terminates
+    # immediately with ``RoleSchemaBurnout`` and never calls the checks.
+    outcome = _run(stubs, num_checks=1, retry_cap=5)
 
-    assert isinstance(outcome, RoleCheckBurnout)
-    assert outcome.attempts_used == 2
-    assert "check-fail" in outcome.final_feedback
+    assert isinstance(outcome, RoleSchemaBurnout)
+    assert outcome.attempts_used == 1
+    # No Check stage should have run.
+    assert stubs.check_calls == []
 
 
 def test_zero_retry_cap_means_one_attempt_only() -> None:

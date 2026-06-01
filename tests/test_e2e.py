@@ -110,7 +110,7 @@ def _patch_agents():
         client.as_agent = as_agent
         return client
 
-    return (patch("clo.agents.factory.get_openai_client", side_effect=side_effect),)
+    return (patch("clo.role_runner.get_openai_client", side_effect=side_effect),)
 
 
 class TestGoldenPath:

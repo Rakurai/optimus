@@ -31,7 +31,7 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 A Skill spec is one shape or the other, never both.
 
-`agent_framework.Skill` is one binding of an optimus-executed Skill spec; the `DefaultRoleRunner` adapts between them.
+`agent_framework.Skill` is one binding of an optimus-executed Skill spec; `DefaultRoleRunner` (in `src/clo/role_runner.py`) adapts between them.
 
 **Harness alias.** A Shape-2 Skill spec's `harness_alias` is namespaced by harness (`"claude-code:Read"`, `"cursor:Read"`). Runners declare their `supported_harness_aliases: set[str]`. At chain start the framework reconciles each Role's declared skills against the assigned runner's supported aliases; Shape-2 skills whose alias is not supported are dropped, with a warning logged. Adapters declare skills naively; the framework filters per runner.
 

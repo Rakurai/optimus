@@ -5,7 +5,8 @@ from pathlib import Path
 from agent_framework import Skill
 
 from clo.core.git_ops import read_failed_directions, read_lessons
-from clo.skills._helper import build_skill
+from clo.role_runner import SkillSpec
+from clo.skills._helper import ScriptEntry, build_skill, build_skill_specs
 
 _DESCRIPTION = (
     "Read accumulated lessons and failed directions from the memory files. "
@@ -49,7 +50,7 @@ def search_memory(repo_path: str, query: str) -> str:
     return "\n".join(results) if results else f"No memory entries matching '{query}'."
 
 
-def build_memory_reader(*, repo_path: Path) -> Skill:
+def _memory_scripts(repo_path: Path) -> list[ScriptEntry]:
     def _lessons() -> str:
         return read_lessons_script(str(repo_path))
 
@@ -59,13 +60,21 @@ def build_memory_reader(*, repo_path: Path) -> Skill:
     def _search(query: str) -> str:
         return search_memory(str(repo_path), query)
 
+    return [
+        ("read_lessons", "Read all accumulated lessons", _lessons),
+        ("read_failed_directions", "Read all failed directions", _failed),
+        ("search_memory", "Search for a keyword in memory", _search),
+    ]
+
+
+def build_memory_reader(*, repo_path: Path) -> Skill:
     return build_skill(
         name="memory-reader",
         description=_DESCRIPTION,
         content=_CONTENT,
-        scripts=[
-            ("read_lessons", "Read all accumulated lessons", _lessons),
-            ("read_failed_directions", "Read all failed directions", _failed),
-            ("search_memory", "Search for a keyword in memory", _search),
-        ],
+        scripts=_memory_scripts(repo_path),
     )
+
+
+def build_memory_reader_specs(*, repo_path: Path) -> list[SkillSpec]:
+    return build_skill_specs(name="memory-reader", scripts=_memory_scripts(repo_path))

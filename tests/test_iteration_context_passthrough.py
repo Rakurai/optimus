@@ -141,7 +141,7 @@ def test_same_iteration_context_threaded_through_every_hook(tmp_path: Path) -> N
 
     # 1. planner — first executor; stores iteration context for the run.
     with patch(
-        "clo.agents.factory.get_openai_client",
+        "clo.role_runner.get_openai_client",
         return_value=_mock_for(ExperimentPlan(hypothesis="h")),
     ):
         asyncio.run(experiment_planner_executor._original_func(inp, ctx))  # type: ignore[attr-defined]
@@ -160,7 +160,7 @@ def test_same_iteration_context_threaded_through_every_hook(tmp_path: Path) -> N
     # diff is empty, and adapter.proposer_check returns None for Generic).
     with (
         patch(
-            "clo.agents.factory.get_openai_client",
+            "clo.role_runner.get_openai_client",
             return_value=_mock_for(ProposerResult(rationale="r")),
         ),
         patch("clo.workflow.executors.get_diff_stat", return_value=[]),
@@ -169,7 +169,7 @@ def test_same_iteration_context_threaded_through_every_hook(tmp_path: Path) -> N
 
     # 3. success evaluator
     with patch(
-        "clo.agents.factory.get_openai_client",
+        "clo.role_runner.get_openai_client",
         return_value=_mock_for(SuccessAnalysis(lesson="L", success_summary="S")),
     ):
         asyncio.run(
@@ -184,7 +184,7 @@ def test_same_iteration_context_threaded_through_every_hook(tmp_path: Path) -> N
 
     # 4. failure evaluator
     with patch(
-        "clo.agents.factory.get_openai_client",
+        "clo.role_runner.get_openai_client",
         return_value=_mock_for(
             FailureAnalysis(diagnosis="d", repair_target="revise", revise_direction="rd")
         ),

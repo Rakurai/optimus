@@ -22,7 +22,7 @@ SRC = Path(__file__).parent.parent / "src" / "clo"
 
 # layer name → set of clo sub-packages it must NOT import
 FORBIDDEN: dict[str, set[str]] = {
-    "models": {"core", "adapters", "agents", "skills", "workflow", "cli", "llm"},
+    "models": {"core", "adapters", "agents", "skills", "workflow", "cli", "llm", "role_runner"},
     "core": {"agents", "skills", "cli"},
     "adapters": {"agents", "skills", "workflow", "cli"},
     "skills": {"agents", "workflow", "cli"},
@@ -75,13 +75,16 @@ def _collect_violations() -> list[tuple[str, str, str, str]]:
                 if target and target in forbidden:
                     violations.append((layer, str(rel), imp, target))
 
-    # Also check llm.py (top-level module, same rules as core)
-    llm_file = SRC / "llm.py"
-    if llm_file.exists():
-        for imp in _collect_clo_imports(llm_file):
+    # Also check top-level peer modules (llm.py, role_runner.py) — same
+    # rules as core: must not import from agents/skills/workflow/cli.
+    for top_level in ("llm", "role_runner"):
+        f = SRC / f"{top_level}.py"
+        if not f.exists():
+            continue
+        for imp in _collect_clo_imports(f):
             target = _subpackage(imp)
             if target and target in {"agents", "skills", "workflow", "cli"}:
-                violations.append(("llm", "llm.py", imp, target))
+                violations.append((top_level, f"{top_level}.py", imp, target))
 
     return violations
 

@@ -60,12 +60,13 @@ def create_agent(
     context_providers: Sequence[ContextProvider] = (),
     addendum: str = "",
 ) -> Agent:
-    """Single entry point for Role agent construction.
+    """Non-Role agent factory — used only by ``proposer_critic``.
 
-    Resolves the system prompt and display name from ``role`` so workflow
-    executors do not pass a prompt filename through. ADR-0006 anticipates
-    these wrappers folding into the future ``RoleRunner`` seam; collapsing
-    them here shrinks that diff.
+    Workflow Roles flow through :class:`~clo.role_runner.RoleRunner` as of
+    ADR-0006 (#38) and do not call this. The proposer's adversarial critic
+    is intentionally not a Role (ADR-0006); it constructs its agent
+    directly through this seam so its retry / schema policy stays
+    independent of the runner-mediated Roles.
     """
     instructions = _load_prompt(_ROLE_PROMPT_FILES[role])
     name = role.replace("_", "-")
@@ -77,3 +78,12 @@ def create_agent(
         context_providers=context_providers,
         addendum=addendum,
     )
+
+
+def load_role_instructions(role: AgentRole) -> str:
+    """Return a Role's base system prompt (no adapter addendum applied).
+
+    Workflow executors merge this with ``adapter.prompt_fragment(role)``
+    before crossing the runner seam (ADR-0006).
+    """
+    return _load_prompt(_ROLE_PROMPT_FILES[role])

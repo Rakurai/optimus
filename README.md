@@ -134,12 +134,13 @@ src/clo/
 ├── cli/          # Typer commands
 ├── core/         # Outer loop, git ops, role loop, proposer Role + Check, abandon envelope codec
 ├── workflow/     # Agent Framework graph (executors + edges)
-├── agents/       # LLM agent setup (system prompts + skill wiring)
+├── agents/       # Non-Role agent factory (proposer_critic) + per-role dynamic-prompt builders + context providers
 ├── skills/       # Agent tools (history, memory, surface read/write, patch validation, diff reading)
 ├── adapters/     # PlatformAdapter protocol + BasePlatformAdapter (abstract) + CLISubprocessAdapter (built-in) + registry
 ├── models/       # Pydantic v2 data models (incl. abandon-envelope discriminated union)
 ├── prompts/      # Externalized system + per-role user prompt templates
-├── llm.py        # Azure OpenAI client + CostTracker + classified_run / TransientCallError / StructuredOutputError
+├── role_runner.py # RoleRunner / SkillSpec seam + DefaultRoleRunner (owns schema retry)
+├── llm.py        # Azure OpenAI client + classified_run / TransientCallError / StructuredOutputError
 └── messages.py   # Workflow message dataclasses (typed edges) + IterationContext state bag
 ```
 

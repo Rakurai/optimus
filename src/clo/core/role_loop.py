@@ -3,17 +3,19 @@
 Every role's executor follows the same control-flow shape:
 
     1. Call the role's agent with the current Feedback (empty on first attempt).
-    2. If the agent raises :class:`clo.llm.StructuredOutputError` (PRD #17
-       Slice 2), fold the validation error into the next Feedback and retry.
+    2. If the agent raises :class:`clo.llm.StructuredOutputError`, the
+       runner has already exhausted its own bounded schema-retry budget
+       (ADR-0006). Surface that immediately as :class:`RoleSchemaBurnout`
+       — the framework loop does not re-retry on schema failure.
     3. Otherwise, run the role's check stages in sequence. Each stage returns
        ``None`` (pass) or a Feedback string (block). The first non-``None``
        string becomes the next attempt's Feedback.
-    4. The retry budget is shared across schema and check failures — cap N
-       allows N retries beyond the first attempt.
+    4. The framework retry budget covers Check failures only — cap N allows
+       N retries beyond the first attempt. Schema retry is the runner's job.
     5. On burnout, return one of two terminal shapes so the caller can pick
        the right :class:`clo.models.abandon_envelope.AbandonedEnvelope`:
 
-       * :class:`RoleSchemaBurnout` — agent never produced parseable output.
+       * :class:`RoleSchemaBurnout` — runner exhausted its schema budget.
          Caller dispatches :class:`RoleMalformedPayload`.
        * :class:`RoleCheckBurnout` — a check stage never cleared. The
          proposer Role uses this; it dispatches
@@ -117,16 +119,15 @@ async def run_role_loop[T](
         try:
             result = await run_agent(feedback)
         except StructuredOutputError as exc:
+            # The runner already exhausted its own schema-retry budget
+            # (ADR-0006). Surface the burnout immediately — schema retry
+            # is the runner's job, Check retry is ours.
             attempts += 1
-            schema_feedback = exc.to_feedback(schema_name)
-            if attempts > retry_cap:
-                return RoleSchemaBurnout(
-                    final_feedback=schema_feedback,
-                    attempts_used=attempts,
-                    last_raw_output=exc.last_raw_output,
-                )
-            feedback = schema_feedback
-            continue
+            return RoleSchemaBurnout(
+                final_feedback=exc.to_feedback(schema_name),
+                attempts_used=attempts,
+                last_raw_output=exc.last_raw_output,
+            )
         attempts += 1
         last_result = result
 

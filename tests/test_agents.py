@@ -129,7 +129,7 @@ class TestExperimentPlannerExecutor:
         )
         mock_client = _mock_agent_for(canned)
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(experiment_planner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         assert len(ctx.messages) == 1
@@ -152,7 +152,7 @@ class TestExperimentPlannerExecutor:
         )
         mock_client = _mock_agent_for(canned)
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(experiment_planner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
@@ -172,7 +172,7 @@ class TestExperimentPlannerExecutor:
             return_value=MagicMock(value=None, text="")
         )
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(experiment_planner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
@@ -220,7 +220,7 @@ class TestPatchProposerExecutor:
         mock_client.as_agent.return_value = mock_agent
 
         with (
-            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+            patch("clo.role_runner.get_openai_client", return_value=mock_client),
             # Stub the mechanical pre-check's diff reads — tmp_path is not a real
             # git repo, and the proposer Role's Check stage runs inline now.
             patch("clo.workflow.executors.get_diff_stat", return_value=[]),
@@ -276,7 +276,7 @@ class TestPatchProposerExecutor:
             return_value=MagicMock(value=None, text="")
         )
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
@@ -307,7 +307,7 @@ class TestSuccessEvaluatorExecutor:
         )
         mock_client = _mock_agent_for(canned)
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         assert len(ctx.messages) == 1
@@ -334,7 +334,7 @@ class TestSuccessEvaluatorExecutor:
             return_value=MagicMock(value=None, text="")
         )
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
@@ -370,7 +370,7 @@ class TestFailureEvaluatorExecutor:
         )
         mock_client = _mock_agent_for(canned)
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         assert len(ctx.messages) == 1
@@ -401,7 +401,7 @@ class TestFailureEvaluatorExecutor:
         )
         mock_client = _mock_agent_for(canned)
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
@@ -429,7 +429,7 @@ class TestFailureEvaluatorExecutor:
         )
         mock_client = _mock_agent_for(canned)
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
@@ -460,7 +460,7 @@ class TestFailureEvaluatorExecutor:
             return_value=MagicMock(value=None, text="")
         )
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
@@ -634,7 +634,7 @@ class TestMemorySummarizerExecutor:
         canned = MemoryUpdate(lessons=[Lesson(title="LLM-derived", body="agent wrote this")])
         mock_client = _mock_agent_for(canned)
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         output = ctx.outputs[0]
@@ -754,7 +754,7 @@ class TestPatchProposerAddendum:
         mock_client = MagicMock()
         mock_client.as_agent.return_value = mock_agent
 
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         call_kwargs = mock_client.as_agent.call_args.kwargs
@@ -804,7 +804,7 @@ class TestProposerRoleCheckStage:
         with (
             patch("clo.workflow.executors.get_diff_stat", return_value=[]),
             patch("clo.workflow.executors.get_diff_text", return_value=""),
-            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+            patch("clo.role_runner.get_openai_client", return_value=mock_client),
         ):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
@@ -849,7 +849,7 @@ class TestProposerRoleCheckStage:
         with (
             patch("clo.workflow.executors.get_diff_stat", return_value=[]),
             patch("clo.workflow.executors.get_diff_text", return_value=""),
-            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+            patch("clo.role_runner.get_openai_client", return_value=mock_client),
         ):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
@@ -900,7 +900,7 @@ class TestProposerRoleCheckStage:
                 "clo.workflow.executors.get_diff_text",
                 return_value="diff content",
             ),
-            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+            patch("clo.role_runner.get_openai_client", return_value=mock_client),
         ):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
@@ -927,7 +927,7 @@ class TestProposerRoleCheckStage:
         with (
             patch("clo.workflow.executors.get_diff_stat", return_value=[]),
             patch("clo.workflow.executors.get_diff_text", return_value=""),
-            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+            patch("clo.role_runner.get_openai_client", return_value=mock_client),
         ):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
@@ -972,7 +972,7 @@ class TestPostProcessHook:
         msg.adapter = adapter
         ctx = MockContext()
         mock_client = _mock_agent_for(ExperimentPlan(hypothesis="raw"))
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(experiment_planner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
         assert ("experiment_planner", "PlanResult") in adapter.calls
         result = ctx.messages[0]
@@ -995,7 +995,7 @@ class TestPostProcessHook:
         ctx.set_state("repair_attempts", 0)
         mock_client = _mock_agent_for(ProposerResult(rationale="raw"))
         with (
-            patch("clo.agents.factory.get_openai_client", return_value=mock_client),
+            patch("clo.role_runner.get_openai_client", return_value=mock_client),
             patch("clo.workflow.executors.get_diff_stat", return_value=[]),
             patch("clo.workflow.executors.get_diff_text", return_value=""),
         ):
@@ -1018,7 +1018,7 @@ class TestPostProcessHook:
         store_iteration_context(ctx, inp)
         ctx.set_state("repair_attempts", 0)
         mock_client = _mock_agent_for(SuccessAnalysis(lesson="raw lesson", success_summary="raw"))
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
         assert ("success_evaluator", "SuccessEvalOutput") in adapter.calls
         result = ctx.messages[0]
@@ -1046,7 +1046,7 @@ class TestPostProcessHook:
                 revise_direction="try other",
             )
         )
-        with patch("clo.agents.factory.get_openai_client", return_value=mock_client):
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
         assert ("failure_evaluator", "FailureEvalOutput") in adapter.calls
         result = ctx.messages[0]

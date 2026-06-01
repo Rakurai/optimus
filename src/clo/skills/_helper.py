@@ -13,6 +13,8 @@ from collections.abc import Callable, Sequence
 
 from agent_framework import Skill
 
+from clo.role_runner import SkillSpec
+
 ScriptEntry = tuple[str, str, Callable[..., str]]
 
 
@@ -37,3 +39,20 @@ def build_skill(
     for script_name, script_description, fn in scripts:
         skill.script(name=script_name, description=script_description)(fn)
     return skill
+
+
+def build_skill_specs(
+    *,
+    name: str,
+    scripts: Sequence[ScriptEntry],
+) -> list[SkillSpec]:
+    """Emit one :class:`SkillSpec` per script (ADR-0006 spec granularity).
+
+    Spec names are namespaced as ``"<skill>.<script>"`` so the default
+    runner can reconstitute a multi-script ``agent_framework.Skill``
+    by partitioning on the first ``"."``.
+    """
+    return [
+        SkillSpec(name=f"{name}.{script_name}", description=desc, invoke=fn)
+        for script_name, desc, fn in scripts
+    ]

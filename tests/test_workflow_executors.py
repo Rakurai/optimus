@@ -1,6 +1,6 @@
 """Tests for runner_executor, result_router_executor, evaluation_executor, and the workflow graph.
 
-Tests follow ADR-0003: mock at the LLM boundary (clo.agents.factory.get_openai_client).
+Tests follow ADR-0003: mock at the LLM boundary (clo.role_runner.get_openai_client).
 Deterministic executors (runner, result_router, evaluation) are tested directly without
 any LLM mocking — they exercise adapter calls only.
 """
@@ -351,7 +351,7 @@ class TestProposerCriticTransientExemption:
         # mechanical seam is exercised in ``test_role_loop.py`` /
         # ``test_agents.py::TestProposerRoleCheckStage``.
         with (
-            patch("clo.agents.factory.get_openai_client", return_value=client),
+            patch("clo.role_runner.get_openai_client", return_value=client),
             patch("clo.workflow.executors._mechanical_precheck", return_value=[]),
             patch("clo.workflow.executors.get_diff_text", return_value=""),
         ):
@@ -426,7 +426,7 @@ class TestProposerCriticTransientExemption:
         client.as_agent.return_value = proposer_agent
 
         with (
-            patch("clo.agents.factory.get_openai_client", return_value=client),
+            patch("clo.role_runner.get_openai_client", return_value=client),
             patch("clo.workflow.executors._mechanical_precheck", return_value=[]),
             patch("clo.workflow.executors.get_diff_text", return_value=""),
         ):

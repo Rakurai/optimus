@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         SuccessEvalOutput,
     )
     from clo.models.agents import ExperimentPlan
+    from clo.role_runner import RoleRunner
 
 AgentRole = Literal[
     "patch_proposer",
@@ -172,6 +173,20 @@ class PlatformAdapter(Protocol):
     def evaluate(
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
     ) -> EvaluationResult: ...
+
+    def role_runner(self, role: AgentRole) -> RoleRunner:
+        """Resolve which :class:`~clo.role_runner.RoleRunner` runs ``role``.
+
+        Called once per Role at chain start; the framework caches the result
+        on the adapter instance for the chain's lifetime. The default in
+        :class:`~clo.adapters.base_adapter.BasePlatformAdapter` returns a
+        lazily-cached :class:`~clo.role_runner.DefaultRoleRunner` per Role.
+
+        Adapters override this to delegate specific Roles to alternate
+        runners (Claude CLI harness, Ollama, …) without rippling into the
+        workflow graph (ADR-0006).
+        """
+        ...
 
     def post_process(
         self, role: AgentRole, ctx: IterationContext, agent_output: BaseModel

@@ -39,13 +39,13 @@ review — do not entrench the assumption that every role runs in-process.
 
 ## Decision
 
-**Role execution is a seam.** A future `RoleRunner` interface will own
-"given an instruction string, a dynamic prompt, a tool/skill set, a target
-response shape, and per-iteration context, produce a parsed pydantic value."
-Today's in-process behavior is the default implementation. Adapters may
-override the runner per-role.
+**Role execution is a seam.** The `RoleRunner` interface owns "given an
+instruction string, a dynamic prompt, a tool/skill set, a target response
+shape, and per-iteration context, produce a parsed pydantic value." The
+in-process `DefaultRoleRunner` (wrapping `agent_framework.Agent`) is the
+default implementation. Adapters may override the runner per-role.
 
-### Sketch (not yet implemented)
+### Shape
 
 ```python
 class SkillSpec(Protocol):
@@ -149,20 +149,18 @@ response against `response_format`. `BasePlatformAdapter` returns
 - **The five LLM roles** (`patch_proposer`, `experiment_planner`,
   `success_evaluator`, `failure_evaluator`, `memory_summarizer`) all run
   through the shared retry-with-Feedback state machine in
-  `core/role_loop.py`. The proposer wraps that loop with two Check stages
-  via `core/proposer_role_loop.py`; the others register `checks=()`.
-  When the seam lands, every role collapses into it identically.
+  `core/role_loop.py`, which calls `runner.run_role(...)` per attempt. The
+  proposer registers two Check stages — the framework-floor mechanical
+  pre-check and `adapter.proposer_check` — directly at its executor's
+  `run_role_loop` call site; the others register `checks=()`.
 - **`agents/proposer_critic.py` is intentionally not a workflow role** —
   it is invoked by adapters from inside `adapter.proposer_check` as part
   of the proposer Role's Check stage. Its output is free prose, advisory,
-  delivered verbatim as the proposer's next-attempt Feedback.
-- **Land `RoleRunner` and `SkillSpec` together when the second runner is
-  written.** comfy-opt's planned Claude CLI / Ollama runners (consumed by
-  `ComfyOptPlatformAdapter`) make the seam concrete, not hypothetical.
-  `SkillSpec` ships in the same PR — crossing `agent_framework.Skill` would
-  force every non-`agent_framework` runner to import it, defeating the seam.
-  The deepenings filed against ADR-0006 (issues #32, #33) shrink the eventual
-  seam diff; they do not pre-introduce the protocol.
+  delivered verbatim as the proposer's next-attempt Feedback. It
+  constructs through `agents/factory.py:_build_agent` directly rather
+  than through a `RoleRunner` — two parallel agent-construction paths
+  persist post-seam by design (runner-mediated for Roles, `_build_agent`
+  for the adapter critic).
 
 ### What this rules out
 
@@ -183,11 +181,12 @@ response against `response_format`. `BasePlatformAdapter` returns
   delegate `experiment_planner` to a CLI harness register a single
   `role_runner` override on their adapter. They do not edit optimus.
 - **Test surface unchanged for in-process roles.** ADR-0003's
-  `_original_func` + `patch("clo.llm.get_openai_client", …)` pattern keeps
-  working — `DefaultRoleRunner` is the unit under that mock. Subprocess
-  runners get their own tests at the runner-module level.
-- **The `agents/*.py` wrappers become redundant** when the deepening
-  lands. They survive until then because they're cheap; deleting them is
-  part of the seam PR, not a separate change.
-- **`docs/runner.PRD.md`** captures the design space we'll iterate on before
-  picking up the work.
+  `_original_func` pattern keeps working; the mock target moved to
+  `clo.role_runner.get_openai_client` (the module `DefaultRoleRunner`
+  calls into) and is patched via a shared `tests/conftest.py` fixture.
+  Subprocess runners get their own tests at the runner-module level.
+- **`agents/*.py` is no longer a per-Role wrapper layer.** Only
+  `factory.py`, `proposer_critic.py`, `prompts.py`, and `context.py`
+  remain — see [ARCHITECTURE.md § Agents](../ARCHITECTURE.md).
+- **`docs/runner.PRD.md`** captured the design space; the seam now lives
+  in `src/clo/role_runner.py`.
