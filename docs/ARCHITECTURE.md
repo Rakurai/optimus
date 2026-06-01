@@ -21,7 +21,6 @@ graph TB
         gitops["git_ops"]
         exphistory["experiment_history"]
         roleloop["role_loop"]
-        proproleloop["proposer_role_loop"]
         precheck["proposer_precheck"]
         envelope["abandon_envelope (codec)"]
         plugctx["plugin_context"]
@@ -119,9 +118,8 @@ graph TB
     runloop -->|"builds IterationInput"| ep_exec
     ms_exec -->|"yields IterationOutput"| runloop
 
-    pp_exec --> proproleloop
-    proproleloop --> roleloop
-    proproleloop --> precheck
+    pp_exec --> roleloop
+    pp_exec --> precheck
     ep_exec --> roleloop
     se_exec --> roleloop
     fe_exec --> roleloop
@@ -227,8 +225,7 @@ Deterministic orchestration. No `agents/`, `skills/`, or `workflow/` imports.
 - **`git_ops.py`** — All git subprocess calls: branching, worktree lifecycle, commit with CLO trailers, raw commit retrieval, memory file I/O.
 - **`experiment_history.py`** — Pure parsing and derivation logic. Parses commit messages into `ExperimentRecord`s, derives best experiment from history (filtering abandoned commits out of selection), computes stall count. No I/O.
 - **`abandon_envelope.py`** — Codec for the abandoned-iteration commit body: writes the typed `AbandonedEnvelope` as a fenced JSON block (`clo-abandon-envelope`) and parses it back. The `CLO-Abandoned: <reason>` trailer lives alongside for cheap routing.
-- **`role_loop.py`** — Generic agent + retry-with-Feedback state machine shared by every LLM role. Returns `RolePassed | RoleSchemaBurnout | RoleCheckBurnout`. Schema-only roles register `checks=()`; the proposer wraps it with two Check stages.
-- **`proposer_role_loop.py`** — Proposer-specific wiring over `role_loop`: composes the framework-floor mechanical pre-check stage and the adapter umbrella critic stage, formats mechanical feedback, and translates the generic outcome into `ProposerCheckPassed | ProposerCheckBurnout`.
+- **`role_loop.py`** — Generic agent + retry-with-Feedback state machine shared by every LLM role. Returns `RolePassed | RoleSchemaBurnout | RoleCheckBurnout`. Schema-only roles register `checks=()`; the proposer executor registers its two Check stages (framework-floor mechanical pre-check + adapter umbrella critic) directly at the call site — there is no separate proposer loop module.
 - **`proposer_precheck.py`** — Surface compliance and syntax checks (`check_surface_compliance`, `check_syntax`). Used both by the proposer Role's framework-floor check stage and by the `patch_validator` skill that the proposer agent calls inline.
 - **`plugin_context.py`** — Loads manifest/policy from disk, resolves plugin paths, finds experiment branches. Used by CLI commands and the run loop.
 - **`secrets.py`** — Loads env vars, scopes secrets for plugin subprocess, redacts in logs.

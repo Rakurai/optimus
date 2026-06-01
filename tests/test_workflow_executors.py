@@ -348,7 +348,8 @@ class TestProposerCriticTransientExemption:
 
         # The mechanical pre-check reads the worktree via git; bypass it so
         # the loop reaches ``adapter.proposer_check`` deterministically. The
-        # mechanical seam is exercised by tests in ``test_proposer_role_loop.py``.
+        # mechanical seam is exercised in ``test_role_loop.py`` /
+        # ``test_agents.py::TestProposerRoleCheckStage``.
         with (
             patch("clo.agents.factory.get_openai_client", return_value=client),
             patch("clo.workflow.executors._mechanical_precheck", return_value=[]),

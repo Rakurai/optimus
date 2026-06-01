@@ -6,8 +6,9 @@ success, schema-only retry, single-check retry, multi-check ordering,
 schema burnout, check burnout, shared budget) without touching git, the
 filesystem, or any LLM.
 
-Proposer-specific wiring lives in ``test_proposer_role_loop.py``; this
-file tests the generic primitive both roles share.
+Proposer-specific executor wiring lives in
+``test_agents.py::TestProposerRoleCheckStage``; this file tests the
+generic primitive every Role shares.
 """
 
 from __future__ import annotations

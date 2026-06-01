@@ -38,13 +38,12 @@ from clo.core.abandon_envelope import (
 )
 from clo.core.git_ops import experiment_branch_name, get_diff_stat, get_diff_text
 from clo.core.proposer_precheck import check_surface_compliance, check_syntax
-from clo.core.proposer_role_loop import (
-    ProposerCheckBurnout,
-    ProposerCheckPassed,
-    ProposerLoopInputs,
-    run_proposer_role_loop,
+from clo.core.role_loop import (
+    RoleCheckBurnout,
+    RolePassed,
+    RoleSchemaBurnout,
+    run_role_loop,
 )
-from clo.core.role_loop import RolePassed, RoleSchemaBurnout, run_role_loop
 from clo.llm import TransientCallError, classified_run
 from clo.messages import (
     AbandonSignal,
@@ -130,7 +129,7 @@ async def _run_role_agent[RoleResponse: BaseModel](
     return value
 
 
-async def _run_role_with_schema_retry[RoleResponse: BaseModel](
+async def _run_schema_only_role[RoleResponse: BaseModel](
     *,
     build_agent: Callable[[str], Agent],
     trigger: str,
@@ -138,14 +137,15 @@ async def _run_role_with_schema_retry[RoleResponse: BaseModel](
     iteration_ctx: IterationContext,
     role_reason: RoleMalformedReason,
 ) -> RoleResponse | AbandonSignal:
-    """Drive a non-proposer role's bounded schema-retry loop.
+    """Drive a non-proposer role's bounded schema-retry loop via ``run_role_loop``.
 
-    On :class:`StructuredOutputError`, rebuild the agent with the validation
-    error appended as Feedback (via the ``build_agent`` closure) and try
-    again up to ``policy.stop_conditions.schema_retry_cap`` times. On
-    exhaustion, emit an :class:`AbandonSignal` carrying a
-    :class:`RoleMalformedPayload` whose ``reason`` discriminator selects the
-    appropriate ``CLO-Abandoned`` trailer.
+    Non-proposer roles register no Check stages — they only ever see schema
+    burnout. This helper is a thin adaptor over the unified state machine in
+    :mod:`clo.core.role_loop`: it rebuilds the agent on each retry (so the
+    validation error spliced into Feedback enters the next attempt), and
+    translates :class:`RoleSchemaBurnout` into a role-tagged
+    :class:`AbandonSignal`. ``RoleCheckBurnout`` cannot arise with
+    ``checks=()``; the assert narrows the union for mypy.
 
     Transient infrastructure failures (``TransientCallError`` raised by
     ``classified_run``) propagate up — those halt the chain, not the role
@@ -172,15 +172,12 @@ async def _run_role_with_schema_retry[RoleResponse: BaseModel](
             envelope=RoleMalformedPayload(
                 reason=role_reason,
                 last_raw_output=outcome.last_raw_output,
-                # The legacy counter incremented before the final raise, so
-                # cap=2 → retry_count=2 on the envelope. ``attempts_used``
-                # in the new loop counts the total attempts including the
-                # final failure; subtract one for parity.
+                # ``attempts_used`` counts total attempts including the final
+                # failure; ``retry_count`` on the envelope is post-first-attempt
+                # retries, so subtract one for parity with the legacy counter.
                 retry_count=outcome.attempts_used - 1,
             ),
         )
-    # Schema-only roles register zero checks, so RoleCheckBurnout cannot
-    # arise. The assert narrows the union for mypy and guards the invariant.
     assert isinstance(outcome, RolePassed)
     return outcome.result
 
@@ -366,7 +363,7 @@ async def experiment_planner_executor(
             addendum=addendum,
         )
 
-    outcome = await _run_role_with_schema_retry(
+    outcome = await _run_schema_only_role(
         build_agent=build_agent,
         trigger="Propose the next experiment.",
         response_format=ExperimentPlan,
@@ -407,8 +404,10 @@ async def patch_proposer_executor(
 
     The Check stage (PRD #16 Slice 4) runs inline here — there is no separate
     validator executor. The bounded-retry state machine lives in
-    :mod:`clo.core.proposer_role_loop`; this executor wires it to the agent
-    factory, mechanical pre-check, and the adapter's umbrella hook.
+    :mod:`clo.core.role_loop` (the same one every other Role uses); this
+    executor wires its two Check stages — the framework-floor mechanical
+    pre-check and the adapter's umbrella ``proposer_check`` hook — directly
+    into the call.
 
     A :class:`clo.llm.TransientCallError` raised from
     ``adapter.proposer_check`` (the critic LLM) is intentionally caught and
@@ -524,33 +523,42 @@ async def patch_proposer_executor(
                 "re-running."
             )
 
-    outcome = await run_proposer_role_loop(
-        ProposerLoopInputs(
-            run_proposer=_run_proposer,
-            run_mechanical_check=_run_mechanical_check,
-            run_adapter_check=_run_adapter_check,
-        ),
-        plan,
+    async def _mechanical_stage(_result: ProposerResult, _prior: int) -> str | None:
+        errors = _run_mechanical_check()
+        if not errors:
+            return None
+        return "Mechanical validation failed:\n" + "\n".join(f"- {e}" for e in errors)
+
+    async def _adapter_stage(_result: ProposerResult, prior_failed: int) -> str | None:
+        return await _run_adapter_check(plan, prior_failed)
+
+    outcome = await run_role_loop(
+        run_agent=_run_proposer,
+        checks=(_mechanical_stage, _adapter_stage),
+        schema_name=ProposerResult.__name__,
         retry_cap=iteration_ctx.policy.stop_conditions.proposer_check_retry_cap,
     )
 
-    if isinstance(outcome, ProposerCheckBurnout):
-        if outcome.reason == "schema_failed":
-            # Proposer agent never produced parseable output across the
-            # retry budget. Dispatch as the unified malformed envelope so
-            # the abandoned commit, memory marker, and CLO-Abandoned
-            # trailer match the other roles' schema-burnout shape (PRD #17
-            # Slice 2).
-            await ctx.send_message(
-                AbandonSignal(
-                    envelope=RoleMalformedPayload(
-                        reason="proposer_malformed",
-                        last_raw_output=outcome.last_raw_output,
-                        retry_count=outcome.attempts_used,
-                    )
+    if isinstance(outcome, RoleSchemaBurnout):
+        # Proposer agent never produced parseable output across the retry
+        # budget. Dispatch as the unified malformed envelope so the
+        # abandoned commit, memory marker, and CLO-Abandoned trailer match
+        # the other roles' schema-burnout shape (PRD #17 Slice 2).
+        await ctx.send_message(
+            AbandonSignal(
+                envelope=RoleMalformedPayload(
+                    reason="proposer_malformed",
+                    last_raw_output=outcome.last_raw_output,
+                    retry_count=outcome.attempts_used,
                 )
             )
-            return
+        )
+        return
+
+    if isinstance(outcome, RoleCheckBurnout):
+        # Mechanical or critic feedback never cleared. The patch is on disk
+        # but failed Check; surface as the operator-facing model-quality
+        # bucket (proposer_check_burnout) carrying the final feedback prose.
         envelope = ProposerCheckBurnoutPayload(
             llm_prose=outcome.final_feedback,
             proposer_attempts=outcome.attempts_used,
@@ -558,8 +566,8 @@ async def patch_proposer_executor(
         await ctx.send_message(AbandonSignal(envelope=envelope))
         return
 
-    assert isinstance(outcome, ProposerCheckPassed)
-    raw_proposer_output = ProposerOutput(proposer_result=outcome.proposer_result)
+    assert isinstance(outcome, RolePassed)
+    raw_proposer_output = ProposerOutput(proposer_result=outcome.result)
     processed = adapter.post_process(role, iteration_ctx, raw_proposer_output)  # type: ignore[arg-type]
     await ctx.send_message(cast(ProposerOutput, processed))
 
@@ -725,7 +733,7 @@ async def success_evaluator_executor(
             addendum=addendum,
         )
 
-    outcome = await _run_role_with_schema_retry(
+    outcome = await _run_schema_only_role(
         build_agent=build_agent,
         trigger="Evaluate this successful run.",
         response_format=SuccessAnalysis,
@@ -784,7 +792,7 @@ async def failure_evaluator_executor(
             addendum=addendum,
         )
 
-    outcome = await _run_role_with_schema_retry(
+    outcome = await _run_schema_only_role(
         build_agent=build_agent,
         trigger="Diagnose this failure.",
         response_format=FailureAnalysis,
@@ -1022,7 +1030,7 @@ async def _run_memory_summarizer_agent(
             addendum=addendum,
         )
 
-    outcome = await _run_role_with_schema_retry(
+    outcome = await _run_schema_only_role(
         build_agent=build_agent,
         trigger="Summarize this iteration into a memory update.",
         response_format=MemoryUpdate,

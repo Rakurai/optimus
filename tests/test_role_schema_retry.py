@@ -13,7 +13,7 @@ These tests parametrize across the four non-proposer LLM roles
 Tests mock at the LLM boundary (``clo.agents.factory.get_openai_client``)
 following ADR-0003. Each role owns its own malformed-reason discriminator;
 the proposer role owns its own loop and is exercised in
-``test_proposer_role_loop.py``.
+``test_agents.py::TestProposerRoleCheckStage``.
 """
 
 from __future__ import annotations

@@ -768,7 +768,7 @@ class TestProposerRoleCheckStage:
     within ``patch_proposer_executor`` (PRD #16 Slice 4).
 
     The Check loop's state-machine transitions are unit-tested in
-    ``test_proposer_role_loop.py``. These tests verify the executor's wiring
+    ``test_role_loop.py``. These tests verify the executor's wiring
     of that loop to: the agent factory, the framework-floor mechanical
     pre-check, and the adapter's umbrella ``proposer_check`` hook. The
     legacy ``validator_executor`` is gone; an iteration that today would
