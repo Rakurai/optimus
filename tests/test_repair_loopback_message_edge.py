@@ -163,7 +163,8 @@ def test_repair_direction_reaches_proposer_via_message_edge(tmp_path: Path) -> N
     # then run it manually.
     seen_providers: list[Any] = []
 
-    def _fake_create_patch_proposer_agent(
+    def _fake_create_agent(
+        _role: Any,
         _deployment: Any,
         _skills: Any,
         *,
@@ -181,8 +182,8 @@ def test_repair_direction_reaches_proposer_via_message_edge(tmp_path: Path) -> N
     # the agent is constructed exactly once.
     with (
         patch(
-            "clo.workflow.executors.create_patch_proposer_agent",
-            side_effect=_fake_create_patch_proposer_agent,
+            "clo.workflow.executors.create_agent",
+            side_effect=_fake_create_agent,
         ),
         patch("clo.workflow.executors.get_diff_stat", return_value=[]),
         patch("clo.workflow.executors.get_diff_text", return_value=""),

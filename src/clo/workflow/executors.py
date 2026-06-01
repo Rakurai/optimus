@@ -28,11 +28,7 @@ from clo.agents.context import (
     IterationContextProvider,
     RepairContextProvider,
 )
-from clo.agents.experiment_planner import create_experiment_planner_agent
-from clo.agents.failure_evaluator import create_failure_evaluator_agent
-from clo.agents.memory_summarizer import create_memory_summarizer_agent
-from clo.agents.patch_proposer import create_patch_proposer_agent
-from clo.agents.success_evaluator import create_success_evaluator_agent
+from clo.agents.factory import create_agent
 from clo.core.abandon_envelope import (
     AbandonedEnvelope,
     ProposerCheckBurnoutPayload,
@@ -362,7 +358,8 @@ async def experiment_planner_executor(
         providers = list(base_providers)
         if feedback:
             providers.append(IterationContextProvider(feedback))
-        return create_experiment_planner_agent(
+        return create_agent(
+            "experiment_planner",
             deployment,
             skills,
             context_providers=[CompositeContextProvider(providers)],
@@ -486,7 +483,8 @@ async def patch_proposer_executor(
         providers = list(base_providers)
         if feedback:
             providers.append(IterationContextProvider(_format_proposer_feedback(feedback)))
-        agent = create_patch_proposer_agent(
+        agent = create_agent(
+            "patch_proposer",
             deployment,
             skills,
             context_providers=[CompositeContextProvider(providers)],
@@ -719,7 +717,8 @@ async def success_evaluator_executor(
         providers = list(base_providers)
         if feedback:
             providers.append(IterationContextProvider(feedback))
-        return create_success_evaluator_agent(
+        return create_agent(
+            "success_evaluator",
             deployment,
             skills,
             context_providers=[CompositeContextProvider(providers)],
@@ -777,7 +776,8 @@ async def failure_evaluator_executor(
         providers = list(base_providers)
         if feedback:
             providers.append(IterationContextProvider(feedback))
-        return create_failure_evaluator_agent(
+        return create_agent(
+            "failure_evaluator",
             deployment,
             skills,
             context_providers=[CompositeContextProvider(providers)],
@@ -1014,7 +1014,8 @@ async def _run_memory_summarizer_agent(
         providers = list(base_providers)
         if feedback:
             providers.append(IterationContextProvider(feedback))
-        return create_memory_summarizer_agent(
+        return create_agent(
+            "memory_summarizer",
             deployment,
             skills,
             context_providers=[CompositeContextProvider(providers)],
