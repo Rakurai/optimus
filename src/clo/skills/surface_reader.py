@@ -6,14 +6,13 @@ from agent_framework import Skill
 
 from clo.core.proposer_precheck import is_path_in_surface
 from clo.models.manifest import Manifest
+from clo.skills._helper import build_skill
 
-surface_reader = Skill(
-    name="surface-reader",
-    description=(
-        "Read files within the optimization surface. "
-        "Use to inspect current state of files that can be modified."
-    ),
-    content="""\
+_DESCRIPTION = (
+    "Read files within the optimization surface. "
+    "Use to inspect current state of files that can be modified."
+)
+_CONTENT = """\
 Read and list files within the declared optimization surface.
 
 ## Scripts
@@ -21,8 +20,7 @@ Read and list files within the declared optimization surface.
 - `list_surfaces` — List all declared surface entries with their paths and kinds
 - `read_file` — Read a file's content (must be within the optimization surface)
 - `read_directory` — List files in a surface directory entry
-""",
-)
+"""
 
 
 def list_surfaces(manifest_json: str) -> str:
@@ -62,31 +60,25 @@ def read_directory(worktree_path: str, dir_path: str) -> str:
     return "\n".join(files) if files else "Directory is empty."
 
 
-surface_reader.script(name="list_surfaces", description="List surface entries")(list_surfaces)
-surface_reader.script(name="read_file", description="Read a file in the surface")(read_file)
-surface_reader.script(name="read_directory", description="List files in a directory")(
-    read_directory
-)
-
-
 def build_surface_reader(*, worktree_path: Path, manifest: Manifest) -> Skill:
     manifest_json = manifest.model_dump_json()
-    skill = Skill(
-        name="surface-reader",
-        description=surface_reader.description,
-        content=surface_reader.content,
-    )
 
-    @skill.script(name="list_surfaces", description="List surface entries")
     def _list() -> str:
         return list_surfaces(manifest_json)
 
-    @skill.script(name="read_file", description="Read a file in the surface")
     def _read(file_path: str) -> str:
         return read_file(str(worktree_path), file_path, manifest_json)
 
-    @skill.script(name="read_directory", description="List files in a directory")
     def _dir(dir_path: str) -> str:
         return read_directory(str(worktree_path), dir_path)
 
-    return skill
+    return build_skill(
+        name="surface-reader",
+        description=_DESCRIPTION,
+        content=_CONTENT,
+        scripts=[
+            ("list_surfaces", "List surface entries", _list),
+            ("read_file", "Read a file in the surface", _read),
+            ("read_directory", "List files in a directory", _dir),
+        ],
+    )

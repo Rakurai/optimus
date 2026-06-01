@@ -6,14 +6,13 @@ from agent_framework import Skill
 
 from clo.core.proposer_precheck import is_path_in_surface
 from clo.models.manifest import Manifest
+from clo.skills._helper import build_skill
 
-patch_writer = Skill(
-    name="patch-writer",
-    description=(
-        "Write files within the optimization surface. "
-        "Use to implement code changes proposed by the experiment plan."
-    ),
-    content="""\
+_DESCRIPTION = (
+    "Write files within the optimization surface. "
+    "Use to implement code changes proposed by the experiment plan."
+)
+_CONTENT = """\
 Write files within the declared optimization surface in a worktree.
 
 ## Scripts
@@ -25,8 +24,7 @@ Write files within the declared optimization surface in a worktree.
 - Only files within the declared optimization surface can be written.
 - Provide complete file contents — not diffs or patches.
 - The worktree is an isolated copy; changes do not affect the main branch until committed.
-""",
-)
+"""
 
 
 def write_file(worktree_path: str, file_path: str, content: str, manifest_json: str) -> str:
@@ -46,19 +44,15 @@ def write_file(worktree_path: str, file_path: str, content: str, manifest_json: 
     return f"Written: {file_path} ({len(content)} bytes)"
 
 
-patch_writer.script(name="write_file", description="Write a file in the surface")(write_file)
-
-
 def build_patch_writer(*, worktree_path: Path, manifest: Manifest) -> Skill:
     manifest_json = manifest.model_dump_json()
-    skill = Skill(
-        name="patch-writer",
-        description=patch_writer.description,
-        content=patch_writer.content,
-    )
 
-    @skill.script(name="write_file", description="Write a file in the surface")
     def _write(file_path: str, content: str) -> str:
         return write_file(str(worktree_path), file_path, content, manifest_json)
 
-    return skill
+    return build_skill(
+        name="patch-writer",
+        description=_DESCRIPTION,
+        content=_CONTENT,
+        scripts=[("write_file", "Write a file in the surface", _write)],
+    )
