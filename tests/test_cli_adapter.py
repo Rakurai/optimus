@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from clo.adapters.cli_process import CLIProcessAdapter
+from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.models.evaluation import ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
 
@@ -48,13 +48,13 @@ class TestValidate:
         evaluator_src = FIXTURES_DIR / "trivial_evaluator.py"
         (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_src.read_text())
 
-        adapter = CLIProcessAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest()
         errors = adapter.scaffold_check(plugin_dir, manifest)
         assert errors == []
 
     def test_missing_evaluator(self, plugin_dir: Path) -> None:
-        adapter = CLIProcessAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest(evaluator="clo/missing.py")
         errors = adapter.scaffold_check(plugin_dir, manifest)
         assert len(errors) == 1
@@ -64,7 +64,7 @@ class TestValidate:
         evaluator_src = FIXTURES_DIR / "trivial_evaluator.py"
         (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_src.read_text())
 
-        adapter = CLIProcessAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest(entrypoint="plugin/missing.py")
         errors = adapter.scaffold_check(plugin_dir, manifest)
         assert len(errors) == 1
@@ -76,7 +76,7 @@ class TestRunAndEvaluate:
         evaluator_src = FIXTURES_DIR / "trivial_evaluator.py"
         (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_src.read_text())
 
-        adapter = CLIProcessAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest()
         config = _make_config(plugin_dir)
 
@@ -88,7 +88,7 @@ class TestRunAndEvaluate:
         evaluator_src = FIXTURES_DIR / "failing_evaluator.py"
         (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_src.read_text())
 
-        adapter = CLIProcessAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest()
         config = _make_config(plugin_dir)
 
@@ -98,7 +98,7 @@ class TestRunAndEvaluate:
     def test_invalid_json_output(self, plugin_dir: Path) -> None:
         (plugin_dir / "clo" / "evaluator.py").write_text("print('not json')\n")
 
-        adapter = CLIProcessAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest()
         config = _make_config(plugin_dir)
 
@@ -113,7 +113,7 @@ class TestRunSplit:
         runner_src = FIXTURES_DIR / "trivial_runner.py"
         (plugin_dir / "clo" / "runner.py").write_text(runner_src.read_text())
 
-        adapter = CLIProcessAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest()
         config = _make_config(plugin_dir)
 
@@ -122,11 +122,14 @@ class TestRunSplit:
         assert output.stdout  # non-empty
 
     def test_run_missing_runner_returns_error(self, plugin_dir: Path) -> None:
-        adapter = CLIProcessAdapter()
-        manifest = _make_manifest()
+        # Probe the internal runner-script branch directly: the public
+        # ``run()`` falls back to the legacy combined path when runner.py
+        # is absent, so the missing-runner error message only surfaces from
+        # the internal helper.
+        adapter = CLISubprocessAdapter()
         config = _make_config(plugin_dir)
 
-        output = adapter.run(plugin_dir, manifest, config)
+        output = adapter._run_runner_script(plugin_dir, config)
         assert output.exit_code != 0
         assert "runner.py not found" in output.stderr
 
@@ -136,7 +139,7 @@ class TestRunSplit:
         (plugin_dir / "clo" / "runner.py").write_text(runner_src.read_text())
         (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_src.read_text())
 
-        adapter = CLIProcessAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest()
         config = _make_config(plugin_dir)
 
@@ -146,7 +149,7 @@ class TestRunSplit:
         assert result.evaluator_version == "2.0.0"
 
     def test_evaluate_with_failed_runner_returns_empty(self, plugin_dir: Path) -> None:
-        adapter = CLIProcessAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest()
         failed_output = RunnerOutput(exit_code=1, stderr="runner failed")
         result = adapter.evaluate(failed_output, plugin_dir, manifest)
@@ -157,7 +160,7 @@ class TestRunSplit:
         (plugin_dir / "clo" / "runner.py").write_text(runner_src.read_text())
 
         output_dir = tmp_path / "artifacts" / "run-001" / "exp-001"
-        adapter = CLIProcessAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest()
         config = _make_config(plugin_dir, output_dir=output_dir)
 
@@ -169,7 +172,7 @@ class TestRunSplit:
         runner_src = FIXTURES_DIR / "trivial_runner.py"
         (plugin_dir / "clo" / "runner.py").write_text(runner_src.read_text())
 
-        adapter = CLIProcessAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest()
         config = _make_config(plugin_dir, output_dir=None)
 
@@ -188,7 +191,7 @@ class TestRunSplit:
             "import sys\nsys.stderr.write('boom: synthetic failure trace\\n')\nsys.exit(2)\n"
         )
 
-        adapter = CLIProcessAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest()
         config = _make_config(plugin_dir)
 
