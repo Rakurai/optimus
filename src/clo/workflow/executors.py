@@ -49,7 +49,7 @@ from clo.core.proposer_role_loop import (
     run_proposer_role_loop,
 )
 from clo.core.role_loop import RolePassed, RoleSchemaBurnout, run_role_loop
-from clo.llm import CostTracker, TransientCallError, classified_run
+from clo.llm import TransientCallError, classified_run
 from clo.messages import (
     AbandonSignal,
     EvalOutput,
@@ -105,22 +105,6 @@ _REPAIR_ATTEMPTS_KEY = "repair_attempts"
 _FAILURE_EVAL_REPAIR_HISTORY_KEY = "failure_evaluator.repair_history"
 
 
-def _record_usage(iteration_ctx: IterationContext, response: object) -> None:
-    """Attribute token usage from an ``agent.run`` response to the iteration's tracker.
-
-    Centralizing the read keeps every executor's emit point uniform — a new
-    role can't forget to attribute its cost. Silently no-ops when no tracker
-    is threaded (older callers, unit tests that don't supply one) or when
-    the response carries no ``usage_details`` (some providers / mocked
-    responses). Issue #15.
-    """
-    tracker: CostTracker | None = iteration_ctx.cost_tracker
-    if tracker is None:
-        return
-    deployment = iteration_ctx.policy.optimizer.deployment
-    tracker.record_agent_response(deployment=deployment, response=response)
-
-
 async def _run_role_agent[RoleResponse: BaseModel](
     agent: Agent,
     trigger: str,
@@ -141,13 +125,12 @@ async def _run_role_agent[RoleResponse: BaseModel](
     as ``StructuredOutputError`` upstream so executors only need one
     error path for "no usable structured output".
     """
-    response, value = await classified_run(
+    _response, value = await classified_run(
         agent,
         trigger,
         response_format=response_format,
         transient_retry_cap=iteration_ctx.policy.stop_conditions.transient_retry_cap,
     )
-    _record_usage(iteration_ctx, response)
     return value
 
 

@@ -191,9 +191,6 @@ class PlatformAdapter(Protocol):
         almost always wrong: validator and memory_summarizer outputs feed
         downstream logic that may rely on agent-supplied structure.
 
-        ``ctx`` exposes ``cost_tracker`` so adapter-side LLM calls can
-        attribute their token usage to the same tracker as primary roles.
-
         The hook is the optimus-side enforcement point for the
         "commits carry insights, not logs" invariant on the durable commit
         envelope (see ``ExecutionConfig`` docstring).

@@ -25,7 +25,6 @@ class StopConditions(BaseModel):
     max_iterations: int = 20
     target_score: float | None = None
     no_improvement_after: int | None = None
-    budget_exceeded_usd: float | None = None
     repair_attempts_cap: int = 3
     proposer_check_retry_cap: int = 2
     transient_retry_cap: int = 3

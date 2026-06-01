@@ -95,7 +95,6 @@ graph TB
         classified["classified_run()"]
         transient["TransientCallError"]
         structured["StructuredOutputError"]
-        cost["CostTracker"]
     end
 
     subgraph External["External Systems"]
@@ -167,7 +166,6 @@ graph TB
     classified --> azure
     classified --> transient
     classified --> structured
-    classified --> cost
 
     base_adapter -.->|implements| protocol
     cli_sub -.->|extends| base_adapter
@@ -328,9 +326,7 @@ Azure OpenAI client factory via `DefaultAzureCredential` + `AZURE_AI_PROJECT_END
 
 - Retries `TransientCallError`-class failures (network, transport timeout, 5xx, auth, rate-limit, content-filter) with exponential backoff up to the configured cap. Content-filter is a one-shot transient — no retry, since the same prompt will fail the same way.
 - Re-raises `StructuredOutputError` for malformed structured output (Pydantic validation, JSON parse, empty content). Each role's executor catches this in its retry-with-Feedback loop via `core/role_loop.py`.
-- Returns `(raw_response, parsed_value)`. Callers attribute token usage from `raw_response` to the iteration's `CostTracker`.
-
-`CostTracker` accumulates token counts and cost USD from `_PRICES_PER_1K`. Adapter-side LLM clients can attribute their usage to the same tracker via `IterationContext.cost_tracker.record_token_usage(...)`.
+- Returns `(raw_response, parsed_value)`. Cost observability is a runner-side / adapter-side concern (per ADR-0006); the framework does not aggregate token usage or enforce USD budgets.
 
 ---
 
@@ -344,7 +340,7 @@ flowchart TD
     Baseline --> CheckStop{Stop condition met?}
 
     CheckStop -->|No| CreateWT["Create git worktree\n.clo-worktrees/{exp-id}"]
-    CreateWT --> BuildInput["Build IterationInput\n(history, best metrics, lessons, cost_tracker)"]
+    CreateWT --> BuildInput["Build IterationInput\n(history, best metrics, lessons)"]
     BuildInput --> RunWF["Run iteration workflow"]
 
     subgraph Workflow["Single Iteration (Agent Framework)"]
@@ -383,7 +379,7 @@ flowchart TD
 
     Workflow -. TransientCallError .-> Halt["Halt chain\nexit 2 + structured stderr"]
 
-    CheckStop -->|"max_iterations\ntarget_score\nno_improvement\nbudget_exceeded\nmax_abandoned_iterations"| Done([RunResult])
+    CheckStop -->|"max_iterations\ntarget_score\nno_improvement\nmax_abandoned_iterations"| Done([RunResult])
 ```
 
 ---
