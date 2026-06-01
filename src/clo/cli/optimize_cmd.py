@@ -42,4 +42,19 @@ def optimize_cmd(
     )
 
     result = optimize(config)
+    if result.halt is not None:
+        # Transient infrastructure failure halted the chain (PRD #17 Slice 1).
+        # Exit 2 so orchestration layers (cron, CI, runbooks) can distinguish
+        # infra problems from model-output problems (which would surface as
+        # `max_abandoned_iterations reached`). Dispatch on the typed `halt`
+        # field — no string matching on stop_reason.
+        message = result.halt.message
+        if output == OutputFormat.json:
+            from clo.models.cli import CLIError
+
+            err = CLIError(code="transient_halt", message=message)
+            typer.echo(err.model_dump_json(), err=True)
+        else:
+            typer.echo(f"Error: transient_halt: {message}", err=True)
+        raise typer.Exit(code=2)
     output_result(result, output)

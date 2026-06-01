@@ -265,6 +265,101 @@ class TestAbandonedOutcome:
         assert all(r.output_subpath.startswith("run-abandon-001/") for r in abandons)
 
 
+class TestTransientHalt:
+    def test_transient_planner_failure_halts_chain(self, plugin_repo: Path) -> None:
+        """A persistent transient LLM failure halts with status=aborted and
+        stop_reason starting with ``transient_halt:`` — and never produces an
+        abandoned commit (PRD #17 Slice 1).
+        """
+        from agent_framework.exceptions import ChatClientException
+
+        from clo.core.git_ops import current_branch
+
+        original_branch = current_branch(cwd=plugin_repo)
+
+        def make_failing_client(deployment: str) -> MagicMock:
+            agent = MagicMock()
+            agent.run = AsyncMock(side_effect=ChatClientException("connection refused"))
+            client = MagicMock()
+            client.as_agent.return_value = agent
+            return client
+
+        ctx = PluginContext.load(plugin_repo)
+        # Make retry budget tiny so the test halts quickly.
+        assert ctx.policy is not None
+        ctx.policy.stop_conditions.transient_retry_cap = 1
+
+        config = RunConfig(
+            plugin_ctx=ctx,
+            adapter=GenericPlatformAdapter(),
+            run_id="run-halt-001",
+        )
+
+        with patch("clo.agents.factory.get_openai_client", side_effect=make_failing_client):
+            result = optimize(config)
+
+        assert result.status == RunStatus.aborted
+        # Typed halt signal — the CLI dispatches on this field, not on
+        # stop_reason text.
+        assert result.halt is not None
+        assert "connection refused" in result.halt.message
+        assert result.total_experiments == 0
+        assert result.experiments == []
+
+        # The branch checkout should have been restored after the halt.
+        assert current_branch(cwd=plugin_repo) == original_branch
+
+        branch = "clo/experiments/run-halt-001"
+        records = get_experiment_log(branch, cwd=plugin_repo)
+        # No abandoned commits — transient halts must not consume budget.
+        assert all(r.outcome != "abandoned" for r in records)
+
+
+class TestMalformedConsumesAbandonedSlots:
+    def test_persistent_planner_malformed_consumes_abandoned_budget(
+        self, plugin_repo: Path
+    ) -> None:
+        """A planner that always returns malformed output abandons every
+        iteration with ``planner_malformed`` and the run halts at
+        ``max_abandoned_iterations`` — schema-burnouts consume the abandoned
+        slot budget (PRD #17 Slice 2)."""
+        # Tighten the cap so the test runs quickly.
+        policy_path = plugin_repo / "clo" / "policy.yaml"
+        policy_path.write_text(
+            policy_path.read_text() + "  max_abandoned_iterations: 2\n  schema_retry_cap: 0\n"
+        )
+        add_and_commit("tighten caps for malformed test", cwd=plugin_repo)
+
+        # Planner agent always returns a response whose .value is None.
+        malformed_response = MagicMock()
+        malformed_response.value = None
+        malformed_response.text = ""
+
+        agent = MagicMock()
+        agent.run = AsyncMock(return_value=malformed_response)
+        client = MagicMock()
+        client.as_agent.return_value = agent
+
+        ctx = PluginContext.load(plugin_repo)
+        config = RunConfig(
+            plugin_ctx=ctx,
+            adapter=GenericPlatformAdapter(),
+            run_id="run-malformed-001",
+        )
+
+        with patch("clo.agents.factory.get_openai_client", return_value=client):
+            result = optimize(config)
+
+        assert result.status == RunStatus.completed
+        assert "max_abandoned_iterations" in result.stop_reason
+
+        branch = "clo/experiments/run-malformed-001"
+        records = get_experiment_log(branch, cwd=plugin_repo)
+        abandons = [r for r in records if r.outcome == "abandoned"]
+        assert len(abandons) == 2
+        assert all(r.abandon_reason == "planner_malformed" for r in abandons)
+
+
 class TestDeriveRunState:
     def test_derive_from_committed_experiments(self, plugin_repo: Path) -> None:
         (p1,) = _patch_all_agents(plugin_repo)

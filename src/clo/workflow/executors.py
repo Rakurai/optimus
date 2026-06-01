@@ -18,6 +18,8 @@ from agent_framework import WorkflowContext, executor
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from agent_framework import Agent, Skill
 
 from clo.adapters.base import AgentRole, PlatformAdapter
@@ -36,6 +38,7 @@ from clo.core.abandon_envelope import (
     ProposerCheckBurnoutPayload,
     RepairBurnoutPayload,
     RoleMalformedPayload,
+    RoleMalformedReason,
 )
 from clo.core.git_ops import experiment_branch_name, get_diff_stat, get_diff_text
 from clo.core.proposer_precheck import check_surface_compliance, check_syntax
@@ -45,7 +48,8 @@ from clo.core.proposer_role_loop import (
     ProposerLoopInputs,
     run_proposer_role_loop,
 )
-from clo.llm import CostTracker
+from clo.core.role_loop import RolePassed, RoleSchemaBurnout, run_role_loop
+from clo.llm import CostTracker, TransientCallError, classified_run
 from clo.messages import (
     AbandonSignal,
     EvalOutput,
@@ -123,24 +127,83 @@ async def _run_role_agent[RoleResponse: BaseModel](
     *,
     response_format: type[RoleResponse],
     iteration_ctx: IterationContext,
-) -> RoleResponse | None:
+) -> RoleResponse:
     """Run an LLM role agent and return its parsed structured value.
 
-    Every Role's emit point in this module is the same three-line dance:
-    ``agent.run`` with a ``response_format`` option, then ``_record_usage``,
-    then read ``response.value``. Centralizing it here means a new role
-    can't forget to attribute cost, can't return the raw response by
-    mistake, and gets a single seam for the future ``DefaultRoleRunner.run_role``
-    migration described in ADR-0006.
+    Every Role's emit point in this module routes through
+    :func:`clo.llm.classified_run` so transient infrastructure failures
+    raise :class:`clo.llm.TransientCallError` (run-loop halts the chain,
+    PRD #17 Slice 1) and malformed responses (schema mismatch, JSON parse
+    failure, empty content) raise :class:`clo.llm.StructuredOutputError`
+    (caller's retry-with-Feedback loop dispatches, PRD #17 Slice 2).
 
-    Returns ``None`` when the agent emitted no parseable structured value;
-    each caller decides how to handle that (fallback default, abandon
-    envelope, …).
+    Always returns a parsed value on success — empty text is reclassified
+    as ``StructuredOutputError`` upstream so executors only need one
+    error path for "no usable structured output".
     """
-    response = await agent.run(trigger, options={"response_format": response_format})
+    response, value = await classified_run(
+        agent,
+        trigger,
+        response_format=response_format,
+        transient_retry_cap=iteration_ctx.policy.stop_conditions.transient_retry_cap,
+    )
     _record_usage(iteration_ctx, response)
-    value: RoleResponse | None = response.value
     return value
+
+
+async def _run_role_with_schema_retry[RoleResponse: BaseModel](
+    *,
+    build_agent: Callable[[str], Agent],
+    trigger: str,
+    response_format: type[RoleResponse],
+    iteration_ctx: IterationContext,
+    role_reason: RoleMalformedReason,
+) -> RoleResponse | AbandonSignal:
+    """Drive a non-proposer role's bounded schema-retry loop.
+
+    On :class:`StructuredOutputError`, rebuild the agent with the validation
+    error appended as Feedback (via the ``build_agent`` closure) and try
+    again up to ``policy.stop_conditions.schema_retry_cap`` times. On
+    exhaustion, emit an :class:`AbandonSignal` carrying a
+    :class:`RoleMalformedPayload` whose ``reason`` discriminator selects the
+    appropriate ``CLO-Abandoned`` trailer.
+
+    Transient infrastructure failures (``TransientCallError`` raised by
+    ``classified_run``) propagate up — those halt the chain, not the role
+    (PRD #17 Slice 1).
+    """
+
+    async def run_agent(feedback: str) -> RoleResponse:
+        agent = build_agent(feedback)
+        return await _run_role_agent(
+            agent,
+            trigger,
+            response_format=response_format,
+            iteration_ctx=iteration_ctx,
+        )
+
+    outcome = await run_role_loop(
+        run_agent=run_agent,
+        checks=(),
+        schema_name=response_format.__name__,
+        retry_cap=iteration_ctx.policy.stop_conditions.schema_retry_cap,
+    )
+    if isinstance(outcome, RoleSchemaBurnout):
+        return AbandonSignal(
+            envelope=RoleMalformedPayload(
+                reason=role_reason,
+                last_raw_output=outcome.last_raw_output,
+                # The legacy counter incremented before the final raise, so
+                # cap=2 → retry_count=2 on the envelope. ``attempts_used``
+                # in the new loop counts the total attempts including the
+                # final failure; subtract one for parity.
+                retry_count=outcome.attempts_used - 1,
+            ),
+        )
+    # Schema-only roles register zero checks, so RoleCheckBurnout cannot
+    # arise. The assert narrows the union for mypy and guards the invariant.
+    assert isinstance(outcome, RolePassed)
+    return outcome.result
 
 
 def _build_analysis_skills(iteration_ctx: IterationContext) -> list[Skill]:
@@ -303,7 +366,7 @@ def _build_failure_evaluator_prompt(
 
 @executor(id="experiment_planner")
 async def experiment_planner_executor(
-    msg: IterationInput, ctx: WorkflowContext[PlanResult]
+    msg: IterationInput, ctx: WorkflowContext[PlanResult | AbandonSignal]
 ) -> None:
     iteration_ctx = store_iteration_context(ctx, msg)
 
@@ -318,31 +381,34 @@ async def experiment_planner_executor(
 
     from agent_framework import ContextProvider as _ContextProvider
 
-    providers: list[_ContextProvider] = [IterationContextProvider(dynamic_prompt)]
+    base_providers: list[_ContextProvider] = [IterationContextProvider(dynamic_prompt)]
     if adapter_provider is not None:
-        providers.append(adapter_provider)
-    composite = CompositeContextProvider(providers)
+        base_providers.append(adapter_provider)
 
-    agent = create_experiment_planner_agent(
-        deployment,
-        skills,
-        context_providers=[composite],
-        addendum=addendum,
-    )
-
-    plan = await _run_role_agent(
-        agent,
-        "Propose the next experiment.",
-        response_format=ExperimentPlan,
-        iteration_ctx=iteration_ctx,
-    )
-    if plan is None:
-        plan = ExperimentPlan(
-            hypothesis="Unable to produce experiment plan",
-            stop_recommendation=True,
-            stop_reason="Planner could not generate a plan",
+    def build_agent(feedback: str) -> Agent:
+        providers = list(base_providers)
+        if feedback:
+            providers.append(IterationContextProvider(feedback))
+        return create_experiment_planner_agent(
+            deployment,
+            skills,
+            context_providers=[CompositeContextProvider(providers)],
+            addendum=addendum,
         )
 
+    outcome = await _run_role_with_schema_retry(
+        build_agent=build_agent,
+        trigger="Propose the next experiment.",
+        response_format=ExperimentPlan,
+        iteration_ctx=iteration_ctx,
+        role_reason="planner_malformed",
+    )
+    if isinstance(outcome, AbandonSignal):
+        await ctx.send_message(outcome)
+        ctx.set_state(_REPAIR_ATTEMPTS_KEY, 0)
+        return
+
+    plan = outcome
     raw_plan_result = PlanResult(
         experiment_plan=plan,
         stop_recommendation=plan.stop_recommendation,
@@ -373,6 +439,15 @@ async def patch_proposer_executor(
     validator executor. The bounded-retry state machine lives in
     :mod:`clo.core.proposer_role_loop`; this executor wires it to the agent
     factory, mechanical pre-check, and the adapter's umbrella hook.
+
+    A :class:`clo.llm.TransientCallError` raised from
+    ``adapter.proposer_check`` (the critic LLM) is intentionally caught and
+    converted to Feedback prose rather than halting the chain (PRD #17
+    Slice 3). The critic is advisory; a flake there should not kill an
+    otherwise-healthy proposer loop. The proposer agent's own transient
+    errors (raised from ``classified_run`` inside ``_run_proposer``) do
+    halt the chain — that is the model actually producing the patch under
+    review, so its repeated failure is a meaningful infra signal.
     """
     if isinstance(msg, PlanResult) and msg.stop_recommendation:
         await ctx.send_message(ProposerOutput(validation_failure=["stop_recommended"]))
@@ -426,10 +501,15 @@ async def patch_proposer_executor(
     if adapter_provider is not None:
         base_providers.append(adapter_provider)
 
-    async def _run_proposer(feedback: str) -> ProposerResult | None:
+    async def _run_proposer(feedback: str) -> ProposerResult:
         # Reconstruct the agent on each attempt so feedback enters as a fresh
         # context provider — the agent framework treats instructions as
         # accumulating state across calls within a single agent.
+        #
+        # ``_run_role_agent`` raises ``StructuredOutputError`` when the model
+        # produces unparseable output (PRD #17 Slice 2); the proposer-role
+        # loop catches that and folds it into a Feedback retry, so this
+        # closure does not handle the error itself.
         providers = list(base_providers)
         if feedback:
             providers.append(IterationContextProvider(_format_proposer_feedback(feedback)))
@@ -457,7 +537,21 @@ async def patch_proposer_executor(
             )
         except Exception as e:
             return f"Could not read diff for adapter Check: {e}"
-        return adapter.proposer_check(diff_text, iteration_ctx, plan, prior_failed_attempts)
+        # Critic-LLM transient exemption (PRD #17 Slice 3): a transient
+        # infrastructure failure inside the adapter's proposer-critic is
+        # advisory — convert it to Feedback prose rather than halting the
+        # chain. The proposer agent's own ``classified_run`` (in
+        # ``_run_proposer`` above) is unaffected and still halts on
+        # transient burnout, since that is the model actually producing the
+        # patch under review.
+        try:
+            return adapter.proposer_check(diff_text, iteration_ctx, plan, prior_failed_attempts)
+        except TransientCallError as e:
+            return (
+                f"The proposer-critic could not complete due to a transient LLM failure ({e}). "
+                "Consider whether the change is unusually large or whether to simplify before "
+                "re-running."
+            )
 
     outcome = await run_proposer_role_loop(
         ProposerLoopInputs(
@@ -470,6 +564,22 @@ async def patch_proposer_executor(
     )
 
     if isinstance(outcome, ProposerCheckBurnout):
+        if outcome.reason == "schema_failed":
+            # Proposer agent never produced parseable output across the
+            # retry budget. Dispatch as the unified malformed envelope so
+            # the abandoned commit, memory marker, and CLO-Abandoned
+            # trailer match the other roles' schema-burnout shape (PRD #17
+            # Slice 2).
+            await ctx.send_message(
+                AbandonSignal(
+                    envelope=RoleMalformedPayload(
+                        reason="proposer_malformed",
+                        last_raw_output=outcome.last_raw_output,
+                        retry_count=outcome.attempts_used,
+                    )
+                )
+            )
+            return
         envelope = ProposerCheckBurnoutPayload(
             llm_prose=outcome.final_feedback,
             proposer_attempts=outcome.attempts_used,
@@ -612,7 +722,7 @@ async def evaluation_executor(msg: RouterOutput, ctx: WorkflowContext[EvalOutput
 
 @executor(id="success_evaluator")
 async def success_evaluator_executor(
-    msg: EvalOutput, ctx: WorkflowContext[SuccessEvalOutput]
+    msg: EvalOutput, ctx: WorkflowContext[SuccessEvalOutput | AbandonSignal]
 ) -> None:
     iteration_ctx = get_iteration_context(ctx)
 
@@ -628,32 +738,34 @@ async def success_evaluator_executor(
 
     from agent_framework import ContextProvider as _ContextProvider
 
-    providers: list[_ContextProvider] = [IterationContextProvider(dynamic_prompt)]
+    base_providers: list[_ContextProvider] = [IterationContextProvider(dynamic_prompt)]
     if adapter_provider is not None:
-        providers.append(adapter_provider)
-    composite = CompositeContextProvider(providers)
+        base_providers.append(adapter_provider)
 
-    agent = create_success_evaluator_agent(
-        deployment,
-        skills,
-        context_providers=[composite],
-        addendum=addendum,
-    )
-
-    analysis = await _run_role_agent(
-        agent,
-        "Evaluate this successful run.",
-        response_format=SuccessAnalysis,
-        iteration_ctx=iteration_ctx,
-    )
-    if analysis is None:
-        analysis = SuccessAnalysis(
-            lesson="Approach worked.",
-            success_summary="Successful experiment.",
+    def build_agent(feedback: str) -> Agent:
+        providers = list(base_providers)
+        if feedback:
+            providers.append(IterationContextProvider(feedback))
+        return create_success_evaluator_agent(
+            deployment,
+            skills,
+            context_providers=[CompositeContextProvider(providers)],
+            addendum=addendum,
         )
 
+    outcome = await _run_role_with_schema_retry(
+        build_agent=build_agent,
+        trigger="Evaluate this successful run.",
+        response_format=SuccessAnalysis,
+        iteration_ctx=iteration_ctx,
+        role_reason="success_evaluator_malformed",
+    )
+    if isinstance(outcome, AbandonSignal):
+        await ctx.send_message(outcome)
+        return
+
     raw_output = SuccessEvalOutput(
-        success_analysis=analysis,
+        success_analysis=outcome,
         proposer_result=msg.proposer_result,
         evaluation_result=msg.evaluation_result,
     )
@@ -684,40 +796,34 @@ async def failure_evaluator_executor(
 
     from agent_framework import ContextProvider as _ContextProvider
 
-    providers: list[_ContextProvider] = [IterationContextProvider(dynamic_prompt)]
+    base_providers: list[_ContextProvider] = [IterationContextProvider(dynamic_prompt)]
     if adapter_provider is not None:
-        providers.append(adapter_provider)
-    composite = CompositeContextProvider(providers)
+        base_providers.append(adapter_provider)
 
-    agent = create_failure_evaluator_agent(
-        deployment,
-        skills,
-        context_providers=[composite],
-        addendum=addendum,
-    )
+    def build_agent(feedback: str) -> Agent:
+        providers = list(base_providers)
+        if feedback:
+            providers.append(IterationContextProvider(feedback))
+        return create_failure_evaluator_agent(
+            deployment,
+            skills,
+            context_providers=[CompositeContextProvider(providers)],
+            addendum=addendum,
+        )
 
-    analysis = await _run_role_agent(
-        agent,
-        "Diagnose this failure.",
+    outcome = await _run_role_with_schema_retry(
+        build_agent=build_agent,
+        trigger="Diagnose this failure.",
         response_format=FailureAnalysis,
         iteration_ctx=iteration_ctx,
+        role_reason="failure_evaluator_malformed",
     )
-
-    if analysis is None:
-        # Malformed output — abandon iteration with the typed envelope.
-        await ctx.send_message(
-            AbandonSignal(
-                envelope=RoleMalformedPayload(
-                    reason="failure_evaluator_malformed",
-                    last_raw_output="",
-                    retry_count=0,
-                ),
-            )
-        )
+    if isinstance(outcome, AbandonSignal):
+        await ctx.send_message(outcome)
         return
 
     raw_output = FailureEvalOutput(
-        failure_analysis=analysis,
+        failure_analysis=outcome,
         proposer_result=msg.proposer_result,
         runner_output=msg.runner_output,
     )
@@ -905,7 +1011,16 @@ async def _run_memory_summarizer_agent(
     iteration_ctx: IterationContext,
     ctx: WorkflowContext[None, IterationOutput],
 ) -> MemoryUpdate | None:
-    """Invoke the LLM memory_summarizer agent and return its `MemoryUpdate` (or None)."""
+    """Invoke the memory_summarizer agent with schema-retry; ``None`` on burnout.
+
+    Memory summarization runs as the iteration's tail step — the experiment
+    outcome is already decided when we get here, so a malformed summarizer
+    response cannot meaningfully abandon the iteration. The schema-retry
+    helper is still wired (free retry on a fresh transient mis-format), but
+    on burnout we return ``None`` so the caller falls back to the
+    deterministic ``_fallback_memory_update`` rather than dispatching an
+    AbandonSignal.
+    """
     deployment = iteration_ctx.policy.optimizer.deployment
     skills = _build_analysis_skills(iteration_ctx)
     plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
@@ -918,27 +1033,31 @@ async def _run_memory_summarizer_agent(
 
     from agent_framework import ContextProvider as _ContextProvider
 
-    providers: list[_ContextProvider] = [IterationContextProvider(prompt)]
+    base_providers: list[_ContextProvider] = [IterationContextProvider(prompt)]
     if adapter_provider is not None:
-        providers.append(adapter_provider)
-    composite = CompositeContextProvider(providers)
+        base_providers.append(adapter_provider)
 
-    agent = create_memory_summarizer_agent(
-        deployment,
-        skills,
-        context_providers=[composite],
-        addendum=addendum,
-    )
+    def build_agent(feedback: str) -> Agent:
+        providers = list(base_providers)
+        if feedback:
+            providers.append(IterationContextProvider(feedback))
+        return create_memory_summarizer_agent(
+            deployment,
+            skills,
+            context_providers=[CompositeContextProvider(providers)],
+            addendum=addendum,
+        )
 
-    update = await _run_role_agent(
-        agent,
-        "Summarize this iteration into a memory update.",
+    outcome = await _run_role_with_schema_retry(
+        build_agent=build_agent,
+        trigger="Summarize this iteration into a memory update.",
         response_format=MemoryUpdate,
         iteration_ctx=iteration_ctx,
+        role_reason="memory_summarizer_malformed",
     )
-    if update is None:
+    if isinstance(outcome, AbandonSignal):
         return None
-    processed = adapter.post_process(role, iteration_ctx, update)
+    processed = adapter.post_process(role, iteration_ctx, outcome)
     return cast(MemoryUpdate, processed)
 
 
@@ -1014,11 +1133,12 @@ async def memory_summarizer_executor(
             repair_attempts=repair_attempts,
         )
 
-    # Run the LLM summarizer; fall back to a deterministic update if it fails.
-    try:
-        mem_update = await _run_memory_summarizer_agent(msg, iteration_ctx, ctx)
-    except Exception:
-        mem_update = None
+    # Run the LLM summarizer; fall back to a deterministic update if its
+    # schema-retry loop burns out. Transient infrastructure failures
+    # (TransientCallError) propagate to the run loop so a network burst
+    # halts the chain instead of silently producing a deterministic
+    # fallback memory update (PRD #17 Slice 1).
+    mem_update = await _run_memory_summarizer_agent(msg, iteration_ctx, ctx)
     if mem_update is None:
         mem_update = _fallback_memory_update(msg, record_hypothesis)
 

@@ -19,14 +19,20 @@ from clo.core.proposer_role_loop import (
     ProposerLoopInputs,
     run_proposer_role_loop,
 )
+from clo.llm import StructuredOutputError
 from clo.models.agents import ExperimentPlan, ProposerResult
 
 
 @dataclass
 class _Stubs:
-    """Records what the loop saw and supplies canned answers per attempt."""
+    """Records what the loop saw and supplies canned answers per attempt.
 
-    proposer_results: list[ProposerResult | None]
+    A per-attempt entry is either a ``ProposerResult`` (success) or a
+    ``BaseException`` (raised by the stub to simulate ``run_proposer``
+    raising — typically ``StructuredOutputError`` for the schema-retry path).
+    """
+
+    proposer_results: list[ProposerResult | BaseException]
     mechanical_errors_per_attempt: list[list[str]]
     adapter_feedback_per_attempt: list[str | None]
 
@@ -38,11 +44,14 @@ class _Stubs:
         mech_index = {"i": 0}
         critic_index = {"i": 0}
 
-        async def run_proposer(feedback: str) -> ProposerResult | None:
+        async def run_proposer(feedback: str) -> ProposerResult:
             self.feedback_seen.append(feedback)
             i = attempt_index["i"]
             attempt_index["i"] += 1
-            return self.proposer_results[i]
+            entry = self.proposer_results[i]
+            if isinstance(entry, BaseException):
+                raise entry
+            return entry
 
         def run_mechanical_check() -> list[str]:
             i = mech_index["i"]
@@ -197,18 +206,49 @@ def test_mechanical_and_critic_share_one_budget() -> None:
     assert outcome.final_feedback == "c"
 
 
-def test_proposer_returns_none_burns_out_immediately() -> None:
+def test_schema_error_recovers_within_budget() -> None:
+    """A single StructuredOutputError is folded into a Feedback retry — the
+    next attempt succeeds without exhausting the budget (PRD #17 Slice 2)."""
+    schema_err = StructuredOutputError(
+        "bad",
+        last_raw_output='{"partial":1}',
+        validation_error="missing required field 'rationale'",
+    )
     stubs = _Stubs(
-        proposer_results=[None],
-        mechanical_errors_per_attempt=[],  # never reached
+        proposer_results=[schema_err, ProposerResult(rationale="recovered")],
+        mechanical_errors_per_attempt=[[]],
+        adapter_feedback_per_attempt=[None],
+    )
+    outcome = _run(stubs, retry_cap=2)
+
+    assert isinstance(outcome, ProposerCheckPassed)
+    assert outcome.attempts_used == 2
+    assert outcome.proposer_result.rationale == "recovered"
+    # The retry attempt's Feedback carries the validation error verbatim.
+    assert "missing required field" in stubs.feedback_seen[1]
+
+
+def test_schema_error_burnout_returns_schema_failed_reason() -> None:
+    """Persistent StructuredOutputError → ProposerCheckBurnout(reason=
+    'schema_failed') so the executor can dispatch RoleMalformedPayload."""
+    schema_err = StructuredOutputError(
+        "bad",
+        last_raw_output='{"raw":"output"}',
+        validation_error="schema mismatch",
+    )
+    stubs = _Stubs(
+        proposer_results=[schema_err, schema_err, schema_err],
+        mechanical_errors_per_attempt=[],  # never reached — agent never returned
         adapter_feedback_per_attempt=[],
     )
-    outcome = _run(stubs)
+    outcome = _run(stubs, retry_cap=2)
 
     assert isinstance(outcome, ProposerCheckBurnout)
-    assert outcome.attempts_used == 1
-    assert "no parseable output" in outcome.final_feedback
+    assert outcome.reason == "schema_failed"
+    assert outcome.attempts_used == 3
+    assert outcome.last_raw_output == '{"raw":"output"}'
     assert outcome.proposer_result is None
+    assert "schema mismatch" in outcome.final_feedback
 
 
 def test_zero_retry_cap_means_one_attempt_only() -> None:

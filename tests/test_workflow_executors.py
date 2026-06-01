@@ -11,25 +11,30 @@ import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from clo.adapters.generic import GenericPlatformAdapter
-from clo.models.agents import ProposerResult
+from clo.llm import TransientCallError
+from clo.messages import (
+    AbandonSignal,
+    EvalOutput,
+    IterationInput,
+    PlanResult,
+    ProposerOutput,
+    RouterOutput,
+    RunOutput,
+    store_iteration_context,
+)
+from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
+from clo.models.agents import ExperimentPlan, ProposerResult
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 from clo.workflow.executors import (
     evaluation_executor,
+    patch_proposer_executor,
     result_router_executor,
     runner_executor,
-)
-from clo.messages import (
-    EvalOutput,
-    IterationInput,
-    ProposerOutput,
-    RouterOutput,
-    RunOutput,
-    store_iteration_context,
 )
 from clo.workflow.workflow import build_iteration_workflow
 
@@ -209,6 +214,181 @@ class TestEvaluationExecutor:
         assert isinstance(result, EvalOutput)
         assert result.evaluation_result.aggregate_metrics["accuracy"] == 0.9
         assert result.proposer_result is proposer_result
+
+
+class _CriticFlakyAdapter(GenericPlatformAdapter):
+    """Custom adapter whose proposer-critic raises ``TransientCallError``.
+
+    Models the PRD #17 Slice 3 contract: a transient infrastructure failure
+    inside the *adapter's* critic LLM should be folded into Feedback, not
+    halt the chain. The mechanical pre-check is delegated to the test's
+    own ``_mechanical_precheck`` patch — this adapter only needs to raise
+    on every ``proposer_check`` call to drive the loop to burnout.
+    """
+
+    def __init__(self, *, exc_message: str = "critic boom") -> None:
+        super().__init__()
+        self._exc_message = exc_message
+        self.call_count = 0
+
+    def proposer_check(  # type: ignore[override]
+        self,
+        _diff_text: str,
+        _ctx: Any,
+        _plan: Any,
+        _prior_failed_attempts: int,
+    ) -> str | None:
+        self.call_count += 1
+        raise TransientCallError(self._exc_message)
+
+
+class TestProposerCriticTransientExemption:
+    """PRD #17 Slice 3: a transient failure in ``adapter.proposer_check``
+    must become Feedback prose for the proposer's next attempt rather than
+    propagating up and halting the chain. The proposer agent's own
+    transient errors (Slice 1 path) are unaffected — see test_run_loop's
+    ``test_transient_planner_failure_halts_chain`` for that side.
+    """
+
+    def test_critic_transient_becomes_feedback_then_burns_out(self, tmp_path: Path) -> None:
+        adapter = _CriticFlakyAdapter()
+
+        manifest = Manifest(
+            id="test",
+            name="Test",
+            runtime={"type": "cli", "entrypoint": "python plugin/run.py"},
+            evaluation={"evaluator": "clo/evaluator.py"},
+            surface=[],
+        )
+        policy = Policy.model_validate(
+            {
+                "objective": {"primary_metric": "f1", "direction": "maximize"},
+                "stop_conditions": {"proposer_check_retry_cap": 2},
+            }
+        )
+
+        ctx = MockContext()
+        iteration_input = IterationInput(
+            repo_path=tmp_path,
+            worktree_path=tmp_path,
+            manifest=manifest,
+            policy=policy,
+            adapter=adapter,
+            output_dir=tmp_path / "output",
+        )
+        store_iteration_context(ctx, iteration_input)  # type: ignore[arg-type]
+
+        plan = ExperimentPlan(hypothesis="add edge case handling")
+        msg = PlanResult(experiment_plan=plan)
+
+        # Proposer LLM always succeeds — the only failure on the path is
+        # the critic. Mock at the LLM boundary per ADR-0003.
+        proposer_response = MagicMock()
+        proposer_response.value = ProposerResult(rationale="patched")
+        proposer_response.text = ""
+
+        proposer_agent = MagicMock()
+
+        async def _agent_run(*_a: Any, **_kw: Any) -> Any:
+            return proposer_response
+
+        proposer_agent.run = _agent_run
+        client = MagicMock()
+        client.as_agent.return_value = proposer_agent
+
+        # The mechanical pre-check reads the worktree via git; bypass it so
+        # the loop reaches ``adapter.proposer_check`` deterministically. The
+        # mechanical seam is exercised by tests in ``test_proposer_role_loop.py``.
+        with (
+            patch("clo.agents.factory.get_openai_client", return_value=client),
+            patch("clo.workflow.executors._mechanical_precheck", return_value=[]),
+            patch("clo.workflow.executors.get_diff_text", return_value=""),
+        ):
+            asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        # Burnout is dispatched as ``ProposerCheckBurnoutPayload`` (NOT a
+        # chain-halting exception, NOT a ``RoleMalformedPayload``). The
+        # critic's transient failure is the model-quality bucket: the
+        # proposer kept producing patches the critic could not advise on.
+        assert ctx.messages, "executor must emit a message"
+        signal = ctx.messages[0]
+        assert isinstance(signal, AbandonSignal)
+        assert isinstance(signal.envelope, ProposerCheckBurnoutPayload)
+
+        # The Feedback prose must mention both that the critic flaked and
+        # the underlying error so the operator can read the iteration's
+        # memory entry and tell critic-flake from genuine model-quality
+        # objections.
+        assert "transient LLM failure" in signal.envelope.llm_prose
+        assert "critic boom" in signal.envelope.llm_prose
+
+        # cap=2 → 3 proposer attempts; the critic was called every time.
+        assert adapter.call_count == 3
+        assert signal.envelope.proposer_attempts == 3
+
+    def test_critic_transient_not_misclassified_as_schema_burnout(self, tmp_path: Path) -> None:
+        """Defensive: a critic ``TransientCallError`` must dispatch as
+        ``ProposerCheckBurnoutPayload`` (operator-facing model-quality bucket),
+        never as ``RoleMalformedPayload``. The schema-burnout shape is
+        reserved for unparseable proposer output (PRD #17 Slice 2)."""
+        from clo.models.abandon_envelope import RoleMalformedPayload
+
+        adapter = _CriticFlakyAdapter(exc_message="rate limited")
+
+        manifest = Manifest(
+            id="test",
+            name="Test",
+            runtime={"type": "cli", "entrypoint": "python plugin/run.py"},
+            evaluation={"evaluator": "clo/evaluator.py"},
+            surface=[],
+        )
+        policy = Policy.model_validate(
+            {
+                "objective": {"primary_metric": "f1", "direction": "maximize"},
+                "stop_conditions": {"proposer_check_retry_cap": 0},
+            }
+        )
+
+        ctx = MockContext()
+        iteration_input = IterationInput(
+            repo_path=tmp_path,
+            worktree_path=tmp_path,
+            manifest=manifest,
+            policy=policy,
+            adapter=adapter,
+            output_dir=tmp_path / "output",
+        )
+        store_iteration_context(ctx, iteration_input)  # type: ignore[arg-type]
+
+        plan = ExperimentPlan(hypothesis="x")
+        proposer_response = MagicMock()
+        proposer_response.value = ProposerResult(rationale="ok")
+        proposer_response.text = ""
+
+        proposer_agent = MagicMock()
+
+        async def _agent_run(*_a: Any, **_kw: Any) -> Any:
+            return proposer_response
+
+        proposer_agent.run = _agent_run
+        client = MagicMock()
+        client.as_agent.return_value = proposer_agent
+
+        with (
+            patch("clo.agents.factory.get_openai_client", return_value=client),
+            patch("clo.workflow.executors._mechanical_precheck", return_value=[]),
+            patch("clo.workflow.executors.get_diff_text", return_value=""),
+        ):
+            asyncio.run(
+                patch_proposer_executor._original_func(  # type: ignore[attr-defined]
+                    PlanResult(experiment_plan=plan), ctx
+                )
+            )
+
+        signal = ctx.messages[0]
+        assert isinstance(signal, AbandonSignal)
+        assert not isinstance(signal.envelope, RoleMalformedPayload)
+        assert isinstance(signal.envelope, ProposerCheckBurnoutPayload)
 
 
 class TestWorkflowGraph:

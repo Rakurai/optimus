@@ -9,9 +9,11 @@ from clo.messages import (
     FailureEvalOutput,
     IterationInput,
     IterationOutput,
+    PlanResult,
     ProposerOutput,
     RepairRequest,
     RouterOutput,
+    SuccessEvalOutput,
 )
 
 from .executors import (
@@ -33,13 +35,29 @@ def build_iteration_workflow() -> Workflow:
     (PRD #16 Slice 4) — there is no separate validator node. The proposer
     emits ``ProposerOutput`` to the runner on success or ``AbandonSignal``
     straight to memory on Check burnout.
+
+    Each LLM role can also emit an ``AbandonSignal`` directly to the memory
+    summarizer when its schema-retry loop burns out (PRD #17 Slice 2). The
+    proposer's ``ProposerOutput`` and the planner's ``PlanResult`` are typed
+    edge predicates so a malformed ``AbandonSignal`` cannot accidentally
+    advance into the next stage.
     """
     return (
         WorkflowBuilder(
             start_executor=experiment_planner_executor,
             checkpoint_storage=InMemoryCheckpointStorage(),
         )
-        .add_edge(experiment_planner_executor, patch_proposer_executor)
+        # Planner → proposer on success; planner → memory on schema burnout.
+        .add_edge(
+            experiment_planner_executor,
+            patch_proposer_executor,
+            condition=lambda msg: isinstance(msg, PlanResult),
+        )
+        .add_edge(
+            experiment_planner_executor,
+            memory_summarizer_executor,
+            condition=lambda msg: isinstance(msg, AbandonSignal),
+        )
         # Proposer → runner on success; proposer → memory on Check burnout.
         .add_edge(
             patch_proposer_executor,
@@ -59,7 +77,13 @@ def build_iteration_workflow() -> Workflow:
             condition=lambda msg: isinstance(msg, RouterOutput) and msg.comparable,
         )
         .add_edge(evaluation_executor, success_evaluator_executor)
-        .add_edge(success_evaluator_executor, memory_summarizer_executor)
+        # success_evaluator → memory: SuccessEvalOutput on parse OK,
+        # AbandonSignal on schema-burnout (PRD #17 Slice 2).
+        .add_edge(
+            success_evaluator_executor,
+            memory_summarizer_executor,
+            condition=lambda msg: isinstance(msg, SuccessEvalOutput | AbandonSignal),
+        )
         # Failure path: no comparable output → failure_evaluator
         .add_edge(
             result_router_executor,

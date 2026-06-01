@@ -83,6 +83,50 @@ class TestEvaluate:
         assert "accuracy" in data["aggregate_metrics"]
 
 
+class TestOptimizeTransientHalt:
+    def test_exits_2_on_transient_halt(self, work_dir: Path) -> None:
+        """When ``optimize`` returns ``status=aborted`` with a transient_halt
+        stop_reason, the CLI exits with code 2 and emits structured stderr
+        (PRD #17 Slice 1).
+        """
+        from unittest.mock import patch
+
+        from clo.core.run_loop import RunResult, TransientHalt
+        from clo.models.experiment import RunStatus
+
+        # Need a real plugin layout so PluginContext.load succeeds before
+        # optimize() is called.
+        runner.invoke(app, ["scaffold", "halt-plugin"])
+
+        halted = RunResult(
+            run_id="run-halt-cli",
+            status=RunStatus.aborted,
+            stop_reason="connection refused",
+            halt=TransientHalt(message="connection refused"),
+        )
+
+        # CliRunner mixes stderr into stdout by default. Build a fresh
+        # runner with mix_stderr=False so we can assert on stderr directly.
+        split_runner = CliRunner(mix_stderr=False)
+        with patch("clo.cli.optimize_cmd.optimize", return_value=halted):
+            result = split_runner.invoke(
+                app,
+                [
+                    "optimize",
+                    "--plugin-dir",
+                    str(work_dir / "halt-plugin"),
+                    "--output",
+                    "json",
+                ],
+            )
+
+        assert result.exit_code == 2
+        assert "transient_halt" in result.stderr
+        err = json.loads(result.stderr.strip())
+        assert err["code"] == "transient_halt"
+        assert "connection refused" in err["message"]
+
+
 class TestLessons:
     def test_no_memory(self, work_dir: Path) -> None:
         result = runner.invoke(app, ["lessons", "--plugin-dir", str(work_dir)])

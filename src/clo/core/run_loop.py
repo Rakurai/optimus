@@ -28,12 +28,24 @@ from clo.core.git_ops import (
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
-from clo.llm import CostTracker
+from clo.llm import CostTracker, TransientCallError
 from clo.messages import IterationInput
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord, RunState, RunStatus
 from clo.models.policy import Policy
 from clo.workflow.workflow import run_iteration
+
+
+class TransientHalt(BaseModel):
+    """Typed signal that the chain stopped on transient-retry exhaustion.
+
+    Attached to ``RunResult.halt`` so the CLI seam can dispatch on type
+    rather than string-matching ``stop_reason`` (PRD #17 user story #11).
+    The ``message`` is the underlying transient-error text, surfaced as
+    structured stderr by ``optimize_cmd``.
+    """
+
+    message: str
 
 
 class RunResult(BaseModel):
@@ -45,6 +57,7 @@ class RunResult(BaseModel):
     best_metrics: dict[str, float] = PydField(default_factory=dict)
     total_cost_usd: float = 0.0
     experiments: list[ExperimentRecord] = PydField(default_factory=list)
+    halt: TransientHalt | None = None
 
 
 @dataclass
@@ -149,24 +162,49 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         exp_id = f"exp-{experiment_count + abandoned_count + 1:03d}"
         baseline_ref = get_head_sha(cwd=repo_path)
 
-        with worktree_context(repo_path, branch, f"wt-{run_id}-{exp_id}") as worktree:
-            iteration_input = IterationInput(
-                repo_path=repo_path,
-                worktree_path=worktree,
-                manifest=manifest,
-                policy=policy,
-                adapter=adapter,
-                history=history,
-                best_metrics=best_experiment.metrics_after if best_experiment else {},
-                baseline_eval=baseline_eval,
-                run_id=run_id,
-                experiment_id=exp_id,
-                baseline_ref=baseline_ref,
-                output_dir=output_base / run_id / exp_id,
-                cost_tracker=cost_tracker,
-            )
+        try:
+            with worktree_context(repo_path, branch, f"wt-{run_id}-{exp_id}") as worktree:
+                iteration_input = IterationInput(
+                    repo_path=repo_path,
+                    worktree_path=worktree,
+                    manifest=manifest,
+                    policy=policy,
+                    adapter=adapter,
+                    history=history,
+                    best_metrics=best_experiment.metrics_after if best_experiment else {},
+                    baseline_eval=baseline_eval,
+                    run_id=run_id,
+                    experiment_id=exp_id,
+                    baseline_ref=baseline_ref,
+                    output_dir=output_base / run_id / exp_id,
+                    cost_tracker=cost_tracker,
+                )
 
-            result = await run_iteration(iteration_input)
+                result = await run_iteration(iteration_input)
+        except TransientCallError as exc:
+            # Transient infrastructure failure — halt the chain without
+            # consuming an abandoned-iteration slot (PRD #17 Slice 1). The
+            # CLI dispatches on the typed ``halt`` field — never on
+            # ``stop_reason`` text — and exits with code 2.
+            checkout_branch(original_branch, cwd=repo_path)
+            progress.emit(
+                ProgressEvent(
+                    run_id=run_id,
+                    phase="halt",
+                    message=f"Transient LLM failure: {exc}",
+                )
+            )
+            return RunResult(
+                run_id=run_id,
+                status=RunStatus.aborted,
+                stop_reason=str(exc),
+                total_experiments=experiment_count,
+                best_experiment=best_experiment,
+                best_metrics=best_experiment.metrics_after if best_experiment else {},
+                total_cost_usd=cost_tracker.total_cost_usd,
+                experiments=history,
+                halt=TransientHalt(message=str(exc)),
+            )
 
         if result is None:
             stop_reason = "Workflow produced no output"

@@ -28,6 +28,8 @@ class StopConditions(BaseModel):
     budget_exceeded_usd: float | None = None
     repair_attempts_cap: int = 3
     proposer_check_retry_cap: int = 2
+    transient_retry_cap: int = 3
+    schema_retry_cap: int = 2
     max_abandoned_iterations: int | None = 5
 
 
