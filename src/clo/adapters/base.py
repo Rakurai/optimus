@@ -109,7 +109,7 @@ class PlatformAdapter(Protocol):
 
         ``diff_text`` is the unified diff of the iteration worktree against
         the iteration baseline (``git diff <baseline>``). The default in
-        :class:`GenericPlatformAdapter` returns ``[]``.
+        :class:`~clo.adapters.base_adapter.BasePlatformAdapter` returns ``[]``.
 
         Adapters cannot suppress the framework-floor checks (surface +
         syntax) — those rules are the framework's contract with the
@@ -142,8 +142,8 @@ class PlatformAdapter(Protocol):
 
         ``prior_failed_attempts`` is the count of in-loop retries that
         have already happened in this iteration (mechanical + critic share
-        one budget). The :class:`GenericPlatformAdapter` default returns
-        ``None`` — no platform-specific rules.
+        one budget). The :class:`~clo.adapters.base_adapter.BasePlatformAdapter`
+        default returns ``None`` — no platform-specific rules.
         """
         ...
 
@@ -158,8 +158,9 @@ class PlatformAdapter(Protocol):
 
         Invoked at every agent executor's emit point (all six roles), after
         the role's pydantic value is constructed and before it crosses the
-        executor boundary. The default in ``GenericPlatformAdapter`` is the
-        identity function.
+        executor boundary. The default in
+        :class:`~clo.adapters.base_adapter.BasePlatformAdapter` is the identity
+        function.
 
         Adapters typically dispatch on ``role`` to apply selective behavior
         — e.g. PII scrubbing only for ``success_evaluator`` and

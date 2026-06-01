@@ -161,7 +161,7 @@ abstracted, but the generalization may have made the default path harder:
 | System prompt as only surface | Manifest declares arbitrary surfaces | Correct, but agents must reason about multi-surface changes |
 | 6 ground-truth PDFs in `data/` | User provides test cases in evaluator | Correct, but no scaffolding for test data management |
 | Tesseract OCR + PyMuPDF | Not CLO's concern | Correct — domain logic belongs in the plugin |
-| Azure AI Foundry eval runner | GenericPlatformAdapter (CLI subprocess) | FUTURE.md plans Docker + in-process adapters |
+| Azure AI Foundry eval runner | CLISubprocessAdapter (built-in two-script contract) | FUTURE.md plans Docker + in-process adapters |
 
 ---
 

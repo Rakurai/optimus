@@ -15,7 +15,13 @@ def scaffold(
     runtime: Annotated[str, typer.Option("--runtime", "-r", help="Runtime type")] = "cli",
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Scaffold a complete example plugin with clo/ metadata."""
+    """Scaffold a CLI-subprocess plugin (``clo/runner.py`` + ``clo/evaluator.py``).
+
+    Generates the plugin layout that :class:`~clo.adapters.cli_subprocess.CLISubprocessAdapter`
+    consumes — the framework's built-in adapter, used when ``manifest.platform``
+    is unset. Adapters with their own plugin layout (e.g. comfy-opt) ship their
+    own scaffolder.
+    """
     base = Path.cwd() / name
     base.mkdir(exist_ok=True)
 

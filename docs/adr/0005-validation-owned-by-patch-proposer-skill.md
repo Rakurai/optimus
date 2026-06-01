@@ -33,45 +33,31 @@ The outer loop should NOT validate — it runs evaluation. The patch proposer is
 
 ## Decision
 
-### Static validation → patch proposer's validate skill
+### Static validation → patch proposer's validate skill, then the proposer Role's Check stage
 
-Surface compliance and syntax checking move entirely into the `patch-validator` skill. The patch proposer agent iterates with this skill until clean, or gives up (signals validation failure in its output).
+Surface compliance and syntax checking are exposed to the proposer agent via the `patch_validator` skill (`validate_syntax`, `validate_surface_compliance`, `diff_summary`). The agent iterates with this skill while writing, then the proposer Role's inline **Check stage** runs the same checks as a non-suppressible framework floor before yielding `ProposerOutput`. The skill is the agent's self-correction tool; the Check stage is the framework's contract with the proposer.
 
-The outer loop does NOT call `validate_candidate()`. It trusts the patch proposer executor's output:
-- `PatchOutput.patch_result` is set → proceed to evaluation.
-- `PatchOutput.validation_failure` is set → skip this iteration (no commit).
+The outer loop does NOT call any free-standing `validate_candidate()`. It trusts the patch proposer executor's typed output:
+- `ProposerOutput` (from `ProposerCheckPassed`) → proceed to runner.
+- `AbandonSignal(envelope=ProposerCheckBurnoutPayload)` → abandoned commit; skip the runner.
 
-### Adapter validation → evaluator executor
+### Plugin-scaffold static check → `clo scaffold-check`
 
-`adapter.validate()` checks runtime-specific structural correctness (evaluator exists, entrypoint exists). This is a distinct concern from "did the agent write valid files." It belongs in the evaluator executor, as a pre-check before calling `run_and_evaluate()`:
+`adapter.scaffold_check(plugin_dir, manifest)` checks the plugin's authored layout (entrypoint exists, evaluator exists, secrets resolvable). It is invoked by the `clo scaffold-check` CLI subcommand, not from inside the iteration workflow. This is distinct from the proposer's per-iteration Check stage: scaffold_check inspects the plugin's authored layout; `proposer_check` inspects a candidate diff.
 
-```python
-@executor(id="evaluator")
-async def evaluator_executor(msg: PatchOutput, ctx: ...):
-    adapter_errors = adapter.validate(worktree, manifest)
-    if adapter_errors:
-        # Treat as execution failure (committed with passed=false)
-        ...
-    result = adapter.run_and_evaluate(worktree, manifest, config)
-    ...
-```
+### What lives in `core/proposer_precheck.py`
 
-### What happens to `validator.py`
+The framework-floor mechanical pre-check is exposed as two pure functions — both consumed by the `patch_validator` skill (so the agent self-checks while writing) and by the proposer Role's Check stage (so the framework re-checks the final diff before the runner runs):
 
-The file stays but becomes a utility module consumed by skills:
-- `check_surface_compliance()` — called by `patch-validator` skill's `validate_surface_compliance` script.
-- `check_syntax()` — called by `patch-validator` skill's `validate_syntax` script.
-- `resolve_effective_surface()` — called when building the skill context.
-- `validate_candidate()` — deleted. It was orchestration disguised as validation.
+- `check_surface_compliance(changed_files, surface, surface_constraints)`
+- `check_syntax(target)`
 
-### `is_path_in_surface()` stays
-
-This utility function validates a single path against the surface declaration. It's used by the `patch-writer` skill to reject writes before they happen.
+`is_path_in_surface()` stays alongside, used by the `patch_writer` skill to reject writes before they happen.
 
 ## Consequences
 
-- **Delete**: `validate_candidate()` from `validator.py`. It mixed orchestration (call adapter, collect results, compose errors) with validation logic.
-- **Delete**: `validate_candidate()` call from `run_loop.py` (and `executors.py:71`). The outer loop doesn't validate.
-- **Deepen**: `patch-validator` skill becomes the single interface for "is this candidate valid?" — the agent calls it, iterates, and reports. Self-correction rather than outer-loop rejection.
-- **Separate concerns**: Static validation (agent's job) vs. runtime validation (adapter's job) are distinct steps in the pipeline, owned by different executors.
-- **Error categorization preserved**: Validation failures = no commit (agent couldn't self-correct). Adapter failures = committed with `CLO-Passed: false` (execution failure per PRD §12).
+- **No standalone `validate_candidate()`** — orchestration responsibility has moved into the proposer Role's Check stage; pure surface/syntax helpers live in `core/proposer_precheck.py`.
+- **Outer loop is validation-free.** The run loop reads typed messages from the workflow and writes commits or abandoned envelopes; the Check stage owns "is this candidate valid?" and dispatches retry vs burnout itself.
+- **Self-correction first, framework floor second.** The skill lets the proposer fix its own mistakes mid-write; the Check stage guarantees nothing reaches the runner that violates surface or syntax.
+- **Adapter rules layer on top.** `adapter.proposer_precheck` adds platform-specific mechanical objections; `adapter.proposer_check` runs the umbrella critic. Neither can suppress the framework floor.
+- **Error categorization preserved.** Check-stage burnout = abandoned (not a commit). Runner / evaluator failure = `CLO-Outcome: revise` commit.

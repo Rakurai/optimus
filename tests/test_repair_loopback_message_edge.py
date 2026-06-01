@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from pydantic import BaseModel
 
-from clo.adapters.generic import GenericPlatformAdapter
+from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.messages import (
     IterationInput,
     RepairRequest,
@@ -81,7 +81,7 @@ def _make_input(tmp_path: Path) -> IterationInput:
         worktree_path=tmp_path,
         manifest=manifest,
         policy=Policy(objective={"primary_metric": "f1", "direction": "maximize"}),
-        adapter=GenericPlatformAdapter(),
+        adapter=CLISubprocessAdapter(),
         baseline_eval=EvaluationResult(aggregate_metrics={"f1": 0.85}),
         run_id="run-test",
         experiment_id="exp-001",

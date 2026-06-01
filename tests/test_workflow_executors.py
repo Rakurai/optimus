@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from clo.adapters.generic import GenericPlatformAdapter
+from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.llm import TransientCallError
 from clo.messages import (
     AbandonSignal,
@@ -90,7 +90,7 @@ def _make_ctx_with_adapter(tmp_path: Path, adapter: Any) -> MockContext:
 
 class TestRunnerExecutor:
     def test_no_patch_propagated(self, tmp_path: Path) -> None:
-        ctx = _make_ctx_with_adapter(tmp_path, GenericPlatformAdapter())
+        ctx = _make_ctx_with_adapter(tmp_path, CLISubprocessAdapter())
         # Proposer Role's Check stage passed without producing a patch — runner
         # propagates the empty result downstream.
         msg = ProposerOutput()  # proposer_result=None
@@ -101,7 +101,7 @@ class TestRunnerExecutor:
         assert result.validation_failure == ["no_patch"]
 
     def test_calls_adapter_run(self, tmp_path: Path) -> None:
-        adapter = MagicMock(spec=GenericPlatformAdapter)
+        adapter = MagicMock(spec=CLISubprocessAdapter)
         adapter.run.return_value = RunnerOutput(exit_code=0, stdout="ok")
         ctx = _make_ctx_with_adapter(tmp_path, adapter)
 
@@ -119,7 +119,7 @@ class TestRunnerExecutor:
 
 class TestResultRouterExecutor:
     def test_validation_failure_routes_to_failure_path(self, tmp_path: Path) -> None:
-        ctx = _make_ctx_with_adapter(tmp_path, GenericPlatformAdapter())
+        ctx = _make_ctx_with_adapter(tmp_path, CLISubprocessAdapter())
         msg = RunOutput(validation_failure=["no_patch"])
 
         asyncio.run(result_router_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
@@ -128,7 +128,7 @@ class TestResultRouterExecutor:
         assert result.comparable is False
 
     def test_exit_code_zero_routes_to_success_path(self, tmp_path: Path) -> None:
-        adapter = MagicMock(spec=GenericPlatformAdapter)
+        adapter = MagicMock(spec=CLISubprocessAdapter)
         adapter.has_comparable_output.return_value = True
         ctx = _make_ctx_with_adapter(tmp_path, adapter)
         msg = RunOutput(runner_output=RunnerOutput(exit_code=0))
@@ -140,7 +140,7 @@ class TestResultRouterExecutor:
         adapter.has_comparable_output.assert_called_once()
 
     def test_exit_code_nonzero_routes_to_failure_path(self, tmp_path: Path) -> None:
-        adapter = MagicMock(spec=GenericPlatformAdapter)
+        adapter = MagicMock(spec=CLISubprocessAdapter)
         adapter.has_comparable_output.return_value = False
         ctx = _make_ctx_with_adapter(tmp_path, adapter)
         msg = RunOutput(runner_output=RunnerOutput(exit_code=1, stderr="crash"))
@@ -152,7 +152,7 @@ class TestResultRouterExecutor:
 
     def test_no_llm_call_in_router(self, tmp_path: Path) -> None:
         """Router must be deterministic — no LLM dependency."""
-        adapter = MagicMock(spec=GenericPlatformAdapter)
+        adapter = MagicMock(spec=CLISubprocessAdapter)
         adapter.has_comparable_output.return_value = True
         ctx = _make_ctx_with_adapter(tmp_path, adapter)
         msg = RunOutput(runner_output=RunnerOutput(exit_code=0))
@@ -163,8 +163,8 @@ class TestResultRouterExecutor:
         result: RouterOutput = ctx.messages[0]
         assert isinstance(result, RouterOutput)
 
-    def test_generic_adapter_defaults_exit_code_zero(self, tmp_path: Path) -> None:
-        ctx = _make_ctx_with_adapter(tmp_path, GenericPlatformAdapter())
+    def test_cli_subprocess_adapter_defaults_exit_code_zero(self, tmp_path: Path) -> None:
+        ctx = _make_ctx_with_adapter(tmp_path, CLISubprocessAdapter())
         msg = RunOutput(runner_output=RunnerOutput(exit_code=0))
 
         asyncio.run(result_router_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
@@ -172,8 +172,8 @@ class TestResultRouterExecutor:
         result: RouterOutput = ctx.messages[0]
         assert result.comparable is True
 
-    def test_generic_adapter_defaults_nonzero_exit_code(self, tmp_path: Path) -> None:
-        ctx = _make_ctx_with_adapter(tmp_path, GenericPlatformAdapter())
+    def test_cli_subprocess_adapter_defaults_nonzero_exit_code(self, tmp_path: Path) -> None:
+        ctx = _make_ctx_with_adapter(tmp_path, CLISubprocessAdapter())
         msg = RunOutput(runner_output=RunnerOutput(exit_code=2))
 
         asyncio.run(result_router_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
@@ -182,7 +182,7 @@ class TestResultRouterExecutor:
         assert result.comparable is False
 
     def test_proposer_result_threaded_through(self, tmp_path: Path) -> None:
-        adapter = MagicMock(spec=GenericPlatformAdapter)
+        adapter = MagicMock(spec=CLISubprocessAdapter)
         adapter.has_comparable_output.return_value = True
         ctx = _make_ctx_with_adapter(tmp_path, adapter)
         proposer_result = ProposerResult(rationale="x")
@@ -196,7 +196,7 @@ class TestResultRouterExecutor:
 
 class TestEvaluationExecutor:
     def test_calls_adapter_evaluate_on_success_path(self, tmp_path: Path) -> None:
-        adapter = MagicMock(spec=GenericPlatformAdapter)
+        adapter = MagicMock(spec=CLISubprocessAdapter)
         adapter.evaluate.return_value = EvaluationResult(aggregate_metrics={"accuracy": 0.9})
         ctx = _make_ctx_with_adapter(tmp_path, adapter)
 
@@ -216,7 +216,7 @@ class TestEvaluationExecutor:
         assert result.proposer_result is proposer_result
 
 
-class _CriticFlakyAdapter(GenericPlatformAdapter):
+class _CriticFlakyAdapter(CLISubprocessAdapter):
     """Custom adapter whose proposer-critic raises ``TransientCallError``.
 
     Models the PRD #17 Slice 3 contract: a transient infrastructure failure

@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from clo.adapters.generic import GenericPlatformAdapter
+from clo.adapters.cli_subprocess import CLISubprocessAdapter
 import git
 
 from clo.core.git_ops import (
@@ -89,7 +89,7 @@ def _patch_agents():
 
     memory = _mock_agent_for(MemoryUpdate(lessons=[Lesson(title="t", body="b")]))
 
-    # GenericPlatformAdapter.proposer_check returns None — no critic LLM is
+    # CLISubprocessAdapter.proposer_check returns None — no critic LLM is
     # invoked from the proposer Role's Check stage in the default flow
     # (PRD #16 Slice 4). Adapters that want a critic spawn one themselves.
     agent_map = {
@@ -125,7 +125,7 @@ class TestGoldenPath:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=GenericPlatformAdapter(),
+                adapter=CLISubprocessAdapter(),
                 run_id="e2e-golden-001",
             )
             result = optimize(config)
@@ -147,7 +147,7 @@ class TestGoldenPath:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=GenericPlatformAdapter(),
+                adapter=CLISubprocessAdapter(),
                 run_id="e2e-history-001",
             )
             optimize(config)
@@ -170,7 +170,7 @@ class TestGoldenPath:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=GenericPlatformAdapter(),
+                adapter=CLISubprocessAdapter(),
                 run_id="e2e-state-001",
             )
             optimize(config)
@@ -191,7 +191,7 @@ class TestGoldenPath:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=GenericPlatformAdapter(),
+                adapter=CLISubprocessAdapter(),
                 run_id="e2e-memory-001",
             )
             optimize(config)
@@ -213,7 +213,7 @@ class TestStopConditions:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=GenericPlatformAdapter(),
+                adapter=CLISubprocessAdapter(),
                 run_id="e2e-stop-iter",
             )
             result = optimize(config)
@@ -231,7 +231,7 @@ class TestStopConditions:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=GenericPlatformAdapter(),
+                adapter=CLISubprocessAdapter(),
                 run_id="e2e-stop-stall",
             )
             result = optimize(config)
@@ -252,7 +252,7 @@ class TestBaselineFailure:
 
         config = RunConfig(
             plugin_ctx=ctx,
-            adapter=GenericPlatformAdapter(),
+            adapter=CLISubprocessAdapter(),
             run_id="e2e-abort-001",
         )
         result = optimize(config)
@@ -273,7 +273,7 @@ class TestOutputDirSurvival:
         with p1:
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=GenericPlatformAdapter(),
+                adapter=CLISubprocessAdapter(),
                 run_id="e2e-output-001",
             )
             optimize(config)
@@ -421,6 +421,6 @@ class TestScaffoldValidateRoundtrip:
             pytest.skip("scaffold created elsewhere")
 
         manifest = Manifest.model_validate_json((scaffolded / "clo" / "manifest.json").read_text())
-        adapter = GenericPlatformAdapter()
+        adapter = CLISubprocessAdapter()
         errors = adapter.scaffold_check(scaffolded, manifest)
         assert errors == []

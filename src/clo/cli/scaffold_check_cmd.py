@@ -4,7 +4,7 @@ from pathlib import Path
 
 import typer
 
-from clo.adapters.generic import GenericPlatformAdapter
+from clo.adapters.registry import AdapterLoadError, load_adapter
 from clo.cli.app import (
     OutputFormat,
     OutputOption,
@@ -40,7 +40,11 @@ def scaffold_check(
             output_error(e2.code, e2.message, output)
             return
 
-    adapter = GenericPlatformAdapter()
+    try:
+        adapter = load_adapter(ctx.manifest, ctx.policy)
+    except AdapterLoadError as e:
+        output_error("ADAPTER_LOAD_FAILED", str(e), output)
+        return
     adapter_errors = adapter.scaffold_check(base, ctx.manifest)
     errors.extend(e.message for e in adapter_errors)
 

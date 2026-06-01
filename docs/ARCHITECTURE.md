@@ -11,16 +11,20 @@ graph TB
     subgraph CLI["CLI Layer (Typer)"]
         optimize["clo optimize"]
         evaluate["clo evaluate"]
-        validate["clo validate"]
+        scaffold_check["clo scaffold-check"]
         apply["clo apply"]
-        status["clo status / history / show"]
+        status["clo status / history / show / lessons"]
     end
 
     subgraph Core["Core Layer"]
         runloop["run_loop.optimize()"]
         gitops["git_ops"]
         exphistory["experiment_history"]
-        validator["validator"]
+        roleloop["role_loop"]
+        proproleloop["proposer_role_loop"]
+        precheck["proposer_precheck"]
+        envelope["abandon_envelope (codec)"]
+        plugctx["plugin_context"]
         secrets["secrets"]
         progress["progress"]
     end
@@ -28,34 +32,35 @@ graph TB
     subgraph Workflow["Iteration Workflow (Agent Framework Graph)"]
         direction TB
         ep_exec["① experiment_planner executor"]
-        pp_exec["② patch_proposer executor"]
-        val_exec["③ validator executor"]
-        run_exec["④ runner executor"]
-        router_exec["⑤ result_router executor"]
-        eval_exec["⑥ evaluation executor"]
-        se_exec["⑦ success_evaluator executor"]
-        fe_exec["⑧ failure_evaluator executor"]
-        ms_exec["⑨ memory_summarizer executor"]
+        pp_exec["② patch_proposer executor (Role + inline Check)"]
+        run_exec["③ runner executor"]
+        router_exec["④ result_router executor"]
+        eval_exec["⑤ evaluation executor"]
+        se_exec["⑥ success_evaluator executor"]
+        fe_exec["⑦ failure_evaluator executor"]
+        ms_exec["⑧ memory_summarizer executor"]
 
         ep_exec -->|PlanResult| pp_exec
-        pp_exec -->|ProposerOutput| val_exec
-        val_exec -->|ValidatorOutput| run_exec
+        ep_exec -.->|AbandonSignal| ms_exec
+        pp_exec -->|ProposerOutput| run_exec
+        pp_exec -.->|AbandonSignal| ms_exec
         run_exec -->|RunOutput| router_exec
-        router_exec -->|"RouterOutput(success)"| eval_exec
+        router_exec -->|"RouterOutput(comparable)"| eval_exec
         eval_exec -->|EvalOutput| se_exec
         se_exec -->|SuccessEvalOutput| ms_exec
-        router_exec -->|"RouterOutput(failure)"| fe_exec
-        fe_exec -->|"repair"| pp_exec
-        fe_exec -->|"FailureEvalOutput(revise)"| ms_exec
+        se_exec -.->|AbandonSignal| ms_exec
+        router_exec -->|"RouterOutput(¬comparable)"| fe_exec
+        fe_exec -->|RepairRequest| pp_exec
+        fe_exec -->|FailureEvalOutput| ms_exec
+        fe_exec -.->|AbandonSignal| ms_exec
     end
 
     subgraph Agents["Agent Layer"]
         ep_agent["experiment_planner agent"]
         pp_agent["patch_proposer agent"]
-        val_agent["validator agent (adversarial)"]
+        crit_agent["proposer_critic agent (advisory, adapter-side)"]
         se_agent["success_evaluator agent"]
         fe_agent["failure_evaluator agent"]
-        fa_agent["failure_analyst agent"]
         ms_agent["memory_summarizer agent"]
     end
 
@@ -70,8 +75,9 @@ graph TB
 
     subgraph Adapters["Adapter Layer"]
         protocol["PlatformAdapter Protocol"]
-        generic["GenericPlatformAdapter"]
-        clip["CLIProcessAdapter"]
+        base_adapter["BasePlatformAdapter (abstract)"]
+        cli_sub["CLISubprocessAdapter (built-in)"]
+        clip["CLIProcessAdapter (subprocess plumbing)"]
         registry["Adapter Registry"]
     end
 
@@ -81,74 +87,103 @@ graph TB
         exprec["ExperimentRecord"]
         evalres["EvaluationResult"]
         runout["RunnerOutput"]
-        agentmodels["FailureAnalysis / SuccessAnalysis / ExperimentPlan / ProposerResult / CommitEnvelope / MemoryUpdate"]
+        agentmodels["FailureAnalysis / SuccessAnalysis / ExperimentPlan / ProposerResult / MemoryUpdate"]
+        envmodels["AbandonedEnvelope (ProposerCheckBurnoutPayload | RepairBurnoutPayload | RoleMalformedPayload)"]
+    end
+
+    subgraph LLMSeam["LLM Boundary (clo/llm.py)"]
+        classified["classified_run()"]
+        transient["TransientCallError"]
+        structured["StructuredOutputError"]
+        cost["CostTracker"]
     end
 
     subgraph External["External Systems"]
         git["Git (subprocess)"]
         azure["Azure OpenAI"]
-        runner["User Runner (subprocess)"]
-        evaluator["User Evaluator (subprocess)"]
+        runner_proc["User Runner (subprocess)"]
+        evaluator_proc["User Evaluator (subprocess)"]
         plugin["Target Plugin"]
     end
 
     optimize --> runloop
-    evaluate --> generic
-    validate --> validator
+    evaluate --> registry
+    scaffold_check --> registry
     apply --> gitops
     status --> exphistory
 
     runloop --> gitops
     runloop --> exphistory
+    runloop --> envelope
     runloop --> secrets
     runloop --> progress
     runloop -->|"builds IterationInput"| ep_exec
     ms_exec -->|"yields IterationOutput"| runloop
 
+    pp_exec --> proproleloop
+    proproleloop --> roleloop
+    proproleloop --> precheck
+    ep_exec --> roleloop
+    se_exec --> roleloop
+    fe_exec --> roleloop
+    ms_exec --> roleloop
+
     ep_exec --> ep_agent
     pp_exec --> pp_agent
-    val_exec --> val_agent
-    run_exec --> generic
-    router_exec --> generic
-    eval_exec --> generic
+    pp_exec -. via adapter.proposer_check .-> crit_agent
+    run_exec --> cli_sub
+    router_exec --> cli_sub
+    eval_exec --> cli_sub
     se_exec --> se_agent
     fe_exec --> fe_agent
+    ms_exec --> ms_agent
 
     ep_agent --> hist
     ep_agent --> memr
     pp_agent --> surfr
     pp_agent --> pw
     pp_agent --> pv
-    val_agent --> dr
-    fa_agent --> hist
-    fa_agent --> memr
+    crit_agent --> dr
+    fe_agent --> hist
+    fe_agent --> memr
+    se_agent --> hist
+    se_agent --> memr
+    ms_agent --> hist
+    ms_agent --> memr
 
     hist --> gitops
-    pv --> validator
-    generic --> runner
-    generic --> evaluator
-    runner --> plugin
+    pv --> precheck
+    cli_sub --> runner_proc
+    cli_sub --> evaluator_proc
+    runner_proc --> plugin
 
     gitops --> git
-    ep_agent --> azure
-    pp_agent --> azure
-    val_agent --> azure
-    se_agent --> azure
-    fe_agent --> azure
-    ms_agent --> azure
+    ep_agent --> classified
+    pp_agent --> classified
+    crit_agent --> classified
+    se_agent --> classified
+    fe_agent --> classified
+    ms_agent --> classified
+    classified --> azure
+    classified --> transient
+    classified --> structured
+    classified --> cost
 
-    generic -.->|implements| protocol
+    base_adapter -.->|implements| protocol
+    cli_sub -.->|extends| base_adapter
     registry -.->|discovers| protocol
-    generic --> clip
+    cli_sub --> clip
     runloop --> manifest
     runloop --> policy
     exphistory --> exprec
-    generic --> evalres
-    generic --> runout
+    exphistory --> envelope
+    cli_sub --> evalres
+    cli_sub --> runout
     se_agent --> agentmodels
     fe_agent --> agentmodels
     ep_agent --> agentmodels
     pp_agent --> agentmodels
+    runloop --> envmodels
 ```
 
 ---
@@ -157,86 +192,144 @@ graph TB
 
 ### CLI (`src/clo/cli/`)
 
-Thin Typer commands. Each command loads the manifest/policy, delegates to core or adapter functions, and prints structured output. All commands support `--output json`. The CLI never contains business logic.
+Thin Typer commands. Each command loads the manifest/policy, delegates to core or adapter functions, and prints structured output. All commands support `--output json`. The CLI never contains business logic. Output follows the contract in `docs/best-practices/INTERFACES.md`: exit 0 = success with bare typed JSON on stdout; non-zero exit = `CLIError` JSON on stderr.
+
+| Command file | Subcommand |
+|---|---|
+| `init_cmd.py` | `clo init` |
+| `scaffold_cmd.py` | `clo scaffold` |
+| `scaffold_check_cmd.py` | `clo scaffold-check` |
+| `evaluate_cmd.py` | `clo evaluate` |
+| `optimize_cmd.py` | `clo optimize` |
+| `apply_cmd.py` | `clo apply` |
+| `status_cmd.py` | `clo status` |
+| `history_cmd.py` | `clo history` |
+| `show_cmd.py` | `clo show` |
+| `lessons_cmd.py` | `clo lessons` |
 
 ### Models (`src/clo/models/`)
 
 Pydantic v2 data models shared across all layers. No behavior, no imports from other `clo` modules.
 
-| Model | Purpose |
-|-------|---------|
-| `Manifest` | Plugin identity, runtime, contracts, optimization surface, secrets, platform config |
-| `Policy` | Run configuration: objective, surface constraints, stop conditions, optimizer settings, platform policy |
-| `ExperimentRecord` | Immutable record parsed from git commit trailers; `outcome: success \| revise \| abandoned` |
-| `EvaluationResult` | Structured metrics returned by the plugin evaluator script |
-| `RunnerOutput` | Raw stdout/stderr/exit/artifacts from the plugin runner script |
-| `FailureAnalysis`, `SuccessAnalysis`, `ExperimentPlan`, `ProposerResult`, `CommitEnvelope`, `MemoryUpdate` | Typed agent outputs |
+| Model module | Contents |
+|---|---|
+| `manifest.py` | `Manifest` — plugin identity, runtime, contracts, optimization surface, secrets, platform config |
+| `policy.py` | `Policy`, `Objective`, `StopConditions`, `SurfaceConstraints`, optimizer settings |
+| `experiment.py` | `ExperimentRecord` — immutable record parsed from git commit trailers; `outcome: success \| revise \| abandoned` |
+| `evaluation.py` | `EvaluationResult`, `RunnerOutput`, `ExecutionConfig`, `ValidationError` |
+| `agents.py` | `FailureAnalysis`, `SuccessAnalysis`, `ExperimentPlan`, `ProposerResult`, `MemoryUpdate`, `Lesson`, `FailedDirection` |
+| `abandon_envelope.py` | `AbandonedEnvelope` discriminated union: `ProposerCheckBurnoutPayload \| RepairBurnoutPayload \| RoleMalformedPayload` |
+| `cli.py` | `CLIError` |
 
-Deterministic orchestration. No LLM dependency.
+### Core (`src/clo/core/`)
 
-- **`run_loop.py`** — Outer loop driver. Derives run state from git history, checks stop conditions, creates worktrees, invokes the iteration workflow, commits results, writes memory.
-- **`git_ops.py`** — All git subprocess calls: branching, worktree lifecycle, commit with CLO trailers, experiment log reconstruction, memory file I/O.
-- **`experiment_history.py`** — Pure parsing and derivation logic. Parses commit messages into `ExperimentRecord`s. Derives best experiment from history using policy criteria. Computes stall count. No I/O.
+Deterministic orchestration. No `agents/`, `skills/`, or `workflow/` imports.
+
+- **`run_loop.py`** — Outer loop driver. Derives run state from git history, checks stop conditions, creates worktrees, invokes the iteration workflow, commits results (or writes an abandoned envelope), writes memory.
+- **`git_ops.py`** — All git subprocess calls: branching, worktree lifecycle, commit with CLO trailers, raw commit retrieval, memory file I/O.
+- **`experiment_history.py`** — Pure parsing and derivation logic. Parses commit messages into `ExperimentRecord`s, derives best experiment from history (filtering abandoned commits out of selection), computes stall count. No I/O.
+- **`abandon_envelope.py`** — Codec for the abandoned-iteration commit body: writes the typed `AbandonedEnvelope` as a fenced JSON block (`clo-abandon-envelope`) and parses it back. The `CLO-Abandoned: <reason>` trailer lives alongside for cheap routing.
+- **`role_loop.py`** — Generic agent + retry-with-Feedback state machine shared by every LLM role. Returns `RolePassed | RoleSchemaBurnout | RoleCheckBurnout`. Schema-only roles register `checks=()`; the proposer wraps it with two Check stages.
+- **`proposer_role_loop.py`** — Proposer-specific wiring over `role_loop`: composes the framework-floor mechanical pre-check stage and the adapter umbrella critic stage, formats mechanical feedback, and translates the generic outcome into `ProposerCheckPassed | ProposerCheckBurnout`.
+- **`proposer_precheck.py`** — Surface compliance and syntax checks (`check_surface_compliance`, `check_syntax`). Used both by the proposer Role's framework-floor check stage and by the `patch_validator` skill that the proposer agent calls inline.
 - **`plugin_context.py`** — Loads manifest/policy from disk, resolves plugin paths, finds experiment branches. Used by CLI commands and the run loop.
-- **`validator.py`** — Surface compliance checking (changed files vs declared surface), syntax validation (JSON, YAML, Python `ast.parse`).
 - **`secrets.py`** — Loads env vars, scopes secrets for plugin subprocess, redacts in logs.
 - **`progress.py`** — Emits structured progress events to stderr.
 
 ### Workflow (`src/clo/workflow/`)
 
-A single-iteration Agent Framework graph built by `build_iteration_workflow()`. Nine executors in a branching pipeline connected by typed dataclass messages:
+A single-iteration Agent Framework graph built by `build_iteration_workflow()`. Eight executors connected by typed dataclass messages:
 
 ```
-IterationInput → [① experiment_planner] → PlanResult
-                 [② patch_proposer]     → ProposerOutput
-                 [③ validator]          → ValidatorOutput
-                 [④ runner]             → RunOutput
-                 [⑤ result_router]      → RouterOutput
-                                          ├─ success → [⑥ evaluation] → [⑦ success_evaluator] → SuccessEvalOutput
-                                          └─ failure → [⑧ failure_evaluator]
-                                                       ├─ repair → back to ② (bounded)
-                                                       └─ revise → FailureEvalOutput
-                 [⑨ memory_summarizer]  → IterationOutput
+IterationInput → [① experiment_planner] → PlanResult ─────────► [② patch_proposer]
+                                                                      │
+                                              ProposerOutput ─────────┘
+                                              (Check stage runs INLINE here:
+                                               agent + mechanical + adapter.proposer_precheck
+                                               + adapter.proposer_check, all sharing one
+                                               proposer_check_retry_cap)
+                                                                      │
+                                              [③ runner] → RunOutput → [④ result_router]
+                                                                              │
+                                                  ┌───────────────────────────┴───────────┐
+                                                  │ comparable                            │ ¬comparable
+                                                  ▼                                       ▼
+                                              [⑤ evaluation] → EvalOutput            [⑦ failure_evaluator]
+                                                  │                                       │
+                                                  ▼                                       ├── repair → RepairRequest → ②
+                                              [⑥ success_evaluator]                       └── revise / burnout
+                                                  │                                       │
+                                                  ▼                                       ▼
+                                              [⑧ memory_summarizer]  ←─────────────────────┘
+                                                  │
+                                                  ▼
+                                              IterationOutput
 ```
 
-The planner runs once at the start of each iteration. The validator runs a mechanical pre-check then an adversarial LLM agent. The result router calls `adapter.has_comparable_output()` to branch between success and failure paths. The failure evaluator can route back to the proposer for in-iteration repair (bounded by `repair_attempts_cap`). Every agent executor applies `adapter.post_process(role, output)` at its emit point. Constant-for-the-iteration state is stored in `IterationContext` via the `WorkflowContext` state bag.
+Any LLM role can short-circuit straight to `memory_summarizer` by emitting an `AbandonSignal` (typed edge predicate `isinstance(msg, AbandonSignal)`) when its schema-retry budget burns out. Constant-for-the-iteration state lives in `IterationContext` via the `WorkflowContext` state bag (single instance per run, retrieved by `get_iteration_context`). Adapter hooks receive `IterationContext` directly as their context argument — no narrower `RunContext` wrapper.
 
-The outer loop in `run_loop.py` invokes this workflow repeatedly until a stop condition is met.
+The outer loop in `run_loop.py` invokes this workflow repeatedly until a stop condition is met or a `TransientCallError` halts the chain.
 
 ### Agents (`src/clo/agents/`)
 
-Each module provides `create_*_agent(deployment, skills)` which builds an Agent Framework agent backed by Azure OpenAI. Executors build per-iteration skills via factory closures (ADR-0004) and pass them in. Tests mock at the LLM boundary by patching `get_openai_client` (ADR-0003) — there are no separate mock functions.
+Each module provides a `create_*_agent(deployment, skills, context_providers, addendum=...)` function that builds an Agent Framework agent backed by Azure OpenAI via the single `agents/factory.py:create_agent()` entry point. Executors build per-iteration skills via factory closures (ADR-0004) and pass them in. Tests mock at the LLM boundary by patching `get_openai_client` (ADR-0003) — there are no separate mock functions.
 
-| Agent | Skills | Role |
-|-------|--------|------|
-| `experiment_planner` | history_explorer, memory_reader | Propose a hypothesis, target surfaces, and change strategy |
-| `patch_proposer` | surface_reader, patch_writer, patch_validator | Edit files directly in worktree |
-| `validator` | diff_reader | Adversarial review of proposed changes against plan and policy |
-| `success_evaluator` | — | Analyze successful evaluation results; produce commit envelope and learnings |
-| `failure_evaluator` | — | Diagnose failures; decide repair (loop back) or revise (commit negative result) |
-| `failure_analyst` | history_explorer, memory_reader | Diagnose why the last experiment failed or underperformed |
-| `memory_summarizer` | — | Extract lessons and failed directions from all outcome types |
+| Agent module | Skills | Role |
+|---|---|---|
+| `experiment_planner.py` | `history_explorer`, `memory_reader` | Propose a hypothesis, target surfaces, and change strategy. May recommend stopping. |
+| `patch_proposer.py` | `surface_reader`, `patch_writer`, `patch_validator` | Edit files directly in the worktree. Output: `ProposerResult` (`rationale: str`). |
+| `proposer_critic.py` | `diff_reader` | Adversarial advisory critic invoked by adapters from inside `adapter.proposer_check`. Returns free prose; output is delivered verbatim as the proposer's next-attempt Feedback. Not a workflow executor — runs inside the proposer Role's Check stage. |
+| `success_evaluator.py` | `history_explorer`, `memory_reader` | Analyze successful evaluation results; produce commit envelope and learnings. |
+| `failure_evaluator.py` | `history_explorer`, `memory_reader` | Diagnose failures; decide repair (loop back) or revise (commit negative result). |
+| `memory_summarizer.py` | `history_explorer`, `memory_reader` | Extract lessons and failed directions from every committed outcome (success / revise / abandoned). |
+
+System prompts live in `src/clo/prompts/*.md` and are loaded via `importlib.resources`. Per-role user templates (`*_user.md`) are formatted with dynamic per-iteration context by the executors.
 
 ### Skills (`src/clo/skills/`)
 
 Agent Framework `Skill` objects with `@skill.script()` methods exposed as LLM tools. Skills are built per-iteration via factory functions that close over context (worktree path, manifest, policy, branch) per ADR-0004.
 
 | Skill | Scripts | Consumers |
-|-------|---------|-----------|
-| `history_explorer` | `search_experiments`, `get_experiment_details`, `get_metrics_trend`, `get_best_experiment` | failure_analyst, experiment_planner |
-| `memory_reader` | `read_lessons`, `read_failed_directions`, `search_memory` | failure_analyst, experiment_planner |
+|---|---|---|
+| `history_explorer` | `search_experiments`, `get_experiment_details`, `get_metrics_trend`, `get_best_experiment` | planner, success/failure evaluator, memory summarizer |
+| `memory_reader` | `read_lessons`, `read_failed_directions`, `search_memory` | planner, success/failure evaluator, memory summarizer |
 | `surface_reader` | `list_surfaces`, `read_file`, `read_directory` | patch_proposer |
 | `patch_writer` | `write_file` | patch_proposer |
 | `patch_validator` | `validate_syntax`, `validate_surface_compliance`, `diff_summary` | patch_proposer |
-| `diff_reader` | `read_diff` | validator |
+| `diff_reader` | `read_diff`, `list_changed_files` | proposer_critic (adapter-side) |
 
 ### Adapters (`src/clo/adapters/`)
 
-`PlatformAdapter` protocol with methods: `prompt_fragment()`, `context_provider()`, `validate()`, `run()`, `has_comparable_output()`, `evaluate()`, and `post_process()`. The `GenericPlatformAdapter` wraps today's behavior so existing plugins keep working. `CLIProcessAdapter` handles subprocess invocation for the plugin's `runner.py` and `evaluator.py` scripts. Adapter discovery via `registry.py` using `manifest.platform` (explicit import path or entry-point lookup).
+`PlatformAdapter` protocol — adapters integrate platform-specific behaviour without forking the optimizer. The layer splits two concerns explicitly:
+
+- **`BasePlatformAdapter`** (`base_adapter.py`) — abstract base every concrete adapter subclasses. Supplies concrete no-op defaults for the advisory hooks (`prompt_fragment`, the `context_provider_for_*` family, `proposer_precheck`, `proposer_check`, `post_process`); declares the four execution-contract methods (`run`, `evaluate`, `scaffold_check`, `has_comparable_output`) `@abstractmethod`. External adapters inherit "pay only for what you use" — a forgotten override fails at class-definition time, and new advisory hooks added to the framework pick up sensible defaults automatically.
+- **`CLISubprocessAdapter`** (`cli_subprocess.py`) — the framework's built-in concrete adapter, used by `examples/invoice-extractor/` and any plugin generated by `clo scaffold`. Implements the two-script plugin contract (`clo/runner.py` + `clo/evaluator.py`); composes `CLIProcessAdapter` for the subprocess plumbing. `has_comparable_output` here is `output.exit_code == 0` — a CLI-subprocess concept, not a framework concept.
+
+Adapter discovery is via `registry.py` using `manifest.platform`: a `pkg.mod:Class` string is an explicit import path; a bare name is looked up in the `clo.platforms` entry-point group; unset resolves to `CLISubprocessAdapter`.
+
+Hook surface (every hook receives `IterationContext` directly when it needs context):
+
+| Hook | Purpose |
+|---|---|
+| `prompt_fragment(role)` | Per-role prompt addendum appended to the system prompt. |
+| `context_provider_for_*(ctx, msg)` | Per-role typed context providers (one method per role). |
+| `scaffold_check(plugin_dir, manifest)` | Static plugin-scaffold check — file existence, basic shape. Run by `clo scaffold-check`. |
+| `proposer_precheck(diff_text, ctx)` | Adapter mechanical objections on the unified diff. Runs after the framework-floor checks; the floor is non-suppressible. |
+| `proposer_check(diff_text, ctx, plan, prior_failed_attempts)` | Umbrella Check-stage hook. Returns `None` (pass) or a free-prose Feedback string. Adapters typically wrap the `proposer_critic` agent here. |
+| `run(plugin_dir, manifest, config)` | Execute the plugin and return `RunnerOutput` with captured stdout/stderr. |
+| `has_comparable_output(output)` | Decide success vs failure routing. |
+| `evaluate(output, plugin_dir, manifest)` | Compute `EvaluationResult` from runner output. |
+| `post_process(role, ctx, agent_output)` | Transform a role's structured output before it crosses the executor boundary. Default = identity. Adapters dispatch on `role` for selective behaviour. |
 
 ### LLM (`src/clo/llm.py`)
 
-Azure OpenAI client factory via `DefaultAzureCredential` + `AZURE_AI_PROJECT_ENDPOINT`. Provides `get_openai_client(deployment)` used by agent modules and `one_shot_structured_call()` for standalone LLM calls. `CostTracker` accumulates token usage and estimated cost for budget enforcement.
+Azure OpenAI client factory via `DefaultAzureCredential` + `AZURE_AI_PROJECT_ENDPOINT`. Every `agent.run` site goes through `classified_run(agent, prompt, response_format, transient_retry_cap)`, which:
+
+- Retries `TransientCallError`-class failures (network, transport timeout, 5xx, auth, rate-limit, content-filter) with exponential backoff up to the configured cap. Content-filter is a one-shot transient — no retry, since the same prompt will fail the same way.
+- Re-raises `StructuredOutputError` for malformed structured output (Pydantic validation, JSON parse, empty content). Each role's executor catches this in its retry-with-Feedback loop via `core/role_loop.py`.
+- Returns `(raw_response, parsed_value)`. Callers attribute token usage from `raw_response` to the iteration's `CostTracker`.
+
+`CostTracker` accumulates token counts and cost USD from `_PRICES_PER_1K`. Adapter-side LLM clients can attribute their usage to the same tracker via `IterationContext.cost_tracker.record_token_usage(...)`.
 
 ---
 
@@ -250,24 +343,21 @@ flowchart TD
     Baseline --> CheckStop{Stop condition met?}
 
     CheckStop -->|No| CreateWT["Create git worktree\n.clo-worktrees/{exp-id}"]
-    CreateWT --> BuildInput["Build IterationInput\n(history, best metrics, lessons)"]
+    CreateWT --> BuildInput["Build IterationInput\n(history, best metrics, lessons, cost_tracker)"]
     BuildInput --> RunWF["Run iteration workflow"]
 
     subgraph Workflow["Single Iteration (Agent Framework)"]
         direction TB
-        EP["① Experiment Planner\nPropose hypothesis"]
-        PP["② Patch Proposer\nEdit worktree directly"]
-        VAL["③ Validator\nMechanical + adversarial check"]
-        RUN["④ Runner\nadapter.run()"]
-        ROUTER{"⑤ Result Router\nhas_comparable_output?"}
-        EVAL["⑥ Plugin Evaluator\nadapter.evaluate()"]
-        SE["⑦ Success Evaluator\nProduce commit envelope"]
-        FE["⑧ Failure Evaluator\nDiagnose + route"]
-        MS["⑨ Memory Summarizer\nExtract lessons"]
+        EP["① Experiment Planner\nschema-retry loop"]
+        PP["② Patch Proposer Role\nagent + retry + inline Check\n(framework floor + adapter.proposer_precheck + adapter.proposer_check)"]
+        RUN["③ Runner\nadapter.run()"]
+        ROUTER{"④ Result Router\nhas_comparable_output?"}
+        EVAL["⑤ Plugin Evaluator\nadapter.evaluate()"]
+        SE["⑥ Success Evaluator\nschema-retry loop"]
+        FE["⑦ Failure Evaluator\nschema-retry loop"]
+        MS["⑧ Memory Summarizer\nschema-retry loop"]
 
-        EP --> PP --> VAL
-        VAL -->|pass| RUN --> ROUTER
-        VAL -.->|"high objection"| PP
+        EP --> PP --> RUN --> ROUTER
         ROUTER -->|comparable| EVAL --> SE --> MS
         ROUTER -->|not comparable| FE
         FE -->|repair| PP
@@ -281,11 +371,18 @@ flowchart TD
     WriteMemory --> CleanWT["Remove worktree"]
     CleanWT --> CheckStop
 
-    VAL -.->|"validator burnout"| Abandon["Abandoned\n(marker commit)"]
-    FE -.->|"repair burnout"| Abandon
-    Abandon --> CleanWT
+    PP -. proposer_check_burnout .-> AbandonCommit
+    PP -. proposer_malformed .-> AbandonCommit
+    EP -. planner_malformed .-> AbandonCommit
+    SE -. success_evaluator_malformed .-> AbandonCommit
+    FE -. repair_burnout .-> AbandonCommit
+    FE -. failure_evaluator_malformed .-> AbandonCommit
+    MS -. memory_summarizer_malformed .-> AbandonCommit
+    AbandonCommit["Abandoned commit\nfenced JSON envelope\n+ CLO-Abandoned trailer"] --> CleanWT
 
-    CheckStop -->|"max_iterations\ntarget_score\nno_improvement\nbudget_exceeded\nmax_abandoned"| Done([RunResult])
+    Workflow -. TransientCallError .-> Halt["Halt chain\nexit 2 + structured stderr"]
+
+    CheckStop -->|"max_iterations\ntarget_score\nno_improvement\nbudget_exceeded\nmax_abandoned_iterations"| Done([RunResult])
 ```
 
 ---
@@ -302,13 +399,13 @@ gitGraph
     commit id: "exp-001: field_f1 0.780→0.812 success"
     commit id: "exp-002: field_f1 0.812→0.846 success ★ best"
     commit id: "exp-003: revise (hypothesis wrong)"
-    commit id: "exp-004: abandoned (repair-burnout)"
+    commit id: "exp-004: abandoned (proposer_check_burnout)"
     commit id: "exp-005: field_f1 0.846→0.839 success"
     checkout main
     merge clo/experiments/run-20260511-143022 id: "clo apply (exp-002 changes)" type: HIGHLIGHT
 ```
 
-Commit messages carry structured CLO trailers (`CLO-Run`, `CLO-Experiment`, `CLO-Outcome`, `CLO-Primary-Before`, `CLO-Primary-After`) for machine-parseable history queries. Abandoned iterations additionally carry `CLO-Abandoned: <reason>`. The "best" experiment is derived at query time from `outcome == "success"` commits — no mutable promotion state.
+Commit messages carry structured CLO trailers (`CLO-Run`, `CLO-Experiment`, `CLO-Outcome`, `CLO-Primary-Before`, `CLO-Primary-After`) for machine-parseable history queries. Abandoned iterations additionally carry `CLO-Abandoned: <reason>` and a fenced ` ```clo-abandon-envelope ` JSON body whose schema is the discriminated union in `models/abandon_envelope.py`. The "best" experiment is derived at query time from `outcome == "success"` commits — abandoned commits are filtered out of selection, so the parser-level envelope shape never perturbs chain semantics.
 
 ---
 
@@ -328,14 +425,21 @@ repo/
 └── clo/                  ← plugin metadata
 ```
 
-The patch proposer agent may **read** any file in the worktree but may only **write** files within the declared optimization surface. Surface compliance is enforced by the `patch_validator` skill before evaluation.
+The patch proposer agent may **read** any file in the worktree but may only **write** files within the declared optimization surface. Surface compliance is enforced at three layers: the `patch_writer` skill rejects out-of-surface writes before they happen; the `patch_validator` skill lets the agent self-check; and the proposer Role's framework-floor mechanical pre-check validates the final diff before the runner executes. Adapters may add their own diff-shape rules via `proposer_precheck`; they cannot suppress the floor.
 
 ---
 
 ## Plugin Directory Layout
 
+The framework itself does not mandate a plugin directory layout — the
+`PlatformAdapter` chosen for a plugin defines what files exist and where.
+The layout below is the **`CLISubprocessAdapter` plugin contract**: the
+shape `clo scaffold` generates and what `examples/invoice-extractor/`
+follows. Adapters with their own plugin contract (e.g. comfy-opt) ship
+their own scaffolder and document their own layout.
+
 ```
-plugin-root/
+plugin-root/                       ← CLISubprocessAdapter layout
 ├── plugin/                     ← actual plugin code
 │   ├── run.py                  ← runtime entrypoint
 │   ├── prompts/                ← optimization surface
@@ -352,24 +456,32 @@ plugin-root/
         └── failed_directions.md
 ```
 
+`clo/manifest.json` and `clo/policy.yaml` are the only files the framework
+reads directly (the registry uses `manifest.platform` to resolve the
+adapter). Everything else under `clo/` is an adapter convention.
+
 ---
 
 ## Error Handling
 
-| Category | Example | Behavior |
-|----------|---------|----------|
-| **Validation failure** | Invalid YAML, wrote outside surface, adversarial high-severity objection | Validator retries proposer (bounded by `validator_retry_cap`). If unrecoverable → `Abandoned("validator-burnout")` marker commit. Does not count toward `max_iterations`. |
-| **Execution failure** | Runner timeout, non-zero exit | Routed to `failure_evaluator`. Decides: `repair` (back to proposer, ≤3 attempts) or `revise` (committed with `CLO-Outcome: revise`). |
-| **Repair burnout** | Repair attempts exceed `repair_attempts_cap` | `Abandoned("repair-burnout")` marker commit. Does not count toward `max_iterations`. |
-| **Infrastructure failure** | Git error, disk full | Abort run. Last committed experiment is recovery point. |
+| Category | Trigger | Behavior |
+|---|---|---|
+| **Proposer Check failure** | Mechanical objection (surface / syntax) or adapter-critic feedback inside `proposer_check_retry_cap` | Same retry budget; first non-`None` Feedback wins. On burnout: abandoned commit with `CLO-Abandoned: proposer_check_burnout` and a `ProposerCheckBurnoutPayload` body. |
+| **Role schema-burnout** | An LLM role's structured output never parses across `schema_retry_cap` retries | Abandoned commit with `CLO-Abandoned: <role>_malformed` and a `RoleMalformedPayload` body carrying `last_raw_output` + `retry_count`. |
+| **Execution failure** | Runner timeout, non-zero exit, no comparable output | Routed to `failure_evaluator`. Decides: `repair` (back to proposer with `RepairRequest`, ≤ `repair_attempts_cap`) or `revise` (committed with `CLO-Outcome: revise`). |
+| **Repair burnout** | Repair attempts exceed `repair_attempts_cap` | Abandoned commit with `CLO-Abandoned: repair_burnout` and a `RepairBurnoutPayload` body carrying the final `FailureAnalysis`. |
+| **Transient LLM failure** | Network, 5xx, auth, content-filter, rate-limit, transport timeout — exhausts `transient_retry_cap` retries with backoff | `classified_run` raises `TransientCallError`; the run loop halts the chain with exit code 2 and structured stderr. **Does not** consume `max_abandoned_iterations`. The proposer's adapter-side critic LLM is exempt — a transient there becomes Feedback prose to the next proposer attempt. |
+| **Infrastructure failure** | Git error, disk full | Abort run. Last committed experiment is the recovery point. |
 
 ---
 
 ## Key Design Principles
 
 1. **Git as state** — experiment history is reconstructed from commit messages. No mutable state files.
-2. **Agents propose, deterministic code decides** — LLM agents suggest changes; core validates, evaluates, and commits.
-3. **Surface boundary enforcement** — agents can only modify files declared in the manifest's optimization surface.
-4. **Evaluation as business language** — all decisions are grounded in metric movement, not code aesthetics.
-5. **Resumable by design** — interrupted runs resume from the last committed experiment. No mid-iteration state.
-6. **Platform-agnostic** — the `PlatformAdapter` protocol abstracts plugin execution, prompt addenda, and per-role context. Adapters contribute domain knowledge without forking the optimizer.
+2. **Role primitive** — every LLM role is `agent + retry + (optional Check stage)`. The shared state machine lives in `core/role_loop.py`; the proposer wraps it with two Check stages, the rest register `checks=()`. There is no separate validator role.
+3. **Edges carry data, state slots are for genuinely-shared values** — repair direction and prior-attempt history travel on the typed `RepairRequest` edge, not on the `WorkflowContext` state bag.
+4. **Surface boundary enforcement** — agents can only modify files declared in the manifest's optimization surface; the framework-floor mechanical check is non-suppressible.
+5. **Failure classification at the LLM boundary** — `TransientCallError` halts the chain (infrastructure problem); `StructuredOutputError` flows through each role's Feedback retry; `max_abandoned_iterations` therefore signals model-output quality only.
+6. **Evaluation as business language** — all decisions are grounded in metric movement, not code aesthetics.
+7. **Resumable by design** — interrupted runs resume from the last committed experiment. No mid-iteration state.
+8. **Platform-agnostic** — the `PlatformAdapter` protocol abstracts plugin execution, prompt addenda, per-role context, and the proposer Check hooks. Adapters contribute domain knowledge without forking the optimizer.

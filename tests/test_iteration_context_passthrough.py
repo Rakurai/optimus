@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from pydantic import BaseModel
 
 from clo.adapters.base import AgentRole
-from clo.adapters.generic import GenericPlatformAdapter
+from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.messages import (
     EvalOutput,
     IterationContext,
@@ -37,7 +37,7 @@ from clo.workflow.executors import (
 )
 
 
-class _RecordingContextAdapter(GenericPlatformAdapter):
+class _RecordingContextAdapter(CLISubprocessAdapter):
     """Records the id() of every IterationContext argument seen by adapter hooks."""
 
     def __init__(self) -> None:

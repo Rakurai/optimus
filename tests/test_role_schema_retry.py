@@ -26,7 +26,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from clo.adapters.generic import GenericPlatformAdapter
+from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.messages import (
     AbandonSignal,
     EvalOutput,
@@ -88,7 +88,7 @@ def _make_iteration_input(tmp_path: Path) -> IterationInput:
         worktree_path=tmp_path,
         manifest=manifest,
         policy=Policy(objective={"primary_metric": "f1", "direction": "maximize"}),
-        adapter=GenericPlatformAdapter(),
+        adapter=CLISubprocessAdapter(),
         baseline_eval=EvaluationResult(aggregate_metrics={"f1": 0.85}),
         run_id="run-test",
         experiment_id="exp-001",

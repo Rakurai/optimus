@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from clo.adapters.generic import GenericPlatformAdapter
+from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.core.git_ops import add_and_commit, branch_exists, get_experiment_log, init_repo
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, derive_run_state, optimize
@@ -203,7 +203,7 @@ class TestOptimizeLoop:
 
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=GenericPlatformAdapter(),
+                adapter=CLISubprocessAdapter(),
                 run_id="run-test-001",
             )
 
@@ -244,7 +244,7 @@ class TestAbandonedOutcome:
         ctx = PluginContext.load(plugin_repo)
         config = RunConfig(
             plugin_ctx=ctx,
-            adapter=GenericPlatformAdapter(),
+            adapter=CLISubprocessAdapter(),
             run_id="run-abandon-001",
         )
 
@@ -291,7 +291,7 @@ class TestTransientHalt:
 
         config = RunConfig(
             plugin_ctx=ctx,
-            adapter=GenericPlatformAdapter(),
+            adapter=CLISubprocessAdapter(),
             run_id="run-halt-001",
         )
 
@@ -343,7 +343,7 @@ class TestMalformedConsumesAbandonedSlots:
         ctx = PluginContext.load(plugin_repo)
         config = RunConfig(
             plugin_ctx=ctx,
-            adapter=GenericPlatformAdapter(),
+            adapter=CLISubprocessAdapter(),
             run_id="run-malformed-001",
         )
 
@@ -368,7 +368,7 @@ class TestDeriveRunState:
 
             config = RunConfig(
                 plugin_ctx=ctx,
-                adapter=GenericPlatformAdapter(),
+                adapter=CLISubprocessAdapter(),
                 run_id="run-state-001",
             )
             optimize(config)

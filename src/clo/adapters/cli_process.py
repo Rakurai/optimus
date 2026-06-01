@@ -143,7 +143,7 @@ class CLIProcessAdapter:
     def run_and_evaluate(
         self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
     ) -> EvaluationResult:
-        """Legacy combined method — used by GenericPlatformAdapter for plugins without runner.py."""
+        """Legacy combined method — used by CLISubprocessAdapter for plugins without runner.py."""
         if manifest.evaluation is None:
             return EvaluationResult(aggregate_metrics={})
 

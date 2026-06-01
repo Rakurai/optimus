@@ -20,10 +20,13 @@ Outer Loop (Python driver)
   └── repeats until stop condition met
 
 Single-Iteration Workflow (Agent Framework graph)
-  ├── failure_analyst executor
   ├── experiment_planner executor
-  ├── patch_proposer executor
-  ├── evaluator executor
+  ├── patch_proposer executor (Role + inline Check stage)
+  ├── runner executor
+  ├── result_router executor
+  ├── evaluation executor
+  ├── success_evaluator executor
+  ├── failure_evaluator executor
   └── memory_summarizer executor
 ```
 
@@ -49,4 +52,5 @@ The outer loop owns git state management and stop-condition logic. The workflow 
 - **Deepen**: Executors become the test surface for agent logic (tested via `._original_func` with mock context).
 - **Simplify**: `run_loop.py` shrinks to ~80 lines: state derivation, stop checks, worktree lifecycle, commit, loop.
 - **Async**: The outer loop becomes `async def optimize()` to call the async workflow runner.
-- **Messages stay**: The `IterationInput`/`IterationOutput` dataclasses are the contract between outer loop and workflow. Intermediate messages (`AnalysisResult`, `PlanResult`, etc.) are internal to the workflow.
+- **Messages stay**: The `IterationInput`/`IterationOutput` dataclasses are the contract between outer loop and workflow. Intermediate messages (`PlanResult`, `ProposerOutput`, `RouterOutput`, `EvalOutput`, `SuccessEvalOutput`, `FailureEvalOutput`, `RepairRequest`, `AbandonSignal`) are internal to the workflow.
+- **Edges carry data, state slots are for genuinely-shared values**. Per-iteration constant state (manifest, policy, worktree path, baseline ref, history, lessons, cost tracker) lives on `IterationContext` in the workflow's state bag; per-stage values (the failure analysis on a repair attempt, the prior-attempts list) ride on typed message edges so a downstream executor's input type tells the caller exactly what it sees.

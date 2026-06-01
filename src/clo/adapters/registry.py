@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 
 from clo.adapters.base import PlatformAdapter
-from clo.adapters.generic import GenericPlatformAdapter
+from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 
@@ -57,16 +57,19 @@ def load_adapter(manifest: Manifest, policy: Policy | None = None) -> PlatformAd
     """Resolve and return the appropriate PlatformAdapter for the given manifest.
 
     Discovery order:
-    1. `manifest.platform` containing ':' → explicit import path
-    2. `manifest.platform` without ':' → entry-point lookup in 'clo.platforms' group
-    3. Unset / None → GenericPlatformAdapter
+    1. ``manifest.platform`` containing ``:`` → explicit ``pkg.mod:Class`` import path
+    2. ``manifest.platform`` without ``:`` → entry-point lookup in the
+       ``clo.platforms`` group
+    3. Unset / ``None`` → :class:`CLISubprocessAdapter` (the framework's
+       built-in two-script plugin contract)
 
-    Validates platform_config and platform_policy against the adapter's declared schemas.
+    Validates ``platform_config`` and ``platform_policy`` against the
+    adapter's declared schemas.
     """
     platform = manifest.platform
 
     if not platform:
-        adapter: PlatformAdapter = GenericPlatformAdapter()
+        adapter: PlatformAdapter = CLISubprocessAdapter()
     elif ":" in platform:
         adapter = _load_explicit(platform)
     else:

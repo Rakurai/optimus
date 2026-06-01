@@ -16,11 +16,11 @@ These don't share an interface. Toggling between them means changing imports in 
 The PRD (§19, "Testing patterns") specifies:
 
 ```python
-async def test_failure_analyst():
+async def test_experiment_planner():
     msg = IterationInput(...)
     ctx = AsyncMock()
-    with patch("clo.agents.failure_analyst.get_openai_client", return_value=mock_client):
-        await failure_analyst_executor._original_func(msg, ctx)
+    with patch("clo.llm.get_openai_client", return_value=mock_client):
+        await experiment_planner_executor._original_func(msg, ctx)
     ctx.send_message.assert_called_once()
 ```
 
@@ -33,31 +33,45 @@ The intended architecture is: executors ARE the test surface. You test them by c
 3. **Tests mock at the LLM boundary**: patch `get_openai_client` to return a mock that produces canned structured responses. The executor logic, skill wiring, and message flow are all exercised.
 4. **Integration tests** use the full workflow with patched LLM clients — testing the graph, message passing, and executor interactions end-to-end without real API calls.
 
-### What the mock_* functions were doing
+### Test layers
 
-The mock functions served as deterministic stand-ins during early development. Their role is replaced by:
-
-- **Unit tests**: `._original_func` with mocked LLM client (same speed, actually tests the executor code path).
-- **Integration tests**: Full workflow graph with mocked LLM client (tests message flow between executors).
+- **Unit tests**: `._original_func` with mocked LLM client (`clo.llm.get_openai_client`). Same speed as a hand-written mock and actually exercises the executor code path, the role-loop state machine, and the schema-retry plumbing.
+- **Integration tests**: Full workflow graph with mocked LLM client (tests message flow between executors and adapter hooks).
 - **E2E tests**: Real LLM calls (smoke tests, not CI).
 
 ### Executor structure (target state)
 
 ```python
-@executor(id="failure_analyst")
-async def failure_analyst_executor(
-    msg: IterationInput, ctx: WorkflowContext[AnalysisResult]
+@executor(id="experiment_planner")
+async def experiment_planner_executor(
+    msg: IterationInput, ctx: WorkflowContext[PlanResult | AbandonSignal]
 ) -> None:
-    agent = create_failure_analyst_agent(msg.policy.optimizer.deployment)
-    result = await agent.run(build_failure_analyst_prompt(msg))
-    analysis = FailureAnalysis.model_validate_json(result.content)
-    await ctx.send_message(AnalysisResult(failure_analysis=analysis, input=msg))
+    iteration_ctx = store_iteration_context(ctx, msg)
+    skills = _build_analysis_skills(iteration_ctx)
+
+    def build_agent(feedback: str) -> Agent:
+        return create_experiment_planner_agent(
+            iteration_ctx.policy.optimizer.deployment,
+            skills,
+            context_providers=[...],
+        )
+
+    outcome = await _run_role_with_schema_retry(
+        build_agent=build_agent,
+        trigger="Propose the next experiment.",
+        response_format=ExperimentPlan,
+        iteration_ctx=iteration_ctx,
+        role_reason="planner_malformed",
+    )
+    if isinstance(outcome, AbandonSignal):
+        await ctx.send_message(outcome)
+        return
+    await ctx.send_message(PlanResult(experiment_plan=outcome))
 ```
 
 ## Consequences
 
-- **Delete**: All `mock_analyze_failure`, `mock_plan_experiment`, `mock_propose_patch`, `mock_summarize_experiment` functions.
-- **Delete**: Direct mock imports in `run_loop.py` (lines 126-129). The outer loop calls `run_iteration()` — it never touches agent logic.
-- **Test speed**: Unit tests stay fast because the LLM client is mocked. No actual API calls.
+- **No `mock_*` agent functions.** The outer loop calls `run_iteration()`; the executors call `create_*_agent` and drive them through `core/role_loop.py`. There is no parallel mock layer to keep in sync.
+- **Test speed**: Unit tests stay fast because the LLM client is mocked at the boundary. No actual API calls.
 - **Single code path**: Production and test exercise the same executor code. No mock/real divergence risk.
 - **agent_framework compatibility**: `._original_func` is the framework's intended test hook. No custom abstractions needed.

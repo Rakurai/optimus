@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from clo.adapters.generic import GenericPlatformAdapter
+from clo.adapters.registry import AdapterLoadError, load_adapter
 from clo.cli.app import (
     OutputFormat,
     OutputOption,
@@ -30,7 +30,11 @@ def evaluate(
         output_error(e.code, e.message, output)
         return
 
-    adapter = GenericPlatformAdapter()
+    try:
+        adapter = load_adapter(ctx.manifest)
+    except AdapterLoadError as e:
+        output_error("ADAPTER_LOAD_FAILED", str(e), output)
+        return
     config = ExecutionConfig(
         policy_path=ctx.paths.policy,
         trace_dir=ctx.paths.trace_dir,

@@ -17,7 +17,7 @@ import pytest
 from pydantic import BaseModel
 
 from clo.adapters.base import AgentRole, ProposerCheckObjection
-from clo.adapters.generic import GenericPlatformAdapter
+from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.agents.context import CompositeContextProvider, IterationContextProvider
 from clo.models.agents import (
     ExperimentPlan,
@@ -106,7 +106,7 @@ def _make_iteration_input(tmp_path: Path) -> IterationInput:
         worktree_path=tmp_path,
         manifest=manifest,
         policy=Policy(objective={"primary_metric": "f1", "direction": "maximize"}),
-        adapter=GenericPlatformAdapter(),
+        adapter=CLISubprocessAdapter(),
         baseline_eval=EvaluationResult(
             aggregate_metrics={"f1": 0.85, "latency": 200.0},
         ),
@@ -714,7 +714,7 @@ class TestPatchProposerAddendum:
     def test_addendum_reaches_system_prompt(self, tmp_path: Path) -> None:
         """An adapter-injected addendum is appended to the base system prompt."""
 
-        class CustomAdapter(GenericPlatformAdapter):
+        class CustomAdapter(CLISubprocessAdapter):
             def prompt_fragment(self, role: AgentRole) -> str:
                 if role == "patch_proposer":
                     return "## Domain rule\nDo not modify schema keys."
@@ -784,7 +784,7 @@ class TestProposerRoleCheckStage:
         # Tighten the budget so this test runs in a few attempts.
         inp.policy.stop_conditions.proposer_check_retry_cap = 1
 
-        class _AlwaysObjectsAdapter(GenericPlatformAdapter):
+        class _AlwaysObjectsAdapter(CLISubprocessAdapter):
             def proposer_check(self, _diff_text, _ctx, _plan, _prior) -> str | None:
                 return "still bad — please rework"
 
@@ -826,7 +826,7 @@ class TestProposerRoleCheckStage:
         feedback_seq: list[str | None] = ["fix the rationale", None]
         seen_priors: list[int] = []
 
-        class _OnceObjectsAdapter(GenericPlatformAdapter):
+        class _OnceObjectsAdapter(CLISubprocessAdapter):
             def proposer_check(
                 self, _diff_text, _ctx, _plan, prior_failed_attempts: int
             ) -> str | None:
@@ -874,7 +874,7 @@ class TestProposerRoleCheckStage:
             [],
         ]
 
-        class _RetryingAdapter(GenericPlatformAdapter):
+        class _RetryingAdapter(CLISubprocessAdapter):
             def proposer_precheck(self, _diff_text, _ctx) -> list[ProposerCheckObjection]:
                 return objection_seq.pop(0) if objection_seq else []
 
@@ -937,7 +937,7 @@ class TestProposerRoleCheckStage:
         assert mock_client.as_agent.return_value.run.call_count == 1
 
 
-class _RecordingAdapter(GenericPlatformAdapter):
+class _RecordingAdapter(CLISubprocessAdapter):
     """Tracks every (role, output_type) pair seen by post_process and stamps a marker."""
 
     def __init__(self) -> None:

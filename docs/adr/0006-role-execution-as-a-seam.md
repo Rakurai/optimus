@@ -67,7 +67,7 @@ class PlatformAdapter(Protocol):
 `DefaultRoleRunner` wraps today's `agent_framework.Agent` construction.
 `ClaudeCLIRoleRunner` (future) shells out to a CLI harness, maps the skill
 set to `--allowed-tools` flags, and parses the JSON response against
-`response_format`. `GenericPlatformAdapter` returns `DefaultRoleRunner` for
+`response_format`. `BasePlatformAdapter` returns `DefaultRoleRunner` for
 every role.
 
 ### Boundary rules this seam imposes
@@ -82,25 +82,25 @@ every role.
   returns, so post-processing is independent of which runner produced the
   output. (#10 — the post_process hook at every emit point — composes with
   this seam without modification.)
-- Inter-executor messages (`PlanResult`, `PatchOutput`, `ValidatorOutput`,
-  `EvalOutput`, `IterationOutput`, `FailureEvalOutput`, `SuccessEvalOutput`,
-  `IterationOutcome`) carry only plain dataclasses and pydantic models. No
-  `agent_framework` types may leak into messages — that invariant is what
-  lets a single role swap to a subprocess runner without rippling into the
-  workflow graph.
+- Inter-executor messages (`PlanResult`, `ProposerOutput`, `RunOutput`,
+  `RouterOutput`, `EvalOutput`, `SuccessEvalOutput`, `FailureEvalOutput`,
+  `RepairRequest`, `AbandonSignal`, `IterationOutput`) carry only plain
+  dataclasses and pydantic models. No `agent_framework` types may leak
+  into messages — that invariant is what lets a single role swap to a
+  subprocess runner without rippling into the workflow graph.
 
 ### What this means for in-flight work
 
-- **Issues #8, #9, #10 do not require rework.** None adds a new role or
-  reshapes how an existing role is invoked. #9 (memory_summarizer as
-  first-class role) adds a sixth executor that should follow today's
-  per-role pattern; when the seam is introduced later, memory_summarizer
-  collapses into it identically to the others.
-- **The candidate-#1 deepening from the architecture review** (collapsing
-  six near-duplicate `agents/*.py` wrappers and the inline executor
-  ceremony) is the right place to introduce `RoleRunner`. The diff is the
-  same size whether the result is a private helper or a typed seam; we
-  prefer the seam.
+- **The five LLM roles** (`patch_proposer`, `experiment_planner`,
+  `success_evaluator`, `failure_evaluator`, `memory_summarizer`) all run
+  through the shared retry-with-Feedback state machine in
+  `core/role_loop.py`. The proposer wraps that loop with two Check stages
+  via `core/proposer_role_loop.py`; the others register `checks=()`.
+  When the seam lands, every role collapses into it identically.
+- **`agents/proposer_critic.py` is intentionally not a workflow role** —
+  it is invoked by adapters from inside `adapter.proposer_check` as part
+  of the proposer Role's Check stage. Its output is free prose, advisory,
+  delivered verbatim as the proposer's next-attempt Feedback.
 - **Do not introduce `RoleRunner` ahead of a second concrete runner.** One
   implementation is a hypothetical seam. The trigger to land it is "we are
   about to write `ClaudeCLIRoleRunner`," not "we have time."
@@ -127,8 +127,8 @@ every role.
   `_original_func` + `patch("clo.llm.get_openai_client", …)` pattern keeps
   working — `DefaultRoleRunner` is the unit under that mock. Subprocess
   runners get their own tests at the runner-module level.
-- **The six `agents/*.py` wrappers become redundant** when the deepening
+- **The `agents/*.py` wrappers become redundant** when the deepening
   lands. They survive until then because they're cheap; deleting them is
-  part of the candidate-#1 PR, not a separate change.
+  part of the seam PR, not a separate change.
 - **`docs/runner.PRD.md`** captures the design space we'll iterate on before
   picking up the work.

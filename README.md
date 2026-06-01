@@ -1,20 +1,22 @@
 # clo — Closed-Loop Plugin Optimizer
 
-`clo` is a CLI tool that autonomously optimizes LLM-based plugins by running a closed evaluation loop: **evaluate baseline → analyze failures → hypothesize improvements → patch code → validate → commit**. Experiment history is stored as structured git commits — there is no database.
+`clo` is a CLI that autonomously optimizes LLM-based plugins by running a closed evaluation loop: **plan → propose → check → run → evaluate → commit**. Experiment history lives in structured git commits — there is no database.
 
 ## How it works
 
 An optimization run creates a dedicated branch (`clo/experiments/{run-id}`) and iterates through a branching workflow per experiment:
 
-1. **Experiment Planner** — proposes a hypothesis and target surfaces to change
-2. **Patch Proposer** — edits files directly in an isolated git worktree, validated by an adversarial agent
-3. **Runner** — executes the plugin’s runner script, collects `RunnerOutput`
-4. **Result Router** — branches on whether the output is comparable
-5. **Success path** — plugin evaluator extracts metrics → success evaluator agent produces learnings → commit
-6. **Failure path** — failure evaluator agent decides: repair (loop back to proposer) or revise (commit as negative result)
-7. **Memory Summarizer** — extracts lessons for future iterations on all outcomes
+1. **Experiment Planner** — proposes a hypothesis and target surfaces to change.
+2. **Patch Proposer Role** — edits files directly in an isolated git worktree, then runs the Role's inline Check stage (framework-floor mechanical pre-check + adapter `proposer_precheck` + adapter `proposer_check`, the umbrella hook that typically wraps an adversarial critic LLM). Mechanical and critic objections share one bounded retry budget.
+3. **Runner** — executes the plugin's runner, collects `RunnerOutput`.
+4. **Result Router** — branches on whether the output is comparable.
+5. **Success path** — plugin evaluator extracts metrics → success evaluator agent produces learnings → commit.
+6. **Failure path** — failure evaluator agent decides: `repair` (loop back to proposer with `FailureAnalysis` on the typed edge) or `revise` (commit as a negative result).
+7. **Memory Summarizer** — writes lessons / failed-directions on every committed outcome (success / revise / abandoned).
 
-Every evaluated experiment is committed with structured `CLO-*` git trailers. The "best" experiment is derived from history at query time — no mutable state.
+Every committed experiment carries structured `CLO-*` git trailers. Iterations that exhaust the proposer's Check budget, any role's schema-retry budget, or the repair cap end as **abandoned** marker commits — their bodies carry a typed discriminated-union envelope (fenced JSON) keyed on `reason`, alongside a `CLO-Abandoned: <reason>` trailer for cheap routing. The "best" experiment is derived from history at query time and ignores abandoned commits — no mutable promotion state.
+
+Transient infrastructure failures (network, 5xx, auth, content-filter) are classified at the LLM boundary in `clo/llm.py:classified_run` and bounded with retry-with-backoff under `policy.stop_conditions.transient_retry_cap`. On burnout the chain halts with exit code 2 and structured stderr — distinct from an abandoned-iteration commit. `max_abandoned_iterations` therefore bounds genuine model-output quality failures only.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for diagrams and detailed layer descriptions.
 
@@ -66,12 +68,16 @@ objective:
   direction: maximize
 stop_conditions:
   max_iterations: 20
+  max_abandoned_iterations: 5
+  proposer_check_retry_cap: 2
+  repair_attempts_cap: 3
+  transient_retry_cap: 3
 ```
 
-### 3. Validate and baseline
+### 3. Pre-flight and baseline
 
 ```bash
-clo validate          # check manifest, surface, evaluator, secrets
+clo scaffold-check    # adapter-driven static check: manifest, surface, evaluator, secrets
 clo evaluate          # run evaluator against current plugin state
 ```
 
@@ -94,7 +100,7 @@ clo apply             # cherry-pick best experiment's changes to your working tr
 |---------|---------|
 | `clo init` | Initialize `clo/` directory for an existing plugin |
 | `clo scaffold` | Scaffold a complete example plugin with `clo/` metadata |
-| `clo validate` | Pre-flight checks: manifest, surface, evaluator, secrets |
+| `clo scaffold-check` | Static plugin-scaffold check: manifest, surface, evaluator, secrets |
 | `clo evaluate` | Run evaluator against current plugin state |
 | `clo optimize` | Run the optimization loop |
 | `clo apply` | Apply best experiment's changes to working tree |
@@ -103,7 +109,7 @@ clo apply             # cherry-pick best experiment's changes to your working tr
 | `clo show` | Full details + diff for one experiment |
 | `clo lessons` | Display accumulated lessons and failed directions |
 
-All commands support `--output json`.
+All commands support `--output json`. CLI tools follow the contract in [docs/best-practices/INTERFACES.md](docs/best-practices/INTERFACES.md): exit 0 = success with bare typed JSON on stdout; non-zero exit = `CLIError` JSON on stderr.
 
 ## Development
 
@@ -126,13 +132,15 @@ uv run ruff format --check src/ tests/ examples/ # format check
 ```
 src/clo/
 ├── cli/          # Typer commands
-├── core/         # Outer loop, git ops, validation, secrets
-├── workflow/     # Agent Framework graph (executors + messages)
+├── core/         # Outer loop, git ops, role loop, proposer Role + Check, abandon envelope codec
+├── workflow/     # Agent Framework graph (executors + edges)
 ├── agents/       # LLM agent setup (system prompts + skill wiring)
-├── skills/       # Agent tools (history, file read/write, validation)
-├── adapters/     # PlatformAdapter protocol + generic adapter + registry
-├── models/       # Pydantic v2 data models
-└── llm.py        # Azure OpenAI client + cost tracking
+├── skills/       # Agent tools (history, memory, surface read/write, patch validation, diff reading)
+├── adapters/     # PlatformAdapter protocol + BasePlatformAdapter (abstract) + CLISubprocessAdapter (built-in) + registry
+├── models/       # Pydantic v2 data models (incl. abandon-envelope discriminated union)
+├── prompts/      # Externalized system + per-role user prompt templates
+├── llm.py        # Azure OpenAI client + CostTracker + classified_run / TransientCallError / StructuredOutputError
+└── messages.py   # Workflow message dataclasses (typed edges) + IterationContext state bag
 ```
 
 ## Documentation

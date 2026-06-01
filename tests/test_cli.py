@@ -83,6 +83,47 @@ class TestEvaluate:
         assert "accuracy" in data["aggregate_metrics"]
 
 
+class TestCLIAdapterRouting:
+    """``scaffold-check`` and ``evaluate`` must resolve adapters through the
+    registry — not instantiate :class:`CLISubprocessAdapter` directly. Without
+    this, a manifest declaring ``platform: my-pkg:MyAdapter`` would silently
+    get the CLI-subprocess implementation."""
+
+    def test_scaffold_check_routes_through_registry(self, work_dir: Path) -> None:
+        runner.invoke(app, ["scaffold", "routed-plugin"])
+        plugin_dir = work_dir / "routed-plugin"
+        manifest_path = plugin_dir / "clo" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["platform"] = "tests.fixtures.routing_adapter:RoutingAdapter"
+        manifest_path.write_text(json.dumps(manifest))
+
+        result = runner.invoke(
+            app,
+            ["scaffold-check", "--plugin-dir", str(plugin_dir), "--output", "json"],
+        )
+        # The routing adapter's scaffold_check returns a sentinel error, so
+        # the command must surface it — proving the registry was consulted.
+        data = json.loads(result.stdout)
+        assert data["valid"] is False
+        assert any("ROUTED-VIA-REGISTRY" in e for e in data["errors"])
+
+    def test_evaluate_routes_through_registry(self, work_dir: Path) -> None:
+        runner.invoke(app, ["scaffold", "routed-eval"])
+        plugin_dir = work_dir / "routed-eval"
+        manifest_path = plugin_dir / "clo" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["platform"] = "tests.fixtures.routing_adapter:RoutingAdapter"
+        manifest_path.write_text(json.dumps(manifest))
+
+        result = runner.invoke(
+            app, ["evaluate", "--plugin-dir", str(plugin_dir), "--output", "json"]
+        )
+        assert result.exit_code == 0
+        data = json.loads(result.stdout)
+        # RoutingAdapter.evaluate returns a sentinel metric.
+        assert data["aggregate_metrics"].get("routed_via_registry") == 1.0
+
+
 class TestOptimizeTransientHalt:
     def test_exits_2_on_transient_halt(self, work_dir: Path) -> None:
         """When ``optimize`` returns ``status=aborted`` with a transient_halt

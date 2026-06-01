@@ -9,7 +9,8 @@ import pytest
 from pydantic import BaseModel
 
 from clo.adapters.base import PlatformAdapter
-from clo.adapters.generic import GenericPlatformAdapter
+from clo.adapters.base_adapter import BasePlatformAdapter
+from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.adapters.registry import AdapterLoadError, load_adapter
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
@@ -38,18 +39,18 @@ def _make_policy(**kwargs: Any) -> Policy:
 
 
 class TestLoadAdapter:
-    def test_unset_platform_returns_generic(self) -> None:
+    def test_unset_platform_returns_cli_subprocess(self) -> None:
         manifest = _make_manifest()
         adapter = load_adapter(manifest)
-        assert isinstance(adapter, GenericPlatformAdapter)
+        assert isinstance(adapter, CLISubprocessAdapter)
 
     def test_explicit_import_path(self) -> None:
-        manifest = _make_manifest(platform="clo.adapters.generic:GenericPlatformAdapter")
+        manifest = _make_manifest(platform="clo.adapters.cli_subprocess:CLISubprocessAdapter")
         adapter = load_adapter(manifest)
-        assert isinstance(adapter, GenericPlatformAdapter)
+        assert isinstance(adapter, CLISubprocessAdapter)
 
     def test_explicit_path_missing_colon_raises(self) -> None:
-        manifest = _make_manifest(platform="clo.adapters.generic.GenericPlatformAdapter")
+        manifest = _make_manifest(platform="clo.adapters.cli_subprocess.CLISubprocessAdapter")
         with pytest.raises(AdapterLoadError, match="entry point"):
             load_adapter(manifest)
 
@@ -59,7 +60,7 @@ class TestLoadAdapter:
             load_adapter(manifest)
 
     def test_explicit_path_bad_class_raises(self) -> None:
-        manifest = _make_manifest(platform="clo.adapters.generic:NoSuchClass")
+        manifest = _make_manifest(platform="clo.adapters.cli_subprocess:NoSuchClass")
         with pytest.raises(AdapterLoadError, match="not found"):
             load_adapter(manifest)
 
@@ -73,19 +74,19 @@ class TestSchemaValidation:
     def test_platform_config_valid_no_schema(self) -> None:
         manifest = _make_manifest(platform_config={"key": "value"})
         adapter = load_adapter(manifest)
-        assert isinstance(adapter, GenericPlatformAdapter)
+        assert isinstance(adapter, CLISubprocessAdapter)
 
     def test_platform_policy_valid_no_schema(self) -> None:
         manifest = _make_manifest()
         policy = _make_policy(platform_policy={"key": "value"})
         adapter = load_adapter(manifest, policy)
-        assert isinstance(adapter, GenericPlatformAdapter)
+        assert isinstance(adapter, CLISubprocessAdapter)
 
     def test_schema_validation_rejects_bad_config(self) -> None:
         class StrictSchema(BaseModel):
             required_field: str
 
-        class StrictAdapter(GenericPlatformAdapter):
+        class StrictAdapter(CLISubprocessAdapter):
             platform_config_schema = StrictSchema
             platform_policy_schema = None
 
@@ -121,10 +122,10 @@ class TestSchemaValidation:
         _validate_schema(StrictSchema, None, "manifest.platform_config")
 
 
-class TestGenericPlatformAdapter:
+class TestCLISubprocessAdapter:
     def test_implements_platform_adapter_protocol(self) -> None:
-        adapter = GenericPlatformAdapter()
-        assert isinstance(adapter, GenericPlatformAdapter)
+        adapter = CLISubprocessAdapter()
+        assert isinstance(adapter, CLISubprocessAdapter)
         assert hasattr(adapter, "scaffold_check")
         assert hasattr(adapter, "proposer_precheck")
         assert not hasattr(adapter, "validate")
@@ -148,7 +149,7 @@ class TestGenericPlatformAdapter:
         (tmp_path / "plugin").mkdir()
         (tmp_path / "plugin" / "run.py").write_text("pass\n")
 
-        adapter = GenericPlatformAdapter()
+        adapter = CLISubprocessAdapter()
         errors = adapter.scaffold_check(tmp_path, manifest)
         assert any("not found" in e.message.lower() for e in errors)
 
@@ -170,7 +171,7 @@ class TestGenericPlatformAdapter:
             trace_dir=clo_dir / "traces",
         )
         manifest = _make_manifest()
-        adapter = GenericPlatformAdapter()
+        adapter = CLISubprocessAdapter()
 
         runner_output = adapter.run(tmp_path, manifest, config)
         assert isinstance(runner_output, RunnerOutput)
@@ -181,10 +182,80 @@ class TestGenericPlatformAdapter:
         assert result.aggregate_metrics.get("accuracy") == 0.85
 
     def test_evaluate_with_empty_artifacts_returns_empty(self) -> None:
-        adapter = GenericPlatformAdapter()
+        adapter = CLISubprocessAdapter()
         manifest = _make_manifest()
         result = adapter.evaluate(RunnerOutput(), Path("."), manifest)
         assert result.aggregate_metrics == {}
+
+
+class TestBasePlatformAdapter:
+    """The shared advisory-hook defaults + abstract execution contract.
+
+    Tested via a minimal subclass that only overrides the four
+    @abstractmethod methods — every advisory hook should fall through to the
+    base class's no-op default.
+    """
+
+    def _make_minimal(self) -> type[BasePlatformAdapter]:
+        class _MinimalAdapter(BasePlatformAdapter):
+            def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
+                return []
+
+            def run(
+                self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
+            ) -> RunnerOutput:
+                return RunnerOutput()
+
+            def has_comparable_output(self, output: RunnerOutput) -> bool:
+                return True
+
+            def evaluate(
+                self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
+            ) -> EvaluationResult:
+                return EvaluationResult(aggregate_metrics={})
+
+        return _MinimalAdapter
+
+    def test_cannot_instantiate_without_overriding_abstract_methods(self) -> None:
+        with pytest.raises(TypeError, match="abstract"):
+            BasePlatformAdapter()  # type: ignore[abstract]
+
+    def test_partial_override_still_abstract(self) -> None:
+        class _PartialAdapter(BasePlatformAdapter):
+            def run(
+                self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
+            ) -> RunnerOutput:
+                return RunnerOutput()
+
+            # missing scaffold_check / has_comparable_output / evaluate
+
+        with pytest.raises(TypeError, match="abstract"):
+            _PartialAdapter()  # type: ignore[abstract]
+
+    def test_minimal_subclass_picks_up_advisory_defaults(self) -> None:
+        adapter = self._make_minimal()()
+        assert adapter.prompt_fragment("patch_proposer") == ""
+        assert adapter.proposer_precheck("", None) == []  # type: ignore[arg-type]
+        assert adapter.proposer_check("", None, None, 0) is None  # type: ignore[arg-type]
+        assert adapter.context_provider_for_planner(None, None) is None  # type: ignore[arg-type]
+        assert adapter.context_provider_for_proposer(None, None) is None  # type: ignore[arg-type]
+        assert (
+            adapter.context_provider_for_success_evaluator(None, None) is None  # type: ignore[arg-type]
+        )
+        assert (
+            adapter.context_provider_for_failure_evaluator(None, None) is None  # type: ignore[arg-type]
+        )
+        assert (
+            adapter.context_provider_for_memory_summarizer(None, None) is None  # type: ignore[arg-type]
+        )
+
+    def test_post_process_default_is_identity(self) -> None:
+        adapter = self._make_minimal()()
+        sentinel = RunnerOutput()
+        assert adapter.post_process("patch_proposer", None, sentinel) is sentinel  # type: ignore[arg-type]
+
+    def test_cli_subprocess_adapter_is_a_base_platform_adapter(self) -> None:
+        assert isinstance(CLISubprocessAdapter(), BasePlatformAdapter)
 
 
 class TestManifestPolicyNewFields:
