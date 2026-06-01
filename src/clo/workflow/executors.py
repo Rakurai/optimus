@@ -18,9 +18,9 @@ from agent_framework import WorkflowContext, executor
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
-    from agent_framework import Agent, Skill
+    from agent_framework import Agent, ContextProvider, Skill
 
 from clo.adapters.base import AgentRole, PlatformAdapter
 from clo.agents.context import (
@@ -98,6 +98,42 @@ _REPAIR_ATTEMPTS_KEY = "repair_attempts"
 # its prior-attempts list from ``RepairRequest.prior_repair_attempts`` on
 # the message edge instead.
 _FAILURE_EVAL_REPAIR_HISTORY_KEY = "failure_evaluator.repair_history"
+
+
+def _build_role_agent_factory(
+    role: AgentRole,
+    deployment: str,
+    skills: Sequence[Skill],
+    base_providers: Sequence[ContextProvider],
+    addendum: str,
+    *,
+    feedback_formatter: Callable[[str], str] | None = None,
+) -> Callable[[str], Agent]:
+    """Return a ``feedback -> Agent`` factory for one Role's executor.
+
+    Every Role's executor needs the same shape: snapshot the per-iteration
+    context providers, optionally append an ``IterationContextProvider``
+    carrying retry feedback, and call :func:`create_agent`. The proposer
+    wraps its feedback prose via :func:`_format_proposer_feedback`; other
+    Roles pass it through verbatim. Centralizing the closure here keeps
+    that distinction one-line and gives the future ``RoleRunner`` seam
+    (ADR-0006, #38) a single producer site to swap.
+    """
+
+    def build_agent(feedback: str) -> Agent:
+        providers = list(base_providers)
+        if feedback:
+            text = feedback_formatter(feedback) if feedback_formatter else feedback
+            providers.append(IterationContextProvider(text))
+        return create_agent(
+            role,
+            deployment,
+            skills,
+            context_providers=[CompositeContextProvider(providers)],
+            addendum=addendum,
+        )
+
+    return build_agent
 
 
 async def _run_role_agent[RoleResponse: BaseModel](
@@ -351,17 +387,9 @@ async def experiment_planner_executor(
     if adapter_provider is not None:
         base_providers.append(adapter_provider)
 
-    def build_agent(feedback: str) -> Agent:
-        providers = list(base_providers)
-        if feedback:
-            providers.append(IterationContextProvider(feedback))
-        return create_agent(
-            "experiment_planner",
-            deployment,
-            skills,
-            context_providers=[CompositeContextProvider(providers)],
-            addendum=addendum,
-        )
+    build_agent = _build_role_agent_factory(
+        "experiment_planner", deployment, skills, base_providers, addendum
+    )
 
     outcome = await _run_schema_only_role(
         build_agent=build_agent,
@@ -470,25 +498,25 @@ async def patch_proposer_executor(
     if adapter_provider is not None:
         base_providers.append(adapter_provider)
 
+    # Reconstruct the agent on each attempt so feedback enters as a fresh
+    # context provider — the agent framework treats instructions as
+    # accumulating state across calls within a single agent.
+    #
+    # ``_run_role_agent`` raises ``StructuredOutputError`` when the model
+    # produces unparseable output (PRD #17 Slice 2); the proposer-role
+    # loop catches that and folds it into a Feedback retry, so this
+    # closure does not handle the error itself.
+    build_proposer_agent = _build_role_agent_factory(
+        "patch_proposer",
+        deployment,
+        skills,
+        base_providers,
+        addendum,
+        feedback_formatter=_format_proposer_feedback,
+    )
+
     async def _run_proposer(feedback: str) -> ProposerResult:
-        # Reconstruct the agent on each attempt so feedback enters as a fresh
-        # context provider — the agent framework treats instructions as
-        # accumulating state across calls within a single agent.
-        #
-        # ``_run_role_agent`` raises ``StructuredOutputError`` when the model
-        # produces unparseable output (PRD #17 Slice 2); the proposer-role
-        # loop catches that and folds it into a Feedback retry, so this
-        # closure does not handle the error itself.
-        providers = list(base_providers)
-        if feedback:
-            providers.append(IterationContextProvider(_format_proposer_feedback(feedback)))
-        agent = create_agent(
-            "patch_proposer",
-            deployment,
-            skills,
-            context_providers=[CompositeContextProvider(providers)],
-            addendum=addendum,
-        )
+        agent = build_proposer_agent(feedback)
         return await _run_role_agent(
             agent,
             "Implement the experiment plan.",
@@ -721,17 +749,9 @@ async def success_evaluator_executor(
     if adapter_provider is not None:
         base_providers.append(adapter_provider)
 
-    def build_agent(feedback: str) -> Agent:
-        providers = list(base_providers)
-        if feedback:
-            providers.append(IterationContextProvider(feedback))
-        return create_agent(
-            "success_evaluator",
-            deployment,
-            skills,
-            context_providers=[CompositeContextProvider(providers)],
-            addendum=addendum,
-        )
+    build_agent = _build_role_agent_factory(
+        "success_evaluator", deployment, skills, base_providers, addendum
+    )
 
     outcome = await _run_schema_only_role(
         build_agent=build_agent,
@@ -780,17 +800,9 @@ async def failure_evaluator_executor(
     if adapter_provider is not None:
         base_providers.append(adapter_provider)
 
-    def build_agent(feedback: str) -> Agent:
-        providers = list(base_providers)
-        if feedback:
-            providers.append(IterationContextProvider(feedback))
-        return create_agent(
-            "failure_evaluator",
-            deployment,
-            skills,
-            context_providers=[CompositeContextProvider(providers)],
-            addendum=addendum,
-        )
+    build_agent = _build_role_agent_factory(
+        "failure_evaluator", deployment, skills, base_providers, addendum
+    )
 
     outcome = await _run_schema_only_role(
         build_agent=build_agent,
@@ -1018,17 +1030,9 @@ async def _run_memory_summarizer_agent(
     if adapter_provider is not None:
         base_providers.append(adapter_provider)
 
-    def build_agent(feedback: str) -> Agent:
-        providers = list(base_providers)
-        if feedback:
-            providers.append(IterationContextProvider(feedback))
-        return create_agent(
-            "memory_summarizer",
-            deployment,
-            skills,
-            context_providers=[CompositeContextProvider(providers)],
-            addendum=addendum,
-        )
+    build_agent = _build_role_agent_factory(
+        "memory_summarizer", deployment, skills, base_providers, addendum
+    )
 
     outcome = await _run_schema_only_role(
         build_agent=build_agent,
