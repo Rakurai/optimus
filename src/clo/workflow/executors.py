@@ -218,20 +218,6 @@ def _build_analysis_skills(iteration_ctx: IterationContext) -> list[Skill]:
     ]
 
 
-def _format_trace(stream: str | None, *, limit: int = 500) -> str:
-    """Render a runner stream for the failure-evaluator prompt.
-
-    Distinguishes uncaptured (``None`` → ``(not captured)``) from
-    captured-empty (``""`` → ``(empty)``) so the agent can tell silence
-    from missing evidence — see ``RunnerOutput`` docstring.
-    """
-    if stream is None:
-        return "(not captured)"
-    if stream == "":
-        return "(empty)"
-    return stream[:limit]
-
-
 def _format_eval_details(details: dict[str, object] | None) -> str:
     if not details:
         return ""
@@ -349,6 +335,12 @@ def _build_failure_evaluator_prompt(
         attempts = "\n".join(f"  Attempt {i + 1}: {a}" for i, a in enumerate(repair_history))
         repair_history_section = f"\nPrior repair attempts:\n{attempts}"
 
+    if runner is None:
+        runner_output_section = "  (no runner output)"
+    else:
+        adapter = cast(PlatformAdapter, iteration_ctx.adapter)
+        runner_output_section = adapter.describe_runner_output(runner)
+
     return _FAILURE_EVALUATOR_USER_TMPL.format_map(
         {
             "primary_metric": iteration_ctx.policy.objective.primary_metric,
@@ -356,9 +348,7 @@ def _build_failure_evaluator_prompt(
             "baseline_metrics": iteration_ctx.baseline_eval.aggregate_metrics,
             "hypothesis": plan.hypothesis,
             "rationale": rationale,
-            "exit_code": runner.exit_code if runner else "N/A",
-            "stdout": _format_trace(runner.stdout) if runner else "(no runner output)",
-            "stderr": _format_trace(runner.stderr) if runner else "(no runner output)",
+            "runner_output": runner_output_section,
             "repair_history_section": repair_history_section,
         }
     )

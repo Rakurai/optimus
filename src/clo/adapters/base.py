@@ -95,6 +95,28 @@ class PlatformAdapter(Protocol):
 
     def has_comparable_output(self, output: RunnerOutput) -> bool: ...
 
+    def describe_runner_output(self, output: RunnerOutput) -> str:
+        """Render the platform-specific portion of the failure-evaluator prompt.
+
+        The failure_evaluator agent diagnoses why a run produced no comparable
+        output. *What* the runner emitted is platform-specific: a CLI
+        subprocess produces an exit code and stdout/stderr; a ComfyUI run
+        produces per-replica decoded flags and a ``comfy_error`` artifact; a
+        future remote-API runner might produce HTTP status codes and a
+        response body. Adapters render the prose the failure_evaluator needs
+        without optimus core reaching past the adapter boundary into
+        adapter-specific :class:`RunnerOutput` fields.
+
+        The default in :class:`~clo.adapters.base_adapter.BasePlatformAdapter`
+        renders ``stdout``/``stderr`` (the only fields the framework
+        guarantees) plus an ``artifacts`` summary. Adapters with richer
+        output shape — like the built-in
+        :class:`~clo.adapters.cli_subprocess.CLISubprocessAdapter` (which
+        adds ``exit_code``) — override this to surface what their failure
+        modes actually look like.
+        """
+        ...
+
     def proposer_precheck(
         self, diff_text: str, ctx: IterationContext
     ) -> list[ProposerCheckObjection]:

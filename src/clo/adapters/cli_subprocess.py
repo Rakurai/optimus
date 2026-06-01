@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from clo.adapters.base_adapter import BasePlatformAdapter
+from clo.adapters.base_adapter import BasePlatformAdapter, format_runner_stream
 from clo.adapters.cli_process import CLIProcessAdapter
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
@@ -28,6 +28,14 @@ class CLISubprocessAdapter(BasePlatformAdapter):
     def has_comparable_output(self, output: RunnerOutput) -> bool:
         # CLI-subprocess shape: process exit code is the comparability signal.
         return output.exit_code == 0
+
+    def describe_runner_output(self, output: RunnerOutput) -> str:
+        # CLI-subprocess shape: surface the exit code alongside the streams.
+        return (
+            f"  exit_code: {output.exit_code}\n"
+            f"  stdout: {format_runner_stream(output.stdout)}\n"
+            f"  stderr: {format_runner_stream(output.stderr)}"
+        )
 
     def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
         return self._cli.scaffold_check(plugin_dir, manifest)

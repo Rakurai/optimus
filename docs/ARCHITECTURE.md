@@ -318,6 +318,7 @@ Hook surface (every hook receives `IterationContext` directly when it needs cont
 | `proposer_check(diff_text, ctx, plan, prior_failed_attempts)` | Umbrella Check-stage hook. Returns `None` (pass) or a free-prose Feedback string. Adapters typically wrap the `proposer_critic` agent here. |
 | `run(plugin_dir, manifest, config)` | Execute the plugin and return `RunnerOutput` with captured stdout/stderr. |
 | `has_comparable_output(output)` | Decide success vs failure routing. |
+| `describe_runner_output(output)` | Render the platform-specific portion of the failure-evaluator prompt. CLISubprocessAdapter renders `exit_code`/stdout/stderr; the BasePlatformAdapter default renders stdout/stderr + an artifacts summary for adapters whose `RunnerOutput` has no meaningful exit code. |
 | `evaluate(output, plugin_dir, manifest)` | Compute `EvaluationResult` from runner output. |
 | `post_process(role, ctx, agent_output)` | Transform a role's structured output before it crosses the executor boundary. Default = identity. Adapters dispatch on `role` for selective behaviour. |
 

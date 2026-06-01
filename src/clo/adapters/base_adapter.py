@@ -44,6 +44,26 @@ if TYPE_CHECKING:
     from clo.models.agents import ExperimentPlan
 
 
+RUNNER_STREAM_TRACE_LIMIT = 500
+
+
+def format_runner_stream(stream: str | None, *, limit: int = RUNNER_STREAM_TRACE_LIMIT) -> str:
+    """Render a captured stdout/stderr stream for an agent prompt.
+
+    Distinguishes uncaptured (``None`` → ``(not captured)``) from
+    captured-empty (``""`` → ``(empty)``) so the failure_evaluator can tell
+    silence from missing evidence — see :class:`RunnerOutput` docstring.
+
+    Adapters that override :meth:`BasePlatformAdapter.describe_runner_output`
+    can reuse this to render their own stdout/stderr blocks.
+    """
+    if stream is None:
+        return "(not captured)"
+    if stream == "":
+        return "(empty)"
+    return stream[:limit]
+
+
 class BasePlatformAdapter(abc.ABC):
     """Abstract base with concrete advisory-hook defaults.
 
@@ -118,6 +138,25 @@ class BasePlatformAdapter(abc.ABC):
         self, _role: AgentRole, _ctx: IterationContext, agent_output: BaseModel
     ) -> BaseModel:
         return agent_output
+
+    def describe_runner_output(self, output: RunnerOutput) -> str:
+        """Render stdout/stderr + an artifacts summary for the failure prompt.
+
+        The platform-agnostic default. Adapters whose ``RunnerOutput`` carries
+        meaningful platform-specific fields (e.g.
+        :class:`~clo.adapters.cli_subprocess.CLISubprocessAdapter` and
+        ``exit_code``) override this to surface those fields. The resulting
+        string is interpolated into the failure-evaluator user prompt under
+        the ``Runner output:`` heading.
+        """
+        artifacts_summary = (
+            ", ".join(sorted(output.artifacts.keys())) if output.artifacts else "(none)"
+        )
+        return (
+            f"  stdout: {format_runner_stream(output.stdout)}\n"
+            f"  stderr: {format_runner_stream(output.stderr)}\n"
+            f"  artifacts: {artifacts_summary}"
+        )
 
     # --- execution contract: must be overridden ----------------------------
 

@@ -31,6 +31,7 @@ from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutpu
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 from clo.workflow.executors import (
+    _build_failure_evaluator_prompt,
     evaluation_executor,
     patch_proposer_executor,
     result_router_executor,
@@ -115,6 +116,55 @@ class TestRunnerExecutor:
         assert isinstance(result, RunOutput)
         assert result.runner_output.exit_code == 0
         assert result.proposer_result is proposer_result
+
+
+class TestFailureEvaluatorPromptRouting:
+    """The failure-evaluator prompt's Runner-output block routes through
+    ``adapter.describe_runner_output`` — the executor never reads
+    ``RunnerOutput.exit_code`` directly. Without this, every adapter would
+    have to fake an exit code into a model that's supposed to be
+    platform-agnostic (issue #29)."""
+
+    def _build(self, tmp_path: Path, adapter: Any, runner_output: RunnerOutput | None) -> str:
+        ctx = _make_ctx_with_adapter(tmp_path, adapter)
+        from clo.messages import get_iteration_context
+
+        iteration_ctx = get_iteration_context(ctx)  # type: ignore[arg-type]
+        msg = RouterOutput(
+            runner_output=runner_output,
+            proposer_result=ProposerResult(rationale="r"),
+            comparable=False,
+        )
+        return _build_failure_evaluator_prompt(
+            msg, iteration_ctx, [], ExperimentPlan(hypothesis="h")
+        )
+
+    def test_cli_subprocess_adapter_renders_exit_code(self, tmp_path: Path) -> None:
+        prompt = self._build(
+            tmp_path,
+            CLISubprocessAdapter(),
+            RunnerOutput(exit_code=137, stdout="boot", stderr="OOM"),
+        )
+        assert "exit_code: 137" in prompt
+        assert "boot" in prompt
+        assert "OOM" in prompt
+
+    def test_custom_adapter_can_omit_exit_code(self, tmp_path: Path) -> None:
+        """An adapter whose RunnerOutput has no meaningful exit_code can
+        describe its run without surfacing one."""
+
+        class _PlatformAdapter(CLISubprocessAdapter):
+            def describe_runner_output(self, output: RunnerOutput) -> str:
+                return "  status: failed (no comparable replicas)"
+
+        prompt = self._build(tmp_path, _PlatformAdapter(), RunnerOutput(exit_code=42))
+        assert "exit_code" not in prompt
+        assert "42" not in prompt
+        assert "no comparable replicas" in prompt
+
+    def test_missing_runner_output_renders_placeholder(self, tmp_path: Path) -> None:
+        prompt = self._build(tmp_path, CLISubprocessAdapter(), None)
+        assert "(no runner output)" in prompt
 
 
 class TestResultRouterExecutor:
