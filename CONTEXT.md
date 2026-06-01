@@ -4,7 +4,24 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 ## Role execution
 
-**Role.** One of the five LLM-driven workflow positions: `patch_proposer`, `experiment_planner`, `success_evaluator`, `failure_evaluator`, `memory_summarizer`. Each Role has a fixed dynamic-prompt + response-shape contract.
+**Role.** An LLM-mediated workflow stage whose structured output (i) crosses the **Role runner** seam against a typed `response_format`, and (ii) directly feeds either downstream workflow routing or the durable commit envelope. Plumbing-shaped properties — Check stages, schema retry, post_process, role-specific context provider, burnout policy — apply uniformly to every Role.
+
+The "or" in (ii) defines two sub-categories:
+
+- **Routing Role.** Output drives a workflow branch: `experiment_planner` (target_surfaces + stop_recommendation), `patch_proposer` (Check pass/fail gates the runner), `failure_evaluator` (repair_target chooses repair / revise / burnout). Burnout blocks the pipeline — nothing downstream can proceed without the decision.
+- **Enrichment Role.** Output enters the commit envelope but no branch depends on it: `success_evaluator` (lesson prose). Burnout is substitutable — the iteration can complete with a deterministic placeholder because the metric movement is already known.
+
+The sub-category determines burnout policy: a Routing Role with no upstream to retry from (planner) halts the chain; a Routing Role whose decision can be re-attempted on the next iteration (proposer, failure_evaluator) abandons the iteration; an Enrichment Role falls back to a deterministic projection and continues.
+
+The `memory_summarizer` is not a Role: under (A) Transcription it is a deterministic tail-stage projection that builds `MemoryUpdate` from evaluator output without an LLM call. The `proposer_critic` is also not a Role: its output is advisory free prose consumed by the proposer's Check stage, not a typed value the framework routes around.
+
+**Memory.** The durable, operator-readable side-channel that survives between iterations and is read by the planner. **Memory file format is an adapter concern**, not a framework contract. The framework's responsibility is to call `adapter.write_memory(terminal, ctx, memory_dir)` once per iteration between record construction and commit; the adapter owns what gets written into `memory_dir` (a reserved sub-path, by convention `plugin_dir / "clo" / "memory"`, that the framework does not auto-destroy on worktree teardown). The framework never inspects the result — git diff is the audit log.
+
+`BasePlatformAdapter` ships a deterministic-transcription default: it writes `lessons.md` + `failed_directions.md` as an append-only projection of evaluator prose, with no LLM call. That default rejected synthesis-shaped memory (cross-iteration consolidation, supersession of prior entries) for itself: a single hallucinated entry would poison the planner's context window with no cross-check, and the append-only form is self-healing because the planner also has `history_explorer` to cross-reference. Adapters with different needs — e.g. structured lever-insight files with supersession metadata, LLM-mediated consolidation under their own trust topology — override `write_memory` and use `classified_run` (or a `RoleRunner`) directly for any LLM call inside the override. The framework provides primitives, not policy.
+
+The default's `MemoryUpdate` model is an implementation detail of `BasePlatformAdapter`, not a Protocol type — external adapters never need to import it.
+
+**Workflow / run-loop seam.** The async workflow's job ends when the iteration's *decision* has been made. It yields exactly one of three discriminated terminal message types — `SuccessEvalOutput`, `FailureEvalOutput` (with `repair_target == "revise"`), or `AbandonSignal` — and the run loop pattern-matches on the terminal to deterministically build the `ExperimentRecord`, project the evaluator prose into Memory, and commit. The workflow graph models *decision flow*; the run loop models *persistence*. There is no convergence node — the three terminals fan out to the run loop, which is the natural convergence point. (The `experiment_planner` Role's output threads to the terminals as a `plan` field on each terminal message so the run loop has the hypothesis available for record construction without state-bag access.)
 
 **Role loop.** The framework-owned state machine in `core/role_loop.py`: invoke the runner for one attempt, run Check stages, on rejection splice Feedback prose into the next attempt's dynamic prompt. Owns Check retry, not schema retry.
 
@@ -12,7 +29,21 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 **Check retry.** Re-invoking the Role after a Check stage rejected the prior attempt, with the rejection's Feedback prose spliced into the dynamic prompt. Budget: `policy.stop_conditions.proposer_check_retry_cap`. Burnout: `proposer_check_burnout`.
 
-**Schema retry.** Re-invoking the underlying LLM call after its structured-output parse failed. Owned by the **Role runner**, not the framework. Burnout surfaces as a runner-raised `StructuredOutputError` the framework re-emits as `CLO-Abandoned: <role>_malformed`.
+**Role-internal vs workflow-external burnout.** Two distinct burnout sources whose envelopes are constructed in different layers:
+
+- **Role-internal** (schema burnout, Check burnout) — the Role itself failed to produce an acceptable result. The driving wrapper sees the burnout terminal directly and constructs the `AbandonedEnvelope` from spec fields (`malformed_reason`, `check_burnout_envelope`).
+- **Workflow-external** (e.g. `RepairBurnoutPayload` when `repair_attempts >= cap`) — the Role succeeded but a workflow-policy budget is exhausted. The executor body tracks the counter and constructs the envelope inline. The Role spec doesn't model this because it isn't about the Role.
+
+The driving wrapper's contract is uniform: `T | AbandonSignal`. Workflow-external burnouts manifest as the executor noticing a counter overflow *after* a successful Role return and choosing to emit an `AbandonSignal` itself.
+
+**Schema retry.** Re-invoking the underlying LLM call after its structured-output parse failed. Owned by the **Role runner**, not the framework. Burnout surfaces as a runner-raised `StructuredOutputError` the framework re-emits according to the Role's burnout policy (halt / abandon / fallback).
+
+**Halt signal.** A typed payload on `RunResult.halt` indicating the chain exited without consuming an abandoned slot. Two flavors:
+
+- **Transient halt** — infrastructure burnout (`TransientCallError` exhausted its retry cap). Raised from `classified_run`, caught at the run loop. Pre-dates the Role generalization.
+- **Role halt** — a Routing Role with no recoverable upstream (today: `experiment_planner`) burned schema retry. Raised from the runner-driving wrapper when the Role's `schema_burnout` policy is `"halt"`, caught at the run loop alongside transient halt.
+
+Both exit with code 2 and a structured stderr payload; the discriminated union lets the CLI emit different operator messages. Halt is distinct from **abandon** (the iteration is recorded as `CLO-Outcome: abandoned`, the chain continues, the slot counts against `max_abandoned_iterations`).
 
 **Role runner.** The seam (per ADR-0006) that owns "given an instructions string, dynamic prompt, skill set, and response shape, produce a parsed pydantic value." Today's `DefaultRoleRunner` wraps `agent_framework.Agent`. A runner owns schema retry; the framework owns Check retry. Runners have no cost-reporting obligation — cost concerns live runner-side / adapter-side, not in the framework (see issue #37).
 
