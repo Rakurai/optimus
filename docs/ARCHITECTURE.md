@@ -21,7 +21,6 @@ graph TB
         gitops["git_ops"]
         exphistory["experiment_history"]
         roleloop["role_loop"]
-        proproleloop["proposer_role_loop"]
         precheck["proposer_precheck"]
         envelope["abandon_envelope (codec)"]
         plugctx["plugin_context"]
@@ -77,8 +76,13 @@ graph TB
         protocol["PlatformAdapter Protocol"]
         base_adapter["BasePlatformAdapter (abstract)"]
         cli_sub["CLISubprocessAdapter (built-in)"]
-        clip["CLIProcessAdapter (subprocess plumbing)"]
         registry["Adapter Registry"]
+    end
+
+    subgraph RoleRunnerSeam["Role Runner Seam (clo/role_runner.py)"]
+        skillspec["SkillSpec (Shape 1 / Shape 2)"]
+        runner_proto["RoleRunner Protocol"]
+        default_runner["DefaultRoleRunner (wraps agent_framework.Agent, owns schema retry)"]
     end
 
     subgraph Models["Models Layer (Pydantic v2)"]
@@ -95,7 +99,6 @@ graph TB
         classified["classified_run()"]
         transient["TransientCallError"]
         structured["StructuredOutputError"]
-        cost["CostTracker"]
     end
 
     subgraph External["External Systems"]
@@ -120,9 +123,8 @@ graph TB
     runloop -->|"builds IterationInput"| ep_exec
     ms_exec -->|"yields IterationOutput"| runloop
 
-    pp_exec --> proproleloop
-    proproleloop --> roleloop
-    proproleloop --> precheck
+    pp_exec --> roleloop
+    pp_exec --> precheck
     ep_exec --> roleloop
     se_exec --> roleloop
     fe_exec --> roleloop
@@ -158,21 +160,23 @@ graph TB
     runner_proc --> plugin
 
     gitops --> git
-    ep_agent --> classified
-    pp_agent --> classified
     crit_agent --> classified
-    se_agent --> classified
-    fe_agent --> classified
-    ms_agent --> classified
     classified --> azure
     classified --> transient
     classified --> structured
-    classified --> cost
 
     base_adapter -.->|implements| protocol
     cli_sub -.->|extends| base_adapter
     registry -.->|discovers| protocol
-    cli_sub --> clip
+    base_adapter -.->|role_runner(role) default| default_runner
+    default_runner -.->|adapts| skillspec
+    default_runner -.->|implements| runner_proto
+    pp_exec --> default_runner
+    ep_exec --> default_runner
+    se_exec --> default_runner
+    fe_exec --> default_runner
+    ms_exec --> default_runner
+    default_runner --> classified
     runloop --> manifest
     runloop --> policy
     exphistory --> exprec
@@ -229,8 +233,7 @@ Deterministic orchestration. No `agents/`, `skills/`, or `workflow/` imports.
 - **`git_ops.py`** — All git subprocess calls: branching, worktree lifecycle, commit with CLO trailers, raw commit retrieval, memory file I/O.
 - **`experiment_history.py`** — Pure parsing and derivation logic. Parses commit messages into `ExperimentRecord`s, derives best experiment from history (filtering abandoned commits out of selection), computes stall count. No I/O.
 - **`abandon_envelope.py`** — Codec for the abandoned-iteration commit body: writes the typed `AbandonedEnvelope` as a fenced JSON block (`clo-abandon-envelope`) and parses it back. The `CLO-Abandoned: <reason>` trailer lives alongside for cheap routing.
-- **`role_loop.py`** — Generic agent + retry-with-Feedback state machine shared by every LLM role. Returns `RolePassed | RoleSchemaBurnout | RoleCheckBurnout`. Schema-only roles register `checks=()`; the proposer wraps it with two Check stages.
-- **`proposer_role_loop.py`** — Proposer-specific wiring over `role_loop`: composes the framework-floor mechanical pre-check stage and the adapter umbrella critic stage, formats mechanical feedback, and translates the generic outcome into `ProposerCheckPassed | ProposerCheckBurnout`.
+- **`role_loop.py`** — Generic agent + retry-with-Feedback state machine shared by every LLM role. Returns `RolePassed | RoleSchemaBurnout | RoleCheckBurnout`. Schema-only roles register `checks=()`; the proposer executor registers its two Check stages (framework-floor mechanical pre-check + adapter umbrella critic) directly at the call site — there is no separate proposer loop module.
 - **`proposer_precheck.py`** — Surface compliance and syntax checks (`check_surface_compliance`, `check_syntax`). Used both by the proposer Role's framework-floor check stage and by the `patch_validator` skill that the proposer agent calls inline.
 - **`plugin_context.py`** — Loads manifest/policy from disk, resolves plugin paths, finds experiment branches. Used by CLI commands and the run loop.
 - **`secrets.py`** — Loads env vars, scopes secrets for plugin subprocess, redacts in logs.
@@ -270,20 +273,40 @@ Any LLM role can short-circuit straight to `memory_summarizer` by emitting an `A
 
 The outer loop in `run_loop.py` invokes this workflow repeatedly until a stop condition is met or a `TransientCallError` halts the chain.
 
+### Role runner (`src/clo/role_runner.py`)
+
+Top-level peer to `clo/llm.py`. Owns the seam established by ADR-0006: "given an instructions string, dynamic prompt, skill set, and response shape, produce a parsed pydantic value." Three concepts live here:
+
+- **`SkillSpec`** — framework-owned protocol that crosses the seam. Pydantic `model_validator` enforces exclusivity between Shape 1 (optimus-executed: carries `invoke`) and Shape 2 (harness-executed: carries `harness_alias`). The skill modules (`patch_validator`, `surface_reader`, `patch_writer`, `history_explorer`, `memory_reader`, `diff_reader`) emit `SkillSpec` lists via `skills/_helper.py:build_skill()`; `DefaultRoleRunner` reconstitutes an `agent_framework.Skill` from them internally.
+- **`RoleRunner`** Protocol — declares `supported_harness_aliases: set[str]` and `run_role(instructions, dynamic_prompt, skills, response_format, ctx) -> T`.
+- **`DefaultRoleRunner`** — the concrete runner shipped by the framework. Wraps `agent_framework.Agent` and owns its own bounded **schema retry** for `response_format` (`policy.stop_conditions.schema_retry_cap`); on exhaustion it raises `StructuredOutputError`, which the framework re-emits as `CLO-Abandoned: <role>_malformed`. Check retry stays framework-side in `core/role_loop.py`.
+
+`adapter.role_runner(role) -> RoleRunner` is on the `PlatformAdapter` protocol; `BasePlatformAdapter` returns `DefaultRoleRunner` from a lazy per-role cache (`_runner_cache: dict[AgentRole, RoleRunner]`). The framework calls it once per Role at chain start. After resolution, the framework reconciles each Role's declared skills against `runner.supported_harness_aliases` — Shape-2 specs whose alias is unsupported are dropped via a `ProgressEvent("skill_reconciliation", …)`.
+
+Tests mock at `clo.role_runner.get_openai_client` via the shared `tests/conftest.py` fixture (ADR-0003).
+
 ### Agents (`src/clo/agents/`)
 
-Each module provides a `create_*_agent(deployment, skills, context_providers, addendum=...)` function that builds an Agent Framework agent backed by Azure OpenAI via the single `agents/factory.py:create_agent()` entry point. Executors build per-iteration skills via factory closures (ADR-0004) and pass them in. Tests mock at the LLM boundary by patching `get_openai_client` (ADR-0003) — there are no separate mock functions.
+Four modules, none of them per-Role wrappers anymore:
 
-| Agent module | Skills | Role |
-|---|---|---|
-| `experiment_planner.py` | `history_explorer`, `memory_reader` | Propose a hypothesis, target surfaces, and change strategy. May recommend stopping. |
-| `patch_proposer.py` | `surface_reader`, `patch_writer`, `patch_validator` | Edit files directly in the worktree. Output: `ProposerResult` (`rationale: str`). |
-| `proposer_critic.py` | `diff_reader` | Adversarial advisory critic invoked by adapters from inside `adapter.proposer_check`. Returns free prose; output is delivered verbatim as the proposer's next-attempt Feedback. Not a workflow executor — runs inside the proposer Role's Check stage. |
-| `success_evaluator.py` | `history_explorer`, `memory_reader` | Analyze successful evaluation results; produce commit envelope and learnings. |
-| `failure_evaluator.py` | `history_explorer`, `memory_reader` | Diagnose failures; decide repair (loop back) or revise (commit negative result). |
-| `memory_summarizer.py` | `history_explorer`, `memory_reader` | Extract lessons and failed directions from every committed outcome (success / revise / abandoned). |
+| Module | Purpose |
+|---|---|
+| `factory.py` | `create_agent()` — the single non-Role agent factory. Used only by `proposer_critic`; workflow Roles go through `DefaultRoleRunner`. |
+| `proposer_critic.py` | Adversarial advisory critic invoked by adapters from inside `adapter.proposer_check`. Returns free prose delivered verbatim as the proposer's next-attempt Feedback. Intentionally not a workflow Role (per ADR-0006); constructs through `_build_agent` in `factory.py`. Skill: `diff_reader`. |
+| `prompts.py` | Per-role dynamic-prompt builders + format helpers (`build_*_prompt`, `format_eval_details`, `format_proposer_feedback`, `envelope_diagnosis`). Pre-merged with the trigger framework-side before the runner sees them. |
+| `context.py` | `IterationContextProvider` and `CompositeContextProvider`. |
 
-System prompts live in `src/clo/prompts/*.md` and are loaded via `importlib.resources`. Per-role user templates (`*_user.md`) are formatted with dynamic per-iteration context by the executors.
+The five workflow Roles (`experiment_planner`, `patch_proposer`, `success_evaluator`, `failure_evaluator`, `memory_summarizer`) are role *identifiers*, not modules — they live in `AgentRole` and flow through `DefaultRoleRunner`. Role-to-skill wiring:
+
+| Role | Skills |
+|---|---|
+| `experiment_planner` | `history_explorer`, `memory_reader` |
+| `patch_proposer` | `surface_reader`, `patch_writer`, `patch_validator` |
+| `success_evaluator` | `history_explorer`, `memory_reader` |
+| `failure_evaluator` | `history_explorer`, `memory_reader` |
+| `memory_summarizer` | `history_explorer`, `memory_reader` |
+
+System prompts live in `src/clo/prompts/*.md` and are loaded via `importlib.resources`. Per-role user templates (`*_user.md`) are formatted with dynamic per-iteration context by `agents/prompts.py` builders.
 
 ### Skills (`src/clo/skills/`)
 
@@ -303,7 +326,7 @@ Agent Framework `Skill` objects with `@skill.script()` methods exposed as LLM to
 `PlatformAdapter` protocol — adapters integrate platform-specific behaviour without forking the optimizer. The layer splits two concerns explicitly:
 
 - **`BasePlatformAdapter`** (`base_adapter.py`) — abstract base every concrete adapter subclasses. Supplies concrete no-op defaults for the advisory hooks (`prompt_fragment`, the `context_provider_for_*` family, `proposer_precheck`, `proposer_check`, `post_process`); declares the four execution-contract methods (`run`, `evaluate`, `scaffold_check`, `has_comparable_output`) `@abstractmethod`. External adapters inherit "pay only for what you use" — a forgotten override fails at class-definition time, and new advisory hooks added to the framework pick up sensible defaults automatically.
-- **`CLISubprocessAdapter`** (`cli_subprocess.py`) — the framework's built-in concrete adapter, used by `examples/invoice-extractor/` and any plugin generated by `clo scaffold`. Implements the two-script plugin contract (`clo/runner.py` + `clo/evaluator.py`); composes `CLIProcessAdapter` for the subprocess plumbing. `has_comparable_output` here is `output.exit_code == 0` — a CLI-subprocess concept, not a framework concept.
+- **`CLISubprocessAdapter`** (`cli_subprocess.py`) — the framework's built-in concrete adapter, used by `examples/invoice-extractor/` and any plugin generated by `clo scaffold`. Implements the two-script plugin contract (`clo/runner.py` + `clo/evaluator.py`) and owns subprocess plumbing for `run` / `evaluate` / `scaffold_check` directly. `has_comparable_output` here is `output.exit_code == 0` — a CLI-subprocess concept, not a framework concept.
 
 Adapter discovery is via `registry.py` using `manifest.platform`: a `pkg.mod:Class` string is an explicit import path; a bare name is looked up in the `clo.platforms` entry-point group; unset resolves to `CLISubprocessAdapter`.
 
@@ -320,17 +343,16 @@ Hook surface (every hook receives `IterationContext` directly when it needs cont
 | `has_comparable_output(output)` | Decide success vs failure routing. |
 | `describe_runner_output(output)` | Render the platform-specific portion of the failure-evaluator prompt. CLISubprocessAdapter renders `exit_code`/stdout/stderr; the BasePlatformAdapter default renders stdout/stderr + an artifacts summary for adapters whose `RunnerOutput` has no meaningful exit code. |
 | `evaluate(output, plugin_dir, manifest)` | Compute `EvaluationResult` from runner output. |
+| `role_runner(role)` | Return the `RoleRunner` for this role. `BasePlatformAdapter` default returns `DefaultRoleRunner` from a lazy per-role cache. Called once per Role at chain start. |
 | `post_process(role, ctx, agent_output)` | Transform a role's structured output before it crosses the executor boundary. Default = identity. Adapters dispatch on `role` for selective behaviour. |
 
 ### LLM (`src/clo/llm.py`)
 
-Azure OpenAI client factory via `DefaultAzureCredential` + `AZURE_AI_PROJECT_ENDPOINT`. Every `agent.run` site goes through `classified_run(agent, prompt, response_format, transient_retry_cap)`, which:
+Azure OpenAI client factory via `DefaultAzureCredential` + `AZURE_AI_PROJECT_ENDPOINT`. Every `agent.run` site — `DefaultRoleRunner` per attempt and the adapter-side `proposer_critic` — goes through `classified_run(agent, prompt, response_format, transient_retry_cap)`, which:
 
 - Retries `TransientCallError`-class failures (network, transport timeout, 5xx, auth, rate-limit, content-filter) with exponential backoff up to the configured cap. Content-filter is a one-shot transient — no retry, since the same prompt will fail the same way.
-- Re-raises `StructuredOutputError` for malformed structured output (Pydantic validation, JSON parse, empty content). Each role's executor catches this in its retry-with-Feedback loop via `core/role_loop.py`.
-- Returns `(raw_response, parsed_value)`. Callers attribute token usage from `raw_response` to the iteration's `CostTracker`.
-
-`CostTracker` accumulates token counts and cost USD from `_PRICES_PER_1K`. Adapter-side LLM clients can attribute their usage to the same tracker via `IterationContext.cost_tracker.record_token_usage(...)`.
+- Re-raises `StructuredOutputError` for malformed structured output (Pydantic validation, JSON parse, empty content). For Roles, `DefaultRoleRunner` catches this inside its bounded schema-retry loop and re-raises on burnout; the framework's `core/role_loop.py` re-emits as `<role>_malformed`. The adapter-side critic's malformed output flows back as Feedback prose.
+- Returns `(raw_response, parsed_value)`. Cost observability is a runner-side / adapter-side concern (per ADR-0006); the framework does not aggregate token usage or enforce USD budgets.
 
 ---
 
@@ -344,7 +366,7 @@ flowchart TD
     Baseline --> CheckStop{Stop condition met?}
 
     CheckStop -->|No| CreateWT["Create git worktree\n.clo-worktrees/{exp-id}"]
-    CreateWT --> BuildInput["Build IterationInput\n(history, best metrics, lessons, cost_tracker)"]
+    CreateWT --> BuildInput["Build IterationInput\n(history, best metrics, lessons)"]
     BuildInput --> RunWF["Run iteration workflow"]
 
     subgraph Workflow["Single Iteration (Agent Framework)"]
@@ -383,7 +405,7 @@ flowchart TD
 
     Workflow -. TransientCallError .-> Halt["Halt chain\nexit 2 + structured stderr"]
 
-    CheckStop -->|"max_iterations\ntarget_score\nno_improvement\nbudget_exceeded\nmax_abandoned_iterations"| Done([RunResult])
+    CheckStop -->|"max_iterations\ntarget_score\nno_improvement\nmax_abandoned_iterations"| Done([RunResult])
 ```
 
 ---

@@ -177,8 +177,9 @@ These are constraints to keep this ADR aligned with the runner seam
 - A regression test asserts the Check stage reads the diff (not
   `ProposerResult`) to determine surface compliance.
 - Layer-boundary tests cover the import direction; the proposer's
-  `core/role_loop.py` + `core/proposer_role_loop.py` deps stay inside
-  `core/`.
+  `core/role_loop.py` deps stay inside `core/` (the proposer's two Check
+  stages register inline at the executor's `run_role_loop` call site —
+  there is no separate proposer-loop module).
 
 ### Plugin contract
 

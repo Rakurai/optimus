@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from importlib.resources import files
 from typing import TYPE_CHECKING
 
-from clo.agents.factory import create_agent
+from clo.agents.factory import _build_agent
 
 if TYPE_CHECKING:
     from agent_framework import Agent, ContextProvider, Skill
@@ -25,8 +25,12 @@ def create_proposer_critic(
     Reviews the candidate diff for rule violations the mechanical pre-check
     cannot see. Output is **free prose** (PRD #16 Slice 4) — advisory,
     delivered verbatim as the proposer's next-attempt Feedback.
+
+    Intentionally not a workflow Role (per ADR-0006), so it bypasses the
+    Role-keyed :func:`create_agent` and constructs through the lower-level
+    ``_build_agent`` seam.
     """
-    return create_agent(
+    return _build_agent(
         name="proposer-critic",
         instructions=SYSTEM_PROMPT,
         deployment=deployment,

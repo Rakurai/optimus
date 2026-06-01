@@ -192,7 +192,7 @@ def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
         client.as_agent = as_agent
         return client
 
-    return (patch("clo.agents.factory.get_openai_client", side_effect=side_effect),)
+    return (patch("clo.role_runner.get_openai_client", side_effect=side_effect),)
 
 
 class TestOptimizeLoop:
@@ -295,7 +295,7 @@ class TestTransientHalt:
             run_id="run-halt-001",
         )
 
-        with patch("clo.agents.factory.get_openai_client", side_effect=make_failing_client):
+        with patch("clo.role_runner.get_openai_client", side_effect=make_failing_client):
             result = optimize(config)
 
         assert result.status == RunStatus.aborted
@@ -347,7 +347,7 @@ class TestMalformedConsumesAbandonedSlots:
             run_id="run-malformed-001",
         )
 
-        with patch("clo.agents.factory.get_openai_client", return_value=client):
+        with patch("clo.role_runner.get_openai_client", return_value=client):
             result = optimize(config)
 
         assert result.status == RunStatus.completed

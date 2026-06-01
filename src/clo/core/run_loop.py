@@ -28,7 +28,7 @@ from clo.core.git_ops import (
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
-from clo.llm import CostTracker, TransientCallError
+from clo.llm import TransientCallError
 from clo.messages import IterationInput
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord, RunState, RunStatus
@@ -55,7 +55,6 @@ class RunResult(BaseModel):
     total_experiments: int = 0
     best_experiment: ExperimentRecord | None = None
     best_metrics: dict[str, float] = PydField(default_factory=dict)
-    total_cost_usd: float = 0.0
     experiments: list[ExperimentRecord] = PydField(default_factory=list)
     halt: TransientHalt | None = None
 
@@ -82,7 +81,6 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     adapter = config.adapter
 
     progress = ProgressEmitter(json_mode=config.json_output)
-    cost_tracker = CostTracker()
 
     try:
         secrets = load_secrets(manifest)
@@ -150,9 +148,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     stop_reason: str | None = None
 
     while True:
-        stop_reason = _check_stop_conditions(
-            policy, experiment_count, abandoned_count, stall_count, cost_tracker
-        )
+        stop_reason = _check_stop_conditions(policy, experiment_count, abandoned_count, stall_count)
         if stop_reason:
             progress.emit(
                 ProgressEvent(run_id=run_id, phase="stop", message=f"Stopped: {stop_reason}")
@@ -177,7 +173,6 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     experiment_id=exp_id,
                     baseline_ref=baseline_ref,
                     output_dir=output_base / run_id / exp_id,
-                    cost_tracker=cost_tracker,
                 )
 
                 result = await run_iteration(iteration_input)
@@ -201,7 +196,6 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 total_experiments=experiment_count,
                 best_experiment=best_experiment,
                 best_metrics=best_experiment.metrics_after if best_experiment else {},
-                total_cost_usd=cost_tracker.total_cost_usd,
                 experiments=history,
                 halt=TransientHalt(message=str(exc)),
             )
@@ -307,7 +301,6 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         total_experiments=experiment_count,
         best_experiment=best_experiment,
         best_metrics=best_experiment.metrics_after if best_experiment else {},
-        total_cost_usd=cost_tracker.total_cost_usd,
         experiments=history,
     )
 
@@ -342,7 +335,6 @@ def _check_stop_conditions(
     experiment_count: int,
     abandoned_count: int,
     stall_count: int,
-    cost_tracker: CostTracker,
 ) -> str | None:
     sc = policy.stop_conditions
 
@@ -354,8 +346,5 @@ def _check_stop_conditions(
 
     if sc.no_improvement_after and stall_count >= sc.no_improvement_after:
         return f"no_improvement_after reached ({sc.no_improvement_after} consecutive)"
-
-    if sc.budget_exceeded_usd and cost_tracker.total_cost_usd >= sc.budget_exceeded_usd:
-        return f"budget_exceeded_usd ({sc.budget_exceeded_usd})"
 
     return None

@@ -16,26 +16,27 @@ These don't share an interface. Toggling between them means changing imports in 
 The PRD (§19, "Testing patterns") specifies:
 
 ```python
-async def test_experiment_planner():
+async def test_experiment_planner(patched_role_runner_client):
     msg = IterationInput(...)
     ctx = AsyncMock()
-    with patch("clo.llm.get_openai_client", return_value=mock_client):
-        await experiment_planner_executor._original_func(msg, ctx)
+    await experiment_planner_executor._original_func(msg, ctx)
     ctx.send_message.assert_called_once()
 ```
 
 The intended architecture is: executors ARE the test surface. You test them by calling `._original_func` with a mocked `WorkflowContext` and a patched LLM client. There is no separate mock layer.
 
+The mock target is `clo.role_runner.get_openai_client` — the module that `DefaultRoleRunner` (the unit under the mock) calls into per Role attempt. The shared `tests/conftest.py` fixture patches this for every test that goes through a Role. The adapter-side `proposer_critic` continues to call through `clo.llm.classified_run` directly; tests that exercise the critic mock that path independently.
+
 ## Decision
 
 1. **Delete all `mock_*` functions** from agent modules once executors use real agents.
 2. **Executors call `create_*_agent()`** inside their body (or receive the agent via closure/config).
-3. **Tests mock at the LLM boundary**: patch `get_openai_client` to return a mock that produces canned structured responses. The executor logic, skill wiring, and message flow are all exercised.
+3. **Tests mock at the LLM boundary**: patch `clo.role_runner.get_openai_client` to return a mock that produces canned structured responses. The executor logic, skill wiring, role-loop state machine, and message flow are all exercised. (Adapter-critic-only tests patch `clo.llm.get_openai_client` instead, since the critic does not go through `DefaultRoleRunner`.)
 4. **Integration tests** use the full workflow with patched LLM clients — testing the graph, message passing, and executor interactions end-to-end without real API calls.
 
 ### Test layers
 
-- **Unit tests**: `._original_func` with mocked LLM client (`clo.llm.get_openai_client`). Same speed as a hand-written mock and actually exercises the executor code path, the role-loop state machine, and the schema-retry plumbing.
+- **Unit tests**: `._original_func` with mocked LLM client (`clo.role_runner.get_openai_client`). Same speed as a hand-written mock and actually exercises the executor code path, the role-loop state machine, and the runner's schema-retry plumbing.
 - **Integration tests**: Full workflow graph with mocked LLM client (tests message flow between executors and adapter hooks).
 - **E2E tests**: Real LLM calls (smoke tests, not CI).
 

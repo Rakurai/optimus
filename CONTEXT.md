@@ -1,0 +1,69 @@
+# CONTEXT
+
+Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer). Use these terms exactly; prefer them over synonyms in code, comments, ADRs, and PRDs.
+
+## Role execution
+
+**Role.** An LLM-mediated workflow stage whose structured output (i) crosses the **Role runner** seam against a typed `response_format`, and (ii) directly feeds either downstream workflow routing or the durable commit envelope. Plumbing-shaped properties — Check stages, schema retry, post_process, role-specific context provider, burnout policy — apply uniformly to every Role.
+
+The "or" in (ii) defines two sub-categories:
+
+- **Routing Role.** Output drives a workflow branch: `experiment_planner` (target_surfaces + stop_recommendation), `patch_proposer` (Check pass/fail gates the runner), `failure_evaluator` (repair_target chooses repair / revise / burnout). Burnout blocks the pipeline — nothing downstream can proceed without the decision.
+- **Enrichment Role.** Output enters the commit envelope but no branch depends on it: `success_evaluator` (lesson prose). Burnout is substitutable — the iteration can complete with a deterministic placeholder because the metric movement is already known.
+
+The sub-category determines burnout policy: a Routing Role with no upstream to retry from (planner) halts the chain; a Routing Role whose decision can be re-attempted on the next iteration (proposer, failure_evaluator) abandons the iteration; an Enrichment Role falls back to a deterministic projection and continues.
+
+The `memory_summarizer` is not a Role: under (A) Transcription it is a deterministic tail-stage projection that builds `MemoryUpdate` from evaluator output without an LLM call. The `proposer_critic` is also not a Role: its output is advisory free prose consumed by the proposer's Check stage, not a typed value the framework routes around.
+
+**Memory.** The durable, operator-readable side-channel that survives between iterations and is read by the planner. **Memory file format is an adapter concern**, not a framework contract. The framework's responsibility is to call `adapter.write_memory(terminal, ctx, memory_dir)` once per iteration between record construction and commit; the adapter owns what gets written into `memory_dir` (a reserved sub-path, by convention `plugin_dir / "clo" / "memory"`, that the framework does not auto-destroy on worktree teardown). The framework never inspects the result — git diff is the audit log.
+
+`BasePlatformAdapter` ships a deterministic-transcription default: it writes `lessons.md` + `failed_directions.md` as an append-only projection of evaluator prose, with no LLM call. That default rejected synthesis-shaped memory (cross-iteration consolidation, supersession of prior entries) for itself: a single hallucinated entry would poison the planner's context window with no cross-check, and the append-only form is self-healing because the planner also has `history_explorer` to cross-reference. Adapters with different needs — e.g. structured lever-insight files with supersession metadata, LLM-mediated consolidation under their own trust topology — override `write_memory` and use `classified_run` (or a `RoleRunner`) directly for any LLM call inside the override. The framework provides primitives, not policy.
+
+The default's `MemoryUpdate` model is an implementation detail of `BasePlatformAdapter`, not a Protocol type — external adapters never need to import it.
+
+**Workflow / run-loop seam.** The async workflow's job ends when the iteration's *decision* has been made. It yields exactly one of three discriminated terminal message types — `SuccessEvalOutput`, `FailureEvalOutput` (with `repair_target == "revise"`), or `AbandonSignal` — and the run loop pattern-matches on the terminal to deterministically build the `ExperimentRecord`, project the evaluator prose into Memory, and commit. The workflow graph models *decision flow*; the run loop models *persistence*. There is no convergence node — the three terminals fan out to the run loop, which is the natural convergence point. (The `experiment_planner` Role's output threads to the terminals as a `plan` field on each terminal message so the run loop has the hypothesis available for record construction without state-bag access.)
+
+**Role loop.** The framework-owned state machine in `core/role_loop.py`: invoke the runner for one attempt, run Check stages, on rejection splice Feedback prose into the next attempt's dynamic prompt. Owns Check retry, not schema retry.
+
+**Check stage.** A callable that inspects a Role's output and returns either acceptance or a Feedback string. The proposer registers two: the framework-floor mechanical pre-check (non-suppressible) and `adapter.proposer_check`. Other Roles register `checks=()`.
+
+**Check retry.** Re-invoking the Role after a Check stage rejected the prior attempt, with the rejection's Feedback prose spliced into the dynamic prompt. Budget: `policy.stop_conditions.proposer_check_retry_cap`. Burnout: `proposer_check_burnout`.
+
+**Role-internal vs workflow-external burnout.** Two distinct burnout sources whose envelopes are constructed in different layers:
+
+- **Role-internal** (schema burnout, Check burnout) — the Role itself failed to produce an acceptable result. The driving wrapper sees the burnout terminal directly and constructs the `AbandonedEnvelope` from spec fields (`malformed_reason`, `check_burnout_envelope`).
+- **Workflow-external** (e.g. `RepairBurnoutPayload` when `repair_attempts >= cap`) — the Role succeeded but a workflow-policy budget is exhausted. The executor body tracks the counter and constructs the envelope inline. The Role spec doesn't model this because it isn't about the Role.
+
+The driving wrapper's contract is uniform: `T | AbandonSignal`. Workflow-external burnouts manifest as the executor noticing a counter overflow *after* a successful Role return and choosing to emit an `AbandonSignal` itself.
+
+**Schema retry.** Re-invoking the underlying LLM call after its structured-output parse failed. Owned by the **Role runner**, not the framework. Burnout surfaces as a runner-raised `StructuredOutputError` the framework re-emits according to the Role's burnout policy (halt / abandon / fallback).
+
+**Halt signal.** A typed payload on `RunResult.halt` indicating the chain exited without consuming an abandoned slot. Two flavors:
+
+- **Transient halt** — infrastructure burnout (`TransientCallError` exhausted its retry cap). Raised from `classified_run`, caught at the run loop. Pre-dates the Role generalization.
+- **Role halt** — a Routing Role with no recoverable upstream (today: `experiment_planner`) burned schema retry. Raised from the runner-driving wrapper when the Role's `schema_burnout` policy is `"halt"`, caught at the run loop alongside transient halt.
+
+Both exit with code 2 and a structured stderr payload; the discriminated union lets the CLI emit different operator messages. Halt is distinct from **abandon** (the iteration is recorded as `CLO-Outcome: abandoned`, the chain continues, the slot counts against `max_abandoned_iterations`).
+
+**Role runner.** The seam (per ADR-0006) that owns "given an instructions string, dynamic prompt, skill set, and response shape, produce a parsed pydantic value." Today's `DefaultRoleRunner` wraps `agent_framework.Agent`. A runner owns schema retry; the framework owns Check retry. Runners have no cost-reporting obligation — cost concerns live runner-side / adapter-side, not in the framework (see issue #37).
+
+**Instructions vs dynamic prompt.** Two strings cross the role-runner seam. **Instructions** is the role's base prompt plus adapter addendum, pre-merged framework-side. **Dynamic prompt** is per-iteration content (resolved `ContextProvider` output) plus the trigger, pre-merged framework-side. Runners translate the split idiomatically — `agent_framework.Agent` takes `instructions=` at construction and dynamic prompt as the trigger; an Ollama runner maps to `messages[system]` + `messages[user]`; a Claude CLI runner maps to `--system-prompt` + the prompt body.
+
+**Chain-start lifecycle.** Adapter-side resources that depend on chain configuration — composed Role prompts (skills.yaml resolution), Output transform prompt, **Role runner** instances — are constructed once at chain start and cached on the adapter instance for the chain's lifetime. Mid-chain edits to skill files, transform prompts, or runner config do not take effect until the next `clo optimize`. The framework calls `adapter.role_runner(role)` once per Role at chain start; the returned runner is cached.
+
+**Runner context.** Runners receive `IterationContext` as their context argument, same as every other adapter hook (no narrower `RunContext` wrapper). Runners legitimately read `iteration_index` and `worktree_path` (for tracing and Shape-2 skill bridging); reading `history` / `manifest` / `policy` is a smell — it means the framework's dynamic-prompt rendering missed something the Role needs and is leaking framework state past the seam. The framework's Check-retry attempt number rides in `dynamic_prompt` as Feedback prose, not as `IterationContext` metadata.
+
+## Skills
+
+**Skill spec.** The framework-owned protocol that crosses the role-runner seam. Carries `name`, `description`, optional `input_schema`, and discriminates two execution shapes:
+
+- **Optimus-executed skill** (Shape 1) — carries an `invoke(args)` callable. The runner exposes the skill to the harnessed model and bridges tool-call traffic back into optimus's process. Used for skills that read optimus-side state (worktree, manifest, chain history): `patch_validator`, `surface_reader`, `diff_reader`, comfy-opt's `comfy_workflow_inspector` / `comfy_goal_reader` / `comfy_eval_artifacts`.
+- **Harness-executed skill** (Shape 2) — carries a `harness_alias: str` mapping to the harness's native tool name. The harness runs the tool itself; optimus never sees the call. Used for generic worktree access during proposer attempts (e.g. Claude Code's built-in `Read` / `Edit` / `Bash`).
+
+A Skill spec is one shape or the other, never both.
+
+`agent_framework.Skill` is one binding of an optimus-executed Skill spec; `DefaultRoleRunner` (in `src/clo/role_runner.py`) adapts between them.
+
+**Harness alias.** A Shape-2 Skill spec's `harness_alias` is namespaced by harness (`"claude-code:Read"`, `"cursor:Read"`). Runners declare their `supported_harness_aliases: set[str]`. At chain start the framework reconciles each Role's declared skills against the assigned runner's supported aliases; Shape-2 skills whose alias is not supported are dropped, with a warning logged. Adapters declare skills naively; the framework filters per runner.
+
+**Framework Shape-2 trust posture.** The framework is permissive on which harness aliases an adapter may declare for which Role — it does not maintain a per-Role allowlist of "dangerous" aliases. The actual security boundary is the per-iteration worktree (torn down after the iteration) plus `proposer_precheck`'s post-hoc surface-compliance floor. What a model does inside the worktree is bounded by the worktree's blast radius. Adapters that want narrower trust postures (comfy-opt does, per its PRD) declare narrow skill sets themselves; the framework does not police on their behalf.

@@ -112,7 +112,7 @@ def test_repair_direction_reaches_proposer_via_message_edge(tmp_path: Path) -> N
 
     # Drive failure_evaluator → it should emit a PlanResult carrying analysis.
     with patch(
-        "clo.agents.factory.get_openai_client",
+        "clo.role_runner.get_openai_client",
         return_value=_mock_for(analysis),
     ):
         asyncio.run(
@@ -140,72 +140,46 @@ def test_repair_direction_reaches_proposer_via_message_edge(tmp_path: Path) -> N
     assert ctx.get_state(_REPAIR_ATTEMPTS_KEY) == 1
     assert ctx.get_state(_FAILURE_EVAL_REPAIR_HISTORY_KEY) == [repair_direction]
 
-    # Now drive patch_proposer with the loopback PlanResult and capture what the
-    # composed context provider injects into the agent's session instructions.
-    captured_instructions: list[str] = []
+    # Now drive patch_proposer with the loopback RepairRequest and capture
+    # the dynamic_prompt the runner receives. Per ADR-0006 the repair
+    # provider is resolved framework-side to a plain string before
+    # crossing the runner seam, so we assert directly on what
+    # ``runner.run_role(...)`` is handed.
+    seen_dynamic_prompts: list[str] = []
 
-    class _RecordingSessionContext:
-        def __init__(self) -> None:
-            self.instructions: list[str] | None = None
+    class _RecordingRunner:
+        supported_harness_aliases: set[str] = set()
 
-    fake_session_ctx = _RecordingSessionContext()
+        async def run_role(
+            self,
+            instructions: str,
+            dynamic_prompt: str,
+            skills: Any,
+            response_format: Any,
+            ctx: Any,
+        ) -> Any:
+            seen_dynamic_prompts.append(dynamic_prompt)
+            return ProposerResult(rationale="r")
 
-    real_create_agent_factory = MagicMock()
+    # Override the cached runner the proposer Role resolves through
+    # ``adapter.role_runner`` so we observe what crosses the seam.
+    inp.adapter._runner_cache["patch_proposer"] = _RecordingRunner()  # type: ignore[attr-defined]
 
-    async def _fake_run(*_args: Any, **_kwargs: Any) -> MagicMock:
-        # Drive each provider through before_run with a fresh session context
-        # so we can read what they appended.
-        return real_create_agent_factory.last_response
-
-    real_create_agent_factory.last_response = MagicMock(value=ProposerResult(rationale="r"))
-
-    # Patch the agent factory to capture the composite provider it receives,
-    # then run it manually.
-    seen_providers: list[Any] = []
-
-    def _fake_create_patch_proposer_agent(
-        _deployment: Any,
-        _skills: Any,
-        *,
-        context_providers: list[Any],
-        addendum: str = "",
-    ) -> MagicMock:
-        seen_providers.extend(context_providers)
-        agent = MagicMock()
-        agent.run = AsyncMock(return_value=MagicMock(value=ProposerResult(rationale="r")))
-        return agent
-
-    # The proposer Role's Check stage runs inline (PRD #16 Slice 4) and reads
-    # the worktree diff before invoking ``adapter.proposer_check``. Stub the
-    # diff calls so the mechanical pre-check passes on the first attempt and
-    # the agent is constructed exactly once.
+    # The proposer Role's Check stage runs inline (PRD #16 Slice 4) and
+    # reads the worktree diff before invoking ``adapter.proposer_check``.
+    # Stub the diff calls so the mechanical pre-check passes on the first
+    # attempt and the runner is invoked exactly once.
     with (
-        patch(
-            "clo.workflow.executors.create_patch_proposer_agent",
-            side_effect=_fake_create_patch_proposer_agent,
-        ),
         patch("clo.workflow.executors.get_diff_stat", return_value=[]),
         patch("clo.workflow.executors.get_diff_text", return_value=""),
     ):
         asyncio.run(patch_proposer_executor._original_func(repair_msg, ctx))  # type: ignore[attr-defined]
 
-    # The proposer received exactly one composite provider on the only Check
-    # attempt; drive it to capture what gets pushed into context.instructions.
-    assert len(seen_providers) == 1
-    composite = seen_providers[0]
-
-    asyncio.run(
-        composite.before_run(
-            agent=MagicMock(),
-            session=MagicMock(),
-            context=fake_session_ctx,
-            state={},
-        )
+    assert len(seen_dynamic_prompts) == 1, (
+        f"expected runner invoked exactly once, saw {len(seen_dynamic_prompts)}"
     )
-
-    assert fake_session_ctx.instructions is not None
-    joined = "\n".join(fake_session_ctx.instructions)
-    assert repair_direction in joined, (
-        f"repair_direction text not found in proposer prompt context. Saw:\n{joined}"
+    prompt_text = seen_dynamic_prompts[0]
+    assert repair_direction in prompt_text, (
+        f"repair_direction text not found in proposer dynamic prompt. Saw:\n{prompt_text}"
     )
-    assert "REPAIR MODE" in joined
+    assert "REPAIR MODE" in prompt_text

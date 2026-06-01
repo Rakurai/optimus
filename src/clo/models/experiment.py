@@ -54,4 +54,3 @@ class RunState(BaseModel):
     best_metrics: dict[str, float] = Field(default_factory=dict)
     iterations_remaining: int | None = None
     stall_count: int = 0
-    total_cost_usd: float = 0.0

@@ -22,11 +22,11 @@ v1 uses git worktrees for candidate isolation. For untrusted plugins or strict s
 
 ## Coding-agent role runners
 
-ADR-0006 records role execution as a seam. A future `RoleRunner` interface will let adapters swap individual agent roles to an external CLI harness (e.g. `claude -p`) without rewriting executors. The current in-process `agent_framework.Agent` is the default implementation.
+The `RoleRunner` seam (ADR-0006) ships in `src/clo/role_runner.py`; `DefaultRoleRunner` wraps `agent_framework.Agent` and is the default for every Role. Pending integrations layered on top of the seam:
 
-Additional integrations:
-
-- Thin wrappers for Claude Code, Codex, VS Code, Cursor.
+- `ClaudeCLIRoleRunner` — shells out to `claude -p`, declares `claude-code:*` harness aliases as supported, bridges Shape-1 `SkillSpec` callables as harness tools.
+- `OllamaRoleRunner` — local-model runner mapping `instructions` / `dynamic_prompt` to `messages[system]` / `messages[user]`.
+- Thin adapter wrappers for Codex, VS Code, Cursor.
 - Agent Skills wrapping CLI subcommands for use inside coding agents.
 
 ## In-process runner/evaluator interface

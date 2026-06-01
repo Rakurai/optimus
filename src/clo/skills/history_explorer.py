@@ -7,14 +7,14 @@ from agent_framework import Skill
 from clo.core.experiment_history import derive_best_experiment
 from clo.core.git_ops import get_commit_diff, get_experiment_log
 from clo.models.policy import Policy
+from clo.role_runner import SkillSpec
+from clo.skills._helper import ScriptEntry, build_skill, build_skill_specs
 
-history_explorer = Skill(
-    name="history-explorer",
-    description=(
-        "Search and inspect the experiment history stored as git commits. "
-        "Use to find past experiments, review metrics trends, and avoid repeating failed approaches."
-    ),
-    content="""\
+_DESCRIPTION = (
+    "Search and inspect the experiment history stored as git commits. "
+    "Use to find past experiments, review metrics trends, and avoid repeating failed approaches."
+)
+_CONTENT = """\
 Explore the git-backed experiment history for this optimization run.
 
 ## Scripts
@@ -23,8 +23,7 @@ Explore the git-backed experiment history for this optimization run.
 - `get_experiment_details` — Get full details of one experiment by ID
 - `get_metrics_trend` — Show how the primary metric changed over experiments
 - `get_best_experiment` — Find the best experiment according to policy criteria
-""",
-)
+"""
 
 
 def search_experiments(
@@ -108,46 +107,42 @@ def get_best_experiment(branch: str, repo_path: str, policy_json: str) -> str:
     )
 
 
-# Register on the module-level skill for backward compatibility
-history_explorer.script(name="search_experiments", description="List experiments")(
-    search_experiments
-)
-history_explorer.script(name="get_experiment_details", description="Get experiment details")(
-    get_experiment_details
-)
-history_explorer.script(name="get_metrics_trend", description="Show metrics trend")(
-    get_metrics_trend
-)
-history_explorer.script(name="get_best_experiment", description="Find best experiment")(
-    get_best_experiment
-)
+def _history_scripts(branch: str, repo_path: Path, policy: Policy) -> list[ScriptEntry]:
+    policy_json = policy.model_dump_json()
 
-
-def build_history_explorer(*, branch: str, repo_path: Path, policy: Policy) -> Skill:
-    skill = Skill(
-        name="history-explorer",
-        description=(
-            "Search and inspect the experiment history stored as git commits. "
-            "Use to find past experiments, review metrics trends, "
-            "and avoid repeating failed approaches."
-        ),
-        content=history_explorer.content,
-    )
-
-    @skill.script(name="search_experiments", description="List experiments")
     def _search(passed_only: bool = False, limit: int = 20) -> str:
         return search_experiments(branch, str(repo_path), passed_only, limit)
 
-    @skill.script(name="get_experiment_details", description="Get experiment details")
     def _details(experiment_id: str) -> str:
         return get_experiment_details(branch, str(repo_path), experiment_id)
 
-    @skill.script(name="get_metrics_trend", description="Show metrics trend")
     def _trend() -> str:
         return get_metrics_trend(branch, str(repo_path))
 
-    @skill.script(name="get_best_experiment", description="Find best experiment")
     def _best() -> str:
-        return get_best_experiment(branch, str(repo_path), policy.model_dump_json())
+        return get_best_experiment(branch, str(repo_path), policy_json)
 
-    return skill
+    return [
+        ("search_experiments", "List experiments", _search),
+        ("get_experiment_details", "Get experiment details", _details),
+        ("get_metrics_trend", "Show metrics trend", _trend),
+        ("get_best_experiment", "Find best experiment", _best),
+    ]
+
+
+def build_history_explorer(*, branch: str, repo_path: Path, policy: Policy) -> Skill:
+    return build_skill(
+        name="history-explorer",
+        description=_DESCRIPTION,
+        content=_CONTENT,
+        scripts=_history_scripts(branch, repo_path, policy),
+    )
+
+
+def build_history_explorer_specs(
+    *, branch: str, repo_path: Path, policy: Policy
+) -> list[SkillSpec]:
+    return build_skill_specs(
+        name="history-explorer",
+        scripts=_history_scripts(branch, repo_path, policy),
+    )

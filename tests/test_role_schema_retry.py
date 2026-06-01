@@ -10,10 +10,10 @@ These tests parametrize across the four non-proposer LLM roles
   role-specific :class:`RoleMalformedPayload` envelope (or, for
   ``memory_summarizer``, fall back to the deterministic update).
 
-Tests mock at the LLM boundary (``clo.agents.factory.get_openai_client``)
+Tests mock at the LLM boundary (``clo.role_runner.get_openai_client``)
 following ADR-0003. Each role owns its own malformed-reason discriminator;
 the proposer role owns its own loop and is exercised in
-``test_proposer_role_loop.py``.
+``test_agents.py::TestProposerRoleCheckStage``.
 """
 
 from __future__ import annotations
@@ -145,7 +145,7 @@ class TestSingleSchemaErrorRecovers:
         canned = ExperimentPlan(hypothesis="recovered hypothesis")
         client = _agent_with_responses(_malformed_response(), _ok_response(canned))
 
-        with patch("clo.agents.factory.get_openai_client", return_value=client):
+        with patch("clo.role_runner.get_openai_client", return_value=client):
             asyncio.run(experiment_planner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         from clo.messages import PlanResult
@@ -168,7 +168,7 @@ class TestSingleSchemaErrorRecovers:
         canned = SuccessAnalysis(lesson="recovered", success_summary="ok")
         client = _agent_with_responses(_malformed_response(), _ok_response(canned))
 
-        with patch("clo.agents.factory.get_openai_client", return_value=client):
+        with patch("clo.role_runner.get_openai_client", return_value=client):
             asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
@@ -194,7 +194,7 @@ class TestSingleSchemaErrorRecovers:
         )
         client = _agent_with_responses(_malformed_response(), _ok_response(canned))
 
-        with patch("clo.agents.factory.get_openai_client", return_value=client):
+        with patch("clo.role_runner.get_openai_client", return_value=client):
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
@@ -279,7 +279,7 @@ def test_persistent_malformed_emits_role_specific_envelope(
     }
     executor = executors[executor_factory]
 
-    with patch("clo.agents.factory.get_openai_client", return_value=client):
+    with patch("clo.role_runner.get_openai_client", return_value=client):
         asyncio.run(executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
     result = ctx.messages[0]
@@ -317,7 +317,7 @@ class TestMemorySummarizerSchemaBurnoutFallsBack:
         # cap=1 → 2 attempts; both malformed.
         client = _agent_with_responses(_malformed_response(), _malformed_response())
 
-        with patch("clo.agents.factory.get_openai_client", return_value=client):
+        with patch("clo.role_runner.get_openai_client", return_value=client):
             asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         # The summarizer falls back to the deterministic update and yields a
@@ -350,7 +350,7 @@ class TestMemorySummarizerSchemaBurnoutFallsBack:
         recovered = MemoryUpdate(lessons=[Lesson(title="Recovered", body="ok")])
         client = _agent_with_responses(_malformed_response(), _ok_response(recovered))
 
-        with patch("clo.agents.factory.get_openai_client", return_value=client):
+        with patch("clo.role_runner.get_openai_client", return_value=client):
             asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         output = ctx.outputs[0]
