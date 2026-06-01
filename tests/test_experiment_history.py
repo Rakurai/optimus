@@ -161,6 +161,47 @@ class TestParseCommitMessage:
         assert record.experiment_id == ""
         assert record.outcome == "success"
 
+    def test_tolerates_opaque_fenced_block_after_trailers(self) -> None:
+        """An adapter-private fenced JSON block past the trailers must not break parsing.
+
+        Adapters with rich ``EvaluationResult.details`` round-trip their
+        opaque payload through a fenced block in the success-commit body
+        (parallel to the abandoned-iteration ``clo-abandon-envelope``).
+        Optimus does not parse those blocks — but it must not corrupt the
+        trailer extraction or pollute the four prose sections when one is
+        present. Trailers reset ``current_section`` to ``None``, so any
+        non-trailer lines past them are dropped cleanly regardless of fence
+        content.
+        """
+        message = (
+            "clo-exp: hypothesis\n\n"
+            "Hypothesis:\nh\n\n"
+            "Change:\nc\n\n"
+            "Result:\nf1: 0.5 → 0.7\n\n"
+            "Lesson:\nlesson text\n\n"
+            "CLO-Run: run-1\n"
+            "CLO-Experiment: exp-001\n"
+            "CLO-Outcome: success\n"
+            "CLO-Primary-Metric: f1\n"
+            "CLO-Primary-Before: 0.5\n"
+            "CLO-Primary-After: 0.7\n\n"
+            "```clo-envelope\n"
+            '{"replica_instability": 0.12, "comfy_run_metadata": {"prompt_id": "abc"}}\n'
+            "```\n"
+        )
+        record = parse_commit_message(message)
+        assert record is not None
+        assert record.outcome == "success"
+        assert record.primary_after == 0.7
+        assert record.hypothesis == "h"
+        assert record.change_description == "c"
+        assert record.lesson == "lesson text"
+        # Fence content must not have been slurped into any prose section.
+        assert "clo-envelope" not in record.lesson
+        assert "replica_instability" not in record.lesson
+        assert "```" not in record.hypothesis
+        assert "```" not in record.change_description
+
 
 class TestDeriveExperimentLog:
     def test_filters_non_clo_commits(self) -> None:

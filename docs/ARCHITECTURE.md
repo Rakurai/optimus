@@ -408,6 +408,8 @@ gitGraph
 
 Commit messages carry structured CLO trailers (`CLO-Run`, `CLO-Experiment`, `CLO-Outcome`, `CLO-Primary-Before`, `CLO-Primary-After`) for machine-parseable history queries. Abandoned iterations additionally carry `CLO-Abandoned: <reason>` and a fenced ` ```clo-abandon-envelope ` JSON body whose schema is the discriminated union in `models/abandon_envelope.py`. The "best" experiment is derived at query time from `outcome == "success"` commits — abandoned commits are filtered out of selection, so the parser-level envelope shape never perturbs chain semantics.
 
+**Adapter-private commit-body envelope.** Adapters with rich `EvaluationResult.details` (per-replica scores, platform forensic metadata, etc.) MAY round-trip an opaque payload through a fenced ` ```clo-envelope ` JSON block in the success-commit body, parallel to the `clo-abandon-envelope` block on the abandoned path. Optimus does not parse this block — its schema is adapter-defined and consumed only by the producing adapter (typically by its planner-side context provider on subsequent iterations). The trailer parser tolerates the block's presence: trailers extract correctly and the four prose sections (`Hypothesis` / `Change` / `Result` / `Lesson`) are not polluted, regardless of fence position. If a future need arises for `clo show` to render adapter-specific success metadata, the right shape is an adapter hook (parallel to `describe_runner_output`), not a framework parser.
+
 ---
 
 ## Candidate Isolation
@@ -460,6 +462,22 @@ plugin-root/                       ← CLISubprocessAdapter layout
 `clo/manifest.json` and `clo/policy.yaml` are the only files the framework
 reads directly (the registry uses `manifest.platform` to resolve the
 adapter). Everything else under `clo/` is an adapter convention.
+
+**Framework-imposed path conventions.** Two paths the workflow constructs
+unconditionally and passes into `adapter.run()` via `ExecutionConfig` —
+adapters inherit these whether they want to or not:
+
+- `policy_path = <plugin>/clo/policy.yaml` — the policy file location is
+  framework-driven (`workflow/executors.py`), not adapter-derived. Adapters
+  that scaffold their own plugin layout MUST keep `policy.yaml` at this
+  path. If a future external adapter wants policy elsewhere, this becomes
+  an adapter hook.
+- `trace_dir = <worktree>/clo/traces/` — worktree-scoped and intentionally
+  ephemeral, torn down with the worktree. Distinct from
+  `ExecutionConfig.output_dir`, which is plugin-rooted at
+  `<plugin>/clo/output/<run-id>/<exp-id>/` and survives teardown so
+  `clo history` / `clo show` and adapter-side context providers can read
+  prior-iteration artifacts.
 
 ---
 
