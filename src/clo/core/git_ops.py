@@ -16,7 +16,7 @@ from clo.core.experiment_history import (
     RawCommit,
     derive_experiment_log,
 )
-from clo.models.agents import FailedDirection, Lesson, MemoryUpdate
+from clo.models.agents import FailedDirection, Lesson
 from clo.models.experiment import ExperimentRecord
 
 __all__ = [
@@ -50,7 +50,6 @@ __all__ = [
     "read_lessons",
     "remove_worktree",
     "worktree_context",
-    "write_memory_update",
 ]
 
 
@@ -412,8 +411,3 @@ def append_failed_directions(repo_path: Path, directions: list[FailedDirection])
     existing = path.read_text() if path.exists() else ""
     new_entries = "\n".join(f"## {d.title}\n\n{d.body}\n\nReason: {d.reason}\n" for d in directions)
     path.write_text(existing + new_entries + "\n")
-
-
-def write_memory_update(repo_path: Path, update: MemoryUpdate) -> None:
-    append_lessons(repo_path, update.lessons)
-    append_failed_directions(repo_path, update.failed_directions)

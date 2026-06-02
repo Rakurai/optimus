@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated, Literal
 
 from pydantic import BaseModel
 from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
+from clo.core.abandon_envelope import AbandonedEnvelope
 from clo.core.experiment_history import derive_best_experiment, derive_stall_count
 from clo.core.git_ops import (
     add_and_commit,
@@ -23,13 +25,19 @@ from clo.core.git_ops import (
     get_experiment_log,
     get_head_sha,
     worktree_context,
-    write_memory_update,
 )
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
+from clo.core.role_spec import RoleHalt as _RoleHaltExc
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
 from clo.llm import TransientCallError
-from clo.messages import IterationInput
+from clo.messages import (
+    AbandonSignal,
+    FailureEvalOutput,
+    IterationInput,
+    IterationTerminal,
+    SuccessEvalOutput,
+)
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord, RunState, RunStatus
 from clo.models.policy import Policy
@@ -45,7 +53,100 @@ class TransientHalt(BaseModel):
     structured stderr by ``optimize_cmd``.
     """
 
+    kind: Literal["transient"] = "transient"
     message: str
+
+
+class RoleHalt(BaseModel):
+    """Typed signal that a Role's schema burnout halted the chain (ADR-0009).
+
+    Symmetric with :class:`TransientHalt` — attached to
+    :attr:`RunResult.halt` so the CLI dispatches on the discriminated
+    union without string-matching ``stop_reason``. Surfaced when a
+    :class:`~clo.core.role_spec.RoleHalt` exception escapes the workflow
+    boundary; today the only Role with ``schema_burnout="halt"`` is
+    :data:`~clo.workflow.role_specs.PLANNER_SPEC`.
+
+    A halt does **not** consume a ``max_abandoned_iterations`` slot —
+    the budget covers recoverable model-output quality failures only,
+    never a Role with no upstream correction signal.
+    """
+
+    kind: Literal["role"] = "role"
+    role: str
+    envelope: AbandonedEnvelope
+
+
+HaltSignal = Annotated[TransientHalt | RoleHalt, PydField(discriminator="kind")]
+
+
+def build_record(
+    terminal: IterationTerminal,
+    *,
+    run_id: str,
+    experiment_id: str,
+    primary_metric: str,
+    primary_before: float | None,
+    baseline_metrics: dict[str, float],
+) -> ExperimentRecord:
+    """Construct an :class:`ExperimentRecord` from a workflow terminal (ADR-0010).
+
+    Pure function: no git I/O, no commit. The caller stamps ``commit_sha``
+    and ``output_subpath`` after committing. Pattern-matches on the three
+    terminal types — :class:`SuccessEvalOutput`,
+    :class:`FailureEvalOutput`, :class:`AbandonSignal` — so the workflow's
+    discriminated-union output contract directly drives record shape
+    without an intermediate state-bag handoff.
+    """
+    plan = terminal.plan
+
+    if isinstance(terminal, AbandonSignal):
+        envelope = terminal.envelope
+        return ExperimentRecord(
+            run_id=run_id,
+            experiment_id=experiment_id,
+            outcome="abandoned",
+            hypothesis="",
+            change_description="",
+            abandon_reason=envelope.reason,
+            abandon_envelope=envelope,
+        )
+
+    proposer = terminal.proposer_result
+    if proposer is None:
+        raise ValueError("Success / failure terminal carried no proposer result")
+
+    if isinstance(terminal, SuccessEvalOutput):
+        return ExperimentRecord(
+            run_id=run_id,
+            experiment_id=experiment_id,
+            outcome="success",
+            hypothesis=plan.hypothesis,
+            change_description=proposer.rationale,
+            lesson=terminal.success_analysis.lesson,
+            primary_metric=primary_metric,
+            primary_before=primary_before,
+            primary_after=terminal.evaluation_result.aggregate_metrics.get(primary_metric),
+            metrics_before=baseline_metrics,
+            metrics_after=terminal.evaluation_result.aggregate_metrics,
+        )
+
+    if isinstance(terminal, FailureEvalOutput):
+        return ExperimentRecord(
+            run_id=run_id,
+            experiment_id=experiment_id,
+            outcome="revise",
+            hypothesis=plan.hypothesis,
+            change_description=proposer.rationale,
+            lesson="",
+            primary_metric=primary_metric,
+            primary_before=primary_before,
+            primary_after=None,
+            metrics_before=baseline_metrics,
+            metrics_after={},
+        )
+
+    raise TypeError(f"Unknown terminal type: {type(terminal).__name__}")
 
 
 class RunResult(BaseModel):
@@ -56,7 +157,7 @@ class RunResult(BaseModel):
     best_experiment: ExperimentRecord | None = None
     best_metrics: dict[str, float] = PydField(default_factory=dict)
     experiments: list[ExperimentRecord] = PydField(default_factory=list)
-    halt: TransientHalt | None = None
+    halt: HaltSignal | None = None
 
 
 @dataclass
@@ -146,6 +247,12 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     abandoned_count = sum(1 for r in history if r.outcome == "abandoned")
     stall_count = derive_stall_count(history, policy) if history else 0
     stop_reason: str | None = None
+    # ADR-0008: memory is planner-internal state, threaded across
+    # iterations via ``IterationInput.prior_terminal``. The default
+    # adapter's planner runner projects this into ``lessons.md`` /
+    # ``failed_directions.md`` as a deterministic pre-step before the
+    # planner LLM call.
+    prior_terminal: IterationTerminal | None = None
 
     while True:
         stop_reason = _check_stop_conditions(policy, experiment_count, abandoned_count, stall_count)
@@ -173,9 +280,10 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     experiment_id=exp_id,
                     baseline_ref=baseline_ref,
                     output_dir=output_base / run_id / exp_id,
+                    prior_terminal=prior_terminal,
                 )
 
-                result = await run_iteration(iteration_input)
+                terminal = await run_iteration(iteration_input)
         except TransientCallError as exc:
             # Transient infrastructure failure — halt the chain without
             # consuming an abandoned-iteration slot (PRD #17 Slice 1). The
@@ -199,26 +307,71 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 experiments=history,
                 halt=TransientHalt(message=str(exc)),
             )
+        except _RoleHaltExc as exc:
+            # A Role with ``schema_burnout="halt"`` (today: the planner)
+            # could not produce parseable structured output across its
+            # retry budget. Symmetric with the transient-halt path —
+            # exits with code 2 and a typed payload, never consumes an
+            # abandoned-iteration slot (ADR-0009).
+            checkout_branch(original_branch, cwd=repo_path)
+            progress.emit(
+                ProgressEvent(
+                    run_id=run_id,
+                    phase="halt",
+                    message=f"Role {exc.role!r} produced no parseable output",
+                )
+            )
+            return RunResult(
+                run_id=run_id,
+                status=RunStatus.aborted,
+                stop_reason=(f"Role {exc.role!r} could not produce valid structured output"),
+                total_experiments=experiment_count,
+                best_experiment=best_experiment,
+                best_metrics=best_experiment.metrics_after if best_experiment else {},
+                experiments=history,
+                halt=RoleHalt(role=exc.role, envelope=exc.envelope),
+            )
 
-        if result is None:
+        if terminal is None:
             stop_reason = "Workflow produced no output"
             break
 
-        if result.stop_recommendation:
-            stop_reason = result.stop_reason or "Agent recommended stop"
+        # Track this terminal so the next iteration's planner pre-step
+        # (ADR-0008) sees it as ``prior_terminal``. Memory writes happen
+        # inside the next planner runner invocation.
+        prior_terminal = terminal
+
+        plan = terminal.plan
+        if plan.stop_recommendation:
+            stop_reason = plan.stop_reason or "Agent recommended stop"
             break
 
         output_subpath = f"{run_id}/{exp_id}"
+        primary_metric = policy.objective.primary_metric
 
-        if result.kind == "abandoned":
+        primary_before = (
+            best_experiment.metrics_after.get(primary_metric) if best_experiment else None
+        ) or baseline_eval.aggregate_metrics.get(primary_metric)
+
+        try:
+            record = build_record(
+                terminal,
+                run_id=run_id,
+                experiment_id=exp_id,
+                primary_metric=primary_metric,
+                primary_before=primary_before,
+                baseline_metrics=baseline_eval.aggregate_metrics,
+            )
+        except (TypeError, ValueError) as exc:
+            stop_reason = str(exc)
+            break
+
+        if isinstance(terminal, AbandonSignal):
             # Marker commit; abandoned iterations do not consume max_iterations.
             # The envelope is the single source of truth for the reason — its
             # discriminator drives the CLO-Abandoned trailer and the progress
             # log, so workflow and run-loop can never drift on the spelling.
-            envelope = result.abandon_envelope
-            if envelope is None:
-                stop_reason = "Workflow abandoned iteration without envelope"
-                break
+            envelope = terminal.envelope
             reason = envelope.reason
             sha = commit_abandoned(
                 run_id=run_id,
@@ -228,25 +381,9 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 cwd=repo_path,
             )
             abandoned_count += 1
-            history.append(
-                ExperimentRecord(
-                    run_id=run_id,
-                    experiment_id=exp_id,
-                    outcome="abandoned",
-                    hypothesis="",
-                    change_description="",
-                    commit_sha=sha,
-                    abandon_reason=reason,
-                    abandon_envelope=envelope,
-                    output_subpath=output_subpath,
-                )
-            )
-            if result.memory_update:
-                write_memory_update(repo_path, result.memory_update)
-                add_and_commit(
-                    f"clo: update memory after {exp_id} (abandoned)",
-                    cwd=repo_path,
-                )
+            record.commit_sha = sha
+            record.output_subpath = output_subpath
+            history.append(record)
             progress.emit(
                 ProgressEvent(
                     run_id=run_id,
@@ -255,11 +392,6 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 )
             )
             continue
-
-        record = result.experiment_record
-        if record is None:
-            stop_reason = "No experiment record produced"
-            break
 
         experiment_count += 1
 
@@ -284,13 +416,6 @@ async def _optimize_async(config: RunConfig) -> RunResult:
 
         best_experiment = derive_best_experiment(history, policy)
         stall_count = derive_stall_count(history, policy)
-
-        if result.memory_update:
-            write_memory_update(repo_path, result.memory_update)
-            add_and_commit(
-                f"clo: update memory after {exp_id}",
-                cwd=repo_path,
-            )
 
     checkout_branch(original_branch, cwd=repo_path)
 

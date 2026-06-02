@@ -42,11 +42,10 @@ def test_no_hasattr_edges() -> None:
     never on attribute presence (``hasattr``).
 
     A ``hasattr`` predicate matches any duck-typed message that happens to
-    carry a like-named field — e.g. before this rule, the
-    failure_evaluator→memory edge ``hasattr(msg, "failure_analysis")``
-    routed both ``FailureEvalOutput`` AND ``RepairRequest`` to memory,
-    which the repair-loopback edge had to also catch by ``hasattr`` to
-    avoid double-delivery. Both edges now use ``isinstance``.
+    carry a like-named field, so two structurally-similar messages can
+    route to the wrong edge silently. ``isinstance`` on the typed message
+    class makes routing intent explicit and fails loudly when a new
+    message type would collide.
     """
     tree = ast.parse(_read_workflow_source())
     bad: list[int] = []
@@ -62,6 +61,29 @@ def test_no_hasattr_edges() -> None:
         "hasattr() inside an add_edge condition — edge predicates must "
         f"use isinstance() on typed message classes. offending lines: {bad}"
     )
+
+
+def test_iteration_terminal_union_is_exactly_three_types() -> None:
+    """ADR-0010: the workflow's output contract is a discriminated union of
+    exactly three terminal messages — ``SuccessEvalOutput``,
+    ``FailureEvalOutput``, ``AbandonSignal``. Adding a fourth terminal
+    without updating the run loop's :func:`build_record` dispatch would
+    silently land malformed records; this test makes that drift loud.
+    """
+    from typing import get_args
+
+    from clo.messages import (
+        AbandonSignal,
+        FailureEvalOutput,
+        IterationTerminal,
+        SuccessEvalOutput,
+    )
+
+    assert set(get_args(IterationTerminal)) == {
+        SuccessEvalOutput,
+        FailureEvalOutput,
+        AbandonSignal,
+    }
 
 
 def test_every_edge_predicate_uses_isinstance() -> None:

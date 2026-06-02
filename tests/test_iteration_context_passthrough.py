@@ -45,29 +45,17 @@ class _RecordingContextAdapter(CLISubprocessAdapter):
         self.ctx_ids: set[int] = set()
         self.hooks_called: list[str] = []
 
-    def context_provider_for_planner(self, ctx, msg):  # type: ignore[override]
+    def context_provider(self, role, ctx, msg):  # type: ignore[override]
         self.ctx_ids.add(id(ctx))
-        self.hooks_called.append("planner")
-        return None
-
-    def context_provider_for_proposer(self, ctx, msg):  # type: ignore[override]
-        self.ctx_ids.add(id(ctx))
-        self.hooks_called.append("proposer")
-        return None
-
-    def context_provider_for_success_evaluator(self, ctx, msg):  # type: ignore[override]
-        self.ctx_ids.add(id(ctx))
-        self.hooks_called.append("success_evaluator")
-        return None
-
-    def context_provider_for_failure_evaluator(self, ctx, msg):  # type: ignore[override]
-        self.ctx_ids.add(id(ctx))
-        self.hooks_called.append("failure_evaluator")
-        return None
-
-    def context_provider_for_memory_summarizer(self, ctx, msg):  # type: ignore[override]
-        self.ctx_ids.add(id(ctx))
-        self.hooks_called.append("memory_summarizer")
+        # Translate kebab-case role labels into the legacy hook-name suffixes
+        # so the assertion below stays readable across both shapes.
+        label = {
+            "experiment_planner": "planner",
+            "patch_proposer": "proposer",
+            "success_evaluator": "success_evaluator",
+            "failure_evaluator": "failure_evaluator",
+        }[role]
+        self.hooks_called.append(label)
         return None
 
     def proposer_precheck(self, _diff_text, ctx):  # type: ignore[override]
@@ -155,9 +143,9 @@ def test_same_iteration_context_threaded_through_every_hook(tmp_path: Path) -> N
     plan_msg = PlanResult(experiment_plan=plan)
     ctx.set_state("experiment_plan", plan)
 
-    # 2. proposer (Check stage runs inline — context_provider_for_proposer is
-    # called once on the first attempt; mechanical pre-check passes when the
-    # diff is empty, and adapter.proposer_check returns None for Generic).
+    # 2. proposer (Check stage runs inline — context_provider is called once
+    # on the first attempt; mechanical pre-check passes when the diff is
+    # empty, and adapter.proposer_check returns None for Generic).
     with (
         patch(
             "clo.role_runner.get_openai_client",

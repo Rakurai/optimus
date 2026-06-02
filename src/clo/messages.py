@@ -15,7 +15,6 @@ from clo.models.abandon_envelope import AbandonedEnvelope
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
-    MemoryUpdate,
     ProposerResult,
     SuccessAnalysis,
 )
@@ -52,6 +51,7 @@ class IterationInput:
     baseline_ref: str = ""
     output_dir: Path | None = None
     repair_attempts: int = 0  # tracks in-iteration repair loop count
+    prior_terminal: IterationTerminal | None = None
 
 
 @dataclass(frozen=True)
@@ -77,6 +77,7 @@ class IterationContext:
     baseline_ref: str
     output_dir: Path | None
     repair_attempts: int = 0
+    prior_terminal: IterationTerminal | None = None
 
 
 def store_iteration_context(
@@ -98,6 +99,7 @@ def store_iteration_context(
         baseline_ref=msg.baseline_ref,
         output_dir=msg.output_dir,
         repair_attempts=msg.repair_attempts,
+        prior_terminal=msg.prior_terminal,
     )
     ctx.set_state(ITERATION_CTX_KEY, iteration_ctx)
     return iteration_ctx
@@ -114,13 +116,21 @@ class AnalysisResult:
 
 @dataclass
 class SuccessEvalOutput:
-    """Output of success_evaluator_executor."""
+    """Output of success_evaluator_executor.
+
+    Carries ``plan`` so the run loop can build the experiment record from
+    the terminal directly without a state-bag round-trip (per PRD #42 /
+    ADR-0010, the run loop owns record construction). The default is a
+    placeholder so unrelated tests constructing this dataclass need not
+    plumb a hypothesis they don't care about.
+    """
 
     success_analysis: SuccessAnalysis
     proposer_result: ProposerResult | None = None
     evaluation_result: EvaluationResult = field(
         default_factory=lambda: EvaluationResult(aggregate_metrics={})
     )
+    plan: ExperimentPlan = field(default_factory=lambda: ExperimentPlan(hypothesis="unknown"))
 
 
 @dataclass(frozen=True)
@@ -134,18 +144,33 @@ class AbandonSignal:
     ``reason`` literal drives the ``CLO-Abandoned`` trailer, the prompt
     template, and the memory marker title. There is no parallel free-prose
     ``reason``/``diagnosis`` to drift away from it.
+
+    ``plan`` rides on the terminal so the run-loop terminal dispatch
+    (ADR-0010) can build the experiment record without a state-bag
+    round-trip. ``drive_role`` constructs ``AbandonSignal`` instances with
+    the placeholder default; divergent executors enrich the field before
+    emission via ``dataclasses.replace``.
     """
 
     envelope: AbandonedEnvelope
+    plan: ExperimentPlan = field(default_factory=lambda: ExperimentPlan(hypothesis="unknown"))
 
 
 @dataclass
 class FailureEvalOutput:
-    """Output of failure_evaluator_executor."""
+    """Output of failure_evaluator_executor.
+
+    Carries ``plan`` so the run-loop terminal dispatch (ADR-0010) can
+    build the experiment record from this terminal directly without a
+    state-bag round-trip. The default placeholder lets unrelated tests
+    construct the dataclass without plumbing a hypothesis they don't
+    care about.
+    """
 
     failure_analysis: FailureAnalysis
     proposer_result: ProposerResult | None = None
     runner_output: RunnerOutput = field(default_factory=RunnerOutput)
+    plan: ExperimentPlan = field(default_factory=lambda: ExperimentPlan(hypothesis="unknown"))
 
 
 @dataclass
@@ -215,31 +240,54 @@ class RouterOutput:
 
 @dataclass
 class EvalOutput:
+    """Edge from evaluation into ``success_evaluator``.
+
+    Threads the planner's ``plan`` along the success path so the
+    success evaluator's spec can build its prompt without state-bag
+    access. The default placeholder lets tests construct this dataclass
+    when the plan is irrelevant to the assertion.
+    """
+
     evaluation_result: EvaluationResult = field(
         default_factory=lambda: EvaluationResult(aggregate_metrics={})
     )
     proposer_result: ProposerResult | None = None
+    plan: ExperimentPlan = field(default_factory=lambda: ExperimentPlan(hypothesis="unknown"))
 
 
-@dataclass
-class IterationOutput:
-    """Workflow → run-loop iteration result.
+# Workflow terminal types (ADR-0010). The workflow yields exactly one of
+# these three messages from the executor that makes the final routing
+# decision; the run loop owns record construction, memory threading, and
+# commit. There is no convergence/merge node — each terminal carries
+# ``plan: ExperimentPlan`` so the run-loop dispatch never reaches into
+# workflow state.
+IterationTerminal = SuccessEvalOutput | FailureEvalOutput | AbandonSignal
 
-    Models the ``IterationOutcome`` discriminated union from the PRD:
 
-    * ``kind="committed"`` carries an ``experiment_record``.
-    * ``kind="abandoned"`` carries an ``abandon_envelope`` — the typed
-      payload whose ``reason`` literal is the on-disk discriminator. The
-      run-loop derives the ``CLO-Abandoned`` trailer and progress text from
-      ``abandon_envelope.reason``; there is no separate prose ``reason`` /
-      ``diagnosis`` field to keep in sync.
+@dataclass(frozen=True)
+class FailureEvalInput:
+    """Carrier for the failure-evaluator's ``drive_role`` invocation.
 
-    Both kinds may carry a ``memory_update``.
+    The Role's prompt needs three pieces — the router output, the plan,
+    and the repair history — but only the router output crosses the
+    workflow edge into ``failure_evaluator_executor``. The executor
+    rehydrates the plan and history from its workflow-state slots, packs
+    them into this dataclass, and hands the result to ``drive_role`` as
+    ``msg``. Lives in :mod:`clo.messages` so the unified
+    :func:`~clo.agents.prompts.build_dynamic_prompt` dispatcher can
+    dispatch on its type without importing from ``workflow/``
+    (layer-boundary rule: ``agents/`` may not import ``workflow/``).
     """
 
-    experiment_record: ExperimentRecord | None = None
-    memory_update: MemoryUpdate | None = None
-    stop_recommendation: bool = False
-    stop_reason: str = ""
-    kind: str = "committed"  # "committed" | "abandoned"
-    abandon_envelope: AbandonedEnvelope | None = None
+    router_output: RouterOutput
+    plan: ExperimentPlan
+    repair_history: list[str] = field(default_factory=list)
+
+
+# Role-input message union. Every workflow Role consumes one of these
+# messages from its inbound edge; the unified
+# :meth:`PlatformAdapter.context_provider` hook receives this as ``msg``
+# alongside the role identifier so adapters can dispatch on type.
+RoleMessage = (
+    IterationInput | PlanResult | RepairRequest | EvalOutput | RouterOutput | FailureEvalInput
+)

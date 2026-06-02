@@ -139,20 +139,20 @@ response against `response_format`. `BasePlatformAdapter` returns
   this seam without modification.)
 - **Inter-executor messages carry only plain dataclasses and pydantic models**
   (`PlanResult`, `ProposerOutput`, `RunOutput`, `RouterOutput`, `EvalOutput`,
-  `SuccessEvalOutput`, `FailureEvalOutput`, `RepairRequest`, `AbandonSignal`,
-  `IterationOutput`). No `agent_framework` types may leak into messages —
-  that invariant is what lets a single role swap to a subprocess runner
-  without rippling into the workflow graph.
+  `SuccessEvalOutput`, `FailureEvalOutput`, `RepairRequest`, `AbandonSignal`).
+  No `agent_framework` types may leak into messages — that invariant is what
+  lets a single role swap to a subprocess runner without rippling into the
+  workflow graph.
 
 ### What this means for in-flight work
 
-- **The five LLM roles** (`patch_proposer`, `experiment_planner`,
-  `success_evaluator`, `failure_evaluator`, `memory_summarizer`) all run
-  through the shared retry-with-Feedback state machine in
-  `core/role_loop.py`, which calls `runner.run_role(...)` per attempt. The
-  proposer registers two Check stages — the framework-floor mechanical
-  pre-check and `adapter.proposer_check` — directly at its executor's
-  `run_role_loop` call site; the others register `checks=()`.
+- **The four LLM roles** (`experiment_planner`, `patch_proposer`,
+  `success_evaluator`, `failure_evaluator`) all run through the shared
+  retry-with-Feedback state machine in `core/role_loop.py`, which calls
+  `runner.run_role(...)` per attempt. The proposer registers two Check
+  stages — the framework-floor mechanical pre-check and
+  `adapter.proposer_check` — directly at its executor's `run_role_loop`
+  call site; the others register `checks=()`.
 - **`agents/proposer_critic.py` is intentionally not a workflow role** —
   it is invoked by adapters from inside `adapter.proposer_check` as part
   of the proposer Role's Check stage. Its output is free prose, advisory,
@@ -165,7 +165,7 @@ response against `response_format`. `BasePlatformAdapter` returns
 ### What this rules out
 
 - Inventing a different agent-construction pattern in any new executor
-  "because that role is special." All six roles share the same shape.
+  "because that role is special." All four roles share the same shape.
 - Leaking `agent_framework.Agent`, `ContextProvider`, or `SkillsProvider`
   types into inter-executor messages.
 - Adding role-execution policy (retry, output reparse, timeout) anywhere

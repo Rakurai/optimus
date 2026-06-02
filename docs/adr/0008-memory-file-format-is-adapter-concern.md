@@ -1,4 +1,4 @@
-# ADR-0008: Memory file format is an adapter concern
+# ADR-0008: Memory is planner-internal state
 
 ## Status
 
@@ -6,94 +6,104 @@ Accepted
 
 ## Context
 
-The framework's `memory_summarizer` stage today forces every adapter into the
-`MemoryUpdate(lessons: list[Lesson], failed_directions: list[FailedDirection])`
-shape. The `Lesson(title, body)` and `FailedDirection(title, body)` types are
-written as Markdown files (`lessons.md`, `failed_directions.md`) by the
-framework's `write_memory_update()` helper. Adapters that need a different
-memory structure — structured supersession metadata, lever-based insights,
-compression, or `no_durable_lesson` markers — must encode structured data into
-unstructured `title`/`body` strings. This is the same encoding anti-pattern
-that motivated typed envelopes for commit messages (ADR-0007).
+In every common framing of "agent with memory," memory is a component the
+agent owns — the agent reads it before acting; the agent writes it as
+part of acting. Memory is not a separate stage in a pipeline.
 
-Three observations make the constraint unnecessary:
+The optimus chain's primary stateful actor is the planner: it strategizes
+over chain history, decides what to try next, and is the only role that
+needs cross-iteration recall. The other roles operate on a single
+iteration's context. If memory is the planner's recall surface:
 
-1. **The only framework consumer of memory files is `clo lessons`** — a CLI
-   command that already dispatches through the adapter. An adapter shipping
-   a different memory format also ships a reader that knows how to present it.
+- **Reads** of memory are planner work (only the planner reads
+  `clo/memory/*`).
+- **Writes** of memory are also planner work — specifically, the planner's
+  iteration-start step "ingest what just happened" before producing the
+  next plan.
 
-2. **The `memory_reader` skill is adapter-supplied.** It's part of the adapter's
-   Skill set, not a framework-internal skill. The seams already align for
-   format-specific reading.
-
-3. **The `history_explorer` skill on the planner already reads commit messages
-   (the structured source of truth for outcomes).** Memory files are a
-   supplementary lens; the planner doesn't depend on a specific file format.
-
-Separately, Q2 of the architecture review concluded that the `memory_summarizer`
-is **transcription** (deterministic projection), not synthesis. The LLM call
-does cosmetic reformatting whose deterministic fallback is equally good. This
-means the default can be a non-LLM deterministic writer — but adapters with
-synthesis needs (cross-iteration consolidation, supersession) should be free
-to bring their own implementation.
+A framework-level memory lifecycle hook (post-terminal `write_memory`,
+or a memory-summarizer Role slot) would constrain adapters into the
+framework's chosen lifecycle position and force every adapter through a
+single memory shape. Adapters that need a different memory structure —
+structured supersession metadata, lever-based insights, compression, or
+`no_durable_lesson` markers — would have to encode structured data into
+unstructured `title`/`body` strings. This is the same encoding
+anti-pattern that motivated typed envelopes for commit messages
+(ADR-0007).
 
 ## Decision
 
-Memory file format is owned entirely by the adapter. The framework provides
-a `write_memory` hook on the `PlatformAdapter` Protocol; the adapter writes
-whatever files it wants into the reserved `memory_dir`.
+Memory is planner-internal state. The framework has no memory lifecycle
+hook, no memory-specific Protocol method, and no opinion on memory
+format.
 
-### Hook signature
+### Prior terminal threading
+
+The run loop threads the prior iteration's terminal to the next
+iteration via `IterationInput.prior_terminal: IterationTerminal | None`.
+The planner's adapter-controlled `RoleRunner` (or a pre-step in the
+executor) reads this field and does whatever memory work it needs —
+deterministic file writes, LLM synthesis, nothing at all.
 
 ```python
-class PlatformAdapter(Protocol):
-    async def write_memory(
-        self,
-        terminal: IterationTerminal,
-        ctx: IterationContext,
-        memory_dir: Path,
-    ) -> None: ...
+prior_terminal = None
+for iteration in range(max_iterations):
+    terminal = await workflow.run(
+        IterationInput(..., prior_terminal=prior_terminal)
+    )
+    record = build_record(terminal, ...)
+    commit(record, ...)
+    prior_terminal = terminal
 ```
 
-The run loop passes `plugin_dir / "clo" / "memory"` as `memory_dir`. This
-directory is reserved — not auto-destroyed by worktree teardown. The framework
-does not inspect, validate, or parse what the adapter writes.
+### Memory directory convention
 
-### Default implementation
+`plugin_dir / "clo" / "memory"` is a **convention**, not a framework
+contract. Adapters that want persistent memory write there; the framework
+neither creates, inspects, nor destroys it. The directory is documented
+alongside `output_dir` as a reserved path the adapter may use.
 
-`BasePlatformAdapter.write_memory` builds a `MemoryUpdate` internally using
-the existing deterministic projection helper, then writes `lessons.md` +
-`failed_directions.md` into `memory_dir`. This preserves today's behavior for
-`CLISubprocessAdapter` and any adapter that subclasses `BasePlatformAdapter`
-without overriding.
+### Default adapter behavior
 
-### `MemoryUpdate` scope
+The framework's default adapter (`CLISubprocessAdapter`, via
+`BasePlatformAdapter`) handles memory in its planner's `RoleRunner`:
 
-`MemoryUpdate` stays in `models/` (the deterministic projection helper returns
-it) but is no longer a Protocol contract. External adapters never need to
-import it.
+1. Read `prior_terminal` from input.
+2. Deterministically project lessons / failed directions.
+3. Append to `lessons.md` / `failed_directions.md` in the memory
+   directory.
+4. Run the planner LLM call.
 
-### `memory_summarizer` removal
+### Adapter freedom
 
-`memory_summarizer` is removed from `AgentRole`. The `memory_summarizer_executor`
-workflow node, `_run_memory_summarizer_agent`, `_fallback_memory_update`, and
-`_ensure_abandoned_marker` are deleted. Memory projection moves to the run
-loop, between record construction and commit.
+- **comfy-opt**: deterministic append of pre-distilled fields from
+  evaluator envelopes into structured `memory/*.yaml` at planner-start.
+  Cross-iteration synthesis happens inside the planner LLM call.
+- **Adapters with no memory**: don't read or write state between
+  iterations. Nothing in the framework asks them to.
+- **Adapters with LLM-mediated memory**: use `classified_run` or their
+  own `RoleRunner` inside the planner's pre-step.
+
+### Last-iteration edge case
+
+After the final iteration, there is no planner run, so the last
+terminal's memory is never processed. This is correct: memory is a
+working cache for future planning, not a permanent record. The commit
+message is the permanent record. `clo lessons` can read from commit
+history for the complete picture.
 
 ## Consequences
 
-- Adapters with confidentiality, consolidation, or structured-memory needs
-  override `write_memory` and call `classified_run` or their own `RoleRunner`
-  inside. The framework provides retry/error-classification primitives; the
-  adapter composes them.
-- `clo lessons` behavior is unchanged for `CLISubprocessAdapter`-based plugins
-  (reads same files from same path). Adapters with different formats ship
-  their own `clo lessons` integration.
-- `MemoryUpdate` becomes an implementation detail of `BasePlatformAdapter`.
-  Tests that asserted `MemoryUpdate` as an output contract shift to asserting
-  file content in `memory_dir`.
-- The framework deliberately does **not** ship a `drive_transform` helper or
-  a memory-summarizer Role slot. If the adapter wants LLM-mediated memory
-  synthesis, it uses `classified_run` (for simple retry + structured output)
-  or `RoleRunner` (if it also wants skills + schema retry) inside its
-  `write_memory` override.
+- No memory hook on the adapter Protocol. One fewer hook to implement,
+  override, or no-op.
+- The planner's `RoleRunner` is the natural extension point for
+  adapter-specific memory behavior.
+- `clo lessons` reads `lessons.md` for `CLISubprocessAdapter`-based
+  plugins. Adapters with different formats ship their own `clo lessons`
+  integration.
+- The framework provides primitives, not policy: no `drive_transform`
+  helper, no memory-summarizer Role slot, no framework-mandated memory
+  hook (ADR-0011).
+- The pattern is consistent with ADR-0010: workflow models decisions,
+  run loop models persistence, and a Role's internal step is owned by
+  the Role.

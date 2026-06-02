@@ -85,10 +85,6 @@ def _patch_agents():
         )
     )
 
-    from clo.models.agents import Lesson, MemoryUpdate
-
-    memory = _mock_agent_for(MemoryUpdate(lessons=[Lesson(title="t", body="b")]))
-
     # CLISubprocessAdapter.proposer_check returns None — no critic LLM is
     # invoked from the proposer Role's Check stage in the default flow
     # (PRD #16 Slice 4). Adapters that want a critic spawn one themselves.
@@ -96,7 +92,6 @@ def _patch_agents():
         "success-evaluator": success_eval,
         "experiment-planner": planner,
         "patch-proposer": patcher,
-        "memory-summarizer": memory,
     }
 
     def side_effect(deployment: str) -> MagicMock:
@@ -183,6 +178,12 @@ class TestGoldenPath:
         assert state.branch == branch
 
     def test_memory_files_updated(self, tmp_path: Path) -> None:
+        """ADR-0008: the default-adapter planner pre-step appends to
+        ``lessons.md`` / ``failed_directions.md`` from the prior iteration's
+        terminal. After the second iteration runs, the first iteration's
+        success terminal has been projected into ``lessons.md`` and
+        committed alongside the experiment patch.
+        """
         repo = _setup_plugin_repo(tmp_path)
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 2
@@ -196,9 +197,14 @@ class TestGoldenPath:
             )
             optimize(config)
 
-        branch = "clo/experiments/e2e-memory-001"
-        log = git.Repo(repo).git.log("--oneline", branch)
-        assert "update memory" in log
+        # The lessons file lives on the experiment branch — check it out
+        # to read what the planner pre-step wrote across the run.
+        from clo.core.git_ops import checkout_branch
+
+        checkout_branch("clo/experiments/e2e-memory-001", cwd=repo)
+        lessons_path = repo / "clo" / "memory" / "lessons.md"
+        assert lessons_path.exists(), "planner pre-step should have written lessons.md"
+        assert "Successful:" in lessons_path.read_text()
 
 
 class TestStopConditions:

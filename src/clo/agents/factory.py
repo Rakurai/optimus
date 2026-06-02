@@ -19,7 +19,6 @@ _ROLE_PROMPT_FILES: dict[AgentRole, str] = {
     "experiment_planner": "experiment_planner.md",
     "success_evaluator": "success_evaluator.md",
     "failure_evaluator": "failure_evaluator.md",
-    "memory_summarizer": "memory_summarizer.md",
 }
 
 

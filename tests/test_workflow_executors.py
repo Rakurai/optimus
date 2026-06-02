@@ -56,7 +56,11 @@ class MockContext:
         self._state[key] = value
 
     def get_state(self, key: str) -> Any:
-        return self._state[key]
+        # Real ``WorkflowContext.get_state`` returns ``None`` for missing
+        # keys; mirror that so executors using the ``ctx.get_state(k) or
+        # default`` idiom (e.g. plan threading) don't trip a KeyError in
+        # tests that don't pre-populate every slot.
+        return self._state.get(key)
 
 
 def _make_manifest() -> Manifest:
@@ -361,8 +365,8 @@ class TestProposerCriticTransientExemption:
         # chain-halting exception, NOT a ``RoleMalformedPayload``). The
         # critic's transient failure is the model-quality bucket: the
         # proposer kept producing patches the critic could not advise on.
-        assert ctx.messages, "executor must emit a message"
-        signal = ctx.messages[0]
+        assert ctx.outputs, "executor must yield an abandon terminal"
+        signal = ctx.outputs[0]
         assert isinstance(signal, AbandonSignal)
         assert isinstance(signal.envelope, ProposerCheckBurnoutPayload)
 
@@ -436,7 +440,7 @@ class TestProposerCriticTransientExemption:
                 )
             )
 
-        signal = ctx.messages[0]
+        signal = ctx.outputs[0]
         assert isinstance(signal, AbandonSignal)
         assert not isinstance(signal.envelope, RoleMalformedPayload)
         assert isinstance(signal.envelope, ProposerCheckBurnoutPayload)
