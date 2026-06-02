@@ -39,21 +39,27 @@ for one consumer's pattern is speculative generalization.
 
 If multiple adapters develop Output transform needs, extract a helper then.
 
-### Why not a memory-summarizer Role slot
+### Why not a memory-summarizer Role slot or `write_memory` hook
 
-ADR-0008 established that memory format is adapter-owned via `write_memory`.
-An adapter that wants LLM-mediated memory synthesis calls `classified_run`
-or its own `RoleRunner` inside `write_memory`. The framework doesn't need a
-dedicated Role slot or workflow node for this:
+ADR-0008 established that memory is planner-internal state. Neither a
+dedicated Role slot, a workflow node, nor an adapter Protocol hook
+(`write_memory`) is warranted:
 
+- Memory is consumed by exactly one role (the planner). The agent
+  abstraction says memory belongs to the agent that uses it.
 - It's not a routing decision (doesn't branch the workflow).
 - It has no upstream correction signal (no Check, no Feedback from downstream).
 - Its failure mode is "write a worse memory file" — not "halt the chain" or
   "abandon the iteration."
+- A `write_memory` hook formalizes a lifecycle position ("post-terminal")
+  that the framework doesn't need to own. The planner's iteration-start
+  position is equally valid and more natural per the agent abstraction.
 
-A framework-mandated post-commit Role slot would force all adapters through
-a seam most don't need, or make it optional — in which case it's just a hook,
-which `write_memory` already is.
+Adapters that want memory do it inside the planner's `RoleRunner` or
+pre-step, using `classified_run` or their own runner for LLM-mediated
+synthesis. The framework threads the prior terminal via
+`IterationInput.prior_terminal` — that's the only framework-side support
+needed.
 
 ### Why not data-class enforcement
 
@@ -76,7 +82,7 @@ Adapters compose these existing seams:
 |-----------|---------|-------------|
 | `classified_run` | Retry + error classification for any LLM call | Any code with an agent reference |
 | `RoleRunner` (ADR-0006) | Schema retry + skills + structured output | Adapter via `role_runner(role)` override |
-| `write_memory` (ADR-0008) | Adapter-owned memory projection | Adapter override |
+| `prior_terminal` on `IterationInput` | Prior iteration terminal for planner memory work | Planner RoleRunner / pre-step |
 | `post_process` | Post-LLM-call transformation hook | Adapter hook on each Role |
 | `context_provider` | Per-role context injection | Adapter hook on each Role |
 | Skill set (`SkillsProvider`) | Structured tool access | Adapter via skills builder |
