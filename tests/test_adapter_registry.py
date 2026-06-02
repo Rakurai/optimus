@@ -130,12 +130,8 @@ class TestCLISubprocessAdapter:
         assert hasattr(adapter, "proposer_precheck")
         assert not hasattr(adapter, "validate")
         assert not hasattr(adapter, "precheck_diff")
-        # Unified role-dispatching context_provider hook (issue #45 collapse).
+        # Single role-dispatching context_provider hook (Protocol surface).
         assert hasattr(adapter, "context_provider")
-        assert not hasattr(adapter, "context_provider_for_planner")
-        assert not hasattr(adapter, "context_provider_for_proposer")
-        assert not hasattr(adapter, "context_provider_for_success_evaluator")
-        assert not hasattr(adapter, "context_provider_for_failure_evaluator")
         assert hasattr(adapter, "run")
         assert hasattr(adapter, "evaluate")
         assert adapter.platform_config_schema is None

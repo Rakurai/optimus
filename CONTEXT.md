@@ -13,7 +13,7 @@ The "or" in (ii) defines two sub-categories:
 
 The sub-category determines burnout policy: a Routing Role with no upstream to retry from (planner) halts the chain; a Routing Role whose decision can be re-attempted on the next iteration (proposer, failure_evaluator) abandons the iteration; an Enrichment Role falls back to a deterministic projection and continues.
 
-The `proposer_critic` is also not a Role: its output is advisory free prose consumed by the proposer's Check stage, not a typed value the framework routes around. There is no `memory_summarizer` role — memory is planner-internal state (see below).
+The `proposer_critic` is also not a Role: its output is advisory free prose consumed by the proposer's Check stage, not a typed value the framework routes around. Memory is planner-internal state (see below) and has no Role of its own.
 
 **Memory.** The durable, operator-readable side-channel that survives between iterations and is read by the planner. **Memory is planner-internal state** (ADR-0008): the run loop threads `prior_terminal: IterationTerminal | None` through `IterationInput`, and the planner's `RoleRunner` projects that terminal into the plugin's memory directory before delegating to the LLM. The framework holds no opinion about memory-file format — that is an adapter concern.
 

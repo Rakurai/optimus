@@ -42,11 +42,10 @@ def test_no_hasattr_edges() -> None:
     never on attribute presence (``hasattr``).
 
     A ``hasattr`` predicate matches any duck-typed message that happens to
-    carry a like-named field — e.g. before this rule, the
-    failure_evaluator→memory edge ``hasattr(msg, "failure_analysis")``
-    routed both ``FailureEvalOutput`` AND ``RepairRequest`` to memory,
-    which the repair-loopback edge had to also catch by ``hasattr`` to
-    avoid double-delivery. Both edges now use ``isinstance``.
+    carry a like-named field, so two structurally-similar messages can
+    route to the wrong edge silently. ``isinstance`` on the typed message
+    class makes routing intent explicit and fails loudly when a new
+    message type would collide.
     """
     tree = ast.parse(_read_workflow_source())
     bad: list[int] = []
@@ -61,20 +60,6 @@ def test_no_hasattr_edges() -> None:
     assert not bad, (
         "hasattr() inside an add_edge condition — edge predicates must "
         f"use isinstance() on typed message classes. offending lines: {bad}"
-    )
-
-
-def test_no_memory_summarizer_node() -> None:
-    """ADR-0008 collapsed memory into the planner Role. The workflow graph
-    must not declare a ``memory_summarizer`` node — adapters that need to
-    persist memory do so inside their planner ``RoleRunner`` (the default
-    adapter projects ``ctx.prior_terminal`` into ``lessons.md`` /
-    ``failed_directions.md`` as a deterministic pre-step before the
-    planner LLM call).
-    """
-    source = _read_workflow_source()
-    assert "memory_summarizer" not in source, (
-        "memory_summarizer must not appear in the workflow graph (ADR-0008)"
     )
 
 

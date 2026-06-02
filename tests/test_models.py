@@ -7,7 +7,6 @@ from clo.models import (
     ExperimentRecord,
     FailureAnalysis,
     Manifest,
-    MemoryUpdate,
     ProposerResult,
     Policy,
     RunState,
@@ -216,17 +215,3 @@ class TestAgentModels:
     def test_proposer_result(self):
         pr = ProposerResult(rationale="Added table section to improve extraction")
         assert pr.rationale.startswith("Added table section")
-
-    def test_memory_update(self):
-        mu = MemoryUpdate(
-            lessons=[{"title": "Tables need structure", "body": "Explicit row/col helps."}],
-            failed_directions=[
-                {
-                    "title": "Lower temperature",
-                    "body": "Caused loops",
-                    "reason": "Degenerate sampling",
-                }
-            ],
-        )
-        assert len(mu.lessons) == 1
-        assert mu.failed_directions[0].reason == "Degenerate sampling"

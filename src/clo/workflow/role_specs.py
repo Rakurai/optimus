@@ -328,10 +328,10 @@ adapter's umbrella ``proposer_check`` hook — share one
 ``proposer_check_retry_cap`` budget. Schema burnout abandons the
 iteration with a :class:`RoleMalformedPayload` envelope; Check burnout
 abandons with a :class:`ProposerCheckBurnoutPayload`. Both abandon
-shapes flow as :class:`AbandonSignal` over the
-``patch_proposer → memory_summarizer`` edge — never up to the run loop
-as a chain-halting exception (ADR-0009 reserves that for Roles with no
-upstream correction signal).
+shapes flow as :class:`AbandonSignal` directly to the workflow
+boundary, where the run loop pattern-matches on the terminal — never
+up to the run loop as a chain-halting exception (ADR-0009 reserves
+that for Roles with no upstream correction signal).
 """
 
 

@@ -249,9 +249,8 @@ class _PlannerRunnerWithMemory:
 
     On every planner invocation, projects ``ctx.prior_terminal`` into the
     memory files (deterministic, no LLM). Then delegates to the inner
-    runner. Memory is planner-internal state per ADR-0008 — there is no
-    separate memory_summarizer hook; memory becomes a working cache that
-    informs the next planning call.
+    runner. Memory is planner-internal state per ADR-0008 — a working
+    cache that informs the next planning call.
     """
 
     # ``RoleRunner`` declares this as a ``ClassVar``. The inner runner's

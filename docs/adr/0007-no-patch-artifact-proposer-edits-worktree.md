@@ -66,9 +66,9 @@ The proposer emits `ProposerResult`:
 ```python
 class ProposerResult(BaseModel):
     rationale: str
-    # Free-text. Consumed by memory_summarizer and the commit envelope.
-    # Not consumed by the Check stage — mechanical and critic checks
-    # both read the diff directly.
+    # Free-text. Consumed by the success/failure evaluators and the commit
+    # envelope. Not consumed by the Check stage — mechanical and critic
+    # checks both read the diff directly.
 ```
 
 `ProposerOutput.proposer_result: ProposerResult | None` carries the
@@ -134,7 +134,7 @@ These are constraints to keep this ADR aligned with the runner seam
 (`docs/runner.PRD.md`, ADR-0006):
 
 1. **Do not fatten `ProposerResult` beyond a rationale.** Adding fields
-   the Check stage or memory_summarizer "might want" recreates the
+   the Check stage or downstream evaluators "might want" recreates the
    transcription tax `Patch` imposed and burdens subprocess runners.
    When a need arrives, that need names the field; until then,
    `rationale: str` is enough.
@@ -160,9 +160,8 @@ These are constraints to keep this ADR aligned with the runner seam
   rationale only. There is no `files_written`, no `change_description`,
   no other side-channel description of the change.
 - `ProposerOutput.proposer_result` carries it from the proposer Role to
-  the runner and onward; `success_evaluator`, `failure_evaluator`, and
-  `memory_summarizer` consume `ProposerResult.rationale` for the
-  experiment commit envelope.
+  the runner and onward; `success_evaluator` and `failure_evaluator`
+  consume `ProposerResult.rationale` for the experiment commit envelope.
 - `ExperimentRecord.change_description` and `hypothesis` are sourced
   from the planner's hypothesis and the proposer's rationale.
 - The critic LLM (`agents/proposer_critic.py`, invoked by adapters from

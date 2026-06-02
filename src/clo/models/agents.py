@@ -40,8 +40,8 @@ class ProposerResult(BaseModel):
 
     Per ADR-0007, the proposer edits the iteration worktree directly via
     skills; the diff is the source of truth for *what* changed, the rationale
-    for *why*. Consumed by memory_summarizer and the commit envelope; the
-    proposer-critic does not consume it (it reads the diff).
+    for *why*. Consumed by the success/failure evaluators and the commit
+    envelope; the proposer-critic does not consume it (it reads the diff).
     """
 
     rationale: str = ""
@@ -56,8 +56,3 @@ class FailedDirection(BaseModel):
     title: str
     body: str
     reason: str = ""
-
-
-class MemoryUpdate(BaseModel):
-    lessons: list[Lesson] = Field(default_factory=list)
-    failed_directions: list[FailedDirection] = Field(default_factory=list)

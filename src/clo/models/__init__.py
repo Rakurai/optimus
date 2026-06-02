@@ -1,7 +1,6 @@
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
-    MemoryUpdate,
     ProposerResult,
 )
 from clo.models.cli import CLIError
@@ -42,7 +41,6 @@ __all__ = [
     "ExperimentRecord",
     "FailureAnalysis",
     "Manifest",
-    "MemoryUpdate",
     "ObjectiveConfig",
     "OptimizerConfig",
     "Policy",

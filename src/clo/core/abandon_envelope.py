@@ -4,8 +4,8 @@ Abandoned iterations serialize their full diagnostic payload as a fenced
 JSON block in the commit body, keyed on the ``reason`` discriminator. The
 ``CLO-Outcome: abandoned`` and ``CLO-Abandoned: <reason>`` trailers continue
 to live alongside the JSON for cheap routing — the JSON carries the
-structured detail that ``clo show``, ``clo history``, ``memory_summarizer``,
-and forensic tooling consume programmatically.
+structured detail that ``clo show``, ``clo history``, and forensic
+tooling consume programmatically.
 
 Transient-error reasons are explicitly **not** part of this union — those
 halt the chain (issue #17) and never produce abandoned commits.

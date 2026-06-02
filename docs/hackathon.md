@@ -124,13 +124,14 @@ the Agent Framework graph. The workflow always completes linearly; the outer
 loop decides whether to commit.
 
 **Impact**: This is a reasonable design choice — the outer loop owns git
-state, so it should own the commit decision. But it means the workflow graph
-doesn't represent the full decision structure. The `memory_summarizer`
-executor always runs, even when the experiment will be rejected.
+state, so it should own the commit decision. The workflow yields one of
+three typed terminals (`SuccessEvalOutput | FailureEvalOutput |
+AbandonSignal`); the run loop's terminal dispatch performs the
+conditional finalization the hackathon's branch did, off the workflow
+graph.
 
-**Recommendation**: Minor. Consider short-circuiting the memory summarizer
-when the evaluator reports failure, or have it produce a `FailedDirection`
-entry only.
+**Recommendation**: None. The decision structure lives in the run loop
+where the persistence concerns it gates already live (ADR-0010).
 
 ### 6. Explicit "no raw OCR" design decision
 
@@ -191,5 +192,4 @@ is likely the right call for v0.1 — auto-generated skills are a v2+ concern
 | High | Surface detail breakdowns in the failure analyst prompt | Small |
 | Medium | Ship `clo.eval_utils` with `flatten_json` and `field_level_f1` | Small |
 | Medium | Pass structured `FailureAnalysis` fields explicitly to experiment planner | Small |
-| Low | Short-circuit memory summarizer on evaluation failure | Trivial |
 | Low | Consider "lean mode" policy toggle for token-constrained runs | Medium |

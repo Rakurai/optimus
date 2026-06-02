@@ -190,7 +190,7 @@ class PlatformAdapter(Protocol):
         — e.g. PII scrubbing only for ``success_evaluator`` and
         ``failure_evaluator`` outputs, leaving planner/proposer outputs
         untouched. Returning a non-identity transform for every role is
-        almost always wrong: validator and memory_summarizer outputs feed
+        almost always wrong: evaluator and planner outputs feed
         downstream logic that may rely on agent-supplied structure.
 
         The hook is the optimus-side enforcement point for the

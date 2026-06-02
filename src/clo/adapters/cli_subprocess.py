@@ -100,7 +100,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
             return EvaluationResult.model_validate_json(raw)
         return EvaluationResult(aggregate_metrics={})
 
-    # --- subprocess plumbing (formerly CLIProcessAdapter) -----------------
+    # --- subprocess plumbing -----------------------------------------------
 
     def _run_runner_script(self, plugin_dir: Path, config: ExecutionConfig) -> RunnerOutput:
         """Execute clo/runner.py and return its raw output."""

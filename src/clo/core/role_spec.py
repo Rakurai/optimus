@@ -1,7 +1,7 @@
 """Uniform driver for :class:`~clo.models.role_spec.RoleSpec` execution.
 
 Every LLM-mediated workflow Role flows through :func:`drive_role`. The
-driver owns the mechanical wiring that used to be repeated per executor:
+driver owns the mechanical wiring shared across every executor:
 resolve the per-Role runner, build the skill set and dynamic prompt,
 register the Role's Check stages, run the shared role loop, then map the
 outcome to one of three uniform shapes:
