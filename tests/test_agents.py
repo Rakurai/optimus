@@ -160,11 +160,17 @@ class TestExperimentPlannerExecutor:
         assert result.stop_recommendation is True
         assert result.stop_reason == "Metrics have converged"
 
-    def test_handles_none_response_emits_planner_malformed(self, tmp_path: Path) -> None:
-        """An empty/malformed planner response burns out the schema-retry loop
-        and dispatches a ``planner_malformed`` AbandonSignal (PRD #17 Slice 2)."""
+    def test_handles_none_response_raises_role_halt(self, tmp_path: Path) -> None:
+        """An empty/malformed planner response halts the chain (ADR-0009).
+
+        The planner has no upstream correction signal, so its
+        :class:`RoleSpec` declares ``schema_burnout="halt"``. The driver
+        raises :class:`clo.core.role_spec.RoleHalt` rather than emitting
+        an ``AbandonSignal`` — the run loop catches it alongside
+        :class:`TransientCallError` and exits with code 2 without
+        consuming a ``max_abandoned_iterations`` slot.
+        """
         msg = _make_iteration_input(tmp_path)
-        # Tighten the cap so the test exercises burnout quickly.
         msg.policy.stop_conditions.schema_retry_cap = 1
         ctx = MockContext()
         mock_client = _mock_agent_for(ExperimentPlan(hypothesis="dummy"))
@@ -172,18 +178,17 @@ class TestExperimentPlannerExecutor:
             return_value=MagicMock(value=None, text="")
         )
 
-        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
-            asyncio.run(experiment_planner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        result = ctx.messages[0]
-        from clo.messages import AbandonSignal
+        from clo.core.role_spec import RoleHalt
         from clo.models.abandon_envelope import RoleMalformedPayload
 
-        assert isinstance(result, AbandonSignal)
-        assert isinstance(result.envelope, RoleMalformedPayload)
-        assert result.envelope.reason == "planner_malformed"
-        # cap=1 → 2 attempts before burnout.
-        assert result.envelope.retry_count == 1
+        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
+            with pytest.raises(RoleHalt) as excinfo:
+                asyncio.run(experiment_planner_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        assert excinfo.value.role == "experiment_planner"
+        assert isinstance(excinfo.value.envelope, RoleMalformedPayload)
+        assert excinfo.value.envelope.reason == "planner_malformed"
+        assert ctx.messages == []
 
 
 class TestPatchProposerExecutor:

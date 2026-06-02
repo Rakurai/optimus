@@ -34,7 +34,6 @@ from clo.adapters.base import AgentRole, PlatformAdapter
 from clo.agents.context import RepairContextProvider
 from clo.agents.factory import load_role_instructions
 from clo.agents.prompts import (
-    build_experiment_planner_prompt,
     build_failure_evaluator_prompt,
     build_memory_summarizer_prompt,
     build_patch_proposer_prompt,
@@ -56,6 +55,7 @@ from clo.core.role_loop import (
     RoleSchemaBurnout,
     run_role_loop,
 )
+from clo.core.role_spec import drive_role
 from clo.llm import TransientCallError
 from clo.messages import (
     AbandonSignal,
@@ -84,6 +84,7 @@ from clo.models.agents import (
 )
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord
+from clo.models.role_spec import RoleSpec
 from clo.role_runner import reconcile_skills
 from clo.skills.history_explorer import build_history_explorer_specs
 from clo.skills.memory_reader import build_memory_reader_specs
@@ -253,58 +254,106 @@ def _build_analysis_skill_specs(iteration_ctx: IterationContext) -> list[SkillSp
 # ----------------------------------------------------------------------
 
 
+async def run_role_executor(
+    spec: RoleSpec,
+    msg: object,
+    ctx: WorkflowContext[Any, Any],
+    iteration_ctx: IterationContext,
+) -> object:
+    """Drive ``spec`` and emit its outcome over the workflow edge.
+
+    A thin wrapper around :func:`~clo.core.role_spec.drive_role` for
+    Roles whose executor body is purely "drive the spec and forward the
+    result." :class:`AbandonSignal` outcomes route to the next executor
+    by the same ``send_message`` channel as the success-path message —
+    the workflow graph's typed edge predicates dispatch on the message
+    type.
+
+    Returns the ``drive_role`` outcome so callers that need to inspect
+    it post-emission (e.g. for additional state-bag bookkeeping) can do
+    so without re-running the Role.
+    """
+    adapter = cast(PlatformAdapter, iteration_ctx.adapter)
+    extra_provider_text = await _resolve_adapter_provider_text(
+        adapter, cast(AgentRole, spec.role), iteration_ctx, msg
+    )
+    outcome = await drive_role(
+        spec,
+        msg,
+        iteration_ctx,
+        extra_provider_text=extra_provider_text,
+    )
+    if isinstance(outcome, AbandonSignal):
+        await ctx.send_message(outcome)
+        return outcome
+    emit = spec.output_builder(outcome, iteration_ctx)
+    processed = adapter.post_process(spec.role, iteration_ctx, emit)
+    await ctx.send_message(processed)
+    return outcome
+
+
+async def _resolve_adapter_provider_text(
+    adapter: PlatformAdapter,
+    role: AgentRole,
+    iteration_ctx: IterationContext,
+    msg: object,
+) -> str:
+    """Resolve the adapter's per-Role :class:`ContextProvider` to text.
+
+    The five ``context_provider_for_*`` adapter methods stay role-
+    enumerated until the Protocol-collapse slice lands; this helper
+    dispatches on ``role`` so each :func:`run_role_executor` call site
+    stays uniform.
+    """
+    # ``msg`` flows through to the adapter as the typed inbound-edge
+    # message; each branch's cast asserts the contract enumerated in the
+    # ``context_provider_for_*`` Protocol method.
+    provider: ContextProvider | None = None
+    if role == "experiment_planner":
+        provider = adapter.context_provider_for_planner(iteration_ctx, cast(IterationInput, msg))
+    elif role == "patch_proposer":
+        provider = adapter.context_provider_for_proposer(
+            iteration_ctx, cast("PlanResult | RepairRequest", msg)
+        )
+    elif role == "success_evaluator":
+        provider = adapter.context_provider_for_success_evaluator(
+            iteration_ctx, cast(EvalOutput, msg)
+        )
+    elif role == "failure_evaluator":
+        provider = adapter.context_provider_for_failure_evaluator(
+            iteration_ctx, cast(RouterOutput, msg)
+        )
+    elif role == "memory_summarizer":
+        provider = adapter.context_provider_for_memory_summarizer(
+            iteration_ctx,
+            cast("SuccessEvalOutput | FailureEvalOutput | AbandonSignal", msg),
+        )
+    return await _resolve_provider_text([provider] if provider is not None else [])
+
+
 @executor(id="experiment_planner")
 async def experiment_planner_executor(
     msg: IterationInput, ctx: WorkflowContext[PlanResult | AbandonSignal]
 ) -> None:
+    """Thin shell over :func:`run_role_executor` (PRD #41 / ADR-0009).
+
+    Planner schema burnout raises :class:`~clo.core.role_spec.RoleHalt`
+    inside :func:`drive_role` and bubbles past the workflow boundary up
+    to the run loop; the executor never sees an ``AbandonSignal`` from
+    a malformed planner, only the rare adapter-side burnout.
+    """
     iteration_ctx = store_iteration_context(ctx, msg)
-    role: AgentRole = "experiment_planner"
-
-    adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    runner = _resolve_runner(adapter, role)
-
-    skills = _build_analysis_skill_specs(iteration_ctx)
-    dynamic_prompt = build_experiment_planner_prompt(iteration_ctx)
-    adapter_provider = adapter.context_provider_for_planner(iteration_ctx, msg)
-    provider_text = await _resolve_provider_text(
-        [adapter_provider] if adapter_provider is not None else []
-    )
-
-    run_agent = _build_role_invoker(
-        role=role,
-        runner=runner,
-        base_dynamic_prompt=dynamic_prompt,
-        base_provider_text=provider_text,
-        skills=skills,
-        response_format=ExperimentPlan,
-        iteration_ctx=iteration_ctx,
-        trigger="Propose the next experiment.",
-    )
-
-    outcome = await _drive_schema_only_role(
-        run_agent=run_agent,
-        iteration_ctx=iteration_ctx,
-        response_format=ExperimentPlan,
-        role_reason="planner_malformed",
-    )
-    if isinstance(outcome, AbandonSignal):
-        await ctx.send_message(outcome)
-        ctx.set_state(_REPAIR_ATTEMPTS_KEY, 0)
-        return
-
-    plan = outcome
-    raw_plan_result = PlanResult(
-        experiment_plan=plan,
-        stop_recommendation=plan.stop_recommendation,
-        stop_reason=plan.stop_reason or "",
-    )
-    processed = adapter.post_process(role, iteration_ctx, raw_plan_result)  # type: ignore[arg-type]
-    plan_result = cast(PlanResult, processed)
-
-    ctx.set_state(_PLAN_STATE_KEY, plan_result.experiment_plan)
     ctx.set_state(_REPAIR_ATTEMPTS_KEY, 0)
 
-    await ctx.send_message(plan_result)
+    from clo.workflow.role_specs import PLANNER_SPEC
+
+    outcome = await run_role_executor(PLANNER_SPEC, msg, ctx, iteration_ctx)
+    if isinstance(outcome, AbandonSignal):
+        return
+    # Downstream executors read the plan back from the state-bag slot;
+    # store the parsed value (post-processing mutates the emitted
+    # PlanResult, which is what other executors observe via the edge).
+    ctx.set_state(_PLAN_STATE_KEY, outcome)
 
 
 @executor(id="patch_proposer")

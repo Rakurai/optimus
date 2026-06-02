@@ -223,6 +223,7 @@ Pydantic v2 data models shared across all layers. No behavior, no imports from o
 | `evaluation.py` | `EvaluationResult`, `RunnerOutput`, `ExecutionConfig`, `ValidationError` |
 | `agents.py` | `FailureAnalysis`, `SuccessAnalysis`, `ExperimentPlan`, `ProposerResult`, `MemoryUpdate`, `Lesson`, `FailedDirection` |
 | `abandon_envelope.py` | `AbandonedEnvelope` discriminated union: `ProposerCheckBurnoutPayload \| RepairBurnoutPayload \| RoleMalformedPayload` |
+| `role_spec.py` | `RoleSpec` — declarative description of an LLM-mediated workflow Role (response shape, skills builder, prompt builder, Check stages, schema-burnout policy, fallback factory). Pydantic invariants enforce `checks` ↔ `check_burnout_envelope` and `schema_burnout=="fallback"` ↔ `fallback_factory`. |
 | `cli.py` | `CLIError` |
 
 ### Core (`src/clo/core/`)
@@ -234,6 +235,7 @@ Deterministic orchestration. No `agents/`, `skills/`, or `workflow/` imports.
 - **`experiment_history.py`** — Pure parsing and derivation logic. Parses commit messages into `ExperimentRecord`s, derives best experiment from history (filtering abandoned commits out of selection), computes stall count. No I/O.
 - **`abandon_envelope.py`** — Codec for the abandoned-iteration commit body: writes the typed `AbandonedEnvelope` as a fenced JSON block (`clo-abandon-envelope`) and parses it back. The `CLO-Abandoned: <reason>` trailer lives alongside for cheap routing.
 - **`role_loop.py`** — Generic agent + retry-with-Feedback state machine shared by every LLM role. Returns `RolePassed | RoleSchemaBurnout | RoleCheckBurnout`. Schema-only roles register `checks=()`; the proposer executor registers its two Check stages (framework-floor mechanical pre-check + adapter umbrella critic) directly at the call site — there is no separate proposer loop module.
+- **`role_spec.py`** — Uniform driver for `RoleSpec`-described Roles. `drive_role(spec, msg, ctx)` resolves the runner via `adapter.role_runner(spec.role)`, builds skills + dynamic prompt, runs `run_role_loop`, and maps the outcome to `T | AbandonSignal` — except `schema_burnout="halt"`, which raises `RoleHalt`. The exception lives here; the run loop catches it alongside `TransientCallError`.
 - **`proposer_precheck.py`** — Surface compliance and syntax checks (`check_surface_compliance`, `check_syntax`). Used both by the proposer Role's framework-floor check stage and by the `patch_validator` skill that the proposer agent calls inline.
 - **`plugin_context.py`** — Loads manifest/policy from disk, resolves plugin paths, finds experiment branches. Used by CLI commands and the run loop.
 - **`secrets.py`** — Loads env vars, scopes secrets for plugin subprocess, redacts in logs.
@@ -268,6 +270,8 @@ IterationInput → [① experiment_planner] → PlanResult ───────
                                                   ▼
                                               IterationOutput
 ```
+
+Trivial Roles (today: `experiment_planner`) drive through the spec primitive: their executor is a thin shell that calls `run_role_executor(SPEC, msg, ctx, iteration_ctx)` (defined in `workflow/executors.py`), which in turn calls `drive_role` (`core/role_spec.py`) and emits the result over `WorkflowContext.send_message`. The planner's `RoleSpec` lives in `workflow/role_specs.py`; its `schema_burnout="halt"` policy raises `RoleHalt` past the workflow boundary — operators see a typed `RoleHalt` payload on `RunResult.halt` and exit code 2 (ADR-0009). Other Roles still register their own retry / Check wiring inline; they migrate onto the `RoleSpec` seam in subsequent slices.
 
 Any LLM role can short-circuit straight to `memory_summarizer` by emitting an `AbandonSignal` (typed edge predicate `isinstance(msg, AbandonSignal)`) when its schema-retry budget burns out. Constant-for-the-iteration state lives in `IterationContext` via the `WorkflowContext` state bag (single instance per run, retrieved by `get_iteration_context`). Adapter hooks receive `IterationContext` directly as their context argument — no narrower `RunContext` wrapper.
 
@@ -508,10 +512,11 @@ adapters inherit these whether they want to or not:
 | Category | Trigger | Behavior |
 |---|---|---|
 | **Proposer Check failure** | Mechanical objection (surface / syntax) or adapter-critic feedback inside `proposer_check_retry_cap` | Same retry budget; first non-`None` Feedback wins. On burnout: abandoned commit with `CLO-Abandoned: proposer_check_burnout` and a `ProposerCheckBurnoutPayload` body. |
-| **Role schema-burnout** | An LLM role's structured output never parses across `schema_retry_cap` retries | Abandoned commit with `CLO-Abandoned: <role>_malformed` and a `RoleMalformedPayload` body carrying `last_raw_output` + `retry_count`. |
+| **Role schema-burnout (abandon)** | A Role with `schema_burnout="abandon"` (proposer / success_evaluator / failure_evaluator / memory_summarizer) exhausts `schema_retry_cap` | Abandoned commit with `CLO-Abandoned: <role>_malformed` and a `RoleMalformedPayload` body carrying `last_raw_output` + `retry_count`. |
 | **Execution failure** | Runner timeout, non-zero exit, no comparable output | Routed to `failure_evaluator`. Decides: `repair` (back to proposer with `RepairRequest`, ≤ `repair_attempts_cap`) or `revise` (committed with `CLO-Outcome: revise`). |
 | **Repair burnout** | Repair attempts exceed `repair_attempts_cap` | Abandoned commit with `CLO-Abandoned: repair_burnout` and a `RepairBurnoutPayload` body carrying the final `FailureAnalysis`. |
 | **Transient LLM failure** | Network, 5xx, auth, content-filter, rate-limit, transport timeout — exhausts `transient_retry_cap` retries with backoff | `classified_run` raises `TransientCallError`; the run loop halts the chain with exit code 2 and structured stderr. **Does not** consume `max_abandoned_iterations`. The proposer's adapter-side critic LLM is exempt — a transient there becomes Feedback prose to the next proposer attempt. |
+| **Role schema-burnout (halt)** | A Role with `schema_burnout="halt"` (today: `experiment_planner`) exhausts its schema-retry budget | `drive_role` raises `RoleHalt`; the run loop catches it alongside `TransientCallError` and surfaces a typed `RoleHalt` payload on `RunResult.halt`. Exit code 2, structured stderr (`code: role_halt`). **Does not** consume `max_abandoned_iterations` — the planner has no upstream correction signal, so retrying with similar context only burns budget (ADR-0009). |
 | **Infrastructure failure** | Git error, disk full | Abort run. Last committed experiment is the recovery point. |
 
 ---

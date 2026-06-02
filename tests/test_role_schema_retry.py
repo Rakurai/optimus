@@ -211,12 +211,8 @@ class TestSingleSchemaErrorRecovers:
 @pytest.mark.parametrize(
     ("executor_factory", "build_message", "expected_reason"),
     [
-        pytest.param(
-            "experiment_planner_executor",
-            "input",
-            "planner_malformed",
-            id="planner",
-        ),
+        # Planner schema burnout halts the chain (ADR-0009) — covered by
+        # ``tests/test_role_halt.py``, not by the AbandonSignal path here.
         pytest.param(
             "success_evaluator_executor",
             "eval_output",

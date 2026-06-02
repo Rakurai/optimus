@@ -316,14 +316,16 @@ class TestTransientHalt:
 
 
 class TestMalformedConsumesAbandonedSlots:
-    def test_persistent_planner_malformed_consumes_abandoned_budget(
-        self, plugin_repo: Path
-    ) -> None:
-        """A planner that always returns malformed output abandons every
-        iteration with ``planner_malformed`` and the run halts at
-        ``max_abandoned_iterations`` — schema-burnouts consume the abandoned
-        slot budget (PRD #17 Slice 2)."""
-        # Tighten the cap so the test runs quickly.
+    def test_persistent_planner_malformed_halts_chain(self, plugin_repo: Path) -> None:
+        """Planner schema burnout halts the chain (ADR-0009).
+
+        The planner has no upstream correction signal, so a persistently
+        malformed response would just waste budget on near-identical
+        retries. ``RunResult.halt`` carries a typed
+        :class:`~clo.core.run_loop.RoleHalt` payload, no abandoned-
+        iteration slot is consumed, and the CLI exits with code 2.
+        """
+        # Tight schema retry cap so the test runs quickly.
         policy_path = plugin_repo / "clo" / "policy.yaml"
         policy_path.write_text(
             policy_path.read_text() + "  max_abandoned_iterations: 2\n  schema_retry_cap: 0\n"
@@ -350,14 +352,17 @@ class TestMalformedConsumesAbandonedSlots:
         with patch("clo.role_runner.get_openai_client", return_value=client):
             result = optimize(config)
 
-        assert result.status == RunStatus.completed
-        assert "max_abandoned_iterations" in result.stop_reason
+        from clo.core.run_loop import RoleHalt as RoleHaltSignal
+
+        assert result.status == RunStatus.aborted
+        assert isinstance(result.halt, RoleHaltSignal)
+        assert result.halt.role == "experiment_planner"
+        assert result.halt.envelope.reason == "planner_malformed"
 
         branch = "clo/experiments/run-malformed-001"
         records = get_experiment_log(branch, cwd=plugin_repo)
-        abandons = [r for r in records if r.outcome == "abandoned"]
-        assert len(abandons) == 2
-        assert all(r.abandon_reason == "planner_malformed" for r in abandons)
+        # No abandoned commits — halt does not consume the abandoned budget.
+        assert [r for r in records if r.outcome == "abandoned"] == []
 
 
 class TestDeriveRunState:

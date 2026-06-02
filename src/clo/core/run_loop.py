@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated, Literal
 
 from pydantic import BaseModel
 from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
+from clo.core.abandon_envelope import AbandonedEnvelope
 from clo.core.experiment_history import derive_best_experiment, derive_stall_count
 from clo.core.git_ops import (
     add_and_commit,
@@ -27,6 +29,7 @@ from clo.core.git_ops import (
 )
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
+from clo.core.role_spec import RoleHalt as _RoleHaltExc
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
 from clo.llm import TransientCallError
 from clo.messages import IterationInput
@@ -45,7 +48,31 @@ class TransientHalt(BaseModel):
     structured stderr by ``optimize_cmd``.
     """
 
+    kind: Literal["transient"] = "transient"
     message: str
+
+
+class RoleHalt(BaseModel):
+    """Typed signal that a Role's schema burnout halted the chain (ADR-0009).
+
+    Symmetric with :class:`TransientHalt` — attached to
+    :attr:`RunResult.halt` so the CLI dispatches on the discriminated
+    union without string-matching ``stop_reason``. Surfaced when a
+    :class:`~clo.core.role_spec.RoleHalt` exception escapes the workflow
+    boundary; today the only Role with ``schema_burnout="halt"`` is
+    :data:`~clo.workflow.role_specs.PLANNER_SPEC`.
+
+    A halt does **not** consume a ``max_abandoned_iterations`` slot —
+    the budget covers recoverable model-output quality failures only,
+    never a Role with no upstream correction signal.
+    """
+
+    kind: Literal["role"] = "role"
+    role: str
+    envelope: AbandonedEnvelope
+
+
+HaltSignal = Annotated[TransientHalt | RoleHalt, PydField(discriminator="kind")]
 
 
 class RunResult(BaseModel):
@@ -56,7 +83,7 @@ class RunResult(BaseModel):
     best_experiment: ExperimentRecord | None = None
     best_metrics: dict[str, float] = PydField(default_factory=dict)
     experiments: list[ExperimentRecord] = PydField(default_factory=list)
-    halt: TransientHalt | None = None
+    halt: HaltSignal | None = None
 
 
 @dataclass
@@ -198,6 +225,30 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 best_metrics=best_experiment.metrics_after if best_experiment else {},
                 experiments=history,
                 halt=TransientHalt(message=str(exc)),
+            )
+        except _RoleHaltExc as exc:
+            # A Role with ``schema_burnout="halt"`` (today: the planner)
+            # could not produce parseable structured output across its
+            # retry budget. Symmetric with the transient-halt path —
+            # exits with code 2 and a typed payload, never consumes an
+            # abandoned-iteration slot (ADR-0009).
+            checkout_branch(original_branch, cwd=repo_path)
+            progress.emit(
+                ProgressEvent(
+                    run_id=run_id,
+                    phase="halt",
+                    message=f"Role {exc.role!r} produced no parseable output",
+                )
+            )
+            return RunResult(
+                run_id=run_id,
+                status=RunStatus.aborted,
+                stop_reason=(f"Role {exc.role!r} could not produce valid structured output"),
+                total_experiments=experiment_count,
+                best_experiment=best_experiment,
+                best_metrics=best_experiment.metrics_after if best_experiment else {},
+                experiments=history,
+                halt=RoleHalt(role=exc.role, envelope=exc.envelope),
             )
 
         if result is None:

@@ -43,18 +43,30 @@ def optimize_cmd(
 
     result = optimize(config)
     if result.halt is not None:
-        # Transient infrastructure failure halted the chain (PRD #17 Slice 1).
-        # Exit 2 so orchestration layers (cron, CI, runbooks) can distinguish
-        # infra problems from model-output problems (which would surface as
-        # `max_abandoned_iterations reached`). Dispatch on the typed `halt`
-        # field — no string matching on stop_reason.
-        message = result.halt.message
+        # The chain halted on an infrastructure or Role-level failure
+        # (PRD #17 Slice 1 / ADR-0009). Exit 2 so orchestration layers
+        # (cron, CI, runbooks) can distinguish halt-the-chain conditions
+        # from model-output quality failures (which would surface as
+        # ``max_abandoned_iterations reached``). Dispatch on the typed
+        # ``halt`` field — no string matching on ``stop_reason``.
+        from clo.core.run_loop import RoleHalt as _RoleHaltSignal
+
+        halt = result.halt
+        if isinstance(halt, _RoleHaltSignal):
+            code = "role_halt"
+            message = (
+                f"Role {halt.role!r} could not produce valid structured output "
+                f"({halt.envelope.reason})"
+            )
+        else:
+            code = "transient_halt"
+            message = halt.message
         if output == OutputFormat.json:
             from clo.models.cli import CLIError
 
-            err = CLIError(code="transient_halt", message=message)
+            err = CLIError(code=code, message=message)
             typer.echo(err.model_dump_json(), err=True)
         else:
-            typer.echo(f"Error: transient_halt: {message}", err=True)
+            typer.echo(f"Error: {code}: {message}", err=True)
         raise typer.Exit(code=2)
     output_result(result, output)
