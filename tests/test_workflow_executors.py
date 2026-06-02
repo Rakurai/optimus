@@ -365,8 +365,8 @@ class TestProposerCriticTransientExemption:
         # chain-halting exception, NOT a ``RoleMalformedPayload``). The
         # critic's transient failure is the model-quality bucket: the
         # proposer kept producing patches the critic could not advise on.
-        assert ctx.messages, "executor must emit a message"
-        signal = ctx.messages[0]
+        assert ctx.outputs, "executor must yield an abandon terminal"
+        signal = ctx.outputs[0]
         assert isinstance(signal, AbandonSignal)
         assert isinstance(signal.envelope, ProposerCheckBurnoutPayload)
 
@@ -440,7 +440,7 @@ class TestProposerCriticTransientExemption:
                 )
             )
 
-        signal = ctx.messages[0]
+        signal = ctx.outputs[0]
         assert isinstance(signal, AbandonSignal)
         assert not isinstance(signal.envelope, RoleMalformedPayload)
         assert isinstance(signal.envelope, ProposerCheckBurnoutPayload)

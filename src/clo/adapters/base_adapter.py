@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import abc
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from pydantic import BaseModel
 
@@ -28,21 +28,20 @@ from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutpu
 from clo.models.manifest import Manifest
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from agent_framework import ContextProvider
 
     from clo.messages import (
-        AbandonSignal,
         EvalOutput,
-        FailureEvalOutput,
         IterationContext,
         IterationInput,
         PlanResult,
         RepairRequest,
         RouterOutput,
-        SuccessEvalOutput,
     )
     from clo.models.agents import ExperimentPlan
-    from clo.role_runner import RoleRunner
+    from clo.role_runner import RoleRunner, SkillSpec
 
 
 RUNNER_STREAM_TRACE_LIMIT = 500
@@ -107,13 +106,6 @@ class BasePlatformAdapter(abc.ABC):
     ) -> ContextProvider | None:
         return None
 
-    def context_provider_for_memory_summarizer(
-        self,
-        _ctx: IterationContext,
-        _msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
-    ) -> ContextProvider | None:
-        return None
-
     def proposer_precheck(
         self, _diff_text: str, _ctx: IterationContext
     ) -> list[ProposerCheckObjection]:
@@ -147,13 +139,26 @@ class BasePlatformAdapter(abc.ABC):
         return agent_output
 
     def role_runner(self, role: AgentRole) -> RoleRunner:
-        """Return a :class:`DefaultRoleRunner` (lazily cached per Role)."""
+        """Return a :class:`DefaultRoleRunner` (lazily cached per Role).
+
+        For ``experiment_planner``, the returned runner wraps the default
+        runner with a deterministic memory-pre-step: it projects
+        ``ctx.prior_terminal`` (set by the run loop, ADR-0008) into
+        ``lessons.md`` / ``failed_directions.md`` under the plugin's memory
+        directory before delegating to the LLM. Subclasses that override
+        the planner's runner pick up the memory write themselves; the
+        framework holds no opinion about memory file format.
+        """
         from clo.role_runner import DefaultRoleRunner
 
         if role not in self._runner_cache:
             # Use the kebab-case role identifier as the agent display name —
             # it's what observability tooling and ADR-0003 test mocks key on.
-            self._runner_cache[role] = DefaultRoleRunner(agent_name=role.replace("_", "-"))
+            inner = DefaultRoleRunner(agent_name=role.replace("_", "-"))
+            if role == "experiment_planner":
+                self._runner_cache[role] = _PlannerRunnerWithMemory(inner)
+            else:
+                self._runner_cache[role] = inner
         return self._runner_cache[role]
 
     def describe_runner_output(self, output: RunnerOutput) -> str:
@@ -205,3 +210,100 @@ class BasePlatformAdapter(abc.ABC):
     ) -> EvaluationResult:
         """Score a run's output. Called only on the success path."""
         ...
+
+
+# ----------------------------------------------------------------------
+# Planner runner with deterministic memory pre-step (ADR-0008).
+# ----------------------------------------------------------------------
+
+
+def _project_prior_terminal_to_memory(repo_path: Path, prior_terminal: object) -> None:
+    """Project the prior iteration's terminal into ``lessons.md`` / ``failed_directions.md``.
+
+    Pure default-adapter behaviour — the framework neither defines the
+    file format nor enforces this projection on external adapters. ADR-0008
+    makes memory planner-internal state; this helper is what the default
+    planner runner does as its pre-step before the LLM call.
+    """
+    # Local imports keep the layer boundary clean — adapters may not import
+    # from ``messages`` at module-load time (the messages module pulls in
+    # workflow types transitively).
+    from clo.core.git_ops import append_failed_directions, append_lessons
+    from clo.messages import AbandonSignal, FailureEvalOutput, SuccessEvalOutput
+    from clo.models.agents import FailedDirection, Lesson
+
+    if isinstance(prior_terminal, SuccessEvalOutput):
+        success = prior_terminal.success_analysis
+        title = f"Successful: {prior_terminal.plan.hypothesis[:50]}"
+        append_lessons(repo_path, [Lesson(title=title, body=success.lesson)])
+        return
+
+    if isinstance(prior_terminal, FailureEvalOutput):
+        failure = prior_terminal.failure_analysis
+        revise_dir = failure.revise_direction or failure.diagnosis
+        title = f"Failed: {prior_terminal.plan.hypothesis[:50]}"
+        append_failed_directions(
+            repo_path,
+            [FailedDirection(title=title, body=failure.diagnosis, reason=revise_dir)],
+        )
+        return
+
+    if isinstance(prior_terminal, AbandonSignal):
+        from clo.models.abandon_envelope import envelope_diagnosis
+
+        envelope = prior_terminal.envelope
+        reason = envelope.reason
+        diagnosis = envelope_diagnosis(envelope) or "(no diagnosis)"
+        append_failed_directions(
+            repo_path,
+            [
+                FailedDirection(
+                    title=f"[abandoned: {reason}]",
+                    body=diagnosis,
+                    reason=reason,
+                )
+            ],
+        )
+
+
+class _PlannerRunnerWithMemory:
+    """Wraps a :class:`RoleRunner`; threads memory writes before delegating.
+
+    On every planner invocation, projects ``ctx.prior_terminal`` into the
+    memory files (deterministic, no LLM). Then delegates to the inner
+    runner. Memory is planner-internal state per ADR-0008 — there is no
+    separate memory_summarizer hook; memory becomes a working cache that
+    informs the next planning call.
+    """
+
+    # ``RoleRunner`` declares this as a ``ClassVar``. The inner runner's
+    # alias set is fixed at construction time, so seeding it on the wrapper
+    # class via ``__init_subclass__``-style assignment from ``__init__`` would
+    # break the Protocol; instead we mirror the inner runner's set at the
+    # class level after construction by reassigning the class attribute.
+    supported_harness_aliases: ClassVar[set[str]] = set()
+
+    def __init__(self, inner: RoleRunner) -> None:
+        self._inner = inner
+        # Mirror the inner runner's alias set onto the wrapper class so
+        # ``reconcile_skills`` sees the same accept-list either way.
+        type(self).supported_harness_aliases = set(inner.supported_harness_aliases)
+
+    async def run_role[T: BaseModel](
+        self,
+        instructions: str,
+        dynamic_prompt: str,
+        skills: Sequence[SkillSpec],
+        response_format: type[T],
+        ctx: IterationContext,
+    ) -> T:
+        prior = getattr(ctx, "prior_terminal", None)
+        if prior is not None:
+            _project_prior_terminal_to_memory(ctx.repo_path, prior)
+        return await self._inner.run_role(
+            instructions=instructions,
+            dynamic_prompt=dynamic_prompt,
+            skills=skills,
+            response_format=response_format,
+            ctx=ctx,
+        )

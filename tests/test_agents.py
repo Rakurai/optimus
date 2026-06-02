@@ -31,7 +31,6 @@ from clo.models.policy import Policy
 from clo.workflow.executors import (
     experiment_planner_executor,
     failure_evaluator_executor,
-    memory_summarizer_executor,
     patch_proposer_executor,
     success_evaluator_executor,
 )
@@ -40,7 +39,6 @@ from clo.messages import (
     EvalOutput,
     FailureEvalOutput,
     IterationInput,
-    IterationOutput,
     PlanResult,
     ProposerOutput,
     RepairRequest,
@@ -284,7 +282,7 @@ class TestPatchProposerExecutor:
         with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-        result = ctx.messages[0]
+        result = ctx.outputs[0]
         assert isinstance(result, AbandonSignal)
         from clo.models.abandon_envelope import RoleMalformedPayload
 
@@ -315,8 +313,8 @@ class TestSuccessEvaluatorExecutor:
         with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-        assert len(ctx.messages) == 1
-        result = ctx.messages[0]
+        assert len(ctx.outputs) == 1
+        result = ctx.outputs[0]
         assert isinstance(result, SuccessEvalOutput)
         assert result.success_analysis.lesson == "Adding structure worked well."
         assert result.proposer_result is proposer_result
@@ -344,7 +342,7 @@ class TestSuccessEvaluatorExecutor:
         with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-        result = ctx.messages[0]
+        result = ctx.outputs[0]
 
         assert isinstance(result, AbandonSignal)
         from clo.models.abandon_envelope import RoleMalformedPayload
@@ -412,7 +410,7 @@ class TestFailureEvaluatorExecutor:
         with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-        result = ctx.messages[0]
+        result = ctx.outputs[0]
         assert isinstance(result, FailureEvalOutput)
         assert result.failure_analysis.repair_target == "revise"
 
@@ -440,7 +438,7 @@ class TestFailureEvaluatorExecutor:
         with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-        result = ctx.messages[0]
+        result = ctx.outputs[0]
         # Burnout → AbandonSignal, not repair loop or commit.
         assert isinstance(result, AbandonSignal)
         assert result.envelope.reason == "repair_burnout"
@@ -471,7 +469,7 @@ class TestFailureEvaluatorExecutor:
         with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-        result = ctx.messages[0]
+        result = ctx.outputs[0]
         from clo.models.abandon_envelope import RoleMalformedPayload
 
         assert isinstance(result, AbandonSignal)
@@ -479,200 +477,6 @@ class TestFailureEvaluatorExecutor:
         assert result.envelope.reason == "failure_evaluator_malformed"
         # cap=1 → 2 attempts before burnout.
         assert result.envelope.retry_count == 1
-
-
-class TestMemorySummarizerExecutor:
-    """Exercise the executor with the LLM summarizer stubbed to ``None``.
-
-    The fallback path (``_fallback_memory_update``) renders the deterministic
-    update; these tests verify outcome routing and record construction. The
-    one test that exercises the LLM agent (``test_summarizer_agent_invoked_when_llm_available``)
-    patches at the factory boundary instead.
-    """
-
-    def test_success_eval_produces_lesson(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        proposer_result = ProposerResult(
-            rationale="Improved prompt",
-        )
-        eval_result = EvaluationResult(aggregate_metrics={"f1": 0.90, "latency": 200.0})
-        msg = SuccessEvalOutput(
-            success_analysis=SuccessAnalysis(
-                lesson="Structure helps.",
-                success_summary="Went from 0.85 to 0.90.",
-            ),
-            proposer_result=proposer_result,
-            evaluation_result=eval_result,
-        )
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("repair_attempts", 0)
-
-        with patch(
-            "clo.workflow.executors._run_memory_summarizer_agent",
-            new=AsyncMock(return_value=None),
-        ):
-            asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        assert len(ctx.outputs) == 1
-        output = ctx.outputs[0]
-        assert isinstance(output, IterationOutput)
-        assert output.experiment_record is not None
-        assert output.experiment_record.outcome == "success"
-        assert output.memory_update is not None
-        assert len(output.memory_update.lessons) > 0
-
-    def test_failure_eval_produces_failed_direction(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        proposer_result = ProposerResult(
-            rationale="Bad change",
-        )
-        msg = FailureEvalOutput(
-            failure_analysis=FailureAnalysis(
-                diagnosis="Wrong approach",
-                repair_target="revise",
-                revise_direction="Try something different",
-            ),
-            proposer_result=proposer_result,
-            runner_output=RunnerOutput(exit_code=1),
-        )
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("repair_attempts", 0)
-
-        with patch(
-            "clo.workflow.executors._run_memory_summarizer_agent",
-            new=AsyncMock(return_value=None),
-        ):
-            asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        output = ctx.outputs[0]
-        assert isinstance(output, IterationOutput)
-        assert output.experiment_record is not None
-        assert output.experiment_record.outcome == "revise"
-        assert output.memory_update is not None
-        assert len(output.memory_update.failed_directions) > 0
-
-    def test_no_patch_recommends_stop(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        msg = SuccessEvalOutput(
-            success_analysis=SuccessAnalysis(lesson="x", success_summary="y"),
-            proposer_result=None,
-            evaluation_result=EvaluationResult(aggregate_metrics={}),
-        )
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("repair_attempts", 0)
-
-        asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        output = ctx.outputs[0]
-        assert isinstance(output, IterationOutput)
-        assert output.stop_recommendation is True
-
-    def test_abandon_signal_emits_abandoned_iteration_output(self, tmp_path: Path) -> None:
-        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
-
-        inp = _make_iteration_input(tmp_path)
-        envelope = ProposerCheckBurnoutPayload(llm_prose="surface violation")
-        msg = AbandonSignal(envelope=envelope)
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-
-        with patch(
-            "clo.workflow.executors._run_memory_summarizer_agent",
-            new=AsyncMock(return_value=None),
-        ):
-            asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        output = ctx.outputs[0]
-        assert isinstance(output, IterationOutput)
-        assert output.kind == "abandoned"
-        assert output.abandon_envelope is envelope
-        assert output.experiment_record is None
-
-    def test_abandoned_outcome_produces_failed_direction_with_marker(self, tmp_path: Path) -> None:
-        """Abandoned iterations write to failed_directions.md with the [abandoned: <reason>] marker."""
-        from clo.models.abandon_envelope import RepairBurnoutPayload
-        from clo.models.agents import FailureAnalysis as _FA
-
-        inp = _make_iteration_input(tmp_path)
-        msg = AbandonSignal(
-            envelope=RepairBurnoutPayload(
-                final_failure=_FA(
-                    diagnosis="three repairs all failed",
-                    repair_target="repair",
-                ),
-                repair_attempts=3,
-            )
-        )
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-
-        with patch(
-            "clo.workflow.executors._run_memory_summarizer_agent",
-            new=AsyncMock(return_value=None),
-        ):
-            asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        output = ctx.outputs[0]
-        assert output.kind == "abandoned"
-        assert output.memory_update is not None
-        assert len(output.memory_update.failed_directions) >= 1
-        # Marker is the discriminator the planner reads to spot abandon patterns.
-        assert any(
-            d.title.startswith("[abandoned: repair_burnout]")
-            for d in output.memory_update.failed_directions
-        )
-
-    def test_summarizer_agent_invoked_when_llm_available(self, tmp_path: Path) -> None:
-        """When the LLM agent returns a MemoryUpdate, the executor uses it."""
-        inp = _make_iteration_input(tmp_path)
-        msg = SuccessEvalOutput(
-            success_analysis=SuccessAnalysis(lesson="x", success_summary="y"),
-            proposer_result=ProposerResult(rationale="ok"),
-            evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.9}),
-        )
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("repair_attempts", 0)
-
-        from clo.models.agents import Lesson, MemoryUpdate
-
-        canned = MemoryUpdate(lessons=[Lesson(title="LLM-derived", body="agent wrote this")])
-        mock_client = _mock_agent_for(canned)
-
-        with patch("clo.role_runner.get_openai_client", return_value=mock_client):
-            asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        output = ctx.outputs[0]
-        assert output.memory_update is not None
-        assert output.memory_update.lessons[0].title == "LLM-derived"
-        # Verify the agent was constructed (i.e. the role-specific provider was wired).
-        mock_client.as_agent.assert_called_once()
-
-    def test_repair_attempts_recorded_on_record(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        proposer_result = ProposerResult(rationale="Fixed after repair")
-        eval_result = EvaluationResult(aggregate_metrics={"f1": 0.88})
-        msg = SuccessEvalOutput(
-            success_analysis=SuccessAnalysis(lesson="took 2 repairs", success_summary="done"),
-            proposer_result=proposer_result,
-            evaluation_result=eval_result,
-        )
-        ctx = MockContext()
-        store_iteration_context(ctx, inp)
-        ctx.set_state("repair_attempts", 2)
-
-        with patch(
-            "clo.workflow.executors._run_memory_summarizer_agent",
-            new=AsyncMock(return_value=None),
-        ):
-            asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        output = ctx.outputs[0]
-        assert output.experiment_record is not None
-        assert output.experiment_record.repair_attempts == 2
 
 
 class TestCompositeContextProvider:
@@ -816,7 +620,7 @@ class TestProposerRoleCheckStage:
         ):
             asyncio.run(patch_proposer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-        result = ctx.messages[0]
+        result = ctx.outputs[0]
         assert isinstance(result, AbandonSignal)
         assert result.envelope.reason == "proposer_check_burnout"
         from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
@@ -1029,7 +833,7 @@ class TestPostProcessHook:
         with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
         assert ("success_evaluator", "SuccessEvalOutput") in adapter.calls
-        result = ctx.messages[0]
+        result = ctx.outputs[0]
         assert isinstance(result, SuccessEvalOutput)
         assert result.success_analysis.success_summary == "[scrubbed-success]"
 
@@ -1057,6 +861,6 @@ class TestPostProcessHook:
         with patch("clo.role_runner.get_openai_client", return_value=mock_client):
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
         assert ("failure_evaluator", "FailureEvalOutput") in adapter.calls
-        result = ctx.messages[0]
+        result = ctx.outputs[0]
         assert isinstance(result, FailureEvalOutput)
         assert result.failure_analysis.diagnosis == "[scrubbed-failure]"

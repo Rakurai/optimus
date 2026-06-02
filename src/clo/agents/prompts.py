@@ -19,21 +19,15 @@ from __future__ import annotations
 from importlib.resources import files
 from typing import TYPE_CHECKING
 
-from clo.core.abandon_envelope import (
-    AbandonedEnvelope,
-    ProposerCheckBurnoutPayload,
-    RepairBurnoutPayload,
-    RoleMalformedPayload,
-)
+# Re-export so existing callers (workflow specs, default-adapter memory
+# projection) reach the helper through the agents-prompts façade.
+from clo.models.abandon_envelope import envelope_diagnosis
 
 if TYPE_CHECKING:
     from clo.messages import (
-        AbandonSignal,
         EvalOutput,
-        FailureEvalOutput,
         IterationContext,
         RouterOutput,
-        SuccessEvalOutput,
     )
     from clo.models.agents import ExperimentPlan
 
@@ -42,9 +36,6 @@ _EXPERIMENT_PLANNER_USER_TMPL = _PROMPTS.joinpath("experiment_planner_user.md").
 _PATCH_PROPOSER_USER_TMPL = _PROMPTS.joinpath("patch_proposer_user.md").read_text()
 _SUCCESS_EVALUATOR_USER_TMPL = _PROMPTS.joinpath("success_evaluator_user.md").read_text()
 _FAILURE_EVALUATOR_USER_TMPL = _PROMPTS.joinpath("failure_evaluator_user.md").read_text()
-_MEMORY_SUCCESS_USER_TMPL = _PROMPTS.joinpath("memory_summarizer_success_user.md").read_text()
-_MEMORY_REVISE_USER_TMPL = _PROMPTS.joinpath("memory_summarizer_revise_user.md").read_text()
-_MEMORY_ABANDONED_USER_TMPL = _PROMPTS.joinpath("memory_summarizer_abandoned_user.md").read_text()
 
 
 def format_eval_details(details: dict[str, object] | None) -> str:
@@ -195,80 +186,12 @@ def build_failure_evaluator_prompt(
     )
 
 
-def envelope_diagnosis(envelope: AbandonedEnvelope) -> str:
-    """Render an abandon envelope as the free-prose ``diagnosis`` field that
-    the memory-summarizer prompt and the deterministic fallback marker use.
-
-    Each variant of the discriminated union owns slightly different fields;
-    this helper centralizes that rendering so callers never reach into the
-    union directly.
-    """
-    if isinstance(envelope, ProposerCheckBurnoutPayload):
-        return envelope.llm_prose
-    if isinstance(envelope, RepairBurnoutPayload):
-        return envelope.final_failure.diagnosis
-    if isinstance(envelope, RoleMalformedPayload):
-        snippet = envelope.last_raw_output[:200].replace("\n", " ").strip()
-        return (
-            f"{envelope.reason}: no parseable output (raw: {snippet})"
-            if snippet
-            else f"{envelope.reason}: no parseable output."
-        )
-    return ""
-
-
-def build_memory_summarizer_prompt(
-    msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
-    iteration_ctx: IterationContext,
-    plan: ExperimentPlan,
-) -> str:
-    """Render the per-outcome user-prompt for the memory_summarizer agent.
-
-    The outcome (success/revise/abandoned) is implicit in ``msg``'s type and
-    in the rendered prompt's contents — there is no separate per-outcome
-    context-provider class. A single ``IterationContextProvider`` wraps
-    whichever string this returns.
-    """
-    from clo.messages import AbandonSignal, FailureEvalOutput, SuccessEvalOutput
-
-    direction = iteration_ctx.policy.objective.direction.value
-    primary_metric = iteration_ctx.policy.objective.primary_metric
-
-    if isinstance(msg, SuccessEvalOutput):
-        proposer = msg.proposer_result
-        return _MEMORY_SUCCESS_USER_TMPL.format_map(
-            {
-                "primary_metric": primary_metric,
-                "direction": direction,
-                "baseline_metrics": iteration_ctx.baseline_eval.aggregate_metrics,
-                "result_metrics": msg.evaluation_result.aggregate_metrics,
-                "hypothesis": plan.hypothesis,
-                "rationale": proposer.rationale if proposer else "",
-                "lesson": msg.success_analysis.lesson,
-                "success_summary": msg.success_analysis.success_summary,
-            }
-        )
-
-    if isinstance(msg, FailureEvalOutput):
-        proposer = msg.proposer_result
-        analysis = msg.failure_analysis
-        return _MEMORY_REVISE_USER_TMPL.format_map(
-            {
-                "primary_metric": primary_metric,
-                "direction": direction,
-                "baseline_metrics": iteration_ctx.baseline_eval.aggregate_metrics,
-                "hypothesis": plan.hypothesis,
-                "rationale": proposer.rationale if proposer else "",
-                "diagnosis": analysis.diagnosis,
-                "revise_direction": analysis.revise_direction or analysis.diagnosis,
-            }
-        )
-
-    assert isinstance(msg, AbandonSignal)
-    # AbandonSignal — derive a free-prose diagnosis from the typed envelope.
-    return _MEMORY_ABANDONED_USER_TMPL.format_map(
-        {
-            "reason": msg.envelope.reason,
-            "diagnosis": envelope_diagnosis(msg.envelope) or "(no diagnosis)",
-        }
-    )
+__all__ = [
+    "build_experiment_planner_prompt",
+    "build_failure_evaluator_prompt",
+    "build_patch_proposer_prompt",
+    "build_success_evaluator_prompt",
+    "envelope_diagnosis",
+    "format_eval_details",
+    "format_proposer_feedback",
+]

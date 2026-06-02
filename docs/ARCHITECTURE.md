@@ -37,21 +37,20 @@ graph TB
         eval_exec["⑤ evaluation executor"]
         se_exec["⑥ success_evaluator executor"]
         fe_exec["⑦ failure_evaluator executor"]
-        ms_exec["⑧ memory_summarizer executor"]
 
         ep_exec -->|PlanResult| pp_exec
-        ep_exec -.->|AbandonSignal| ms_exec
+        ep_exec -.->|"yield AbandonSignal"| runloop_yield([yield IterationTerminal])
         pp_exec -->|ProposerOutput| run_exec
-        pp_exec -.->|AbandonSignal| ms_exec
+        pp_exec -.->|"yield AbandonSignal"| runloop_yield
         run_exec -->|RunOutput| router_exec
         router_exec -->|"RouterOutput(comparable)"| eval_exec
         eval_exec -->|EvalOutput| se_exec
-        se_exec -->|SuccessEvalOutput| ms_exec
-        se_exec -.->|AbandonSignal| ms_exec
+        se_exec -->|"yield SuccessEvalOutput"| runloop_yield
+        se_exec -.->|"yield AbandonSignal"| runloop_yield
         router_exec -->|"RouterOutput(¬comparable)"| fe_exec
         fe_exec -->|RepairRequest| pp_exec
-        fe_exec -->|FailureEvalOutput| ms_exec
-        fe_exec -.->|AbandonSignal| ms_exec
+        fe_exec -->|"yield FailureEvalOutput"| runloop_yield
+        fe_exec -.->|"yield AbandonSignal"| runloop_yield
     end
 
     subgraph Agents["Agent Layer"]
@@ -60,7 +59,6 @@ graph TB
         crit_agent["proposer_critic agent (advisory, adapter-side)"]
         se_agent["success_evaluator agent"]
         fe_agent["failure_evaluator agent"]
-        ms_agent["memory_summarizer agent"]
     end
 
     subgraph Skills["Skills Layer"]
@@ -91,7 +89,7 @@ graph TB
         exprec["ExperimentRecord"]
         evalres["EvaluationResult"]
         runout["RunnerOutput"]
-        agentmodels["FailureAnalysis / SuccessAnalysis / ExperimentPlan / ProposerResult / MemoryUpdate"]
+        agentmodels["FailureAnalysis / SuccessAnalysis / ExperimentPlan / ProposerResult"]
         envmodels["AbandonedEnvelope (ProposerCheckBurnoutPayload | RepairBurnoutPayload | RoleMalformedPayload)"]
     end
 
@@ -120,15 +118,13 @@ graph TB
     runloop --> envelope
     runloop --> secrets
     runloop --> progress
-    runloop -->|"builds IterationInput"| ep_exec
-    ms_exec -->|"yields IterationOutput"| runloop
+    runloop -->|"builds IterationInput\n(threads prior_terminal)"| ep_exec
 
     pp_exec --> roleloop
     pp_exec --> precheck
     ep_exec --> roleloop
     se_exec --> roleloop
     fe_exec --> roleloop
-    ms_exec --> roleloop
 
     ep_exec --> ep_agent
     pp_exec --> pp_agent
@@ -138,7 +134,6 @@ graph TB
     eval_exec --> cli_sub
     se_exec --> se_agent
     fe_exec --> fe_agent
-    ms_exec --> ms_agent
 
     ep_agent --> hist
     ep_agent --> memr
@@ -150,8 +145,6 @@ graph TB
     fe_agent --> memr
     se_agent --> hist
     se_agent --> memr
-    ms_agent --> hist
-    ms_agent --> memr
 
     hist --> gitops
     pv --> precheck
@@ -175,7 +168,6 @@ graph TB
     ep_exec --> default_runner
     se_exec --> default_runner
     fe_exec --> default_runner
-    ms_exec --> default_runner
     default_runner --> classified
     runloop --> manifest
     runloop --> policy
@@ -221,7 +213,7 @@ Pydantic v2 data models shared across all layers. No behavior, no imports from o
 | `policy.py` | `Policy`, `Objective`, `StopConditions`, `SurfaceConstraints`, optimizer settings |
 | `experiment.py` | `ExperimentRecord` — immutable record parsed from git commit trailers; `outcome: success \| revise \| abandoned` |
 | `evaluation.py` | `EvaluationResult`, `RunnerOutput`, `ExecutionConfig`, `ValidationError` |
-| `agents.py` | `FailureAnalysis`, `SuccessAnalysis`, `ExperimentPlan`, `ProposerResult`, `MemoryUpdate`, `Lesson`, `FailedDirection` |
+| `agents.py` | `FailureAnalysis`, `SuccessAnalysis`, `ExperimentPlan`, `ProposerResult`, `Lesson`, `FailedDirection` |
 | `abandon_envelope.py` | `AbandonedEnvelope` discriminated union: `ProposerCheckBurnoutPayload \| RepairBurnoutPayload \| RoleMalformedPayload` |
 | `role_spec.py` | `RoleSpec` — declarative description of an LLM-mediated workflow Role (response shape, skills builder, prompt builder, Check stages, schema-burnout policy). Pydantic invariants enforce `checks` ↔ `check_burnout_envelope`. |
 | `cli.py` | `CLIError` |
@@ -230,8 +222,8 @@ Pydantic v2 data models shared across all layers. No behavior, no imports from o
 
 Deterministic orchestration. No `agents/`, `skills/`, or `workflow/` imports.
 
-- **`run_loop.py`** — Outer loop driver. Derives run state from git history, checks stop conditions, creates worktrees, invokes the iteration workflow, commits results (or writes an abandoned envelope), writes memory.
-- **`git_ops.py`** — All git subprocess calls: branching, worktree lifecycle, commit with CLO trailers, raw commit retrieval, memory file I/O.
+- **`run_loop.py`** — Outer loop driver. Derives run state from git history, checks stop conditions, creates worktrees, invokes the iteration workflow, builds an `ExperimentRecord` from the workflow's terminal, commits the result (or writes an abandoned envelope). Threads `prior_terminal: IterationTerminal | None` through every `IterationInput`: the prior iteration's `SuccessEvalOutput | FailureEvalOutput | AbandonSignal`, or `None` on the first iteration. Memory writes are not a run-loop concern (ADR-0008).
+- **`git_ops.py`** — All git subprocess calls: branching, worktree lifecycle, commit with CLO trailers, raw commit retrieval, memory-file append helpers consumed by the default planner runner.
 - **`experiment_history.py`** — Pure parsing and derivation logic. Parses commit messages into `ExperimentRecord`s, derives best experiment from history (filtering abandoned commits out of selection), computes stall count. No I/O.
 - **`abandon_envelope.py`** — Codec for the abandoned-iteration commit body: writes the typed `AbandonedEnvelope` as a fenced JSON block (`clo-abandon-envelope`) and parses it back. The `CLO-Abandoned: <reason>` trailer lives alongside for cheap routing.
 - **`role_loop.py`** — Generic agent + retry-with-Feedback state machine shared by every LLM role. Returns `RolePassed | RoleSchemaBurnout | RoleCheckBurnout`. Schema-only roles register `checks=()`; the proposer executor registers its two Check stages (framework-floor mechanical pre-check + adapter umbrella critic) directly at the call site — there is no separate proposer loop module.
@@ -243,7 +235,7 @@ Deterministic orchestration. No `agents/`, `skills/`, or `workflow/` imports.
 
 ### Workflow (`src/clo/workflow/`)
 
-A single-iteration Agent Framework graph built by `build_iteration_workflow()`. Eight executors connected by typed dataclass messages:
+A single-iteration Agent Framework graph built by `build_iteration_workflow()`. Seven executors connected by typed dataclass messages; terminal executors yield an `IterationTerminal` (`SuccessEvalOutput | FailureEvalOutput | AbandonSignal`) directly to the outer loop via `WorkflowContext.yield_output`:
 
 ```
 IterationInput → [① experiment_planner] → PlanResult ─────────► [② patch_proposer]
@@ -262,19 +254,18 @@ IterationInput → [① experiment_planner] → PlanResult ───────
                                               [⑤ evaluation] → EvalOutput            [⑦ failure_evaluator]
                                                   │                                       │
                                                   ▼                                       ├── repair → RepairRequest → ②
-                                              [⑥ success_evaluator]                       └── revise / burnout
-                                                  │                                       │
-                                                  ▼                                       ▼
-                                              [⑧ memory_summarizer]  ←─────────────────────┘
-                                                  │
+                                              [⑥ success_evaluator]                       └── revise → yield FailureEvalOutput
+                                                  │                                          burnout → yield AbandonSignal
                                                   ▼
-                                              IterationOutput
+                                              yield SuccessEvalOutput / AbandonSignal
 ```
+
+Any LLM role can short-circuit by yielding an `AbandonSignal` when its schema-retry budget burns out (`schema_burnout="abandon"` Roles) or when the proposer's Check budget is exhausted. The run loop receives the terminal, builds the `ExperimentRecord`, and commits (success / revise / abandoned). Memory is planner-internal state per ADR-0008: the next iteration's `IterationInput.prior_terminal` carries this iteration's terminal, and the default planner's `RoleRunner` projects it into `lessons.md` / `failed_directions.md` as a deterministic pre-step before the LLM call.
 
 Every LLM-mediated executor drives a `RoleSpec` through `drive_role` (`core/role_spec.py`); the four specs (`PLANNER_SPEC`, `PROPOSER_SPEC`, `SUCCESS_EVAL_SPEC`, `FAILURE_EVAL_SPEC`) live in `workflow/role_specs.py`. Two executor shapes:
 
-* **Trivial executors** — `experiment_planner` and `success_evaluator`. The body is a one-liner over `run_role_executor(SPEC, msg, ctx, iteration_ctx)` (defined in `workflow/executors.py`), which calls `drive_role` and emits the result over `WorkflowContext.send_message`.
-* **Divergent executors** — `patch_proposer` and `failure_evaluator`. They call `drive_role` directly because they own workflow-state-aware routing on top of the parsed Role value. The proposer dispatches between `ProposerOutput` (Check passed) and `AbandonSignal` (schema or Check burnout). The failure_evaluator dispatches between `RepairRequest` (loop back to the proposer), `FailureEvalOutput` (revise → memory_summarizer), and an inline `AbandonSignal(RepairBurnoutPayload)` when the workflow-external `repair_attempts_cap` is exhausted. Repair-burnout envelope construction lives in the executor, not on the spec, because the cap is workflow state — not Role state (CONTEXT.md §"Role-internal vs workflow-external burnout").
+* **Trivial executors** — `experiment_planner` and `success_evaluator`. The body is a one-liner over `run_role_executor(SPEC, msg, ctx, iteration_ctx)` (defined in `workflow/executors.py`), which calls `drive_role` and either forwards the parsed value over `WorkflowContext.send_message` (planner) or yields the terminal directly via `WorkflowContext.yield_output` (success_evaluator).
+* **Divergent executors** — `patch_proposer` and `failure_evaluator`. They call `drive_role` directly because they own workflow-state-aware routing on top of the parsed Role value. The proposer dispatches between `ProposerOutput` (Check passed) sent to the runner and `AbandonSignal` (schema or Check burnout) yielded as a terminal. The failure_evaluator dispatches between `RepairRequest` (sent back to the proposer for another attempt), `FailureEvalOutput` (revise — yielded as a terminal), and an inline `AbandonSignal(RepairBurnoutPayload)` (yielded) when the workflow-external `repair_attempts_cap` is exhausted. Repair-burnout envelope construction lives in the executor, not on the spec, because the cap is workflow state — not Role state (CONTEXT.md §"Role-internal vs workflow-external burnout").
 
 Burnout policy:
 
@@ -284,7 +275,7 @@ Burnout policy:
 
 The `FAILURE_EVAL_SPEC.prompt_builder` consumes a `FailureEvalInput` carrier (defined in `workflow/role_specs.py`) so the spec stays a pure function of `(role, msg, ctx)` — the executor packs the router output, the plan, and the repair history into the carrier before calling `drive_role`. Per-attempt context for the proposer (repair direction, prior repair attempts, adapter-supplied per-Role provider) flows in via `extra_provider_text` on the `drive_role` call so the spec's `prompt_builder` only sees the plan.
 
-Any LLM role can short-circuit straight to `memory_summarizer` by emitting an `AbandonSignal` (typed edge predicate `isinstance(msg, AbandonSignal)`) when its schema-retry budget burns out. Constant-for-the-iteration state lives in `IterationContext` via the `WorkflowContext` state bag (single instance per run, retrieved by `get_iteration_context`). Adapter hooks receive `IterationContext` directly as their context argument — no narrower `RunContext` wrapper.
+Constant-for-the-iteration state lives in `IterationContext` via the `WorkflowContext` state bag (single instance per run, retrieved by `get_iteration_context`). The context carries `prior_terminal` so the planner's `RoleRunner` (the only Role that needs it today) can project it into memory before delegating. Adapter hooks receive `IterationContext` directly as their context argument — no narrower `RunContext` wrapper.
 
 The outer loop in `run_loop.py` invokes this workflow repeatedly until a stop condition is met or a `TransientCallError` halts the chain.
 
@@ -302,16 +293,16 @@ Tests mock at `clo.role_runner.get_openai_client` via the shared `tests/conftest
 
 ### Agents (`src/clo/agents/`)
 
-Four modules, none of them per-Role wrappers anymore:
+Four modules, none of them per-Role wrappers:
 
 | Module | Purpose |
 |---|---|
 | `factory.py` | `create_agent()` — the single non-Role agent factory. Used only by `proposer_critic`; workflow Roles go through `DefaultRoleRunner`. |
 | `proposer_critic.py` | Adversarial advisory critic invoked by adapters from inside `adapter.proposer_check`. Returns free prose delivered verbatim as the proposer's next-attempt Feedback. Intentionally not a workflow Role (per ADR-0006); constructs through `_build_agent` in `factory.py`. Skill: `diff_reader`. |
-| `prompts.py` | Per-role dynamic-prompt builders + format helpers (`build_*_prompt`, `format_eval_details`, `format_proposer_feedback`, `envelope_diagnosis`). Pre-merged with the trigger framework-side before the runner sees them. |
+| `prompts.py` | Per-role dynamic-prompt builders + format helpers (`build_*_prompt`, `format_eval_details`, `format_proposer_feedback`). Pre-merged with the trigger framework-side before the runner sees them. |
 | `context.py` | `IterationContextProvider` and `CompositeContextProvider`. |
 
-The five workflow Roles (`experiment_planner`, `patch_proposer`, `success_evaluator`, `failure_evaluator`, `memory_summarizer`) are role *identifiers*, not modules — they live in `AgentRole` and flow through `DefaultRoleRunner`. Role-to-skill wiring:
+The four workflow Roles (`experiment_planner`, `patch_proposer`, `success_evaluator`, `failure_evaluator`) are role *identifiers*, not modules — they live in `AgentRole` and flow through `DefaultRoleRunner`. Role-to-skill wiring:
 
 | Role | Skills |
 |---|---|
@@ -319,7 +310,6 @@ The five workflow Roles (`experiment_planner`, `patch_proposer`, `success_evalua
 | `patch_proposer` | `surface_reader`, `patch_writer`, `patch_validator` |
 | `success_evaluator` | `history_explorer`, `memory_reader` |
 | `failure_evaluator` | `history_explorer`, `memory_reader` |
-| `memory_summarizer` | `history_explorer`, `memory_reader` |
 
 System prompts live in `src/clo/prompts/*.md` and are loaded via `importlib.resources`. Per-role user templates (`*_user.md`) are formatted with dynamic per-iteration context by `agents/prompts.py` builders.
 
@@ -329,8 +319,8 @@ Agent Framework `Skill` objects with `@skill.script()` methods exposed as LLM to
 
 | Skill | Scripts | Consumers |
 |---|---|---|
-| `history_explorer` | `search_experiments`, `get_experiment_details`, `get_metrics_trend`, `get_best_experiment` | planner, success/failure evaluator, memory summarizer |
-| `memory_reader` | `read_lessons`, `read_failed_directions`, `search_memory` | planner, success/failure evaluator, memory summarizer |
+| `history_explorer` | `search_experiments`, `get_experiment_details`, `get_metrics_trend`, `get_best_experiment` | planner, success/failure evaluator |
+| `memory_reader` | `read_lessons`, `read_failed_directions`, `search_memory` | planner, success/failure evaluator |
 | `surface_reader` | `list_surfaces`, `read_file`, `read_directory` | patch_proposer |
 | `patch_writer` | `write_file` | patch_proposer |
 | `patch_validator` | `validate_syntax`, `validate_surface_compliance`, `diff_summary` | patch_proposer |
@@ -340,7 +330,7 @@ Agent Framework `Skill` objects with `@skill.script()` methods exposed as LLM to
 
 `PlatformAdapter` protocol — adapters integrate platform-specific behaviour without forking the optimizer. The layer splits two concerns explicitly:
 
-- **`BasePlatformAdapter`** (`base_adapter.py`) — abstract base every concrete adapter subclasses. Supplies concrete no-op defaults for the advisory hooks (`prompt_fragment`, the `context_provider_for_*` family, `proposer_precheck`, `proposer_check`, `post_process`); declares the four execution-contract methods (`run`, `evaluate`, `scaffold_check`, `has_comparable_output`) `@abstractmethod`. External adapters inherit "pay only for what you use" — a forgotten override fails at class-definition time, and new advisory hooks added to the framework pick up sensible defaults automatically.
+- **`BasePlatformAdapter`** (`base_adapter.py`) — abstract base every concrete adapter subclasses. Supplies concrete no-op defaults for the advisory hooks (`prompt_fragment`, the `context_provider_for_*` family, `proposer_precheck`, `proposer_check`, `post_process`); declares the four execution-contract methods (`run`, `evaluate`, `scaffold_check`, `has_comparable_output`) `@abstractmethod`. External adapters inherit "pay only for what you use" — a forgotten override fails at class-definition time, and new advisory hooks added to the framework pick up sensible defaults automatically. The default `role_runner(role)` returns a `DefaultRoleRunner`, except for `experiment_planner` where it wraps the runner with a deterministic memory pre-step that projects `ctx.prior_terminal` into `lessons.md` / `failed_directions.md` before the LLM call (ADR-0008). Adapters that override `role_runner` for the planner own the memory write themselves; the framework holds no opinion about memory-file format.
 - **`CLISubprocessAdapter`** (`cli_subprocess.py`) — the framework's built-in concrete adapter, used by `examples/invoice-extractor/` and any plugin generated by `clo scaffold`. Implements the two-script plugin contract (`clo/runner.py` + `clo/evaluator.py`) and owns subprocess plumbing for `run` / `evaluate` / `scaffold_check` directly. `has_comparable_output` here is `output.exit_code == 0` — a CLI-subprocess concept, not a framework concept.
 
 Adapter discovery is via `registry.py` using `manifest.platform`: a `pkg.mod:Class` string is an explicit import path; a bare name is looked up in the `clo.platforms` entry-point group; unset resolves to `CLISubprocessAdapter`.
@@ -386,27 +376,25 @@ flowchart TD
 
     subgraph Workflow["Single Iteration (Agent Framework)"]
         direction TB
-        EP["① Experiment Planner\nschema-retry loop"]
+        EP["① Experiment Planner\n(memory pre-step:\nproject prior_terminal)\n+ schema-retry loop"]
         PP["② Patch Proposer Role\nagent + retry + inline Check\n(framework floor + adapter.proposer_precheck + adapter.proposer_check)"]
         RUN["③ Runner\nadapter.run()"]
         ROUTER{"④ Result Router\nhas_comparable_output?"}
         EVAL["⑤ Plugin Evaluator\nadapter.evaluate()"]
         SE["⑥ Success Evaluator\nschema-retry loop"]
         FE["⑦ Failure Evaluator\nschema-retry loop"]
-        MS["⑧ Memory Summarizer\nschema-retry loop"]
 
         EP --> PP --> RUN --> ROUTER
-        ROUTER -->|comparable| EVAL --> SE --> MS
+        ROUTER -->|comparable| EVAL --> SE
         ROUTER -->|not comparable| FE
         FE -->|repair| PP
-        FE -->|revise| MS
     end
 
     RunWF --> Workflow
 
-    MS --> Commit["Commit experiment\nwith CLO-Outcome trailer"]
-    Commit --> WriteMemory["Append lessons to\nclo/memory/"]
-    WriteMemory --> CleanWT["Remove worktree"]
+    SE -->|"yield SuccessEvalOutput"| Commit["Commit experiment\nwith CLO-Outcome trailer"]
+    FE -->|"yield FailureEvalOutput (revise)"| Commit
+    Commit --> CleanWT["Remove worktree"]
     CleanWT --> CheckStop
 
     PP -. proposer_check_burnout .-> AbandonCommit
@@ -414,7 +402,6 @@ flowchart TD
     SE -. success_evaluator_malformed .-> AbandonCommit
     FE -. repair_burnout .-> AbandonCommit
     FE -. failure_evaluator_malformed .-> AbandonCommit
-    MS -. memory_summarizer_malformed .-> AbandonCommit
     AbandonCommit["Abandoned commit\nfenced JSON envelope\n+ CLO-Abandoned trailer"] --> CleanWT
 
     EP -. planner_malformed .-> Halt
@@ -523,7 +510,7 @@ adapters inherit these whether they want to or not:
 | Category | Trigger | Behavior |
 |---|---|---|
 | **Proposer Check failure** | Mechanical objection (surface / syntax) or adapter-critic feedback inside `proposer_check_retry_cap` | Same retry budget; first non-`None` Feedback wins. On burnout: abandoned commit with `CLO-Abandoned: proposer_check_burnout` and a `ProposerCheckBurnoutPayload` body. |
-| **Role schema-burnout (abandon)** | A Role with `schema_burnout="abandon"` (proposer / success_evaluator / failure_evaluator / memory_summarizer) exhausts `schema_retry_cap` | Abandoned commit with `CLO-Abandoned: <role>_malformed` and a `RoleMalformedPayload` body carrying `last_raw_output` + `retry_count`. |
+| **Role schema-burnout (abandon)** | A Role with `schema_burnout="abandon"` (proposer / success_evaluator / failure_evaluator) exhausts `schema_retry_cap` | Abandoned commit with `CLO-Abandoned: <role>_malformed` and a `RoleMalformedPayload` body carrying `last_raw_output` + `retry_count`. |
 | **Execution failure** | Runner timeout, non-zero exit, no comparable output | Routed to `failure_evaluator`. Decides: `repair` (back to proposer with `RepairRequest`, ≤ `repair_attempts_cap`) or `revise` (committed with `CLO-Outcome: revise`). |
 | **Repair burnout** | Repair attempts exceed `repair_attempts_cap` | Abandoned commit with `CLO-Abandoned: repair_burnout` and a `RepairBurnoutPayload` body carrying the final `FailureAnalysis`. |
 | **Transient LLM failure** | Network, 5xx, auth, content-filter, rate-limit, transport timeout — exhausts `transient_retry_cap` retries with backoff | `classified_run` raises `TransientCallError`; the run loop halts the chain with exit code 2 and structured stderr. **Does not** consume `max_abandoned_iterations`. The proposer's adapter-side critic LLM is exempt — a transient there becomes Feedback prose to the next proposer attempt. |

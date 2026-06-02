@@ -64,6 +64,20 @@ def test_no_hasattr_edges() -> None:
     )
 
 
+def test_no_memory_summarizer_node() -> None:
+    """ADR-0008 collapsed memory into the planner Role. The workflow graph
+    must not declare a ``memory_summarizer`` node — adapters that need to
+    persist memory do so inside their planner ``RoleRunner`` (the default
+    adapter projects ``ctx.prior_terminal`` into ``lessons.md`` /
+    ``failed_directions.md`` as a deterministic pre-step before the
+    planner LLM call).
+    """
+    source = _read_workflow_source()
+    assert "memory_summarizer" not in source, (
+        "memory_summarizer must not appear in the workflow graph (ADR-0008)"
+    )
+
+
 def test_every_edge_predicate_uses_isinstance() -> None:
     """Every ``condition=lambda msg: ...`` argument on an ``add_edge`` call
     must mention ``isinstance`` somewhere in its body.

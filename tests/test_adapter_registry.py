@@ -136,7 +136,6 @@ class TestCLISubprocessAdapter:
         assert hasattr(adapter, "context_provider_for_proposer")
         assert hasattr(adapter, "context_provider_for_success_evaluator")
         assert hasattr(adapter, "context_provider_for_failure_evaluator")
-        assert hasattr(adapter, "context_provider_for_memory_summarizer")
         assert hasattr(adapter, "run")
         assert hasattr(adapter, "evaluate")
         assert adapter.platform_config_schema is None
@@ -254,9 +253,6 @@ class TestBasePlatformAdapter:
         )
         assert (
             adapter.context_provider_for_failure_evaluator(None, None) is None  # type: ignore[arg-type]
-        )
-        assert (
-            adapter.context_provider_for_memory_summarizer(None, None) is None  # type: ignore[arg-type]
         )
 
     def test_post_process_default_is_identity(self) -> None:

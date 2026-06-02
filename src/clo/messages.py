@@ -15,7 +15,6 @@ from clo.models.abandon_envelope import AbandonedEnvelope
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
-    MemoryUpdate,
     ProposerResult,
     SuccessAnalysis,
 )
@@ -52,6 +51,7 @@ class IterationInput:
     baseline_ref: str = ""
     output_dir: Path | None = None
     repair_attempts: int = 0  # tracks in-iteration repair loop count
+    prior_terminal: IterationTerminal | None = None
 
 
 @dataclass(frozen=True)
@@ -77,6 +77,7 @@ class IterationContext:
     baseline_ref: str
     output_dir: Path | None
     repair_attempts: int = 0
+    prior_terminal: IterationTerminal | None = None
 
 
 def store_iteration_context(
@@ -98,6 +99,7 @@ def store_iteration_context(
         baseline_ref=msg.baseline_ref,
         output_dir=msg.output_dir,
         repair_attempts=msg.repair_attempts,
+        prior_terminal=msg.prior_terminal,
     )
     ctx.set_state(ITERATION_CTX_KEY, iteration_ctx)
     return iteration_ctx
@@ -253,25 +255,10 @@ class EvalOutput:
     plan: ExperimentPlan = field(default_factory=lambda: ExperimentPlan(hypothesis="unknown"))
 
 
-@dataclass
-class IterationOutput:
-    """Workflow → run-loop iteration result.
-
-    Models the ``IterationOutcome`` discriminated union from the PRD:
-
-    * ``kind="committed"`` carries an ``experiment_record``.
-    * ``kind="abandoned"`` carries an ``abandon_envelope`` — the typed
-      payload whose ``reason`` literal is the on-disk discriminator. The
-      run-loop derives the ``CLO-Abandoned`` trailer and progress text from
-      ``abandon_envelope.reason``; there is no separate prose ``reason`` /
-      ``diagnosis`` field to keep in sync.
-
-    Both kinds may carry a ``memory_update``.
-    """
-
-    experiment_record: ExperimentRecord | None = None
-    memory_update: MemoryUpdate | None = None
-    stop_recommendation: bool = False
-    stop_reason: str = ""
-    kind: str = "committed"  # "committed" | "abandoned"
-    abandon_envelope: AbandonedEnvelope | None = None
+# Workflow terminal types (ADR-0010). The workflow yields exactly one of
+# these three messages from the executor that makes the final routing
+# decision; the run loop owns record construction, memory threading, and
+# commit. There is no convergence/merge node — each terminal carries
+# ``plan: ExperimentPlan`` so the run-loop dispatch never reaches into
+# workflow state.
+IterationTerminal = SuccessEvalOutput | FailureEvalOutput | AbandonSignal

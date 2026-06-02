@@ -65,11 +65,6 @@ class _RecordingContextAdapter(CLISubprocessAdapter):
         self.hooks_called.append("failure_evaluator")
         return None
 
-    def context_provider_for_memory_summarizer(self, ctx, msg):  # type: ignore[override]
-        self.ctx_ids.add(id(ctx))
-        self.hooks_called.append("memory_summarizer")
-        return None
-
     def proposer_precheck(self, _diff_text, ctx):  # type: ignore[override]
         self.ctx_ids.add(id(ctx))
         self.hooks_called.append("proposer_precheck")

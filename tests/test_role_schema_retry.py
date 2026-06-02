@@ -1,14 +1,14 @@
 """Per-role schema-retry-with-Feedback dispatch tests (PRD #17 Slice 2).
 
-These tests parametrize across the four non-proposer LLM roles
-(``experiment_planner``, ``success_evaluator``, ``failure_evaluator``,
-``memory_summarizer``) and verify the same retry-burnout shape:
+These tests parametrize across the three non-proposer LLM Roles
+(``experiment_planner``, ``success_evaluator``, ``failure_evaluator``)
+and verify the same retry-burnout shape:
 
 * A single :class:`StructuredOutputError` is folded into a Feedback retry
   whose validation-error text reaches the next attempt.
 * Persistent errors burn out the schema-retry loop and dispatch the
-  role-specific :class:`RoleMalformedPayload` envelope (or, for
-  ``memory_summarizer``, fall back to the deterministic update).
+  role-specific :class:`RoleMalformedPayload` envelope (planner halts the
+  chain instead — ADR-0009; covered by ``tests/test_role_halt.py``).
 
 Tests mock at the LLM boundary (``clo.role_runner.get_openai_client``)
 following ADR-0003. Each role owns its own malformed-reason discriminator;
@@ -32,7 +32,6 @@ from clo.messages import (
     EvalOutput,
     FailureEvalOutput,
     IterationInput,
-    IterationOutput,
     RouterOutput,
     SuccessEvalOutput,
     store_iteration_context,
@@ -41,7 +40,6 @@ from clo.models.abandon_envelope import RoleMalformedPayload, RoleMalformedReaso
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
-    MemoryUpdate,
     ProposerResult,
     SuccessAnalysis,
 )
@@ -51,7 +49,6 @@ from clo.models.policy import Policy
 from clo.workflow.executors import (
     experiment_planner_executor,
     failure_evaluator_executor,
-    memory_summarizer_executor,
     success_evaluator_executor,
 )
 
@@ -171,7 +168,7 @@ class TestSingleSchemaErrorRecovers:
         with patch("clo.role_runner.get_openai_client", return_value=client):
             asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-        result = ctx.messages[0]
+        result = ctx.outputs[0]
         assert isinstance(result, SuccessEvalOutput)
         assert result.success_analysis.lesson == "recovered"
         assert client.as_agent.call_count == 2
@@ -197,7 +194,7 @@ class TestSingleSchemaErrorRecovers:
         with patch("clo.role_runner.get_openai_client", return_value=client):
             asyncio.run(failure_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-        result = ctx.messages[0]
+        result = ctx.outputs[0]
         assert isinstance(result, FailureEvalOutput)
         assert result.failure_analysis.diagnosis == "recovered"
         assert client.as_agent.call_count == 2
@@ -278,78 +275,10 @@ def test_persistent_malformed_emits_role_specific_envelope(
     with patch("clo.role_runner.get_openai_client", return_value=client):
         asyncio.run(executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
-    result = ctx.messages[0]
+    result = ctx.outputs[0]
     assert isinstance(result, AbandonSignal)
     assert isinstance(result.envelope, RoleMalformedPayload)
     assert result.envelope.reason == expected_reason
     # cap=2 → 2 retries logged on the envelope.
     assert result.envelope.retry_count == 2
     assert client.as_agent.call_count == 3
-
-
-# ---------------------------------------------------------------------------
-# memory_summarizer: schema-burnout falls back, does NOT abandon
-# ---------------------------------------------------------------------------
-
-
-class TestMemorySummarizerSchemaBurnoutFallsBack:
-    """Memory summarization is the iteration's tail step — the experiment
-    record is already decided. A schema-retry burnout there must fall back
-    to the deterministic update rather than dispatching an AbandonSignal."""
-
-    def test_persistent_malformed_uses_deterministic_fallback(self, tmp_path: Path) -> None:
-        inp = _make_iteration_input(tmp_path)
-        inp.policy.stop_conditions.schema_retry_cap = 1
-        msg = SuccessEvalOutput(
-            success_analysis=SuccessAnalysis(lesson="x", success_summary="y"),
-            proposer_result=ProposerResult(rationale="prompt change"),
-            evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.9}),
-        )
-        ctx = _MockContext()
-        store_iteration_context(ctx, inp)  # type: ignore[arg-type]
-        ctx.set_state("repair_attempts", 0)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="prompt change"))
-
-        # cap=1 → 2 attempts; both malformed.
-        client = _agent_with_responses(_malformed_response(), _malformed_response())
-
-        with patch("clo.role_runner.get_openai_client", return_value=client):
-            asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        # The summarizer falls back to the deterministic update and yields a
-        # normal IterationOutput — no AbandonSignal.
-        assert ctx.outputs, "memory_summarizer must yield an IterationOutput"
-        output = ctx.outputs[0]
-        assert isinstance(output, IterationOutput)
-        assert output.kind == "committed"
-        assert output.experiment_record is not None
-        assert output.memory_update is not None
-        # Deterministic fallback titles success records as "Successful: ...".
-        assert any(l.title.startswith("Successful:") for l in output.memory_update.lessons)
-
-    def test_recovers_on_retry(self, tmp_path: Path) -> None:
-        """A single malformed response is folded into a retry; the next
-        attempt's MemoryUpdate is used as-is."""
-        inp = _make_iteration_input(tmp_path)
-        msg = SuccessEvalOutput(
-            success_analysis=SuccessAnalysis(lesson="x", success_summary="y"),
-            proposer_result=ProposerResult(rationale="ok"),
-            evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.9}),
-        )
-        ctx = _MockContext()
-        store_iteration_context(ctx, inp)  # type: ignore[arg-type]
-        ctx.set_state("repair_attempts", 0)
-        ctx.set_state("experiment_plan", ExperimentPlan(hypothesis="ok"))
-
-        from clo.models.agents import Lesson
-
-        recovered = MemoryUpdate(lessons=[Lesson(title="Recovered", body="ok")])
-        client = _agent_with_responses(_malformed_response(), _ok_response(recovered))
-
-        with patch("clo.role_runner.get_openai_client", return_value=client):
-            asyncio.run(memory_summarizer_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
-
-        output = ctx.outputs[0]
-        assert isinstance(output, IterationOutput)
-        assert output.memory_update is not None
-        assert any(l.title == "Recovered" for l in output.memory_update.lessons)

@@ -19,15 +19,12 @@ if TYPE_CHECKING:
     from agent_framework import ContextProvider
 
     from clo.messages import (
-        AbandonSignal,
         EvalOutput,
-        FailureEvalOutput,
         IterationContext,
         IterationInput,
         PlanResult,
         RepairRequest,
         RouterOutput,
-        SuccessEvalOutput,
     )
     from clo.models.agents import ExperimentPlan
     from clo.role_runner import RoleRunner
@@ -37,7 +34,6 @@ AgentRole = Literal[
     "success_evaluator",
     "failure_evaluator",
     "experiment_planner",
-    "memory_summarizer",
 ]
 
 
@@ -61,12 +57,6 @@ class PlatformAdapter(Protocol):
 
     def context_provider_for_failure_evaluator(
         self, ctx: IterationContext, msg: RouterOutput
-    ) -> ContextProvider | None: ...
-
-    def context_provider_for_memory_summarizer(
-        self,
-        ctx: IterationContext,
-        msg: SuccessEvalOutput | FailureEvalOutput | AbandonSignal,
     ) -> ContextProvider | None: ...
 
     def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:

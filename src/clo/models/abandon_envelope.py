@@ -50,7 +50,6 @@ RoleMalformedReason = Literal[
     "success_evaluator_malformed",
     "failure_evaluator_malformed",
     "planner_malformed",
-    "memory_summarizer_malformed",
 ]
 
 
@@ -68,3 +67,25 @@ AbandonedEnvelope = Annotated[
 ]
 
 ENVELOPE_ADAPTER: TypeAdapter[AbandonedEnvelope] = TypeAdapter(AbandonedEnvelope)
+
+
+def envelope_diagnosis(envelope: AbandonedEnvelope) -> str:
+    """Render an abandon envelope as the free-prose ``diagnosis`` text.
+
+    Each variant of the discriminated union owns slightly different fields;
+    this helper centralizes that rendering so callers (the default-adapter
+    memory projection, the failure-evaluator prompt, etc.) never reach into
+    the union directly.
+    """
+    if isinstance(envelope, ProposerCheckBurnoutPayload):
+        return envelope.llm_prose
+    if isinstance(envelope, RepairBurnoutPayload):
+        return envelope.final_failure.diagnosis
+    if isinstance(envelope, RoleMalformedPayload):
+        snippet = envelope.last_raw_output[:200].replace("\n", " ").strip()
+        return (
+            f"{envelope.reason}: no parseable output (raw: {snippet})"
+            if snippet
+            else f"{envelope.reason}: no parseable output."
+        )
+    return ""

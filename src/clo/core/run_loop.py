@@ -25,14 +25,19 @@ from clo.core.git_ops import (
     get_experiment_log,
     get_head_sha,
     worktree_context,
-    write_memory_update,
 )
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.role_spec import RoleHalt as _RoleHaltExc
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
 from clo.llm import TransientCallError
-from clo.messages import IterationInput
+from clo.messages import (
+    AbandonSignal,
+    FailureEvalOutput,
+    IterationInput,
+    IterationTerminal,
+    SuccessEvalOutput,
+)
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord, RunState, RunStatus
 from clo.models.policy import Policy
@@ -173,6 +178,12 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     abandoned_count = sum(1 for r in history if r.outcome == "abandoned")
     stall_count = derive_stall_count(history, policy) if history else 0
     stop_reason: str | None = None
+    # ADR-0008: memory is planner-internal state, threaded across
+    # iterations via ``IterationInput.prior_terminal``. The default
+    # adapter's planner runner projects this into ``lessons.md`` /
+    # ``failed_directions.md`` as a deterministic pre-step before the
+    # planner LLM call.
+    prior_terminal: IterationTerminal | None = None
 
     while True:
         stop_reason = _check_stop_conditions(policy, experiment_count, abandoned_count, stall_count)
@@ -200,9 +211,10 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     experiment_id=exp_id,
                     baseline_ref=baseline_ref,
                     output_dir=output_base / run_id / exp_id,
+                    prior_terminal=prior_terminal,
                 )
 
-                result = await run_iteration(iteration_input)
+                terminal = await run_iteration(iteration_input)
         except TransientCallError as exc:
             # Transient infrastructure failure — halt the chain without
             # consuming an abandoned-iteration slot (PRD #17 Slice 1). The
@@ -251,25 +263,29 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 halt=RoleHalt(role=exc.role, envelope=exc.envelope),
             )
 
-        if result is None:
+        if terminal is None:
             stop_reason = "Workflow produced no output"
             break
 
-        if result.stop_recommendation:
-            stop_reason = result.stop_reason or "Agent recommended stop"
+        # Track this terminal so the next iteration's planner pre-step
+        # (ADR-0008) sees it as ``prior_terminal``. Memory writes happen
+        # inside the next planner runner invocation.
+        prior_terminal = terminal
+
+        plan = terminal.plan
+        if plan.stop_recommendation:
+            stop_reason = plan.stop_reason or "Agent recommended stop"
             break
 
         output_subpath = f"{run_id}/{exp_id}"
+        primary_metric = policy.objective.primary_metric
 
-        if result.kind == "abandoned":
+        if isinstance(terminal, AbandonSignal):
             # Marker commit; abandoned iterations do not consume max_iterations.
             # The envelope is the single source of truth for the reason — its
             # discriminator drives the CLO-Abandoned trailer and the progress
             # log, so workflow and run-loop can never drift on the spelling.
-            envelope = result.abandon_envelope
-            if envelope is None:
-                stop_reason = "Workflow abandoned iteration without envelope"
-                break
+            envelope = terminal.envelope
             reason = envelope.reason
             sha = commit_abandoned(
                 run_id=run_id,
@@ -292,12 +308,6 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     output_subpath=output_subpath,
                 )
             )
-            if result.memory_update:
-                write_memory_update(repo_path, result.memory_update)
-                add_and_commit(
-                    f"clo: update memory after {exp_id} (abandoned)",
-                    cwd=repo_path,
-                )
             progress.emit(
                 ProgressEvent(
                     run_id=run_id,
@@ -307,9 +317,47 @@ async def _optimize_async(config: RunConfig) -> RunResult:
             )
             continue
 
-        record = result.experiment_record
-        if record is None:
-            stop_reason = "No experiment record produced"
+        # Success / revise terminal — build the record (ADR-0010 puts
+        # record construction in the run loop).
+        proposer = terminal.proposer_result
+        if proposer is None:
+            stop_reason = "Terminal carried no proposer result"
+            break
+
+        primary_before = (
+            best_experiment.metrics_after.get(primary_metric) if best_experiment else None
+        ) or baseline_eval.aggregate_metrics.get(primary_metric)
+
+        if isinstance(terminal, SuccessEvalOutput):
+            record = ExperimentRecord(
+                run_id=run_id,
+                experiment_id=exp_id,
+                outcome="success",
+                hypothesis=plan.hypothesis,
+                change_description=proposer.rationale,
+                lesson=terminal.success_analysis.lesson,
+                primary_metric=primary_metric,
+                primary_before=primary_before,
+                primary_after=terminal.evaluation_result.aggregate_metrics.get(primary_metric),
+                metrics_before=baseline_eval.aggregate_metrics,
+                metrics_after=terminal.evaluation_result.aggregate_metrics,
+            )
+        elif isinstance(terminal, FailureEvalOutput):
+            record = ExperimentRecord(
+                run_id=run_id,
+                experiment_id=exp_id,
+                outcome="revise",
+                hypothesis=plan.hypothesis,
+                change_description=proposer.rationale,
+                lesson="",
+                primary_metric=primary_metric,
+                primary_before=primary_before,
+                primary_after=None,
+                metrics_before=baseline_eval.aggregate_metrics,
+                metrics_after={},
+            )
+        else:  # pragma: no cover — defensive
+            stop_reason = f"Unexpected terminal type: {type(terminal).__name__}"
             break
 
         experiment_count += 1
@@ -335,13 +383,6 @@ async def _optimize_async(config: RunConfig) -> RunResult:
 
         best_experiment = derive_best_experiment(history, policy)
         stall_count = derive_stall_count(history, policy)
-
-        if result.memory_update:
-            write_memory_update(repo_path, result.memory_update)
-            add_and_commit(
-                f"clo: update memory after {exp_id}",
-                cwd=repo_path,
-            )
 
     checkout_branch(original_branch, cwd=repo_path)
 

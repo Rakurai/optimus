@@ -152,25 +152,11 @@ def _mock_patcher_client(repo_path: Path) -> MagicMock:
     return client
 
 
-def _mock_memory_summarizer_client() -> MagicMock:
-    """Mock client for memory_summarizer: returns a MemoryUpdate with one lesson."""
-    from clo.models.agents import Lesson, MemoryUpdate
-
-    response = MagicMock()
-    response.value = MemoryUpdate(lessons=[Lesson(title="Test lesson", body="ok")])
-    agent = MagicMock()
-    agent.run = AsyncMock(return_value=response)
-    client = MagicMock()
-    client.as_agent.return_value = agent
-    return client
-
-
 def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
     """Return a single context manager patching get_openai_client in the factory."""
     success_eval = _mock_success_evaluator_client()
     planner = _mock_planner_client()
     patcher = _mock_patcher_client(plugin_repo)
-    memory = _mock_memory_summarizer_client()
 
     # Generic adapter's proposer_check returns None — no critic agent is
     # spawned in the default flow (PRD #16 Slice 4).
@@ -178,7 +164,6 @@ def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
         "success-evaluator": success_eval,
         "experiment-planner": planner,
         "patch-proposer": patcher,
-        "memory-summarizer": memory,
     }
 
     def side_effect(deployment: str) -> MagicMock:
@@ -226,7 +211,7 @@ class TestAbandonedOutcome:
         """All workflow iterations return Abandoned → loop stops at max_abandoned_iterations."""
         from unittest.mock import AsyncMock
 
-        from clo.messages import IterationOutput
+        from clo.messages import AbandonSignal
 
         # Lower the cap so the test runs quickly.
         policy_path = plugin_repo / "clo" / "policy.yaml"
@@ -235,10 +220,9 @@ class TestAbandonedOutcome:
 
         from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
 
-        async def always_abandon(_input: Any) -> IterationOutput:
-            return IterationOutput(
-                kind="abandoned",
-                abandon_envelope=ProposerCheckBurnoutPayload(llm_prose="forced abandon"),
+        async def always_abandon(_input: Any) -> AbandonSignal:
+            return AbandonSignal(
+                envelope=ProposerCheckBurnoutPayload(llm_prose="forced abandon"),
             )
 
         ctx = PluginContext.load(plugin_repo)
