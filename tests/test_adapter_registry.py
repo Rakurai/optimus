@@ -130,12 +130,12 @@ class TestCLISubprocessAdapter:
         assert hasattr(adapter, "proposer_precheck")
         assert not hasattr(adapter, "validate")
         assert not hasattr(adapter, "precheck_diff")
-        # Single role-dispatching context_provider was split into per-role hooks (issue #19).
-        assert not hasattr(adapter, "context_provider")
-        assert hasattr(adapter, "context_provider_for_planner")
-        assert hasattr(adapter, "context_provider_for_proposer")
-        assert hasattr(adapter, "context_provider_for_success_evaluator")
-        assert hasattr(adapter, "context_provider_for_failure_evaluator")
+        # Unified role-dispatching context_provider hook (issue #45 collapse).
+        assert hasattr(adapter, "context_provider")
+        assert not hasattr(adapter, "context_provider_for_planner")
+        assert not hasattr(adapter, "context_provider_for_proposer")
+        assert not hasattr(adapter, "context_provider_for_success_evaluator")
+        assert not hasattr(adapter, "context_provider_for_failure_evaluator")
         assert hasattr(adapter, "run")
         assert hasattr(adapter, "evaluate")
         assert adapter.platform_config_schema is None
@@ -246,14 +246,10 @@ class TestBasePlatformAdapter:
         assert adapter.prompt_fragment("patch_proposer") == ""
         assert adapter.proposer_precheck("", None) == []  # type: ignore[arg-type]
         assert adapter.proposer_check("", None, None, 0) is None  # type: ignore[arg-type]
-        assert adapter.context_provider_for_planner(None, None) is None  # type: ignore[arg-type]
-        assert adapter.context_provider_for_proposer(None, None) is None  # type: ignore[arg-type]
-        assert (
-            adapter.context_provider_for_success_evaluator(None, None) is None  # type: ignore[arg-type]
-        )
-        assert (
-            adapter.context_provider_for_failure_evaluator(None, None) is None  # type: ignore[arg-type]
-        )
+        assert adapter.context_provider("experiment_planner", None, None) is None  # type: ignore[arg-type]
+        assert adapter.context_provider("patch_proposer", None, None) is None  # type: ignore[arg-type]
+        assert adapter.context_provider("success_evaluator", None, None) is None  # type: ignore[arg-type]
+        assert adapter.context_provider("failure_evaluator", None, None) is None  # type: ignore[arg-type]
 
     def test_post_process_default_is_identity(self) -> None:
         adapter = self._make_minimal()()

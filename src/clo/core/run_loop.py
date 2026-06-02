@@ -80,6 +80,75 @@ class RoleHalt(BaseModel):
 HaltSignal = Annotated[TransientHalt | RoleHalt, PydField(discriminator="kind")]
 
 
+def build_record(
+    terminal: IterationTerminal,
+    *,
+    run_id: str,
+    experiment_id: str,
+    primary_metric: str,
+    primary_before: float | None,
+    baseline_metrics: dict[str, float],
+) -> ExperimentRecord:
+    """Construct an :class:`ExperimentRecord` from a workflow terminal (ADR-0010).
+
+    Pure function: no git I/O, no commit. The caller stamps ``commit_sha``
+    and ``output_subpath`` after committing. Pattern-matches on the three
+    terminal types — :class:`SuccessEvalOutput`,
+    :class:`FailureEvalOutput`, :class:`AbandonSignal` — so the workflow's
+    discriminated-union output contract directly drives record shape
+    without an intermediate state-bag handoff.
+    """
+    plan = terminal.plan
+
+    if isinstance(terminal, AbandonSignal):
+        envelope = terminal.envelope
+        return ExperimentRecord(
+            run_id=run_id,
+            experiment_id=experiment_id,
+            outcome="abandoned",
+            hypothesis="",
+            change_description="",
+            abandon_reason=envelope.reason,
+            abandon_envelope=envelope,
+        )
+
+    proposer = terminal.proposer_result
+    if proposer is None:
+        raise ValueError("Success / failure terminal carried no proposer result")
+
+    if isinstance(terminal, SuccessEvalOutput):
+        return ExperimentRecord(
+            run_id=run_id,
+            experiment_id=experiment_id,
+            outcome="success",
+            hypothesis=plan.hypothesis,
+            change_description=proposer.rationale,
+            lesson=terminal.success_analysis.lesson,
+            primary_metric=primary_metric,
+            primary_before=primary_before,
+            primary_after=terminal.evaluation_result.aggregate_metrics.get(primary_metric),
+            metrics_before=baseline_metrics,
+            metrics_after=terminal.evaluation_result.aggregate_metrics,
+        )
+
+    if isinstance(terminal, FailureEvalOutput):
+        return ExperimentRecord(
+            run_id=run_id,
+            experiment_id=experiment_id,
+            outcome="revise",
+            hypothesis=plan.hypothesis,
+            change_description=proposer.rationale,
+            lesson="",
+            primary_metric=primary_metric,
+            primary_before=primary_before,
+            primary_after=None,
+            metrics_before=baseline_metrics,
+            metrics_after={},
+        )
+
+    raise TypeError(f"Unknown terminal type: {type(terminal).__name__}")
+
+
 class RunResult(BaseModel):
     run_id: str
     status: RunStatus
@@ -280,6 +349,23 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         output_subpath = f"{run_id}/{exp_id}"
         primary_metric = policy.objective.primary_metric
 
+        primary_before = (
+            best_experiment.metrics_after.get(primary_metric) if best_experiment else None
+        ) or baseline_eval.aggregate_metrics.get(primary_metric)
+
+        try:
+            record = build_record(
+                terminal,
+                run_id=run_id,
+                experiment_id=exp_id,
+                primary_metric=primary_metric,
+                primary_before=primary_before,
+                baseline_metrics=baseline_eval.aggregate_metrics,
+            )
+        except (TypeError, ValueError) as exc:
+            stop_reason = str(exc)
+            break
+
         if isinstance(terminal, AbandonSignal):
             # Marker commit; abandoned iterations do not consume max_iterations.
             # The envelope is the single source of truth for the reason — its
@@ -295,19 +381,9 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 cwd=repo_path,
             )
             abandoned_count += 1
-            history.append(
-                ExperimentRecord(
-                    run_id=run_id,
-                    experiment_id=exp_id,
-                    outcome="abandoned",
-                    hypothesis="",
-                    change_description="",
-                    commit_sha=sha,
-                    abandon_reason=reason,
-                    abandon_envelope=envelope,
-                    output_subpath=output_subpath,
-                )
-            )
+            record.commit_sha = sha
+            record.output_subpath = output_subpath
+            history.append(record)
             progress.emit(
                 ProgressEvent(
                     run_id=run_id,
@@ -316,49 +392,6 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 )
             )
             continue
-
-        # Success / revise terminal — build the record (ADR-0010 puts
-        # record construction in the run loop).
-        proposer = terminal.proposer_result
-        if proposer is None:
-            stop_reason = "Terminal carried no proposer result"
-            break
-
-        primary_before = (
-            best_experiment.metrics_after.get(primary_metric) if best_experiment else None
-        ) or baseline_eval.aggregate_metrics.get(primary_metric)
-
-        if isinstance(terminal, SuccessEvalOutput):
-            record = ExperimentRecord(
-                run_id=run_id,
-                experiment_id=exp_id,
-                outcome="success",
-                hypothesis=plan.hypothesis,
-                change_description=proposer.rationale,
-                lesson=terminal.success_analysis.lesson,
-                primary_metric=primary_metric,
-                primary_before=primary_before,
-                primary_after=terminal.evaluation_result.aggregate_metrics.get(primary_metric),
-                metrics_before=baseline_eval.aggregate_metrics,
-                metrics_after=terminal.evaluation_result.aggregate_metrics,
-            )
-        elif isinstance(terminal, FailureEvalOutput):
-            record = ExperimentRecord(
-                run_id=run_id,
-                experiment_id=exp_id,
-                outcome="revise",
-                hypothesis=plan.hypothesis,
-                change_description=proposer.rationale,
-                lesson="",
-                primary_metric=primary_metric,
-                primary_before=primary_before,
-                primary_after=None,
-                metrics_before=baseline_eval.aggregate_metrics,
-                metrics_after={},
-            )
-        else:  # pragma: no cover — defensive
-            stop_reason = f"Unexpected terminal type: {type(terminal).__name__}"
-            break
 
         experiment_count += 1
 

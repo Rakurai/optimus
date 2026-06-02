@@ -49,6 +49,7 @@ from clo.messages import (
     PlanResult,
     ProposerOutput,
     RepairRequest,
+    RoleMessage,
     RouterOutput,
     RunOutput,
     SuccessEvalOutput,
@@ -162,26 +163,11 @@ async def _resolve_adapter_provider_text(
 ) -> str:
     """Resolve the adapter's per-Role :class:`ContextProvider` to text.
 
-    Dispatches on ``role`` so each :func:`run_role_executor` call site
-    stays uniform. The four ``context_provider_for_*`` methods enumerate
-    every Role that crosses the workflow boundary (ADR-0008 collapsed
-    memory into the planner, so there is no memory-summarizer hook here).
+    The unified :meth:`PlatformAdapter.context_provider` hook receives the
+    role identifier and the typed inbound message; the adapter dispatches
+    on those internally. Returning ``None`` means no extra context.
     """
-    provider: ContextProvider | None = None
-    if role == "experiment_planner":
-        provider = adapter.context_provider_for_planner(iteration_ctx, cast(IterationInput, msg))
-    elif role == "patch_proposer":
-        provider = adapter.context_provider_for_proposer(
-            iteration_ctx, cast("PlanResult | RepairRequest", msg)
-        )
-    elif role == "success_evaluator":
-        provider = adapter.context_provider_for_success_evaluator(
-            iteration_ctx, cast(EvalOutput, msg)
-        )
-    elif role == "failure_evaluator":
-        provider = adapter.context_provider_for_failure_evaluator(
-            iteration_ctx, cast(RouterOutput, msg)
-        )
+    provider = adapter.context_provider(role, iteration_ctx, cast("RoleMessage", msg))
     return await _resolve_provider_text([provider] if provider is not None else [])
 
 
@@ -268,7 +254,7 @@ async def patch_proposer_executor(
                 prior_repair_attempts=list(msg.prior_repair_attempts),
             )
         )
-    adapter_provider = adapter.context_provider_for_proposer(iteration_ctx, msg)
+    adapter_provider = adapter.context_provider(role, iteration_ctx, msg)
     if adapter_provider is not None:
         extras.append(adapter_provider)
     provider_text = await _resolve_provider_text(extras)
@@ -498,7 +484,7 @@ async def failure_evaluator_executor(
 
     plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
 
-    adapter_provider = adapter.context_provider_for_failure_evaluator(iteration_ctx, msg)
+    adapter_provider = adapter.context_provider(role, iteration_ctx, msg)
     provider_text = await _resolve_provider_text(
         [adapter_provider] if adapter_provider is not None else []
     )

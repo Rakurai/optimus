@@ -262,3 +262,32 @@ class EvalOutput:
 # ``plan: ExperimentPlan`` so the run-loop dispatch never reaches into
 # workflow state.
 IterationTerminal = SuccessEvalOutput | FailureEvalOutput | AbandonSignal
+
+
+@dataclass(frozen=True)
+class FailureEvalInput:
+    """Carrier for the failure-evaluator's ``drive_role`` invocation.
+
+    The Role's prompt needs three pieces — the router output, the plan,
+    and the repair history — but only the router output crosses the
+    workflow edge into ``failure_evaluator_executor``. The executor
+    rehydrates the plan and history from its workflow-state slots, packs
+    them into this dataclass, and hands the result to ``drive_role`` as
+    ``msg``. Lives in :mod:`clo.messages` so the unified
+    :func:`~clo.agents.prompts.build_dynamic_prompt` dispatcher can
+    dispatch on its type without importing from ``workflow/``
+    (layer-boundary rule: ``agents/`` may not import ``workflow/``).
+    """
+
+    router_output: RouterOutput
+    plan: ExperimentPlan
+    repair_history: list[str] = field(default_factory=list)
+
+
+# Role-input message union. Every workflow Role consumes one of these
+# messages from its inbound edge; the unified
+# :meth:`PlatformAdapter.context_provider` hook receives this as ``msg``
+# alongside the role identifier so adapters can dispatch on type.
+RoleMessage = (
+    IterationInput | PlanResult | RepairRequest | EvalOutput | RouterOutput | FailureEvalInput
+)

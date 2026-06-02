@@ -78,6 +78,29 @@ def test_no_memory_summarizer_node() -> None:
     )
 
 
+def test_iteration_terminal_union_is_exactly_three_types() -> None:
+    """ADR-0010: the workflow's output contract is a discriminated union of
+    exactly three terminal messages — ``SuccessEvalOutput``,
+    ``FailureEvalOutput``, ``AbandonSignal``. Adding a fourth terminal
+    without updating the run loop's :func:`build_record` dispatch would
+    silently land malformed records; this test makes that drift loud.
+    """
+    from typing import get_args
+
+    from clo.messages import (
+        AbandonSignal,
+        FailureEvalOutput,
+        IterationTerminal,
+        SuccessEvalOutput,
+    )
+
+    assert set(get_args(IterationTerminal)) == {
+        SuccessEvalOutput,
+        FailureEvalOutput,
+        AbandonSignal,
+    }
+
+
 def test_every_edge_predicate_uses_isinstance() -> None:
     """Every ``condition=lambda msg: ...`` argument on an ``add_edge`` call
     must mention ``isinstance`` somewhere in its body.

@@ -69,12 +69,15 @@ After `await workflow.run(...)` returns the terminal:
 ```python
 terminal = await run_iteration(...)       # workflow yields IterationTerminal
 record = build_record(terminal, ...)      # deterministic projection
-await adapter.write_memory(terminal, ctx, memory_dir)  # adapter owns format
+prior_terminal = terminal                  # threaded into next iteration's IterationInput
 commit_experiment(record, ...)            # git commit picks up memory files
 ```
 
 `build_record` is a pure function that pattern-matches on the terminal type
 and produces an `ExperimentRecord`. No workflow state, no state-bag access.
+The next iteration's planner `RoleRunner` projects `prior_terminal` into the
+plugin's memory directory before the LLM call (ADR-0008) — memory is
+planner-internal state, not a framework lifecycle hook.
 
 ### Principle
 

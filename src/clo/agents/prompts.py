@@ -24,9 +24,11 @@ from typing import TYPE_CHECKING
 from clo.models.abandon_envelope import envelope_diagnosis
 
 if TYPE_CHECKING:
+    from clo.adapters.base import AgentRole
     from clo.messages import (
         EvalOutput,
         IterationContext,
+        RoleMessage,
         RouterOutput,
     )
     from clo.models.agents import ExperimentPlan
@@ -186,7 +188,58 @@ def build_failure_evaluator_prompt(
     )
 
 
+def build_dynamic_prompt(role: AgentRole, msg: RoleMessage, iteration_ctx: IterationContext) -> str:
+    """Unified per-Role dynamic-prompt dispatcher.
+
+    Each :class:`~clo.models.role_spec.RoleSpec`'s ``prompt_builder``
+    forwards into this function so the four per-Role builder signatures
+    converge on a single call shape ``(role, msg, iteration_ctx) -> str``.
+    Internal dispatch on ``role`` extracts what each builder actually
+    consumes (the planner only needs ``iteration_ctx``; the proposer only
+    needs the plan on the inbound :class:`PlanResult` /
+    :class:`RepairRequest`; the evaluators take their typed router/eval
+    edge plus the plan threaded onto it).
+    """
+    from clo.messages import (
+        EvalOutput,
+        FailureEvalInput,
+        PlanResult,
+        RepairRequest,
+        RouterOutput,
+    )
+
+    if role == "experiment_planner":
+        return build_experiment_planner_prompt(iteration_ctx)
+    if role == "patch_proposer":
+        if isinstance(msg, (PlanResult, RepairRequest)):
+            return build_patch_proposer_prompt(msg.experiment_plan)
+        raise TypeError(f"patch_proposer received unexpected message type: {type(msg).__name__}")
+    if role == "success_evaluator":
+        if isinstance(msg, EvalOutput):
+            return build_success_evaluator_prompt(msg, iteration_ctx, msg.plan)
+        raise TypeError(f"success_evaluator received unexpected message type: {type(msg).__name__}")
+    if role == "failure_evaluator":
+        # The failure_evaluator carries a workflow-state-aware payload —
+        # its executor packs the router output, plan, and repair history
+        # into a ``FailureEvalInput`` carrier before calling ``drive_role``.
+        if isinstance(msg, FailureEvalInput):
+            return build_failure_evaluator_prompt(
+                msg.router_output, iteration_ctx, msg.repair_history, msg.plan
+            )
+        if isinstance(msg, RouterOutput):
+            return build_failure_evaluator_prompt(msg, iteration_ctx, [], _placeholder_plan())
+        raise TypeError(f"failure_evaluator received unexpected message type: {type(msg).__name__}")
+    raise ValueError(f"Unknown role: {role!r}")
+
+
+def _placeholder_plan() -> ExperimentPlan:
+    from clo.models.agents import ExperimentPlan as _ExperimentPlan
+
+    return _ExperimentPlan(hypothesis="unknown")
+
+
 __all__ = [
+    "build_dynamic_prompt",
     "build_experiment_planner_prompt",
     "build_failure_evaluator_prompt",
     "build_patch_proposer_prompt",

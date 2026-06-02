@@ -32,14 +32,7 @@ if TYPE_CHECKING:
 
     from agent_framework import ContextProvider
 
-    from clo.messages import (
-        EvalOutput,
-        IterationContext,
-        IterationInput,
-        PlanResult,
-        RepairRequest,
-        RouterOutput,
-    )
+    from clo.messages import IterationContext, RoleMessage
     from clo.models.agents import ExperimentPlan
     from clo.role_runner import RoleRunner, SkillSpec
 
@@ -86,23 +79,8 @@ class BasePlatformAdapter(abc.ABC):
     def prompt_fragment(self, _role: AgentRole) -> str:
         return ""
 
-    def context_provider_for_planner(
-        self, _ctx: IterationContext, _msg: IterationInput
-    ) -> ContextProvider | None:
-        return None
-
-    def context_provider_for_proposer(
-        self, _ctx: IterationContext, _msg: PlanResult | RepairRequest
-    ) -> ContextProvider | None:
-        return None
-
-    def context_provider_for_success_evaluator(
-        self, _ctx: IterationContext, _msg: EvalOutput
-    ) -> ContextProvider | None:
-        return None
-
-    def context_provider_for_failure_evaluator(
-        self, _ctx: IterationContext, _msg: RouterOutput
+    def context_provider(
+        self, _role: AgentRole, _ctx: IterationContext, _msg: RoleMessage
     ) -> ContextProvider | None:
         return None
 

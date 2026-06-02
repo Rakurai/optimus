@@ -17,23 +17,17 @@ skill specs, adapter context providers). The driver
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
 from clo.adapters.base import AgentRole, PlatformAdapter
 from clo.agents.factory import load_role_instructions
-from clo.agents.prompts import (
-    build_experiment_planner_prompt,
-    build_failure_evaluator_prompt,
-    build_patch_proposer_prompt,
-    build_success_evaluator_prompt,
-    format_proposer_feedback,
-)
+from clo.agents.prompts import build_dynamic_prompt, format_proposer_feedback
 from clo.core.abandon_envelope import ProposerCheckBurnoutPayload
 from clo.core.git_ops import experiment_branch_name, get_diff_stat, get_diff_text
 from clo.core.proposer_precheck import check_surface_compliance, check_syntax
 from clo.core.role_loop import RoleCheckBurnout
 from clo.llm import TransientCallError
+from clo.messages import FailureEvalInput
 from clo.models.agents import (
     ExperimentPlan,
     FailureAnalysis,
@@ -48,7 +42,7 @@ from clo.skills.patch_writer import build_patch_writer_specs
 from clo.skills.surface_reader import build_surface_reader_specs
 
 if TYPE_CHECKING:
-    from clo.messages import IterationContext, RouterOutput
+    from clo.messages import IterationContext
     from clo.role_runner import SkillSpec
 
 __all__ = [
@@ -59,26 +53,6 @@ __all__ = [
     "FailureEvalInput",
     "mechanical_precheck",
 ]
-
-
-@dataclass(frozen=True)
-class FailureEvalInput:
-    """Carrier for the failure-evaluator's ``drive_role`` invocation.
-
-    The Role's prompt needs three pieces — the router output, the plan,
-    and the repair history — but only the router output crosses the
-    workflow edge into ``failure_evaluator_executor``. The executor
-    rehydrates the plan and history from its workflow-state slots, packs
-    them into this dataclass, and hands the result to ``drive_role`` as
-    ``msg``. Keeps :data:`FAILURE_EVAL_SPEC`'s ``prompt_builder`` a pure
-    function of ``(role, msg, ctx)`` instead of having it reach into
-    :class:`WorkflowContext` state — Role specs don't see workflow state
-    (CONTEXT.md §"Runner context").
-    """
-
-    router_output: RouterOutput
-    plan: ExperimentPlan
-    repair_history: list[str] = field(default_factory=list)
 
 
 def _build_instructions(role: AgentRole, ctx: IterationContext) -> str:
@@ -114,12 +88,20 @@ def _build_analysis_skills(ctx: IterationContext) -> list[SkillSpec]:
 # ----------------------------------------------------------------------
 
 
-def _build_planner_prompt(
-    role: AgentRole,  # noqa: ARG001 — uniform RoleSpec.prompt_builder signature
-    msg: object,  # noqa: ARG001 — planner takes IterationInput; only ctx is used
+def _build_role_prompt(
+    role: AgentRole,
+    msg: object,
     ctx: IterationContext,
 ) -> str:
-    return build_experiment_planner_prompt(ctx)
+    """Forward into the unified per-Role dispatcher.
+
+    Every :class:`RoleSpec` shares this thin shim so the four Roles
+    converge on a single dispatch point in :mod:`clo.agents.prompts`
+    rather than re-binding a per-Role closure here.
+    """
+    from clo.messages import RoleMessage as _RoleMessage
+
+    return build_dynamic_prompt(role, cast("_RoleMessage", msg), ctx)
 
 
 def _build_planner_output(
@@ -146,7 +128,7 @@ PLANNER_SPEC = RoleSpec(
     role="experiment_planner",
     instructions_builder=_build_instructions,
     skills_builder=_build_analysis_skills,
-    prompt_builder=_build_planner_prompt,
+    prompt_builder=_build_role_prompt,
     output_builder=_build_planner_output,
     response_format=ExperimentPlan,
     trigger="Propose the next experiment.",
@@ -191,18 +173,6 @@ def _build_proposer_skills(ctx: IterationContext) -> list[SkillSpec]:
         )
     )
     return specs
-
-
-def _build_proposer_prompt(
-    role: AgentRole,  # noqa: ARG001 — uniform RoleSpec.prompt_builder signature
-    msg: object,
-    ctx: IterationContext,  # noqa: ARG001 — proposer prompt depends only on the plan on the edge
-) -> str:
-    from clo.messages import PlanResult, RepairRequest
-
-    if isinstance(msg, (PlanResult, RepairRequest)):
-        return build_patch_proposer_prompt(msg.experiment_plan)
-    raise TypeError(f"patch_proposer received unexpected message type: {type(msg).__name__}")
 
 
 def mechanical_precheck(ctx: IterationContext) -> list[str]:
@@ -342,7 +312,7 @@ PROPOSER_SPEC = RoleSpec(
     role="patch_proposer",
     instructions_builder=_build_instructions,
     skills_builder=_build_proposer_skills,
-    prompt_builder=_build_proposer_prompt,
+    prompt_builder=_build_role_prompt,
     response_format=ProposerResult,
     trigger="Implement the experiment plan.",
     malformed_reason="proposer_malformed",
@@ -368,17 +338,6 @@ upstream correction signal).
 # ----------------------------------------------------------------------
 # Success evaluator (Enrichment Role).
 # ----------------------------------------------------------------------
-
-
-def _build_success_eval_prompt(
-    role: AgentRole,  # noqa: ARG001 — uniform RoleSpec.prompt_builder signature
-    msg: object,
-    ctx: IterationContext,
-) -> str:
-    from clo.messages import EvalOutput as _EvalOutput
-
-    eval_msg = cast("_EvalOutput", msg)
-    return build_success_evaluator_prompt(eval_msg, ctx, eval_msg.plan)
 
 
 def _build_success_eval_output(
@@ -408,7 +367,7 @@ SUCCESS_EVAL_SPEC = RoleSpec(
     role="success_evaluator",
     instructions_builder=_build_instructions,
     skills_builder=_build_analysis_skills,
-    prompt_builder=_build_success_eval_prompt,
+    prompt_builder=_build_role_prompt,
     output_builder=_build_success_eval_output,
     response_format=SuccessAnalysis,
     trigger="Evaluate this successful run.",
@@ -431,22 +390,11 @@ outcome means both measurement *and* interpretation are present.
 # ----------------------------------------------------------------------
 
 
-def _build_failure_eval_prompt(
-    role: AgentRole,  # noqa: ARG001 — uniform RoleSpec.prompt_builder signature
-    msg: object,
-    ctx: IterationContext,
-) -> str:
-    payload = cast("FailureEvalInput", msg)
-    return build_failure_evaluator_prompt(
-        payload.router_output, ctx, payload.repair_history, payload.plan
-    )
-
-
 FAILURE_EVAL_SPEC = RoleSpec(
     role="failure_evaluator",
     instructions_builder=_build_instructions,
     skills_builder=_build_analysis_skills,
-    prompt_builder=_build_failure_eval_prompt,
+    prompt_builder=_build_role_prompt,
     response_format=FailureAnalysis,
     trigger="Diagnose this failure.",
     malformed_reason="failure_evaluator_malformed",

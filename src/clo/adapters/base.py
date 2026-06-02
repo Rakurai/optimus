@@ -18,14 +18,7 @@ __all__ = [
 if TYPE_CHECKING:
     from agent_framework import ContextProvider
 
-    from clo.messages import (
-        EvalOutput,
-        IterationContext,
-        IterationInput,
-        PlanResult,
-        RepairRequest,
-        RouterOutput,
-    )
+    from clo.messages import IterationContext, RoleMessage
     from clo.models.agents import ExperimentPlan
     from clo.role_runner import RoleRunner
 
@@ -43,21 +36,25 @@ class PlatformAdapter(Protocol):
 
     def prompt_fragment(self, role: AgentRole) -> str: ...
 
-    def context_provider_for_planner(
-        self, ctx: IterationContext, msg: IterationInput
-    ) -> ContextProvider | None: ...
+    def context_provider(
+        self, role: AgentRole, ctx: IterationContext, msg: RoleMessage
+    ) -> ContextProvider | None:
+        """Return an optional :class:`ContextProvider` for ``role``'s LLM call.
 
-    def context_provider_for_proposer(
-        self, ctx: IterationContext, msg: PlanResult | RepairRequest
-    ) -> ContextProvider | None: ...
+        The framework calls this once per Role invocation with the typed
+        inbound message (:class:`~clo.messages.IterationInput` for the
+        planner, :class:`~clo.messages.PlanResult` /
+        :class:`~clo.messages.RepairRequest` for the proposer,
+        :class:`~clo.messages.EvalOutput` for the success evaluator,
+        :class:`~clo.messages.RouterOutput` for the failure evaluator).
+        Adapters dispatch on ``role`` and the ``msg`` type to contribute
+        per-Role per-iteration prompt material; returning ``None`` means
+        no extra context.
 
-    def context_provider_for_success_evaluator(
-        self, ctx: IterationContext, msg: EvalOutput
-    ) -> ContextProvider | None: ...
-
-    def context_provider_for_failure_evaluator(
-        self, ctx: IterationContext, msg: RouterOutput
-    ) -> ContextProvider | None: ...
+        The :class:`~clo.adapters.base_adapter.BasePlatformAdapter`
+        default returns ``None`` for every Role.
+        """
+        ...
 
     def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
         """Static plugin-scaffold check (file existence, basic shape).

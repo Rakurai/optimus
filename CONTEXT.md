@@ -41,7 +41,7 @@ The driving wrapper's contract is uniform: `T | AbandonSignal`. Workflow-externa
 **Halt signal.** A typed payload on `RunResult.halt` indicating the chain exited without consuming an abandoned slot. Two flavors:
 
 - **Transient halt** — infrastructure burnout (`TransientCallError` exhausted its retry cap). Raised from `classified_run`, caught at the run loop. Pre-dates the Role generalization.
-- **Role halt** — a Routing Role with no recoverable upstream (today: `experiment_planner`) burned schema retry. Raised from the runner-driving wrapper when the Role's `schema_burnout` policy is `"halt"`, caught at the run loop alongside transient halt.
+- **Role halt** — a Routing Role with no recoverable upstream (the `experiment_planner` is the canonical example) burned schema retry. Raised from the runner-driving wrapper when the Role's `schema_burnout` policy is `"halt"`, caught at the run loop alongside transient halt.
 
 Both exit with code 2 and a structured stderr payload; the discriminated union lets the CLI emit different operator messages. Halt is distinct from **abandon** (the iteration is recorded as `CLO-Outcome: abandoned`, the chain continues, the slot counts against `max_abandoned_iterations`).
 
