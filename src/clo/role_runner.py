@@ -44,6 +44,7 @@ __all__ = [
     "SkillSpec",
     "get_openai_client",
     "reconcile_skills",
+    "typed_call",
 ]
 
 
@@ -150,42 +151,77 @@ class DefaultRoleRunner:
         # ``ctx`` is typed against the Protocol; downcast to read policy
         # without forcing every runner to import IterationContext.
         assert isinstance(ctx, _IterationContext)
-        schema_cap = ctx.policy.stop_conditions.schema_retry_cap
-        transient_cap = ctx.policy.stop_conditions.transient_retry_cap
-        deployment = ctx.policy.optimizer.deployment
+        return await typed_call(
+            instructions=instructions,
+            prompt=dynamic_prompt,
+            response_format=response_format,
+            deployment=ctx.policy.optimizer.deployment,
+            schema_retry_cap=ctx.policy.stop_conditions.schema_retry_cap,
+            transient_retry_cap=ctx.policy.stop_conditions.transient_retry_cap,
+            skills=skills,
+            agent_name=self._agent_name,
+        )
 
-        framework_skill = _specs_to_framework_skill(skills)
 
-        feedback = ""
-        attempts = 0
-        last_exc: StructuredOutputError | None = None
-        while True:
-            prompt = dynamic_prompt if not feedback else f"{dynamic_prompt}\n\n{feedback}"
-            agent = _build_framework_agent(
-                name=self._agent_name,
-                instructions=instructions,
-                deployment=deployment,
-                framework_skill=framework_skill,
+async def typed_call[T: BaseModel](
+    *,
+    instructions: str,
+    prompt: str,
+    response_format: type[T],
+    deployment: str,
+    schema_retry_cap: int,
+    transient_retry_cap: int,
+    skills: Sequence[SkillSpec] = (),
+    agent_name: str = "typed-call",
+) -> T:
+    """Run a structured-output LLM call with schema retry and transient classification.
+
+    The framework's call machinery without chain-level semantics. Adapters use
+    this for internal LLM calls (e.g. a deterministic plugin evaluator that
+    runs a VLM contact-sheet analyzer) that need the same retry/exception
+    patterns as Roles but are *not* Roles — there is no `RoleSpec`,
+    `AbandonSignal`, or `<role>_malformed` abandon reason involved.
+
+    On schema-retry exhaustion this raises :class:`StructuredOutputError`; on
+    transient-retry exhaustion it raises :class:`TransientCallError`. The
+    caller decides what those mean in its own context (surface as evaluator
+    error, map onto a runner-output field, etc.) — the framework holds no
+    opinion.
+
+    :class:`DefaultRoleRunner` is a thin wrapper over this primitive that
+    pulls the caps and deployment from :class:`IterationContext`; chain-level
+    abandon semantics live one layer up in :func:`clo.core.role_spec.drive_role`.
+
+    Telemetry / cost / wire-level trust hooks attach to
+    :func:`clo.llm.classified_run` (the single LLM call site), so additions
+    there flow through ``typed_call`` automatically.
+    """
+    framework_skill = _specs_to_framework_skill(skills)
+
+    feedback = ""
+    attempts = 0
+    while True:
+        full_prompt = prompt if not feedback else f"{prompt}\n\n{feedback}"
+        agent = _build_framework_agent(
+            name=agent_name,
+            instructions=instructions,
+            deployment=deployment,
+            framework_skill=framework_skill,
+        )
+        try:
+            _response, value = await classified_run(
+                agent,
+                full_prompt,
+                response_format=response_format,
+                transient_retry_cap=transient_retry_cap,
             )
-            try:
-                _response, value = await classified_run(
-                    agent,
-                    prompt,
-                    response_format=response_format,
-                    transient_retry_cap=transient_cap,
-                )
-                return value
-            except StructuredOutputError as exc:
-                attempts += 1
-                last_exc = exc
-                if attempts > schema_cap:
-                    raise
-                feedback = exc.to_feedback(response_format.__name__)
-                continue
-
-        # Unreachable; mypy doesn't see the raise.
-        assert last_exc is not None
-        raise last_exc
+            return value
+        except StructuredOutputError as exc:
+            attempts += 1
+            if attempts > schema_retry_cap:
+                raise
+            feedback = exc.to_feedback(response_format.__name__)
+            continue
 
 
 def _specs_to_framework_skill(specs: Sequence[SkillSpec]) -> Any:  # noqa: ANN401 -- ``agent_framework.Skill``
