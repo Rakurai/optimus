@@ -44,12 +44,13 @@ class RoleSpec(BaseModel):
     instructions_builder: Callable[..., str]
     skills_builder: Callable[..., Any]
     prompt_builder: Callable[..., Any]
-    output_builder: Callable[..., Any]
     response_format: type[BaseModel]
     trigger: str
     malformed_reason: RoleMalformedReason
     schema_burnout: SchemaBurnoutPolicy
+    output_builder: Callable[..., Any] | None = None
     checks: tuple[Callable[..., Any], ...] = ()
+    checks_builder: Callable[..., Any] | None = None
     check_burnout_envelope: Callable[..., Any] | None = None
     feedback_formatter: Callable[[str], str] | None = None
 
@@ -57,12 +58,12 @@ class RoleSpec(BaseModel):
 
     @model_validator(mode="after")
     def _validate_invariants(self) -> Self:
-        has_checks = bool(self.checks)
+        has_checks = bool(self.checks) or self.checks_builder is not None
         has_check_envelope = self.check_burnout_envelope is not None
         if has_checks != has_check_envelope:
             raise ValueError(
-                "RoleSpec: `checks` and `check_burnout_envelope` must be set together "
-                f"(checks={has_checks}, check_burnout_envelope={has_check_envelope})"
+                "RoleSpec: Check stages and `check_burnout_envelope` must be set together "
+                f"(has_checks={has_checks}, check_burnout_envelope={has_check_envelope})"
             )
 
         return self

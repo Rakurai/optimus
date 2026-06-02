@@ -28,7 +28,7 @@ with whatever skill / prompt builders it likes.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel
 
@@ -124,13 +124,22 @@ async def drive_role[T: BaseModel](
             ctx=iteration_ctx,
         )
 
+    # Spec.checks is the static base set; spec.checks_builder lets a Role
+    # close its Check stages over per-iteration state (proposer plan,
+    # repair attempt count, etc.). The two compose: static checks run
+    # first, then the dynamic ones.
+    dynamic_checks: tuple[Callable[..., Any], ...] = ()
+    if spec.checks_builder is not None:
+        dynamic_checks = tuple(spec.checks_builder(msg, iteration_ctx))
+    all_checks = (*spec.checks, *dynamic_checks)
+
     if retry_cap is None:
         sc = iteration_ctx.policy.stop_conditions
-        retry_cap = sc.proposer_check_retry_cap if spec.checks else sc.schema_retry_cap
+        retry_cap = sc.proposer_check_retry_cap if all_checks else sc.schema_retry_cap
 
     checks_typed: Sequence[Callable[[T, int], Awaitable[str | None]]] = cast(
         "Sequence[Callable[[T, int], Awaitable[str | None]]]",
-        spec.checks,
+        all_checks,
     )
 
     outcome = await run_role_loop(

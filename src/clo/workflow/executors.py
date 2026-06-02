@@ -30,18 +30,16 @@ if TYPE_CHECKING:
 
     from clo.role_runner import RoleRunner, SkillSpec
 
+from dataclasses import replace
+
 from clo.adapters.base import AgentRole, PlatformAdapter
 from clo.agents.context import RepairContextProvider
 from clo.agents.factory import load_role_instructions
 from clo.agents.prompts import (
-    build_failure_evaluator_prompt,
     build_memory_summarizer_prompt,
-    build_patch_proposer_prompt,
     envelope_diagnosis,
-    format_proposer_feedback,
 )
 from clo.core.abandon_envelope import (
-    ProposerCheckBurnoutPayload,
     RepairBurnoutPayload,
     RoleMalformedPayload,
     RoleMalformedReason,
@@ -49,13 +47,11 @@ from clo.core.abandon_envelope import (
 from clo.core.git_ops import experiment_branch_name, get_diff_stat, get_diff_text
 from clo.core.proposer_precheck import check_surface_compliance, check_syntax
 from clo.core.role_loop import (
-    RoleCheckBurnout,
     RolePassed,
     RoleSchemaBurnout,
     run_role_loop,
 )
 from clo.core.role_spec import drive_role
-from clo.llm import TransientCallError
 from clo.messages import (
     AbandonSignal,
     EvalOutput,
@@ -75,10 +71,8 @@ from clo.messages import (
 from clo.models.agents import (
     ExperimentPlan,
     FailedDirection,
-    FailureAnalysis,
     Lesson,
     MemoryUpdate,
-    ProposerResult,
 )
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord
@@ -86,9 +80,6 @@ from clo.models.role_spec import RoleSpec
 from clo.role_runner import reconcile_skills
 from clo.skills.history_explorer import build_history_explorer_specs
 from clo.skills.memory_reader import build_memory_reader_specs
-from clo.skills.patch_validator import build_patch_validator_specs
-from clo.skills.patch_writer import build_patch_writer_specs
-from clo.skills.surface_reader import build_surface_reader_specs
 
 _PLAN_STATE_KEY = "experiment_plan"
 # Read by ``memory_summarizer`` so ``ExperimentRecord`` carries
@@ -359,26 +350,36 @@ async def patch_proposer_executor(
     msg: PlanResult | RepairRequest,
     ctx: WorkflowContext[ProposerOutput | AbandonSignal],
 ) -> None:
-    """Proposer Role: runner.run_role → mechanical → adapter.proposer_check → retry → burnout.
+    """Divergent executor: drive PROPOSER_SPEC and dispatch on its outcome.
 
     Two inbound edges land here: :class:`PlanResult` from the planner on a
     fresh iteration, and :class:`RepairRequest` from the failure evaluator
     on a repair attempt. The proposer dispatches on the message type — no
     optional fields, no state-slot rehydration.
 
-    The Check stage (PRD #16 Slice 4) runs inline here — there is no separate
-    validator executor. The bounded-retry state machine lives in
-    :mod:`clo.core.role_loop` (the same one every other Role uses); this
-    executor wires its two Check stages — the framework-floor mechanical
-    pre-check and the adapter's umbrella ``proposer_check`` hook — directly
-    into the call.
+    The Check stage (PRD #16 Slice 4) is owned by the spec — its
+    ``checks_builder`` closes the framework-floor mechanical pre-check
+    and the adapter's umbrella ``proposer_check`` hook over the
+    iteration's plan. ``drive_role`` runs them through the shared
+    :func:`run_role_loop` machine and maps Check / schema burnout to a
+    typed :class:`AbandonSignal` envelope (see :data:`PROPOSER_SPEC` for
+    the burnout-policy mapping).
+
+    The repair-loopback's per-attempt context — original plan + repair
+    direction + prior repair attempts — is resolved framework-side from
+    the typed :class:`RepairRequest` edge (ADR-0001 edges-carry-data)
+    and stitched onto the dynamic prompt as ``extra_provider_text``
+    alongside the adapter's own ``context_provider_for_proposer`` text.
+    The spec's ``prompt_builder`` only sees the plan; per-attempt
+    context flows in as provider text.
 
     A :class:`clo.llm.TransientCallError` raised from
-    ``adapter.proposer_check`` (the critic LLM) is intentionally caught and
-    converted to Feedback prose rather than halting the chain (PRD #17
-    Slice 3). The proposer agent's own transient errors (raised from inside
-    the runner's ``classified_run``) do halt the chain — that is the model
-    actually producing the patch under review, so its repeated failure is a
+    ``adapter.proposer_check`` (the critic LLM) is caught inside the
+    spec's adapter-stage closure and converted to Feedback prose rather
+    than halting the chain (PRD #17 Slice 3). The proposer agent's own
+    transient errors (raised from inside the runner's
+    ``classified_run``) do halt the chain — that is the model actually
+    producing the patch under review, so its repeated failure is a
     meaningful infra signal.
     """
     if isinstance(msg, PlanResult) and msg.stop_recommendation:
@@ -388,138 +389,47 @@ async def patch_proposer_executor(
     iteration_ctx = get_iteration_context(ctx)
     plan = msg.experiment_plan
     role: AgentRole = "patch_proposer"
-
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    runner = _resolve_runner(adapter, role)
 
-    skills: list[SkillSpec] = []
-    skills.extend(
-        build_surface_reader_specs(
-            worktree_path=iteration_ctx.worktree_path,
-            manifest=iteration_ctx.manifest,
-        )
-    )
-    skills.extend(
-        build_patch_writer_specs(
-            worktree_path=iteration_ctx.worktree_path,
-            manifest=iteration_ctx.manifest,
-        )
-    )
-    skills.extend(
-        build_patch_validator_specs(
-            worktree_path=iteration_ctx.worktree_path,
-            manifest=iteration_ctx.manifest,
-            baseline_ref=iteration_ctx.baseline_ref,
-        )
-    )
-
-    base_dynamic = build_patch_proposer_prompt(plan)
-
-    # Repair-loopback: every repair-direction the failure evaluator has tried
-    # so far rides on the RepairRequest itself. The proposer reads them
-    # straight off the edge — no state-bag handoff (PRD #16 Slice 3,
-    # ADR-0001 edges-carry-data).
-    repair_provider: RepairContextProvider | None = None
+    # Per-attempt context flows in as ``extra_provider_text`` alongside
+    # the spec's prompt. The repair-loopback's original plan + repair
+    # direction + prior repair attempts all ride on the typed
+    # :class:`RepairRequest` edge (ADR-0001 edges-carry-data) — there is
+    # no state-bag handoff.
+    extras: list[ContextProvider] = []
     if isinstance(msg, RepairRequest):
         analysis = msg.failure_analysis
         repair_direction = analysis.repair_direction or analysis.diagnosis
-        repair_provider = RepairContextProvider(
-            original_plan=(f"Hypothesis: {plan.hypothesis}\nStrategy: {plan.change_strategy}"),
-            repair_direction=repair_direction,
-            prior_repair_attempts=list(msg.prior_repair_attempts),
+        extras.append(
+            RepairContextProvider(
+                original_plan=f"Hypothesis: {plan.hypothesis}\nStrategy: {plan.change_strategy}",
+                repair_direction=repair_direction,
+                prior_repair_attempts=list(msg.prior_repair_attempts),
+            )
         )
-
     adapter_provider = adapter.context_provider_for_proposer(iteration_ctx, msg)
-    extras: list[ContextProvider] = []
-    if repair_provider is not None:
-        extras.append(repair_provider)
     if adapter_provider is not None:
         extras.append(adapter_provider)
     provider_text = await _resolve_provider_text(extras)
 
-    run_agent = _build_role_invoker(
-        role=role,
-        runner=runner,
-        base_dynamic_prompt=base_dynamic,
-        base_provider_text=provider_text,
-        skills=skills,
-        response_format=ProposerResult,
-        iteration_ctx=iteration_ctx,
-        trigger="Implement the experiment plan.",
-        feedback_formatter=format_proposer_feedback,
+    from clo.workflow.role_specs import PROPOSER_SPEC
+
+    outcome = await drive_role(
+        PROPOSER_SPEC,
+        msg,
+        iteration_ctx,
+        extra_provider_text=provider_text,
     )
 
-    def _run_mechanical_check() -> list[str]:
-        return _mechanical_precheck(iteration_ctx)
-
-    async def _run_adapter_check(plan: ExperimentPlan, prior_failed_attempts: int) -> str | None:
-        try:
-            diff_text = get_diff_text(
-                cwd=iteration_ctx.worktree_path,
-                baseline=iteration_ctx.baseline_ref,
-            )
-        except Exception as e:
-            return f"Could not read diff for adapter Check: {e}"
-        # Critic-LLM transient exemption (PRD #17 Slice 3): a transient
-        # infrastructure failure inside the adapter's proposer-critic is
-        # advisory — convert it to Feedback prose rather than halting the
-        # chain. The proposer's own runner call is unaffected and still
-        # halts on transient burnout, since that is the model actually
-        # producing the patch under review.
-        try:
-            return adapter.proposer_check(diff_text, iteration_ctx, plan, prior_failed_attempts)
-        except TransientCallError as e:
-            return (
-                f"The proposer-critic could not complete due to a transient LLM failure ({e}). "
-                "Consider whether the change is unusually large or whether to simplify before "
-                "re-running."
-            )
-
-    async def _mechanical_stage(_result: ProposerResult, _prior: int) -> str | None:
-        errors = _run_mechanical_check()
-        if not errors:
-            return None
-        return "Mechanical validation failed:\n" + "\n".join(f"- {e}" for e in errors)
-
-    async def _adapter_stage(_result: ProposerResult, prior_failed: int) -> str | None:
-        return await _run_adapter_check(plan, prior_failed)
-
-    outcome = await run_role_loop(
-        run_agent=run_agent,
-        checks=(_mechanical_stage, _adapter_stage),
-        schema_name=ProposerResult.__name__,
-        retry_cap=iteration_ctx.policy.stop_conditions.proposer_check_retry_cap,
-    )
-
-    if isinstance(outcome, RoleSchemaBurnout):
-        # Runner exhausted its own schema-retry budget. Dispatch as the
-        # unified malformed envelope so the abandoned commit, memory
-        # marker, and CLO-Abandoned trailer match the other roles' shape.
-        await ctx.send_message(
-            AbandonSignal(
-                envelope=RoleMalformedPayload(
-                    reason="proposer_malformed",
-                    last_raw_output=outcome.last_raw_output,
-                    retry_count=iteration_ctx.policy.stop_conditions.schema_retry_cap,
-                )
-            )
-        )
+    if isinstance(outcome, AbandonSignal):
+        # Schema burnout (RoleMalformedPayload) and Check burnout
+        # (ProposerCheckBurnoutPayload) both flow through the same edge;
+        # the discriminated envelope carries the diagnosis.
+        await ctx.send_message(replace(outcome, plan=plan))
         return
 
-    if isinstance(outcome, RoleCheckBurnout):
-        # Mechanical or critic feedback never cleared. The patch is on disk
-        # but failed Check; surface as the operator-facing model-quality
-        # bucket (proposer_check_burnout) carrying the final feedback prose.
-        envelope = ProposerCheckBurnoutPayload(
-            llm_prose=outcome.final_feedback,
-            proposer_attempts=outcome.attempts_used,
-        )
-        await ctx.send_message(AbandonSignal(envelope=envelope))
-        return
-
-    assert isinstance(outcome, RolePassed)
-    raw_proposer_output = ProposerOutput(proposer_result=outcome.result)
-    processed = adapter.post_process(role, iteration_ctx, raw_proposer_output)  # type: ignore[arg-type]
+    raw_proposer_output = ProposerOutput(proposer_result=outcome)
+    processed = adapter.post_process(role, iteration_ctx, raw_proposer_output)
     await ctx.send_message(cast(ProposerOutput, processed))
 
 
@@ -669,61 +579,76 @@ async def failure_evaluator_executor(
     msg: RouterOutput,
     ctx: WorkflowContext[FailureEvalOutput | RepairRequest | AbandonSignal],
 ) -> None:
+    """Divergent executor: drive FAILURE_EVAL_SPEC, then dispatch repair/revise.
+
+    The spec produces a :class:`FailureAnalysis`; this executor owns the
+    workflow-state-aware routing decision:
+
+    * ``repair_target == "repair"`` and ``repair_attempts < cap`` →
+      loop back to the proposer via a typed :class:`RepairRequest`
+      (ADR-0001 edges-carry-data — repair history rides on the edge).
+    * ``repair_target == "repair"`` and the cap is exhausted →
+      :class:`AbandonSignal` with :class:`RepairBurnoutPayload`. This is
+      workflow-external burnout (the repair counter is workflow state,
+      not Role state) so the envelope is constructed inline rather than
+      on the spec — see CONTEXT.md §"Role-internal vs workflow-external
+      burnout" / PRD #19.
+    * ``repair_target == "revise"`` → :class:`FailureEvalOutput` straight
+      to the memory_summarizer.
+
+    Schema burnout on the underlying Role (handled by ``drive_role`` per
+    :data:`FAILURE_EVAL_SPEC`'s ``schema_burnout="abandon"``) emerges as
+    an :class:`AbandonSignal` carrying a :class:`RoleMalformedPayload`
+    that we forward over the same edge.
+    """
     iteration_ctx = get_iteration_context(ctx)
     role: AgentRole = "failure_evaluator"
 
     repair_attempts: int = ctx.get_state(_REPAIR_ATTEMPTS_KEY) or 0
     repair_history: list[str] = ctx.get_state(_FAILURE_EVAL_REPAIR_HISTORY_KEY) or []
     repair_cap: int = iteration_ctx.policy.stop_conditions.repair_attempts_cap
-
     adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    runner = _resolve_runner(adapter, role)
 
-    skills = _build_analysis_skill_specs(iteration_ctx)
     plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
-    dynamic_prompt = build_failure_evaluator_prompt(msg, iteration_ctx, repair_history, plan)
+
     adapter_provider = adapter.context_provider_for_failure_evaluator(iteration_ctx, msg)
     provider_text = await _resolve_provider_text(
         [adapter_provider] if adapter_provider is not None else []
     )
 
-    run_agent = _build_role_invoker(
-        role=role,
-        runner=runner,
-        base_dynamic_prompt=dynamic_prompt,
-        base_provider_text=provider_text,
-        skills=skills,
-        response_format=FailureAnalysis,
-        iteration_ctx=iteration_ctx,
-        trigger="Diagnose this failure.",
-    )
+    from clo.workflow.role_specs import FAILURE_EVAL_SPEC, FailureEvalInput
 
-    outcome = await _drive_schema_only_role(
-        run_agent=run_agent,
-        iteration_ctx=iteration_ctx,
-        response_format=FailureAnalysis,
-        role_reason="failure_evaluator_malformed",
+    payload = FailureEvalInput(router_output=msg, plan=plan, repair_history=repair_history)
+    outcome = await drive_role(
+        FAILURE_EVAL_SPEC,
+        payload,
+        iteration_ctx,
+        extra_provider_text=provider_text,
     )
     if isinstance(outcome, AbandonSignal):
-        await ctx.send_message(outcome)
+        await ctx.send_message(replace(outcome, plan=plan))
         return
 
     raw_output = FailureEvalOutput(
         failure_analysis=outcome,
         proposer_result=msg.proposer_result,
         runner_output=msg.runner_output,
+        plan=plan,
     )
-    processed = adapter.post_process(role, iteration_ctx, raw_output)  # type: ignore[arg-type]
+    processed = adapter.post_process(role, iteration_ctx, raw_output)
     failure_eval = cast(FailureEvalOutput, processed)
 
     if failure_eval.failure_analysis.repair_target == "repair" and repair_attempts >= repair_cap:
-        # Repair-burnout: abandon iteration rather than commit a forced revise.
+        # Repair-burnout: workflow-external (the cap is workflow state,
+        # not Role state). Construct the envelope inline rather than on
+        # the spec.
         await ctx.send_message(
             AbandonSignal(
                 envelope=RepairBurnoutPayload(
                     final_failure=failure_eval.failure_analysis,
                     repair_attempts=repair_attempts,
                 ),
+                plan=plan,
             )
         )
         return
@@ -744,20 +669,16 @@ async def failure_evaluator_executor(
         ctx.set_state(_REPAIR_ATTEMPTS_KEY, repair_attempts)
         ctx.set_state(_FAILURE_EVAL_REPAIR_HISTORY_KEY, repair_history)
 
-        stored_plan: ExperimentPlan | None = ctx.get_state(_PLAN_STATE_KEY)
-        if stored_plan is None:
-            stored_plan = ExperimentPlan(hypothesis="Unknown — plan state lost")
-
         await ctx.send_message(
             RepairRequest(
-                experiment_plan=stored_plan,
+                experiment_plan=plan,
                 failure_analysis=failure_eval.failure_analysis,
                 prior_repair_attempts=prior_repair_attempts,
             )
         )
         return
 
-    # Revise path or burnout: send FailureEvalOutput to memory_summarizer
+    # Revise path: send FailureEvalOutput to memory_summarizer
     await ctx.send_message(failure_eval)
 
 

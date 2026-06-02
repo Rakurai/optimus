@@ -142,18 +142,33 @@ class AbandonSignal:
     ``reason`` literal drives the ``CLO-Abandoned`` trailer, the prompt
     template, and the memory marker title. There is no parallel free-prose
     ``reason``/``diagnosis`` to drift away from it.
+
+    ``plan`` rides on the terminal so the run-loop terminal dispatch
+    (ADR-0010) can build the experiment record without a state-bag
+    round-trip. ``drive_role`` constructs ``AbandonSignal`` instances with
+    the placeholder default; divergent executors enrich the field before
+    emission via ``dataclasses.replace``.
     """
 
     envelope: AbandonedEnvelope
+    plan: ExperimentPlan = field(default_factory=lambda: ExperimentPlan(hypothesis="unknown"))
 
 
 @dataclass
 class FailureEvalOutput:
-    """Output of failure_evaluator_executor."""
+    """Output of failure_evaluator_executor.
+
+    Carries ``plan`` so the run-loop terminal dispatch (ADR-0010) can
+    build the experiment record from this terminal directly without a
+    state-bag round-trip. The default placeholder lets unrelated tests
+    construct the dataclass without plumbing a hypothesis they don't
+    care about.
+    """
 
     failure_analysis: FailureAnalysis
     proposer_result: ProposerResult | None = None
     runner_output: RunnerOutput = field(default_factory=RunnerOutput)
+    plan: ExperimentPlan = field(default_factory=lambda: ExperimentPlan(hypothesis="unknown"))
 
 
 @dataclass
