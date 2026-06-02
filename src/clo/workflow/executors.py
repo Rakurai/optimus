@@ -37,7 +37,6 @@ from clo.agents.prompts import (
     build_failure_evaluator_prompt,
     build_memory_summarizer_prompt,
     build_patch_proposer_prompt,
-    build_success_evaluator_prompt,
     envelope_diagnosis,
     format_proposer_feedback,
 )
@@ -80,7 +79,6 @@ from clo.models.agents import (
     Lesson,
     MemoryUpdate,
     ProposerResult,
-    SuccessAnalysis,
 )
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord
@@ -286,7 +284,7 @@ async def run_role_executor(
     if isinstance(outcome, AbandonSignal):
         await ctx.send_message(outcome)
         return outcome
-    emit = spec.output_builder(outcome, iteration_ctx)
+    emit = spec.output_builder(outcome, msg, iteration_ctx)
     processed = adapter.post_process(spec.role, iteration_ctx, emit)
     await ctx.send_message(processed)
     return outcome
@@ -636,10 +634,14 @@ async def evaluation_executor(msg: RouterOutput, ctx: WorkflowContext[EvalOutput
     eval_result = adapter.evaluate(
         msg.runner_output, iteration_ctx.worktree_path, iteration_ctx.manifest
     )
+    # Thread the plan onto the edge so success_evaluator (and the future
+    # run-loop terminal dispatch, ADR-0010) doesn't need state-bag access.
+    plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
     await ctx.send_message(
         EvalOutput(
             evaluation_result=eval_result,
             proposer_result=msg.proposer_result,
+            plan=plan,
         )
     )
 
@@ -648,48 +650,18 @@ async def evaluation_executor(msg: RouterOutput, ctx: WorkflowContext[EvalOutput
 async def success_evaluator_executor(
     msg: EvalOutput, ctx: WorkflowContext[SuccessEvalOutput | AbandonSignal]
 ) -> None:
+    """Thin shell over :func:`run_role_executor` (PRD #42).
+
+    Schema burnout on the success evaluator abandons the iteration — the
+    metric measurement survives in ``RunnerOutput`` / ``EvaluationResult``
+    on disk, but the iteration is not promoted to a parent-eligible commit
+    because the chain could not produce an interpretation.
+    """
     iteration_ctx = get_iteration_context(ctx)
-    role: AgentRole = "success_evaluator"
 
-    adapter = cast(PlatformAdapter, iteration_ctx.adapter)
-    runner = _resolve_runner(adapter, role)
+    from clo.workflow.role_specs import SUCCESS_EVAL_SPEC
 
-    skills = _build_analysis_skill_specs(iteration_ctx)
-    plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
-    dynamic_prompt = build_success_evaluator_prompt(msg, iteration_ctx, plan)
-    adapter_provider = adapter.context_provider_for_success_evaluator(iteration_ctx, msg)
-    provider_text = await _resolve_provider_text(
-        [adapter_provider] if adapter_provider is not None else []
-    )
-
-    run_agent = _build_role_invoker(
-        role=role,
-        runner=runner,
-        base_dynamic_prompt=dynamic_prompt,
-        base_provider_text=provider_text,
-        skills=skills,
-        response_format=SuccessAnalysis,
-        iteration_ctx=iteration_ctx,
-        trigger="Evaluate this successful run.",
-    )
-
-    outcome = await _drive_schema_only_role(
-        run_agent=run_agent,
-        iteration_ctx=iteration_ctx,
-        response_format=SuccessAnalysis,
-        role_reason="success_evaluator_malformed",
-    )
-    if isinstance(outcome, AbandonSignal):
-        await ctx.send_message(outcome)
-        return
-
-    raw_output = SuccessEvalOutput(
-        success_analysis=outcome,
-        proposer_result=msg.proposer_result,
-        evaluation_result=msg.evaluation_result,
-    )
-    processed = adapter.post_process(role, iteration_ctx, raw_output)  # type: ignore[arg-type]
-    await ctx.send_message(processed)  # type: ignore[arg-type]
+    await run_role_executor(SUCCESS_EVAL_SPEC, msg, ctx, iteration_ctx)
 
 
 @executor(id="failure_evaluator")

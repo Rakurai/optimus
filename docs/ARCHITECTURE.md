@@ -223,7 +223,7 @@ Pydantic v2 data models shared across all layers. No behavior, no imports from o
 | `evaluation.py` | `EvaluationResult`, `RunnerOutput`, `ExecutionConfig`, `ValidationError` |
 | `agents.py` | `FailureAnalysis`, `SuccessAnalysis`, `ExperimentPlan`, `ProposerResult`, `MemoryUpdate`, `Lesson`, `FailedDirection` |
 | `abandon_envelope.py` | `AbandonedEnvelope` discriminated union: `ProposerCheckBurnoutPayload \| RepairBurnoutPayload \| RoleMalformedPayload` |
-| `role_spec.py` | `RoleSpec` — declarative description of an LLM-mediated workflow Role (response shape, skills builder, prompt builder, Check stages, schema-burnout policy, fallback factory). Pydantic invariants enforce `checks` ↔ `check_burnout_envelope` and `schema_burnout=="fallback"` ↔ `fallback_factory`. |
+| `role_spec.py` | `RoleSpec` — declarative description of an LLM-mediated workflow Role (response shape, skills builder, prompt builder, Check stages, schema-burnout policy). Pydantic invariants enforce `checks` ↔ `check_burnout_envelope`. |
 | `cli.py` | `CLIError` |
 
 ### Core (`src/clo/core/`)
@@ -271,7 +271,7 @@ IterationInput → [① experiment_planner] → PlanResult ───────
                                               IterationOutput
 ```
 
-Trivial Roles (today: `experiment_planner`) drive through the spec primitive: their executor is a thin shell that calls `run_role_executor(SPEC, msg, ctx, iteration_ctx)` (defined in `workflow/executors.py`), which in turn calls `drive_role` (`core/role_spec.py`) and emits the result over `WorkflowContext.send_message`. The planner's `RoleSpec` lives in `workflow/role_specs.py`; its `schema_burnout="halt"` policy raises `RoleHalt` past the workflow boundary — operators see a typed `RoleHalt` payload on `RunResult.halt` and exit code 2 (ADR-0009). Other Roles still register their own retry / Check wiring inline; they migrate onto the `RoleSpec` seam in subsequent slices.
+Trivial Roles drive through the spec primitive: their executor is a thin shell that calls `run_role_executor(SPEC, msg, ctx, iteration_ctx)` (defined in `workflow/executors.py`), which in turn calls `drive_role` (`core/role_spec.py`) and emits the result over `WorkflowContext.send_message`. Today `experiment_planner` and `success_evaluator` are shells; their specs (`PLANNER_SPEC`, `SUCCESS_EVAL_SPEC`) live in `workflow/role_specs.py`. The planner's `schema_burnout="halt"` policy raises `RoleHalt` past the workflow boundary — operators see a typed `RoleHalt` payload on `RunResult.halt` and exit code 2 (ADR-0009). The success evaluator's `schema_burnout="abandon"` policy emits an `AbandonSignal` with `success_evaluator_malformed` — the metric measurement survives in `RunnerOutput` / `EvaluationResult` on disk but the iteration is not promoted to a parent-eligible commit because the chain could not produce an interpretation. The proposer and failure_evaluator still register their own retry / Check wiring inline; they migrate onto the `RoleSpec` seam in subsequent slices.
 
 Any LLM role can short-circuit straight to `memory_summarizer` by emitting an `AbandonSignal` (typed edge predicate `isinstance(msg, AbandonSignal)`) when its schema-retry budget burns out. Constant-for-the-iteration state lives in `IterationContext` via the `WorkflowContext` state bag (single instance per run, retrieved by `get_iteration_context`). Adapter hooks receive `IterationContext` directly as their context argument — no narrower `RunContext` wrapper.
 
@@ -400,13 +400,13 @@ flowchart TD
 
     PP -. proposer_check_burnout .-> AbandonCommit
     PP -. proposer_malformed .-> AbandonCommit
-    EP -. planner_malformed .-> AbandonCommit
     SE -. success_evaluator_malformed .-> AbandonCommit
     FE -. repair_burnout .-> AbandonCommit
     FE -. failure_evaluator_malformed .-> AbandonCommit
     MS -. memory_summarizer_malformed .-> AbandonCommit
     AbandonCommit["Abandoned commit\nfenced JSON envelope\n+ CLO-Abandoned trailer"] --> CleanWT
 
+    EP -. planner_malformed .-> Halt
     Workflow -. TransientCallError .-> Halt["Halt chain\nexit 2 + structured stderr"]
 
     CheckStop -->|"max_iterations\ntarget_score\nno_improvement\nmax_abandoned_iterations"| Done([RunResult])

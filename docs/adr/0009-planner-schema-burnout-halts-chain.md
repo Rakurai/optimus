@@ -76,7 +76,6 @@ dispatches on this field:
 
 - `"halt"` → raises `RoleHalt(role, RoleMalformedPayload(reason=spec.malformed_reason))`
 - `"abandon"` → returns `AbandonSignal(RoleMalformedPayload(...))`
-- `"fallback"` → calls `spec.fallback_factory(msg, ctx)` and returns `T`
 
 The `schema_burnout` field is set per-Role, making burnout policy
 declarative and visible in the spec definition.

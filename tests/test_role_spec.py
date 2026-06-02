@@ -1,4 +1,9 @@
-"""Validation invariants and outcome mapping for :class:`RoleSpec` / :func:`drive_role`."""
+"""Validation invariants and outcome mapping for :class:`RoleSpec` / :func:`drive_role`.
+
+Also pins the published spec constants in :mod:`clo.workflow.role_specs` so
+their declarative identity (schema_burnout policy) is the single point of
+failure when adding a new Role.
+"""
 
 from __future__ import annotations
 
@@ -27,14 +32,13 @@ def _spec(**overrides: Any) -> RoleSpec:
         instructions_builder=lambda role, ctx: "instr",
         skills_builder=lambda ctx: [],
         prompt_builder=lambda role, msg, ctx: "prompt",
-        output_builder=lambda value, ctx: value,
+        output_builder=lambda value, msg, ctx: value,
         response_format=_DummyOutput,
         trigger="go",
         malformed_reason="planner_malformed",
         schema_burnout="halt",
         checks=(),
         check_burnout_envelope=None,
-        fallback_factory=None,
         feedback_formatter=None,
     )
     base.update(overrides)
@@ -62,14 +66,6 @@ class TestRoleSpecValidation:
         with pytest.raises(ValidationError, match="checks"):
             _spec(checks=(), check_burnout_envelope=lambda b, ctx: None)
 
-    def test_fallback_policy_without_factory_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="fallback_factory"):
-            _spec(schema_burnout="fallback", fallback_factory=None)
-
-    def test_factory_without_fallback_policy_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="fallback_factory"):
-            _spec(schema_burnout="abandon", fallback_factory=lambda msg, ctx: _DummyOutput())
-
     def test_checks_and_envelope_paired(self) -> None:
         async def _stage(_result: _DummyOutput, _prior: int) -> str | None:
             return None
@@ -79,13 +75,6 @@ class TestRoleSpecValidation:
             check_burnout_envelope=lambda burnout, ctx: ProposerCheckBurnoutPayload(),
         )
         assert spec.checks
-
-    def test_fallback_policy_paired_with_factory(self) -> None:
-        spec = _spec(
-            schema_burnout="fallback",
-            fallback_factory=lambda msg, ctx: _DummyOutput(value="fallback"),
-        )
-        assert spec.schema_burnout == "fallback"
 
 
 # ---------------------------------------------------------------------------
@@ -220,25 +209,6 @@ class TestDriveRoleOutcomeMapping:
         assert result.envelope.reason == "success_evaluator_malformed"
 
     @pytest.mark.asyncio
-    async def test_schema_burnout_fallback_uses_factory(self) -> None:
-        from clo.llm import StructuredOutputError
-
-        err = StructuredOutputError("malformed", last_raw_output="garbage")
-        runner = _StubRunner(returns=[err])
-        ctx = _ctx_with_adapter(_StubAdapter(runner))
-        sentinel = _DummyOutput(value="fallback")
-        spec = _spec(
-            role="success_evaluator",
-            malformed_reason="success_evaluator_malformed",
-            schema_burnout="fallback",
-            fallback_factory=lambda msg, ctx: sentinel,
-        )
-
-        result = await drive_role(spec, msg=None, iteration_ctx=ctx)
-
-        assert result is sentinel
-
-    @pytest.mark.asyncio
     async def test_check_burnout_returns_signal_with_envelope(self) -> None:
         attempt = 0
 
@@ -273,3 +243,29 @@ class TestDriveRoleOutcomeMapping:
         assert isinstance(result, AbandonSignal)
         assert isinstance(result.envelope, ProposerCheckBurnoutPayload)
         assert "objection" in result.envelope.llm_prose
+
+
+# ---------------------------------------------------------------------------
+# Published spec constants
+# ---------------------------------------------------------------------------
+
+
+class TestPublishedSpecs:
+    def test_planner_spec_halts_on_schema_burnout(self) -> None:
+        from clo.workflow.role_specs import PLANNER_SPEC
+
+        assert PLANNER_SPEC.role == "experiment_planner"
+        assert PLANNER_SPEC.schema_burnout == "halt"
+        assert PLANNER_SPEC.checks == ()
+
+    def test_success_eval_spec_abandons_on_schema_burnout(self) -> None:
+        """``SUCCESS_EVAL_SPEC`` abandons the iteration on schema burnout —
+        the metric measurement survives on disk but the iteration is not
+        promoted to a parent-eligible commit because the chain could not
+        produce an interpretation.
+        """
+        from clo.workflow.role_specs import SUCCESS_EVAL_SPEC
+
+        assert SUCCESS_EVAL_SPEC.role == "success_evaluator"
+        assert SUCCESS_EVAL_SPEC.schema_burnout == "abandon"
+        assert SUCCESS_EVAL_SPEC.checks == ()

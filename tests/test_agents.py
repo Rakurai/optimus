@@ -321,9 +321,11 @@ class TestSuccessEvaluatorExecutor:
         assert result.success_analysis.lesson == "Adding structure worked well."
         assert result.proposer_result is proposer_result
 
-    def test_handles_none_response_emits_success_evaluator_malformed(self, tmp_path: Path) -> None:
-        """Persistent malformed success-evaluator output → schema-retry burnout
-        → ``success_evaluator_malformed`` AbandonSignal (PRD #17 Slice 2)."""
+    def test_schema_burnout_abandons_iteration(self, tmp_path: Path) -> None:
+        """Schema burnout on the success evaluator abandons the iteration —
+        the metric measurement survives on disk but the iteration is not
+        promoted to a parent-eligible commit because the chain could not
+        produce an interpretation."""
         inp = _make_iteration_input(tmp_path)
         inp.policy.stop_conditions.schema_retry_cap = 1
         msg = EvalOutput(
@@ -343,9 +345,10 @@ class TestSuccessEvaluatorExecutor:
             asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
 
         result = ctx.messages[0]
-        from clo.models.abandon_envelope import RoleMalformedPayload
 
         assert isinstance(result, AbandonSignal)
+        from clo.models.abandon_envelope import RoleMalformedPayload
+
         assert isinstance(result.envelope, RoleMalformedPayload)
         assert result.envelope.reason == "success_evaluator_malformed"
 

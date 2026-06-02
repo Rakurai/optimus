@@ -114,13 +114,21 @@ class AnalysisResult:
 
 @dataclass
 class SuccessEvalOutput:
-    """Output of success_evaluator_executor."""
+    """Output of success_evaluator_executor.
+
+    Carries ``plan`` so the run loop can build the experiment record from
+    the terminal directly without a state-bag round-trip (per PRD #42 /
+    ADR-0010, the run loop owns record construction). The default is a
+    placeholder so unrelated tests constructing this dataclass need not
+    plumb a hypothesis they don't care about.
+    """
 
     success_analysis: SuccessAnalysis
     proposer_result: ProposerResult | None = None
     evaluation_result: EvaluationResult = field(
         default_factory=lambda: EvaluationResult(aggregate_metrics={})
     )
+    plan: ExperimentPlan = field(default_factory=lambda: ExperimentPlan(hypothesis="unknown"))
 
 
 @dataclass(frozen=True)
@@ -215,10 +223,19 @@ class RouterOutput:
 
 @dataclass
 class EvalOutput:
+    """Edge from evaluation into ``success_evaluator``.
+
+    Threads the planner's ``plan`` along the success path so the
+    success evaluator's spec can build its prompt without state-bag
+    access. The default placeholder lets tests construct this dataclass
+    when the plan is irrelevant to the assertion.
+    """
+
     evaluation_result: EvaluationResult = field(
         default_factory=lambda: EvaluationResult(aggregate_metrics={})
     )
     proposer_result: ProposerResult | None = None
+    plan: ExperimentPlan = field(default_factory=lambda: ExperimentPlan(hypothesis="unknown"))
 
 
 @dataclass

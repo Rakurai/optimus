@@ -56,7 +56,11 @@ class MockContext:
         self._state[key] = value
 
     def get_state(self, key: str) -> Any:
-        return self._state[key]
+        # Real ``WorkflowContext.get_state`` returns ``None`` for missing
+        # keys; mirror that so executors using the ``ctx.get_state(k) or
+        # default`` idiom (e.g. plan threading) don't trip a KeyError in
+        # tests that don't pre-populate every slot.
+        return self._state.get(key)
 
 
 def _make_manifest() -> Manifest:

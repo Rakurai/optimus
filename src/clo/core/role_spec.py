@@ -13,7 +13,7 @@ outcome to one of three uniform shapes:
   burnout today; future Roles with ``schema_burnout="halt"`` join in).
 
 Schema-burnout policy is declarative on the spec (``"halt"`` /
-``"abandon"`` / ``"fallback"``); Check-burnout policy is implicit
+``"abandon"``); Check-burnout policy is implicit
 (spec-supplied ``check_burnout_envelope`` callback). Workflow-external
 budgets (e.g. ``repair_attempts_cap``) stay in the executor body — the
 spec models the Role, not the workflow it runs in.
@@ -150,9 +150,6 @@ async def drive_role[T: BaseModel](
                     retry_count=iteration_ctx.policy.stop_conditions.schema_retry_cap,
                 ),
             )
-        if spec.schema_burnout == "fallback":
-            assert spec.fallback_factory is not None  # validator guarantees
-            return cast(T, spec.fallback_factory(msg, iteration_ctx))
         # "abandon"
         return AbandonSignal(
             envelope=RoleMalformedPayload(
