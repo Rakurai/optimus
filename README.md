@@ -6,13 +6,13 @@
 
 An optimization run creates a dedicated branch (`clo/experiments/{run-id}`) and iterates through a branching workflow per experiment:
 
-1. **Experiment Planner** — proposes a hypothesis and target surfaces to change.
+1. **Experiment Planner** — proposes a hypothesis and target surfaces to change. As a deterministic pre-step, the planner's runner projects the previous iteration's terminal into `lessons.md` / `failed_directions.md` (memory is planner-internal state — ADR-0008 — not a separate Role).
 2. **Patch Proposer Role** — edits files directly in an isolated git worktree, then runs the Role's inline Check stage (framework-floor mechanical pre-check + adapter `proposer_precheck` + adapter `proposer_check`, the umbrella hook that typically wraps an adversarial critic LLM). Mechanical and critic objections share one bounded retry budget.
 3. **Runner** — executes the plugin's runner, collects `RunnerOutput`.
 4. **Result Router** — branches on whether the output is comparable.
-5. **Success path** — plugin evaluator extracts metrics → success evaluator agent produces learnings → commit.
+5. **Success path** — plugin evaluator extracts metrics → success evaluator agent produces learnings.
 6. **Failure path** — failure evaluator agent decides: `repair` (loop back to proposer with `FailureAnalysis` on the typed edge) or `revise` (commit as a negative result).
-7. **Memory Summarizer** — writes lessons / failed-directions on every committed outcome (success / revise / abandoned).
+7. **Workflow yields a typed `IterationTerminal`** (`SuccessEvalOutput | FailureEvalOutput | AbandonSignal`) to the run loop, which builds an `ExperimentRecord`, commits it with the right `CLO-Outcome` trailer (or writes an abandoned envelope), and threads the terminal into the next iteration's `IterationInput.prior_terminal`. ADR-0010 covers this contract.
 
 Every committed experiment carries structured `CLO-*` git trailers. Iterations that exhaust the proposer's Check budget, any role's schema-retry budget, or the repair cap end as **abandoned** marker commits — their bodies carry a typed discriminated-union envelope (fenced JSON) keyed on `reason`, alongside a `CLO-Abandoned: <reason>` trailer for cheap routing. The "best" experiment is derived from history at query time and ignores abandoned commits — no mutable promotion state.
 
@@ -98,8 +98,8 @@ clo apply             # cherry-pick best experiment's changes to your working tr
 
 | Command | Purpose |
 |---------|---------|
-| `clo init` | Initialize `clo/` directory for an existing plugin |
-| `clo scaffold` | Scaffold a complete example plugin with `clo/` metadata |
+| `clo init` | Add `clo/` metadata to an **existing** plugin repo |
+| `clo scaffold` | Generate a **new** complete example plugin (code + `clo/` metadata) from scratch |
 | `clo scaffold-check` | Static plugin-scaffold check: manifest, surface, evaluator, secrets |
 | `clo evaluate` | Run evaluator against current plugin state |
 | `clo optimize` | Run the optimization loop |

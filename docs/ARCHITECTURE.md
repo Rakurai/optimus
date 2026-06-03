@@ -235,7 +235,7 @@ Deterministic orchestration. No `agents/`, `skills/`, or `workflow/` imports.
 
 ### Workflow (`src/clo/workflow/`)
 
-A single-iteration Agent Framework graph built by `build_iteration_workflow()`. Seven executors connected by typed dataclass messages; terminal executors yield an `IterationTerminal` (`SuccessEvalOutput | FailureEvalOutput | AbandonSignal`) directly to the outer loop via `WorkflowContext.yield_output`:
+A single-iteration graph built by `build_iteration_workflow()`. We model the iteration as a directed graph of `@executor` async functions joined by typed dataclass edges; Microsoft's `agent_framework` ships `WorkflowBuilder` for graph construction, `WorkflowContext` for per-execution state and terminal output, and `Skill` / `SkillsProvider` / `ContextProvider` for the agent-side tool and prompt-context surfaces. Seven executors are connected by typed dataclass messages; terminal executors yield an `IterationTerminal` (`SuccessEvalOutput | FailureEvalOutput | AbandonSignal`) directly to the outer loop via `WorkflowContext.yield_output`:
 
 ```
 IterationInput → [① experiment_planner] → PlanResult ─────────► [② patch_proposer]
@@ -265,7 +265,7 @@ Any LLM role can short-circuit by yielding an `AbandonSignal` when its schema-re
 Every LLM-mediated executor drives a `RoleSpec` through `drive_role` (`core/role_spec.py`); the four specs (`PLANNER_SPEC`, `PROPOSER_SPEC`, `SUCCESS_EVAL_SPEC`, `FAILURE_EVAL_SPEC`) live in `workflow/role_specs.py`. Two executor shapes:
 
 * **Trivial executors** — `experiment_planner` and `success_evaluator`. The body is a one-liner over `run_role_executor(SPEC, msg, ctx, iteration_ctx)` (defined in `workflow/executors.py`), which calls `drive_role` and either forwards the parsed value over `WorkflowContext.send_message` (planner) or yields the terminal directly via `WorkflowContext.yield_output` (success_evaluator).
-* **Divergent executors** — `patch_proposer` and `failure_evaluator`. They call `drive_role` directly because they own workflow-state-aware routing on top of the parsed Role value. The proposer dispatches between `ProposerOutput` (Check passed) sent to the runner and `AbandonSignal` (schema or Check burnout) yielded as a terminal. The failure_evaluator dispatches between `RepairRequest` (sent back to the proposer for another attempt), `FailureEvalOutput` (revise — yielded as a terminal), and an inline `AbandonSignal(RepairBurnoutPayload)` (yielded) when the workflow-external `repair_attempts_cap` is exhausted. Repair-burnout envelope construction lives in the executor, not on the spec, because the cap is workflow state — not Role state (CONTEXT.md §"Role-internal vs workflow-external burnout").
+* **Divergent executors** — `patch_proposer` and `failure_evaluator`. They call `drive_role` directly because they own workflow-state-aware routing on top of the parsed Role value. The proposer dispatches between `ProposerOutput` (Check passed) sent to the runner and `AbandonSignal` (schema or Check burnout) yielded as a terminal. The failure_evaluator dispatches between `RepairRequest` (sent back to the proposer for another attempt), `FailureEvalOutput` (revise — yielded as a terminal), and an inline `AbandonSignal(RepairBurnoutPayload)` (yielded) when the workflow-external `repair_attempts_cap` is exhausted. Repair-burnout envelope construction lives in the executor, not on the spec, because the cap is workflow state, not Role state — Role-internal burnout (schema, Check) maps to a spec field; workflow-external burnout (repair attempts, max abandoned iterations) is owned by the executor or the run loop.
 
 Burnout policy:
 
@@ -273,11 +273,38 @@ Burnout policy:
 * `PROPOSER_SPEC` → `schema_burnout="abandon"` plus a `checks_builder` that closes the framework-floor mechanical pre-check and `adapter.proposer_check` over the iteration's plan, and a `check_burnout_envelope` that constructs `ProposerCheckBurnoutPayload`. Schema burnout abandons with `RoleMalformedPayload`; Check burnout abandons with `ProposerCheckBurnoutPayload`. The proposer's adapter-side critic LLM (`adapter.proposer_check`) is exempt from chain-halt — a `TransientCallError` raised inside the spec's adapter-stage closure becomes Feedback prose for the next attempt.
 * `SUCCESS_EVAL_SPEC`, `FAILURE_EVAL_SPEC` → `schema_burnout="abandon"`. Emit `AbandonSignal(RoleMalformedPayload)` carrying the role's malformed-reason discriminator.
 
+The four Roles at a glance:
+
+| Role | Output type | Skills | `schema_burnout` | Has Checks? | Burnout envelope |
+|---|---|---|---|---|---|
+| `experiment_planner` | `ExperimentPlan` | `history_explorer`, `memory_reader` | `halt` | no | — (raises `RoleHalt`) |
+| `patch_proposer` | `ProposerResult` | `surface_reader`, `patch_writer`, `patch_validator` | `abandon` | yes (mechanical floor + `adapter.proposer_check`) | `RoleMalformedPayload` (schema) / `ProposerCheckBurnoutPayload` (Check) |
+| `success_evaluator` | `SuccessAnalysis` | `history_explorer`, `memory_reader` | `abandon` | no | `RoleMalformedPayload(success_evaluator_malformed)` |
+| `failure_evaluator` | `FailureAnalysis` | `history_explorer`, `memory_reader` | `abandon` | no | `RoleMalformedPayload(failure_evaluator_malformed)` |
+
 The `FAILURE_EVAL_SPEC.prompt_builder` consumes a `FailureEvalInput` carrier (defined in `clo.messages`) so the spec stays a pure function of `(role, msg, ctx)` — the executor packs the router output, the plan, and the repair history into the carrier before calling `drive_role`. Per-attempt context for the proposer (repair direction, prior repair attempts, adapter-supplied per-Role provider) flows in via `extra_provider_text` on the `drive_role` call so the spec's `prompt_builder` only sees the plan.
 
 Every Role spec routes its `prompt_builder` through `agents.prompts.build_dynamic_prompt(role, msg, iteration_ctx)` — a single dispatcher that fans out by role identifier to the per-Role builder helpers. The four Roles converge on one call shape and one dispatch site rather than each spec re-binding its own closure.
 
-Constant-for-the-iteration state lives in `IterationContext` via the `WorkflowContext` state bag (single instance per run, retrieved by `get_iteration_context`). The context carries `prior_terminal`; the planner's `RoleRunner` is the Role that consumes it, projecting it into memory before delegating. Adapter hooks receive `IterationContext` directly as their context argument — no narrower `RunContext` wrapper.
+Constant-for-the-iteration state lives in `IterationContext` via the `WorkflowContext` state bag (single instance per iteration, retrieved by `get_iteration_context`). The first executor stores it; every subsequent executor and adapter hook reads it. Adapter hooks receive `IterationContext` directly as their context argument — there is no narrower `RunContext` wrapper.
+
+The `IterationContext` shape (frozen dataclass in `clo.messages`):
+
+| Field | Type | Notes |
+|---|---|---|
+| `repo_path` | `Path` | Plugin repo root. |
+| `worktree_path` | `Path` | The isolated worktree this iteration writes into. |
+| `manifest` | `Manifest` | Plugin identity + surface declaration. |
+| `policy` | `Policy` | Run configuration including stop conditions and `optimizer.deployment`. |
+| `adapter` | `PlatformAdapter` | The resolved adapter instance. |
+| `history` | `list[ExperimentRecord]` | All committed experiments on this run's branch. |
+| `best_metrics` | `dict[str, float]` | Metrics from the current best (success-only). |
+| `baseline_eval` | `EvaluationResult` | Baseline metrics. |
+| `lessons` / `failed_directions` | `str` | Memory file contents at iteration start. |
+| `run_id` / `experiment_id` / `baseline_ref` | `str` | Lineage identifiers. |
+| `output_dir` | `Path \| None` | Plugin-rooted artifact dir (survives worktree teardown). |
+| `repair_attempts` | `int` | In-iteration repair-loop counter. |
+| `prior_terminal` | `IterationTerminal \| None` | Previous iteration's terminal (`None` on first iteration). The planner's `RoleRunner` is the Role that consumes it, projecting it into memory before delegating (ADR-0008). |
 
 The outer loop in `run_loop.py` invokes this workflow repeatedly until a stop condition is met or a `TransientCallError` halts the chain.
 
@@ -361,6 +388,43 @@ Azure OpenAI client factory via `DefaultAzureCredential` + `AZURE_AI_PROJECT_END
 - Retries `TransientCallError`-class failures (network, transport timeout, 5xx, auth, rate-limit, content-filter) with exponential backoff up to the configured cap. Content-filter is a one-shot transient — no retry, since the same prompt will fail the same way.
 - Re-raises `StructuredOutputError` for malformed structured output (Pydantic validation, JSON parse, empty content). For Roles, `DefaultRoleRunner` catches this inside its bounded schema-retry loop and re-raises on burnout; the framework's `core/role_loop.py` re-emits as `<role>_malformed`. The adapter-side critic's malformed output flows back as Feedback prose.
 - Returns `(raw_response, parsed_value)`. Cost observability is a runner-side / adapter-side concern (per ADR-0006); the framework does not aggregate token usage or enforce USD budgets.
+
+### Layer Boundaries
+
+Enforced by `tests/test_layer_boundaries.py` — a violation fails CI:
+
+| Layer | May import from | Must NOT import from |
+|---|---|---|
+| `models/` | stdlib, third-party only | any `clo.*` |
+| `core/` | `models/`, `llm`, `role_runner` | `agents/`, `skills/`, `workflow/`, `cli/` |
+| `adapters/` | `models/`, `role_runner` | `agents/`, `skills/`, `workflow/`, `cli/` |
+| `skills/` | `models/`, `core/` | `agents/`, `workflow/`, `cli/` |
+| `agents/` | `models/`, `core/`, `skills/`, `llm`, `role_runner` | `workflow/`, `cli/` |
+| `role_runner` | `models/`, `core/`, `skills/`, `llm` | `agents/`, `workflow/`, `cli/` |
+| `workflow/` | everything except `cli/` | `cli/` |
+| `cli/` | anything | — |
+
+Two consequences worth calling out: `core/` cannot reach into `agents/` or `skills/`, so the role loop must accept a `RoleRunner` from outside (the seam in ADR-0006); and `adapters/` cannot import `agents/`, so adapter-side LLM calls go through `clo.role_runner.typed_call` rather than `agents/factory.py`.
+
+---
+
+## Architecture Decision Records
+
+Inline citations above point at these ADRs in `docs/adr/`. Quick map for triage:
+
+| ADR | Topic |
+|---|---|
+| 0001 | Workflow graph as the canonical orchestrator (Agent Framework, not ad-hoc async). |
+| 0002 | Split `git_ops` (subprocess plumbing) from `experiment_history` (pure parsing). |
+| 0003 | Tests mock at the LLM boundary (`clo.role_runner.get_openai_client`). |
+| 0004 | Skills receive pre-built per-iteration context via factory functions. |
+| 0005 | Patch validation owned by the proposer skill, not a peer validator role. |
+| 0006 | Role execution as a seam — `RoleRunner` Protocol + `SkillSpec`. |
+| 0007 | No patch artifact; the proposer edits the worktree directly. |
+| 0008 | Memory file format is an adapter concern; framework holds no opinion. |
+| 0009 | Planner schema burnout halts the chain (no upstream correction signal). |
+| 0010 | Workflow yields typed `IterationTerminal`s; the run loop owns commit shape. |
+| 0011 | Framework provides primitives, not policy (no role-slot inflation). |
 
 ---
 
@@ -532,3 +596,17 @@ adapters inherit these whether they want to or not:
 6. **Evaluation as business language** — all decisions are grounded in metric movement, not code aesthetics.
 7. **Resumable by design** — interrupted runs resume from the last committed experiment. No mid-iteration state.
 8. **Platform-agnostic** — the `PlatformAdapter` protocol abstracts plugin execution, prompt addenda, per-role context, and the proposer Check hooks. Adapters contribute domain knowledge without forking the optimizer.
+
+---
+
+## Non-Goals
+
+Explicit non-goals — things `clo` deliberately does not attempt and which a design review should not flag as gaps:
+
+- **No mutable promotion state.** The "best" experiment is derived from history at query time. There is no `best.json` or `current.txt`.
+- **No database.** Experiment history, baselines, and lineage live entirely in git commits.
+- **No regression detection across non-surface files.** The optimizer only reasons about files declared in `manifest.surface`. Behavioral regressions in protected files (schemas, contracts) are out of scope by design — surface boundary is a hard constraint.
+- **No cost or token-budget enforcement.** Per ADR-0006, observability and budget enforcement are runner-side / adapter-side concerns. The framework does not aggregate token usage or stop runs on USD spend.
+- **No parallel iterations within a run.** The outer loop is strictly sequential — each iteration sees the prior iteration's terminal and commit before it begins. Parallelism, if needed, is a multi-run concern handled outside `clo`.
+- **No mid-iteration resumability.** Resume granularity is "the last committed experiment." A run interrupted mid-iteration discards that iteration's worktree on the next start; it does not attempt to recover partial agent state.
+- **No memory file format opinion.** Per ADR-0008, only the planner runner reads/writes memory; format and chunking are adapter-defined.
