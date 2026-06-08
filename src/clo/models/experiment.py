@@ -36,6 +36,7 @@ class ExperimentRecord(BaseModel):
     abandon_reason: str = ""
     abandon_envelope: AbandonedEnvelope | None = None
     output_subpath: str = ""
+    schema_version: int | None = None
 
 
 class RunStatus(StrEnum):

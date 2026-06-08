@@ -16,7 +16,12 @@ from clo.core.experiment_history import (
     RawCommit,
     derive_experiment_log,
 )
+from clo.core.metrics_envelope import write as write_metrics_envelope
 from clo.models.experiment import ExperimentRecord
+
+# Commit schema version stamped on every CLO commit. Readers branch on it
+# when fields are added; absence means a pre-versioning commit.
+CLO_SCHEMA_VERSION = 1
 
 __all__ = [
     "GitError",
@@ -204,12 +209,20 @@ def commit_experiment(
         f"CLO-Primary-Metric: {primary_metric}",
         f"CLO-Primary-Before: {primary_before_str}",
         f"CLO-Primary-After: {primary_after_str}",
+        f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
     trailers = "\n".join(trailer_lines)
 
-    message = f"{subject}\n\n" + "\n\n".join(body_parts) + "\n\n" + trailers
+    # The fenced metrics block lives past the trailers (parallel to the
+    # adapter-private clo-envelope block); trailers reset the parser's
+    # section state, so the block never pollutes the prose sections.
+    metrics_block = write_metrics_envelope(metrics_before, metrics_after)
+
+    message = (
+        f"{subject}\n\n" + "\n\n".join(body_parts) + "\n\n" + trailers + "\n\n" + metrics_block
+    )
 
     repo = _repo(cwd)
     try:
@@ -245,6 +258,7 @@ def commit_abandoned(
         f"CLO-Experiment: {experiment_id}",
         "CLO-Outcome: abandoned",
         f"CLO-Abandoned: {reason}",
+        f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")

@@ -6,6 +6,7 @@ from typing import Literal
 
 from clo.core.abandon_envelope import AbandonEnvelopeDecodeError
 from clo.core.abandon_envelope import read as read_abandon_envelope
+from clo.core.metrics_envelope import read as read_metrics_envelope
 from clo.models.experiment import ExperimentRecord
 from clo.models.policy import Policy
 
@@ -63,6 +64,7 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
     primary_after_str = trailers.get("CLO-Primary-After", "N/A")
     abandon_reason = trailers.get("CLO-Abandoned", "")
     output_subpath = trailers.get("CLO-Output-Dir", "")
+    schema_version = _parse_int(trailers.get("CLO-Schema"))
 
     outcome: Literal["success", "revise", "abandoned"] = (
         outcome_str if outcome_str in _VALID_OUTCOMES else "success"  # type: ignore[assignment]
@@ -74,7 +76,13 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
     change_description = "\n".join(sections.get("Change", [])).strip()
     lesson = "\n".join(sections.get("Lesson", [])).strip()
 
-    metrics_before, metrics_after = _parse_result_section(sections.get("Result", []))
+    # Prefer the machine-parseable clo-metrics block (full vector); fall back
+    # to scraping the human-readable Result: section for pre-cutover commits.
+    metrics = read_metrics_envelope(message)
+    if metrics is not None:
+        metrics_before, metrics_after = metrics
+    else:
+        metrics_before, metrics_after = _parse_result_section(sections.get("Result", []))
 
     envelope = None
     if outcome == "abandoned":
@@ -102,6 +110,7 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         abandon_reason=abandon_reason,
         abandon_envelope=envelope,
         output_subpath=output_subpath,
+        schema_version=schema_version,
     )
 
 
@@ -120,6 +129,13 @@ def _parse_result_section(lines: list[str]) -> tuple[dict[str, float], dict[str,
 def _parse_float(value: str) -> float | None:
     try:
         return float(value)
+    except (ValueError, TypeError):
+        return None
+
+
+def _parse_int(value: str | None) -> int | None:
+    try:
+        return int(value)  # type: ignore[arg-type]
     except (ValueError, TypeError):
         return None
 

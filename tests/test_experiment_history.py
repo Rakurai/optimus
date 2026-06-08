@@ -80,6 +80,47 @@ class TestParseCommitMessage:
         assert record.metrics_after == {"field_f1": 0.846}
         assert record.commit_sha == sha
 
+    def test_roundtrips_full_metric_vector(self, git_repo: Path) -> None:
+        commit_experiment(
+            run_id="run-1",
+            experiment_id="exp-001",
+            outcome="success",
+            hypothesis="h",
+            change_description="c",
+            primary_metric="field_f1",
+            primary_before=0.812,
+            primary_after=0.846,
+            metrics_before={"field_f1": 0.812, "latency_p95_ms": 4200.0},
+            metrics_after={"field_f1": 0.846, "latency_p95_ms": 4350.0},
+            cwd=git_repo,
+        )
+        message = git.Repo(git_repo).head.commit.message
+        record = parse_commit_message(message)
+        assert record is not None
+        assert record.metrics_before == {"field_f1": 0.812, "latency_p95_ms": 4200.0}
+        assert record.metrics_after == {"field_f1": 0.846, "latency_p95_ms": 4350.0}
+        assert record.schema_version == 1
+
+    def test_parses_without_metrics_block(self) -> None:
+        """Pre-cutover commits (no clo-metrics block, no CLO-Schema) still parse."""
+        message = (
+            "clo-exp: hypothesis\n\n"
+            "Hypothesis:\nh\n\n"
+            "Change:\nc\n\n"
+            "Result:\nf1: 0.5 → 0.7\n\n"
+            "CLO-Run: run-1\n"
+            "CLO-Experiment: exp-001\n"
+            "CLO-Outcome: success\n"
+            "CLO-Primary-Metric: f1\n"
+            "CLO-Primary-Before: 0.5\n"
+            "CLO-Primary-After: 0.7\n"
+        )
+        record = parse_commit_message(message)
+        assert record is not None
+        assert record.metrics_before == {"f1": 0.5}
+        assert record.metrics_after == {"f1": 0.7}
+        assert record.schema_version is None
+
     def test_roundtrip_revise(self, git_repo: Path) -> None:
         commit_experiment(
             run_id="run-20260511-143022",

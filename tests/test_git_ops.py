@@ -19,6 +19,7 @@ from clo.core.git_ops import (
     get_experiment_log,
     get_head_sha,
 )
+from clo.core.metrics_envelope import read as read_metrics_envelope
 
 
 class TestBranchOps:
@@ -104,6 +105,27 @@ class TestCommitExperiment:
         message = git.Repo(git_repo).head.commit.message
         assert "CLO-Outcome: revise" in message
         assert "CLO-Primary-After: N/A" in message
+
+    def test_writes_metrics_block_and_schema_trailer(self, git_repo: Path) -> None:
+        commit_experiment(
+            run_id="run-20260511-143022",
+            experiment_id="exp-001",
+            outcome="success",
+            hypothesis="Preserve table row order",
+            change_description="Updated prompt.",
+            primary_metric="field_f1",
+            primary_before=0.812,
+            primary_after=0.846,
+            metrics_before={"field_f1": 0.812, "latency_p95_ms": 4200.0},
+            metrics_after={"field_f1": 0.846, "latency_p95_ms": 4350.0},
+            cwd=git_repo,
+        )
+        message = str(git.Repo(git_repo).head.commit.message)
+        assert "CLO-Schema: 1" in message
+        assert "```clo-metrics" in message
+        before, after = read_metrics_envelope(message)
+        assert before == {"field_f1": 0.812, "latency_p95_ms": 4200.0}
+        assert after == {"field_f1": 0.846, "latency_p95_ms": 4350.0}
 
     def test_revise_with_metrics(self, git_repo: Path) -> None:
         (git_repo / "config.json").write_text('{"temp": 0.5}')
