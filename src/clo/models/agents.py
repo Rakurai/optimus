@@ -45,14 +45,3 @@ class ProposerResult(BaseModel):
     """
 
     rationale: str = ""
-
-
-class Lesson(BaseModel):
-    title: str
-    body: str
-
-
-class FailedDirection(BaseModel):
-    title: str
-    body: str
-    reason: str = ""

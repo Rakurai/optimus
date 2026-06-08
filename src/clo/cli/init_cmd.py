@@ -26,7 +26,6 @@ def init(
     base = Path(get_plugin_dir(plugin_dir))
     clo_dir = base / "clo"
     clo_dir.mkdir(exist_ok=True)
-    (clo_dir / "memory").mkdir(exist_ok=True)
 
     manifest = {
         "id": base.name,

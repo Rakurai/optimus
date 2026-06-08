@@ -247,11 +247,10 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     abandoned_count = sum(1 for r in history if r.outcome == "abandoned")
     stall_count = derive_stall_count(history, policy) if history else 0
     stop_reason: str | None = None
-    # ADR-0008: memory is planner-internal state, threaded across
-    # iterations via ``IterationInput.prior_terminal``. The default
-    # adapter's planner runner projects this into ``lessons.md`` /
-    # ``failed_directions.md`` as a deterministic pre-step before the
-    # planner LLM call.
+    # ADR-0008: the prior iteration's terminal is threaded into the next
+    # iteration via ``IterationInput.prior_terminal``. The planner's
+    # dynamic-prompt builder renders it inline as a "Previous iteration
+    # outcome" section for orientation.
     prior_terminal: IterationTerminal | None = None
 
     while True:

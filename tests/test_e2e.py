@@ -177,12 +177,11 @@ class TestGoldenPath:
         assert state.total_experiments == 3
         assert state.branch == branch
 
-    def test_memory_files_updated(self, tmp_path: Path) -> None:
-        """ADR-0008: the default-adapter planner pre-step appends to
-        ``lessons.md`` / ``failed_directions.md`` from the prior iteration's
-        terminal. After the second iteration runs, the first iteration's
-        success terminal has been projected into ``lessons.md`` and
-        committed alongside the experiment patch.
+    def test_planner_state_stays_in_git(self, tmp_path: Path) -> None:
+        """ADR-0008: the planner receives the prior iteration's outcome inline
+        in its dynamic prompt and reads lineage through ``history_explorer``.
+        The framework writes no side-channel state directory — a multi-iteration
+        run leaves only the experiment commits.
         """
         repo = _setup_plugin_repo(tmp_path)
         ctx = PluginContext.load(repo)
@@ -193,18 +192,14 @@ class TestGoldenPath:
             config = RunConfig(
                 plugin_ctx=ctx,
                 adapter=CLISubprocessAdapter(),
-                run_id="e2e-memory-001",
+                run_id="e2e-planner-state-001",
             )
             optimize(config)
 
-        # The lessons file lives on the experiment branch — check it out
-        # to read what the planner pre-step wrote across the run.
         from clo.core.git_ops import checkout_branch
 
-        checkout_branch("clo/experiments/e2e-memory-001", cwd=repo)
-        lessons_path = repo / "clo" / "memory" / "lessons.md"
-        assert lessons_path.exists(), "planner pre-step should have written lessons.md"
-        assert "Successful:" in lessons_path.read_text()
+        checkout_branch("clo/experiments/e2e-planner-state-001", cwd=repo)
+        assert not (repo / "clo" / "memory").exists()
 
 
 class TestStopConditions:

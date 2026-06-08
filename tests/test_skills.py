@@ -17,10 +17,6 @@ from clo.skills.history_explorer import (
     get_metrics_trend,
     search_experiments,
 )
-from clo.skills.memory_reader import (
-    read_lessons_script,
-    search_memory,
-)
 from clo.skills.patch_validator import diff_summary, validate_syntax
 from clo.skills.patch_writer import write_file
 from clo.skills.surface_reader import list_surfaces, read_directory, read_file
@@ -93,30 +89,6 @@ class TestHistoryExplorer:
         result = get_best_experiment(branch, str(repo), policy_json)
         assert "exp-001" in result
         assert "0.85" in result
-
-
-class TestMemoryReader:
-    def test_empty_memory(self, tmp_path: Path) -> None:
-        result = read_lessons_script(str(tmp_path))
-        assert "No lessons" in result
-
-    def test_reads_lessons(self, tmp_path: Path) -> None:
-        memory_dir = tmp_path / "clo" / "memory"
-        memory_dir.mkdir(parents=True)
-        (memory_dir / "lessons.md").write_text("## Lesson 1\n\nTable headers help.\n")
-        result = read_lessons_script(str(tmp_path))
-        assert "Table headers" in result
-
-    def test_search_memory(self, tmp_path: Path) -> None:
-        memory_dir = tmp_path / "clo" / "memory"
-        memory_dir.mkdir(parents=True)
-        (memory_dir / "lessons.md").write_text("## Lesson\n\nTable headers help recall.\n")
-        (memory_dir / "failed_directions.md").write_text(
-            "## Failed\n\nRemoving headers breaks F1.\n"
-        )
-        result = search_memory(str(tmp_path), "headers")
-        assert "lesson" in result.lower()
-        assert "failed" in result.lower()
 
 
 class TestSurfaceReader:

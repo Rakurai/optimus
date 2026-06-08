@@ -1,109 +1,97 @@
-# ADR-0008: Memory is planner-internal state
+# ADR-0008: Planner research context arrives through tools and prompt, not memory files
 
 ## Status
 
-Accepted
+Accepted (revised — supersedes the original "memory is planner-internal
+state" framing).
 
 ## Context
 
-In every common framing of "agent with memory," memory is a component the
-agent owns — the agent reads it before acting; the agent writes it as
-part of acting. Memory is not a separate stage in a pipeline.
-
 The optimus chain's primary stateful actor is the planner: it strategizes
 over chain history, decides what to try next, and is the only role that
-needs cross-iteration recall. The other roles operate on a single
-iteration's context. If memory is the planner's recall surface:
+needs cross-iteration recall. An earlier version of this ADR made memory
+"planner-internal state" — the default adapter's planner `RoleRunner` ran
+a deterministic pre-step that projected the prior iteration's terminal
+into `clo/memory/lessons.md` / `clo/memory/failed_directions.md` before
+the LLM call, and a `memory_reader` skill read those files back.
 
-- **Reads** of memory are planner work (only the planner reads
-  `clo/memory/*`).
-- **Writes** of memory are also planner work — specifically, the planner's
-  iteration-start step "ingest what just happened" before producing the
-  next plan.
+That projection was redundant. Everything the planner needs is already
+available through two channels that work identically for v1 (git-backed
+history) and for the planned meta-layer (Knowledge-Graph-backed research):
 
-A framework-level memory lifecycle hook (post-terminal `write_memory`,
-or a memory-summarizer Role slot) would constrain adapters into the
-framework's chosen lifecycle position and force every adapter through a
-single memory shape. Adapters that need a different memory structure —
-structured supersession metadata, lever-based insights, compression, or
-`no_durable_lesson` markers — would have to encode structured data into
-unstructured `title`/`body` strings. This is the same encoding
-anti-pattern that motivated typed envelopes for commit messages
-(ADR-0007).
+1. **Tools/skills** — `history_explorer` reads the full committed
+   experiment lineage (hypotheses, metric movement, the `Lesson:` prose in
+   each success commit). The planner queries it directly.
+2. **The dynamic prompt** — the run loop already threads the prior
+   iteration's terminal to the next iteration via
+   `IterationInput.prior_terminal`. The planner's prompt builder renders it
+   inline as a "Previous iteration outcome" section for immediate
+   orientation.
+
+The markdown projection added a second, lossy copy of data that
+`history_explorer` already exposes, plus a `memory_reader` skill, plus a
+`_PlannerRunnerWithMemory` wrapper, plus four `git_ops` I/O helpers, plus a
+`clo lessons` command — roughly 130 lines of machinery duplicating the
+commit log. It also pinned the planner's recall channel to a file format,
+which would force a breaking change when the meta-layer's KG-backed
+research context replaces git-history queries.
 
 ## Decision
 
-Memory is planner-internal state. The framework has no memory lifecycle
-hook, no memory-specific Protocol method, and no opinion on memory
-format.
+The planner's research context arrives **exclusively through tools/skills
+and its dynamic prompt**. There is no deterministic memory-file
+projection, no `memory_reader` skill, no memory I/O in `git_ops`, and no
+memory directory created by `clo scaffold` / `clo init`.
 
-### Prior terminal threading
+### Prior-terminal threading
 
-The run loop threads the prior iteration's terminal to the next
-iteration via `IterationInput.prior_terminal: IterationTerminal | None`.
-The planner's adapter-controlled `RoleRunner` (or a pre-step in the
-executor) reads this field and does whatever memory work it needs —
-deterministic file writes, LLM synthesis, nothing at all.
+The run loop threads the prior iteration's terminal to the next iteration
+via `IterationInput.prior_terminal: IterationTerminal | None`. The
+planner's dynamic-prompt builder (`agents/prompts.py:format_prior_terminal`)
+renders it inline:
 
-```python
-prior_terminal = None
-for iteration in range(max_iterations):
-    terminal = await workflow.run(
-        IterationInput(..., prior_terminal=prior_terminal)
-    )
-    record = build_record(terminal, ...)
-    commit(record, ...)
-    prior_terminal = terminal
-```
+- **`SuccessEvalOutput`** → hypothesis, lesson, summary.
+- **`FailureEvalOutput`** → hypothesis, diagnosis, revise direction.
+- **`AbandonSignal`** → hypothesis, reason, diagnosis.
 
-### Memory directory convention
+On the first iteration `prior_terminal` is `None` and the section is empty;
+the planner relies on `history_explorer` alone.
 
-`plugin_dir / "clo" / "memory"` is a **convention**, not a framework
-contract. Adapters that want persistent memory write there; the framework
-neither creates, inspects, nor destroys it. The directory is documented
-alongside `output_dir` as a reserved path the adapter may use.
+### The planner's `RoleRunner` is unwrapped
 
-### Default adapter behavior
+`BasePlatformAdapter.role_runner(role)` returns a plain `DefaultRoleRunner`
+for every role, including `experiment_planner`. There is no special-case
+wrapping for memory.
 
-The framework's default adapter (`CLISubprocessAdapter`, via
-`BasePlatformAdapter`) handles memory in its planner's `RoleRunner`:
+### Adapter freedom (unchanged)
 
-1. Read `prior_terminal` from input.
-2. Deterministically project lessons / failed directions.
-3. Append to `lessons.md` / `failed_directions.md` in the memory
-   directory.
-4. Run the planner LLM call.
-
-### Adapter freedom
-
-- **comfy-opt**: deterministic append of pre-distilled fields from
-  evaluator envelopes into structured `memory/*.yaml` at planner-start.
-  Cross-iteration synthesis happens inside the planner LLM call.
-- **Adapters with no memory**: don't read or write state between
-  iterations. Nothing in the framework asks them to.
-- **Adapters with LLM-mediated memory**: use `classified_run` or their
-  own `RoleRunner` inside the planner's pre-step.
+The framework still holds no opinion about cross-iteration state. An
+adapter that genuinely needs durable, structured state between iterations
+(e.g. comfy-opt's lever-insight files) overrides `role_runner` for the
+planner and does its own work before delegating to the inner runner. The
+`plugin_dir / "clo" / "memory"` path is no longer created or referenced by
+the framework; an adapter that wants it owns its full lifecycle.
 
 ### Last-iteration edge case
 
-After the final iteration, there is no planner run, so the last
-terminal's memory is never processed. This is correct: memory is a
-working cache for future planning, not a permanent record. The commit
-message is the permanent record. `clo lessons` can read from commit
-history for the complete picture.
+After the final iteration there is no planner run, so the last terminal is
+never rendered into a prompt. This is correct: `prior_terminal` is a
+working hand-off to the *next* planner call, not a permanent record. The
+commit message — including the `Lesson:` prose section — is the permanent
+record, readable via `clo history` / `clo show` and `history_explorer`.
 
 ## Consequences
 
-- No memory hook on the adapter Protocol. One fewer hook to implement,
-  override, or no-op.
-- The planner's `RoleRunner` is the natural extension point for
-  adapter-specific memory behavior.
-- `clo lessons` reads `lessons.md` for `CLISubprocessAdapter`-based
-  plugins. Adapters with different formats ship their own `clo lessons`
-  integration.
-- The framework provides primitives, not policy: no `drive_transform`
-  helper, no memory-summarizer Role slot, no framework-mandated memory
-  hook (ADR-0011).
-- The pattern is consistent with ADR-0010: workflow models decisions,
-  run loop models persistence, and a Role's internal step is owned by
-  the Role.
+- ~130 lines of memory machinery removed: the `memory_reader` skill, the
+  `_PlannerRunnerWithMemory` wrapper and `_project_prior_terminal_to_memory`
+  helper, the four `git_ops` memory I/O functions, the `Lesson` /
+  `FailedDirection` models, the `clo lessons` command, the `--include-memory`
+  flag on `clo apply`, and `clo/memory/` creation in scaffold/init.
+- The planner's recall channel is now format-agnostic: tools/skills plus a
+  typed terminal. The same channel works for git-backed history (v1) and
+  KG-backed research (future) without an interface change — the meta-layer
+  injects KG-aware skills via a `role_runner` override.
+- No memory hook on the adapter Protocol. One fewer concept for adapter
+  authors to learn.
+- Consistent with ADR-0010 (workflow models decisions, run loop models
+  persistence) and ADR-0011 (framework provides primitives, not policy).

@@ -27,7 +27,6 @@ from clo.core.plugin_context import (
 def apply_cmd(
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
-    include_memory: bool = typer.Option(False, "--include-memory", help="Also apply memory files"),
 ) -> None:
     """Apply best experiment's changes to working tree."""
     base = Path(get_plugin_dir(plugin_dir))
@@ -58,8 +57,6 @@ def apply_cmd(
         return
 
     exclude_paths = ["clo/traces/"]
-    if not include_memory:
-        exclude_paths.append("clo/memory/")
 
     try:
         checkout_paths(best.commit_sha, ["."], cwd=base)

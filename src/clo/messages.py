@@ -44,8 +44,6 @@ class IterationInput:
     baseline_eval: EvaluationResult = field(
         default_factory=lambda: EvaluationResult(aggregate_metrics={})
     )
-    lessons: str = ""
-    failed_directions: str = ""
     run_id: str = ""
     experiment_id: str = ""
     baseline_ref: str = ""
@@ -70,8 +68,6 @@ class IterationContext:
     history: list[ExperimentRecord]
     best_metrics: dict[str, float]
     baseline_eval: EvaluationResult
-    lessons: str
-    failed_directions: str
     run_id: str
     experiment_id: str
     baseline_ref: str
@@ -92,8 +88,6 @@ def store_iteration_context(
         history=list(msg.history),
         best_metrics=dict(msg.best_metrics),
         baseline_eval=msg.baseline_eval,
-        lessons=msg.lessons,
-        failed_directions=msg.failed_directions,
         run_id=msg.run_id,
         experiment_id=msg.experiment_id,
         baseline_ref=msg.baseline_ref,
@@ -135,15 +129,15 @@ class SuccessEvalOutput:
 
 @dataclass(frozen=True)
 class AbandonSignal:
-    """Routes a burnout/abandon condition straight to the memory summarizer.
+    """Routes a burnout/abandon condition straight to the run loop as a terminal.
 
     Emitted by the proposer Role's Check stage at burnout (PRD #16 Slice 4),
     by the failure_evaluator at the repair cap, and by an LLM role when it
     returns no parseable output. The discriminated-union ``envelope`` is the
     single source of truth for *why* the iteration was abandoned — its
-    ``reason`` literal drives the ``CLO-Abandoned`` trailer, the prompt
-    template, and the memory marker title. There is no parallel free-prose
-    ``reason``/``diagnosis`` to drift away from it.
+    ``reason`` literal drives the ``CLO-Abandoned`` trailer and the prompt
+    template. There is no parallel free-prose ``reason``/``diagnosis`` to
+    drift away from it.
 
     ``plan`` rides on the terminal so the run-loop terminal dispatch
     (ADR-0010) can build the experiment record without a state-bag

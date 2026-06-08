@@ -73,9 +73,9 @@ def envelope_diagnosis(envelope: AbandonedEnvelope) -> str:
     """Render an abandon envelope as the free-prose ``diagnosis`` text.
 
     Each variant of the discriminated union owns slightly different fields;
-    this helper centralizes that rendering so callers (the default-adapter
-    memory projection, the failure-evaluator prompt, etc.) never reach into
-    the union directly.
+    this helper centralizes that rendering so callers (the planner's
+    prior-terminal prompt section, the failure-evaluator prompt, etc.) never
+    reach into the union directly.
     """
     if isinstance(envelope, ProposerCheckBurnoutPayload):
         return envelope.llm_prose

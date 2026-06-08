@@ -6,7 +6,9 @@ Two outcomes are possible:
 
 Set repair_target to "repair" if you can write a specific repair_direction that would fix the implementation without changing the hypothesis. Set it to "revise" if the hypothesis should be abandoned and a new experiment planned.
 
-Use your history-explorer and memory-reader skills to check whether this failure pattern has been seen before.
+Interpreting the runner output: each stdout/stderr stream is rendered in one of three states. `(not captured)` means the logs were unavailable for capture — it does NOT mean the program produced no output, so do not treat it as evidence of a silent failure. `(empty)` means the program ran and produced no output on that stream. Any other text is the actual captured output. Distinguish "no evidence was recorded" (`(not captured)`) from "the program genuinely emitted nothing" (`(empty)`) before deciding repair vs revise.
+
+Use your history-explorer skill to check whether this failure pattern has been seen before.
 
 Respond with JSON matching this schema:
 - diagnosis: what went wrong and why

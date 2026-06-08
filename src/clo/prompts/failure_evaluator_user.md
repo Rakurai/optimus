@@ -9,4 +9,4 @@ Runner output:
 {runner_output}
 {repair_history_section}
 
-Use your history-explorer and memory-reader skills to check if this failure pattern has been seen before, then diagnose and route.
+Use your history-explorer skill to check if this failure pattern has been seen before, then diagnose and route.

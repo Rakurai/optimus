@@ -27,7 +27,7 @@ state-bag access disappears.
 ## Decision
 
 The workflow yields exactly one of three typed terminal messages. The
-run loop owns record construction, memory projection, and commit.
+run loop owns record construction, prior-terminal threading, and commit.
 
 ### Terminal types
 
@@ -59,14 +59,13 @@ After `await workflow.run(...)` returns the terminal:
 terminal = await run_iteration(...)       # workflow yields IterationTerminal
 record = build_record(terminal, ...)      # deterministic projection
 prior_terminal = terminal                  # threaded into next iteration's IterationInput
-commit_experiment(record, ...)            # git commit picks up memory files
+commit_experiment(record, ...)            # git commit
 ```
 
 `build_record` is a pure function that pattern-matches on the terminal
 type and produces an `ExperimentRecord`. No workflow state, no
-state-bag access. The next iteration's planner `RoleRunner` projects
-`prior_terminal` into the plugin's memory directory before the LLM
-call (ADR-0008) — memory is planner-internal state, not a framework
+state-bag access. The next iteration's planner reads `prior_terminal`
+inline in its dynamic prompt (ADR-0008) — there is no framework memory
 lifecycle hook.
 
 ### Principle

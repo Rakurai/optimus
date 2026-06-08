@@ -9,7 +9,7 @@ Each executor is a node in the iteration workflow graph:
 Per ADR-0010, the workflow yields one of three typed terminal messages
 (``SuccessEvalOutput`` | ``FailureEvalOutput`` | ``AbandonSignal``)
 directly from the executor that makes the final decision; there is no
-convergence/merge node. The run loop owns record construction, memory
+convergence/merge node. The run loop owns record construction, prior-terminal
 threading (ADR-0008), and commit.
 
 Tests mock at the LLM boundary (``clo.role_runner.get_openai_client``,
@@ -187,10 +187,9 @@ async def experiment_planner_executor(
     to the run loop; the executor never sees an ``AbandonSignal`` from
     a malformed planner, only the rare adapter-side burnout.
 
-    The default-adapter planner runner runs a deterministic memory
-    pre-step before its LLM call (ADR-0008): it projects
-    ``ctx.prior_terminal`` into ``lessons.md`` / ``failed_directions.md``
-    so the next round of planning sees the prior outcome's notes.
+    The planner's dynamic prompt renders ``ctx.prior_terminal`` inline as a
+    "Previous iteration outcome" section (ADR-0008); its full recall channel
+    is the ``history_explorer`` skill.
     """
     iteration_ctx = store_iteration_context(ctx, msg)
     ctx.set_state(_REPAIR_ATTEMPTS_KEY, 0)

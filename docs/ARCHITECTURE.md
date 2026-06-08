@@ -13,7 +13,7 @@ graph TB
         evaluate["clo evaluate"]
         scaffold_check["clo scaffold-check"]
         apply["clo apply"]
-        status["clo status / history / show / lessons"]
+        status["clo status / history / show"]
     end
 
     subgraph Core["Core Layer"]
@@ -63,7 +63,6 @@ graph TB
 
     subgraph Skills["Skills Layer"]
         hist["history_explorer"]
-        memr["memory_reader"]
         surfr["surface_reader"]
         pw["patch_writer"]
         pv["patch_validator"]
@@ -136,15 +135,12 @@ graph TB
     fe_exec --> fe_agent
 
     ep_agent --> hist
-    ep_agent --> memr
     pp_agent --> surfr
     pp_agent --> pw
     pp_agent --> pv
     crit_agent --> dr
     fe_agent --> hist
-    fe_agent --> memr
     se_agent --> hist
-    se_agent --> memr
 
     hist --> gitops
     pv --> precheck
@@ -201,7 +197,6 @@ Thin Typer commands. Each command loads the manifest/policy, delegates to core o
 | `status_cmd.py` | `clo status` |
 | `history_cmd.py` | `clo history` |
 | `show_cmd.py` | `clo show` |
-| `lessons_cmd.py` | `clo lessons` |
 
 ### Models (`src/clo/models/`)
 
@@ -260,7 +255,7 @@ IterationInput → [① experiment_planner] → PlanResult ───────
                                               yield SuccessEvalOutput / AbandonSignal
 ```
 
-Any LLM role can short-circuit by yielding an `AbandonSignal` when its schema-retry budget burns out (`schema_burnout="abandon"` Roles) or when the proposer's Check budget is exhausted. The run loop receives the terminal, builds the `ExperimentRecord`, and commits (success / revise / abandoned). Memory is planner-internal state per ADR-0008: the next iteration's `IterationInput.prior_terminal` carries this iteration's terminal, and the default planner's `RoleRunner` projects it into `lessons.md` / `failed_directions.md` as a deterministic pre-step before the LLM call.
+Any LLM role can short-circuit by yielding an `AbandonSignal` when its schema-retry budget burns out (`schema_burnout="abandon"` Roles) or when the proposer's Check budget is exhausted. The run loop receives the terminal, builds the `ExperimentRecord`, and commits (success / revise / abandoned). Per ADR-0008 the next iteration's `IterationInput.prior_terminal` carries this iteration's terminal, which the planner's prompt builder renders inline for orientation; the planner's full recall channel is the `history_explorer` skill.
 
 Every LLM-mediated executor drives a `RoleSpec` through `drive_role` (`core/role_spec.py`); the four specs (`PLANNER_SPEC`, `PROPOSER_SPEC`, `SUCCESS_EVAL_SPEC`, `FAILURE_EVAL_SPEC`) live in `workflow/role_specs.py`. Two executor shapes:
 
@@ -277,10 +272,10 @@ The four Roles at a glance:
 
 | Role | Output type | Skills | `schema_burnout` | Has Checks? | Burnout envelope |
 |---|---|---|---|---|---|
-| `experiment_planner` | `ExperimentPlan` | `history_explorer`, `memory_reader` | `halt` | no | — (raises `RoleHalt`) |
+| `experiment_planner` | `ExperimentPlan` | `history_explorer` | `halt` | no | — (raises `RoleHalt`) |
 | `patch_proposer` | `ProposerResult` | `surface_reader`, `patch_writer`, `patch_validator` | `abandon` | yes (mechanical floor + `adapter.proposer_check`) | `RoleMalformedPayload` (schema) / `ProposerCheckBurnoutPayload` (Check) |
-| `success_evaluator` | `SuccessAnalysis` | `history_explorer`, `memory_reader` | `abandon` | no | `RoleMalformedPayload(success_evaluator_malformed)` |
-| `failure_evaluator` | `FailureAnalysis` | `history_explorer`, `memory_reader` | `abandon` | no | `RoleMalformedPayload(failure_evaluator_malformed)` |
+| `success_evaluator` | `SuccessAnalysis` | `history_explorer` | `abandon` | no | `RoleMalformedPayload(success_evaluator_malformed)` |
+| `failure_evaluator` | `FailureAnalysis` | `history_explorer` | `abandon` | no | `RoleMalformedPayload(failure_evaluator_malformed)` |
 
 The `FAILURE_EVAL_SPEC.prompt_builder` consumes a `FailureEvalInput` carrier (defined in `clo.messages`) so the spec stays a pure function of `(role, msg, ctx)` — the executor packs the router output, the plan, and the repair history into the carrier before calling `drive_role`. Per-attempt context for the proposer (repair direction, prior repair attempts, adapter-supplied per-Role provider) flows in via `extra_provider_text` on the `drive_role` call so the spec's `prompt_builder` only sees the plan.
 
@@ -300,7 +295,6 @@ The `IterationContext` shape (frozen dataclass in `clo.messages`):
 | `history` | `list[ExperimentRecord]` | All committed experiments on this run's branch. |
 | `best_metrics` | `dict[str, float]` | Metrics from the current best (success-only). |
 | `baseline_eval` | `EvaluationResult` | Baseline metrics. |
-| `lessons` / `failed_directions` | `str` | Memory file contents at iteration start. |
 | `run_id` / `experiment_id` / `baseline_ref` | `str` | Lineage identifiers. |
 | `output_dir` | `Path \| None` | Plugin-rooted artifact dir (survives worktree teardown). |
 | `repair_attempts` | `int` | In-iteration repair-loop counter. |
@@ -312,7 +306,7 @@ The outer loop in `run_loop.py` invokes this workflow repeatedly until a stop co
 
 Top-level peer to `clo/llm.py`. Owns the seam established by ADR-0006: "given an instructions string, dynamic prompt, skill set, and response shape, produce a parsed pydantic value." Three concepts live here:
 
-- **`SkillSpec`** — framework-owned protocol that crosses the seam. Pydantic `model_validator` enforces exclusivity between Shape 1 (optimus-executed: carries `invoke`) and Shape 2 (harness-executed: carries `harness_alias`). The skill modules (`patch_validator`, `surface_reader`, `patch_writer`, `history_explorer`, `memory_reader`, `diff_reader`) emit `SkillSpec` lists via `skills/_helper.py:build_skill()`; `DefaultRoleRunner` reconstitutes an `agent_framework.Skill` from them internally.
+- **`SkillSpec`** — framework-owned protocol that crosses the seam. Pydantic `model_validator` enforces exclusivity between Shape 1 (optimus-executed: carries `invoke`) and Shape 2 (harness-executed: carries `harness_alias`). The skill modules (`patch_validator`, `surface_reader`, `patch_writer`, `history_explorer`, `diff_reader`) emit `SkillSpec` lists via `skills/_helper.py:build_skill()`; `DefaultRoleRunner` reconstitutes an `agent_framework.Skill` from them internally.
 - **`RoleRunner`** Protocol — declares `supported_harness_aliases: set[str]` and `run_role(instructions, dynamic_prompt, skills, response_format, ctx) -> T`.
 - **`DefaultRoleRunner`** — the concrete runner shipped by the framework. Wraps `agent_framework.Agent` and owns its own bounded **schema retry** for `response_format` (`policy.stop_conditions.schema_retry_cap`); on exhaustion it raises `StructuredOutputError`, which the framework re-emits as `CLO-Abandoned: <role>_malformed`. Check retry stays framework-side in `core/role_loop.py`. Internally `run_role` is a thin shell over `typed_call` (below) — it pulls caps and `deployment` off `IterationContext` and delegates the actual call mechanics.
 - **`typed_call`** — the framework's reusable call primitive: `instructions + prompt + response_format + caps → parsed pydantic value`. Schema retry plus transient classification, **without any chain-level semantics** — no `RoleSpec`, `AbandonSignal`, `RoleHalt`, Check stages, or abandon envelopes. Adapters use it for internal LLM calls that need the same retry/exception patterns as Roles but are *not* Roles (e.g. comfy-opt's VLM contact-sheet analyzer inside its deterministic plugin evaluator). Raises `StructuredOutputError` on schema-retry exhaustion and `TransientCallError` on transient exhaustion; the caller decides what those mean. Telemetry / cost / wire-level trust hooks attach to `classified_run` (the single LLM call site), so additions there flow through `typed_call` automatically.
@@ -336,10 +330,10 @@ The four workflow Roles (`experiment_planner`, `patch_proposer`, `success_evalua
 
 | Role | Skills |
 |---|---|
-| `experiment_planner` | `history_explorer`, `memory_reader` |
+| `experiment_planner` | `history_explorer` |
 | `patch_proposer` | `surface_reader`, `patch_writer`, `patch_validator` |
-| `success_evaluator` | `history_explorer`, `memory_reader` |
-| `failure_evaluator` | `history_explorer`, `memory_reader` |
+| `success_evaluator` | `history_explorer` |
+| `failure_evaluator` | `history_explorer` |
 
 System prompts live in `src/clo/prompts/*.md` and are loaded via `importlib.resources`. Per-role user templates (`*_user.md`) are formatted with dynamic per-iteration context by `agents/prompts.py` builders.
 
@@ -350,7 +344,6 @@ Agent Framework `Skill` objects with `@skill.script()` methods exposed as LLM to
 | Skill | Scripts | Consumers |
 |---|---|---|
 | `history_explorer` | `search_experiments`, `get_experiment_details`, `get_metrics_trend`, `get_best_experiment` | planner, success/failure evaluator |
-| `memory_reader` | `read_lessons`, `read_failed_directions`, `search_memory` | planner, success/failure evaluator |
 | `surface_reader` | `list_surfaces`, `read_file`, `read_directory` | patch_proposer |
 | `patch_writer` | `write_file` | patch_proposer |
 | `patch_validator` | `validate_syntax`, `validate_surface_compliance`, `diff_summary` | patch_proposer |
@@ -360,7 +353,7 @@ Agent Framework `Skill` objects with `@skill.script()` methods exposed as LLM to
 
 `PlatformAdapter` protocol — adapters integrate platform-specific behaviour without forking the optimizer. The layer splits two concerns explicitly:
 
-- **`BasePlatformAdapter`** (`base_adapter.py`) — abstract base every concrete adapter subclasses. Supplies concrete no-op defaults for the advisory hooks (`prompt_fragment`, `context_provider`, `proposer_precheck`, `proposer_check`, `post_process`); declares the four execution-contract methods (`run`, `evaluate`, `scaffold_check`, `has_comparable_output`) `@abstractmethod`. External adapters inherit "pay only for what you use" — a forgotten override fails at class-definition time, and new advisory hooks added to the framework pick up sensible defaults automatically. The default `role_runner(role)` returns a `DefaultRoleRunner`, except for `experiment_planner` where it wraps the runner with a deterministic memory pre-step that projects `ctx.prior_terminal` into `lessons.md` / `failed_directions.md` before the LLM call (ADR-0008). Adapters that override `role_runner` for the planner own the memory write themselves; the framework holds no opinion about memory-file format.
+- **`BasePlatformAdapter`** (`base_adapter.py`) — abstract base every concrete adapter subclasses. Supplies concrete no-op defaults for the advisory hooks (`prompt_fragment`, `context_provider`, `proposer_precheck`, `proposer_check`, `post_process`); declares the four execution-contract methods (`run`, `evaluate`, `scaffold_check`, `has_comparable_output`) `@abstractmethod`. External adapters inherit "pay only for what you use" — a forgotten override fails at class-definition time, and new advisory hooks added to the framework pick up sensible defaults automatically. The default `role_runner(role)` returns a `DefaultRoleRunner` for every role including `experiment_planner` — no special-case wrapping (ADR-0008). The planner's research context arrives through tools/skills and the inline `prior_terminal` rendering in its dynamic prompt. Adapters that need durable cross-iteration state override `role_runner` for the planner and own that work themselves.
 - **`CLISubprocessAdapter`** (`cli_subprocess.py`) — the framework's built-in concrete adapter, used by `examples/invoice-extractor/` and any plugin generated by `clo scaffold`. Implements the two-script plugin contract (`clo/runner.py` + `clo/evaluator.py`) and owns subprocess plumbing for `run` / `evaluate` / `scaffold_check` directly. `has_comparable_output` here is `output.exit_code == 0` — a CLI-subprocess concept, not a framework concept.
 
 Adapter discovery is via `registry.py` using `manifest.platform`: a `pkg.mod:Class` string is an explicit import path; a bare name is looked up in the `clo.platforms` entry-point group; unset resolves to `CLISubprocessAdapter`.
@@ -438,12 +431,12 @@ flowchart TD
     Baseline --> CheckStop{Stop condition met?}
 
     CheckStop -->|No| CreateWT["Create git worktree\n.clo-worktrees/{exp-id}"]
-    CreateWT --> BuildInput["Build IterationInput\n(history, best metrics, lessons)"]
+    CreateWT --> BuildInput["Build IterationInput\n(history, best metrics, prior_terminal)"]
     BuildInput --> RunWF["Run iteration workflow"]
 
     subgraph Workflow["Single Iteration (Agent Framework)"]
         direction TB
-        EP["① Experiment Planner\n(memory pre-step:\nproject prior_terminal)\n+ schema-retry loop"]
+        EP["① Experiment Planner\n(prior_terminal rendered in prompt)\n+ schema-retry loop"]
         PP["② Patch Proposer Role\nagent + retry + inline Check\n(framework floor + adapter.proposer_precheck + adapter.proposer_check)"]
         RUN["③ Runner\nadapter.run()"]
         ROUTER{"④ Result Router\nhas_comparable_output?"}
@@ -544,10 +537,7 @@ plugin-root/                       ← CLISubprocessAdapter layout
     ├── policy.yaml             ← run configuration
     ├── runner.py               ← executes the plugin, emits RunnerOutput
     ├── evaluator.py            ← reads traces, emits EvaluationResult
-    ├── traces/                 ← per-experiment evaluator output
-    └── memory/
-        ├── lessons.md          ← accumulated learnings
-        └── failed_directions.md
+    └── traces/                 ← per-experiment evaluator output
 ```
 
 `clo/manifest.json` and `clo/policy.yaml` are the only files the framework
@@ -609,4 +599,4 @@ Explicit non-goals — things `clo` deliberately does not attempt and which a de
 - **No cost or token-budget enforcement.** Per ADR-0006, observability and budget enforcement are runner-side / adapter-side concerns. The framework does not aggregate token usage or stop runs on USD spend.
 - **No parallel iterations within a run.** The outer loop is strictly sequential — each iteration sees the prior iteration's terminal and commit before it begins. Parallelism, if needed, is a multi-run concern handled outside `clo`.
 - **No mid-iteration resumability.** Resume granularity is "the last committed experiment." A run interrupted mid-iteration discards that iteration's worktree on the next start; it does not attempt to recover partial agent state.
-- **No memory file format opinion.** Per ADR-0008, only the planner runner reads/writes memory; format and chunking are adapter-defined.
+- **No framework memory side-channel.** Per ADR-0008, the planner's research context arrives through tools/skills and the inline `prior_terminal` rendering in its prompt. The framework writes no durable state directory between iterations; adapters that want one own it themselves via a `role_runner` override.

@@ -166,16 +166,3 @@ class TestOptimizeTransientHalt:
         err = json.loads(result.stderr.strip())
         assert err["code"] == "transient_halt"
         assert "connection refused" in err["message"]
-
-
-class TestLessons:
-    def test_no_memory(self, work_dir: Path) -> None:
-        result = runner.invoke(app, ["lessons", "--plugin-dir", str(work_dir)])
-        assert result.exit_code == 0
-        assert "No memory" in result.stdout
-
-    def test_json_output(self, work_dir: Path) -> None:
-        result = runner.invoke(app, ["lessons", "--plugin-dir", str(work_dir), "--output", "json"])
-        assert result.exit_code == 0
-        data = json.loads(result.stdout)
-        assert "lessons" in data

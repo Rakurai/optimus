@@ -16,17 +16,12 @@ from clo.core.experiment_history import (
     RawCommit,
     derive_experiment_log,
 )
-from clo.models.agents import FailedDirection, Lesson
 from clo.models.experiment import ExperimentRecord
 
 __all__ = [
-    "FAILED_DIRECTIONS_FILE",
-    "LESSONS_FILE",
     "GitError",
     "RawCommit",
     "add_and_commit",
-    "append_failed_directions",
-    "append_lessons",
     "branch_exists",
     "checkout_branch",
     "checkout_paths",
@@ -46,8 +41,6 @@ __all__ = [
     "get_raw_experiment_commits",
     "init_repo",
     "list_branches",
-    "read_failed_directions",
-    "read_lessons",
     "remove_worktree",
     "worktree_context",
 ]
@@ -369,45 +362,3 @@ def worktree_context(repo_path: Path, branch: str, name: str) -> Generator[Path]
         yield worktree_path
     finally:
         remove_worktree(repo_path, worktree_path)
-
-
-# ---------------------------------------------------------------------------
-# Memory I/O
-# ---------------------------------------------------------------------------
-
-LESSONS_FILE = "clo/memory/lessons.md"
-FAILED_DIRECTIONS_FILE = "clo/memory/failed_directions.md"
-
-
-def read_lessons(repo_path: Path) -> str:
-    path = repo_path / LESSONS_FILE
-    if path.exists():
-        return path.read_text()
-    return ""
-
-
-def read_failed_directions(repo_path: Path) -> str:
-    path = repo_path / FAILED_DIRECTIONS_FILE
-    if path.exists():
-        return path.read_text()
-    return ""
-
-
-def append_lessons(repo_path: Path, lessons: list[Lesson]) -> None:
-    if not lessons:
-        return
-    path = repo_path / LESSONS_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing = path.read_text() if path.exists() else ""
-    new_entries = "\n".join(f"## {lesson.title}\n\n{lesson.body}\n" for lesson in lessons)
-    path.write_text(existing + new_entries + "\n")
-
-
-def append_failed_directions(repo_path: Path, directions: list[FailedDirection]) -> None:
-    if not directions:
-        return
-    path = repo_path / FAILED_DIRECTIONS_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing = path.read_text() if path.exists() else ""
-    new_entries = "\n".join(f"## {d.title}\n\n{d.body}\n\nReason: {d.reason}\n" for d in directions)
-    path.write_text(existing + new_entries + "\n")

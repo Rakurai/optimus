@@ -36,7 +36,6 @@ from clo.models.agents import (
 )
 from clo.models.role_spec import RoleSpec
 from clo.skills.history_explorer import build_history_explorer_specs
-from clo.skills.memory_reader import build_memory_reader_specs
 from clo.skills.patch_validator import build_patch_validator_specs
 from clo.skills.patch_writer import build_patch_writer_specs
 from clo.skills.surface_reader import build_surface_reader_specs
@@ -79,7 +78,6 @@ def _build_analysis_skills(ctx: IterationContext) -> list[SkillSpec]:
             policy=ctx.policy,
         )
     )
-    specs.extend(build_memory_reader_specs(repo_path=ctx.repo_path))
     return specs
 
 

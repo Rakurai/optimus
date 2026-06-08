@@ -30,7 +30,6 @@ Responsibilities:
 - Branch operations: `create_branch`, `checkout_branch`, `branch_exists`, `current_branch`, `get_head_sha`
 - Worktree lifecycle: `create_worktree`, `remove_worktree`, `cleanup_orphaned_worktrees`, `worktree_context`
 - Commit operations: `commit_experiment(...)` — builds structured commit message with trailers
-- Memory I/O: `read_lessons`, `read_failed_directions`, `write_memory_update`
 - Raw log retrieval: `get_raw_experiment_commits(branch, cwd) -> list[RawCommit]` — returns commit sha + message pairs
 
 ### `src/clo/core/experiment_history.py` — pure derivation logic

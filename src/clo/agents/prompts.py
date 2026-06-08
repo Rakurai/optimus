@@ -19,8 +19,8 @@ from __future__ import annotations
 from importlib.resources import files
 from typing import TYPE_CHECKING
 
-# Re-export so existing callers (workflow specs, default-adapter memory
-# projection) reach the helper through the agents-prompts façade.
+# Re-export so existing callers (workflow specs) reach the helper through
+# the agents-prompts façade.
 from clo.models.abandon_envelope import envelope_diagnosis
 
 if TYPE_CHECKING:
@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from clo.messages import (
         EvalOutput,
         IterationContext,
+        IterationTerminal,
         RoleMessage,
         RouterOutput,
     )
@@ -75,6 +76,53 @@ def format_eval_details(details: dict[str, object] | None) -> str:
     return "\n\n".join(parts)
 
 
+def format_prior_terminal(prior_terminal: IterationTerminal | None) -> str:
+    """Render the previous iteration's terminal as a planner-orientation section.
+
+    The run loop threads ``prior_terminal`` into the planner's dynamic
+    prompt for immediate orientation (ADR-0008); the planner's full recall
+    channel is the ``history_explorer`` skill. Returns ``""`` on the first
+    iteration (no prior terminal) so the planner relies on that skill alone.
+    """
+    if prior_terminal is None:
+        return ""
+
+    # Local imports: ``agents/`` may not import ``workflow/``, but the
+    # terminal types live in ``clo.messages`` alongside the role messages.
+    from clo.messages import AbandonSignal, FailureEvalOutput, SuccessEvalOutput
+
+    if isinstance(prior_terminal, SuccessEvalOutput):
+        success = prior_terminal.success_analysis
+        return (
+            "Previous iteration outcome — SUCCESS\n"
+            f"Hypothesis: {prior_terminal.plan.hypothesis}\n"
+            f"Lesson: {success.lesson}\n"
+            f"Summary: {success.success_summary}"
+        )
+
+    if isinstance(prior_terminal, FailureEvalOutput):
+        failure = prior_terminal.failure_analysis
+        revise_direction = failure.revise_direction or "(none given)"
+        return (
+            "Previous iteration outcome — REVISE (hypothesis abandoned)\n"
+            f"Hypothesis: {prior_terminal.plan.hypothesis}\n"
+            f"Diagnosis: {failure.diagnosis}\n"
+            f"Revise direction: {revise_direction}"
+        )
+
+    if isinstance(prior_terminal, AbandonSignal):
+        reason = prior_terminal.envelope.reason
+        diagnosis = envelope_diagnosis(prior_terminal.envelope) or "(no diagnosis)"
+        return (
+            "Previous iteration outcome — ABANDONED\n"
+            f"Hypothesis: {prior_terminal.plan.hypothesis}\n"
+            f"Reason: {reason}\n"
+            f"Diagnosis: {diagnosis}"
+        )
+
+    return ""
+
+
 def build_experiment_planner_prompt(iteration_ctx: IterationContext) -> str:
     surface_desc = ", ".join(f"{e.id} ({e.kind}: {e.path})" for e in iteration_ctx.manifest.surface)
     best = (
@@ -94,6 +142,7 @@ def build_experiment_planner_prompt(iteration_ctx: IterationContext) -> str:
         history = "This is the first experiment — no prior results to analyze."
 
     detail_breakdown = format_eval_details(iteration_ctx.baseline_eval.details)
+    prior_terminal_section = format_prior_terminal(iteration_ctx.prior_terminal)
 
     return _EXPERIMENT_PLANNER_USER_TMPL.format_map(
         {
@@ -103,6 +152,7 @@ def build_experiment_planner_prompt(iteration_ctx: IterationContext) -> str:
             "history_section": history,
             "best_metrics_section": best,
             "detail_breakdown_section": detail_breakdown,
+            "prior_terminal_section": prior_terminal_section,
         }
     )
 
@@ -246,5 +296,6 @@ __all__ = [
     "build_success_evaluator_prompt",
     "envelope_diagnosis",
     "format_eval_details",
+    "format_prior_terminal",
     "format_proposer_feedback",
 ]

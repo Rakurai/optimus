@@ -150,8 +150,6 @@ def _ctx_with_adapter(adapter: _StubAdapter) -> Any:
         history=[],
         best_metrics={},
         baseline_eval=EvaluationResult(aggregate_metrics={}),
-        lessons="",
-        failed_directions="",
         run_id="run-1",
         experiment_id="exp-1",
         baseline_ref="",

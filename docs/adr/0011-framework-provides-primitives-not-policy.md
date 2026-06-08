@@ -24,9 +24,10 @@ is whether the framework should ship dedicated abstractions for them.
 
 ## Decision
 
-The framework does **not** ship `drive_transform`, a memory-summarizer Role
-slot, or data-class enforcement on `classified_run`. Instead, it documents
-the existing primitives that adapters compose to build these capabilities.
+The framework does **not** ship `drive_transform`, a cross-iteration-state
+Role slot or lifecycle hook, or data-class enforcement on `classified_run`.
+Instead, it documents the existing primitives that adapters compose to build
+these capabilities.
 
 ### Why not `drive_transform`
 
@@ -39,25 +40,26 @@ for one consumer's pattern is speculative generalization.
 
 If multiple adapters develop Output transform needs, extract a helper then.
 
-### Why not a memory-summarizer Role slot or `write_memory` hook
+### Why not a cross-iteration-state Role slot or `write_memory` hook
 
-ADR-0008 established that memory is planner-internal state. Neither a
-dedicated Role slot, a workflow node, nor an adapter Protocol hook
-(`write_memory`) is warranted:
+ADR-0008 establishes that planner research context arrives through
+tools/skills and the inline `prior_terminal` rendering — the framework
+holds no durable side-channel of its own. Neither a dedicated Role slot,
+a workflow node, nor an adapter Protocol hook (`write_memory`) is
+warranted for adapters that *do* want durable cross-iteration state:
 
-- Memory is consumed by exactly one role (the planner). The agent
-  abstraction says memory belongs to the agent that uses it.
+- Such state is consumed by exactly one role (the planner). The agent
+  abstraction says it belongs to the agent that uses it.
 - It's not a routing decision (doesn't branch the workflow).
 - It has no upstream correction signal (no Check, no Feedback from downstream).
-- Its failure mode is "write a worse memory file" — not "halt the chain" or
+- Its failure mode is "write worse state" — not "halt the chain" or
   "abandon the iteration."
 - A `write_memory` hook formalizes a lifecycle position ("post-terminal")
-  that the framework doesn't need to own. The planner's iteration-start
-  position is equally valid and more natural per the agent abstraction.
+  that the framework doesn't need to own.
 
-Adapters that want memory do it inside the planner's `RoleRunner` or
-pre-step, using `classified_run` or their own runner for LLM-mediated
-synthesis. The framework threads the prior terminal via
+Adapters that want durable state do it inside the planner's `RoleRunner`
+override (ADR-0006), using `classified_run` or their own runner for any
+LLM-mediated synthesis. The framework threads the prior terminal via
 `IterationInput.prior_terminal` — that's the only framework-side support
 needed.
 

@@ -171,6 +171,66 @@ class TestFailureEvaluatorPromptRouting:
         assert "(no runner output)" in prompt
 
 
+class TestPriorTerminalRendering:
+    """The planner receives the prior iteration's outcome inline in its
+    dynamic prompt (ADR-0008) rather than via a memory-file projection. The
+    rendering must vary by terminal type and be empty on the first iteration."""
+
+    def test_none_renders_empty(self) -> None:
+        from clo.agents.prompts import format_prior_terminal
+
+        assert format_prior_terminal(None) == ""
+
+    def test_success_terminal_renders_lesson(self) -> None:
+        from clo.agents.prompts import format_prior_terminal
+        from clo.messages import SuccessEvalOutput
+        from clo.models.agents import SuccessAnalysis
+
+        terminal = SuccessEvalOutput(
+            success_analysis=SuccessAnalysis(
+                lesson="Directives lifted field_f1.",
+                success_summary="field_f1 +0.03",
+            ),
+            plan=ExperimentPlan(hypothesis="Add extraction directives"),
+        )
+        section = format_prior_terminal(terminal)
+        assert "SUCCESS" in section
+        assert "Add extraction directives" in section
+        assert "Directives lifted field_f1." in section
+
+    def test_revise_terminal_renders_diagnosis(self) -> None:
+        from clo.agents.prompts import format_prior_terminal
+        from clo.messages import FailureEvalOutput
+        from clo.models.agents import FailureAnalysis
+
+        terminal = FailureEvalOutput(
+            failure_analysis=FailureAnalysis(
+                diagnosis="Schema drift broke parsing.",
+                repair_target="revise",
+                revise_direction="Try a different field set.",
+            ),
+            plan=ExperimentPlan(hypothesis="Reorder fields"),
+        )
+        section = format_prior_terminal(terminal)
+        assert "REVISE" in section
+        assert "Schema drift broke parsing." in section
+        assert "Try a different field set." in section
+
+    def test_abandon_terminal_renders_reason(self) -> None:
+        from clo.agents.prompts import format_prior_terminal
+        from clo.messages import AbandonSignal
+        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
+
+        terminal = AbandonSignal(
+            envelope=ProposerCheckBurnoutPayload(llm_prose="Patch never cleared the critic."),
+            plan=ExperimentPlan(hypothesis="Rewrite the prompt"),
+        )
+        section = format_prior_terminal(terminal)
+        assert "ABANDONED" in section
+        assert "proposer_check_burnout" in section
+        assert "Patch never cleared the critic." in section
+
+
 class TestResultRouterExecutor:
     def test_validation_failure_routes_to_failure_path(self, tmp_path: Path) -> None:
         ctx = _make_ctx_with_adapter(tmp_path, CLISubprocessAdapter())
