@@ -589,6 +589,26 @@ adapters inherit these whether they want to or not:
 
 ---
 
+## Reserved Interfaces
+
+These names and seams are reserved now so the planned meta-layer (multi-branch
+exploration, Knowledge Graph, causal evidence model) can land above optimus
+without forcing a breaking change to a frozen v1 interface. v1 defines them but
+does not act on them — every one is additive with a sensible default (issue
+#55).
+
+| Reservation | Kind | v1 behavior | Meta-layer use |
+|---|---|---|---|
+| `RunConfig.intent: str \| None` | field | ignored | selects terminal semantics (maximize vs discover vs verify) |
+| `RunConfig.parent_ref: str \| None` | field | ignored — always branches from HEAD | fork a chain from an arbitrary prior experiment commit |
+| `derive_best_experiment(..., exclude=)` | parameter | default predicate excludes nothing | retraction filtering backed by `refs/notes/clo-retractions` |
+| `CLO-Forked-From` | commit trailer | not written | records the `parent_ref` a forked chain branched from |
+| `refs/notes/clo-retractions` | git-notes namespace | unused | overlay marking a committed experiment as retracted (orthogonal to `outcome`, never a 4th outcome value) |
+| `intervention`, `variance`, `observables` | `clo-envelope` top-level keys | not parsed | adapter-provided causal metadata; no schema defined or enforced in v1 |
+
+The `outcome` value set is frozen at `{success, revise, abandoned}`. Retraction
+is modeled as an orthogonal git-notes overlay, never a fourth `outcome`.
+
 ## Non-Goals
 
 Explicit non-goals — things `clo` deliberately does not attempt and which a design review should not flag as gaps:

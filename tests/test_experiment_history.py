@@ -337,6 +337,31 @@ class TestDeriveBestExperiment:
         policy = _make_policy("maximize")
         assert derive_best_experiment(experiments, policy) is None
 
+    def test_exclude_predicate_filters_targeted_record(self) -> None:
+        experiments = [
+            _make_record("exp-001", "success", 0.7),
+            _make_record("exp-002", "success", 0.9),
+            _make_record("exp-003", "success", 0.8),
+        ]
+        policy = _make_policy("maximize")
+        best = derive_best_experiment(
+            experiments,
+            policy,
+            exclude=lambda exp: exp.experiment_id == "exp-002",
+        )
+        assert best is not None
+        assert best.experiment_id == "exp-003"
+
+    def test_exclude_predicate_defaults_to_no_exclusions(self) -> None:
+        experiments = [
+            _make_record("exp-001", "success", 0.7),
+            _make_record("exp-002", "success", 0.9),
+        ]
+        policy = _make_policy("maximize")
+        best = derive_best_experiment(experiments, policy)
+        assert best is not None
+        assert best.experiment_id == "exp-002"
+
 
 class TestDeriveStallCount:
     def test_no_stall(self) -> None:

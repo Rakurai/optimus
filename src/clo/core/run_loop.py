@@ -201,6 +201,15 @@ class RunConfig:
     # returns with ``completion_reason=abandoned_externally``. v1 callers
     # leave it ``None``.
     cancel_event: asyncio.Event | None = None
+    # Meta-layer terminal-semantics selector (PRD #50 D4). The future
+    # meta-layer reads this to dispatch "maximize and stop on plateau" vs
+    # "discover" vs "verify"; v1 ignores it entirely.
+    intent: str | None = None
+    # Meta-layer fork point (PRD #50 F4). The future meta-layer sets this to
+    # branch a chain from an arbitrary prior experiment commit (reserved
+    # ``CLO-Forked-From`` trailer). v1 ignores it and always branches from
+    # HEAD.
+    parent_ref: str | None = None
 
 
 def _fire_iteration_observers(

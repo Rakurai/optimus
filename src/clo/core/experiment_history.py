@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -152,8 +153,20 @@ def derive_experiment_log(raw_commits: list[RawCommit]) -> list[ExperimentRecord
 
 
 def derive_best_experiment(
-    experiments: list[ExperimentRecord], policy: Policy
+    experiments: list[ExperimentRecord],
+    policy: Policy,
+    *,
+    exclude: Callable[[ExperimentRecord], bool] = lambda _: False,
 ) -> ExperimentRecord | None:
+    """Derive the best success experiment from history at read time.
+
+    ``exclude`` is a retraction-predicate seam (PRD #50 F3): candidates for
+    which it returns ``True`` are filtered out before selection. v1 callers
+    leave the default (no exclusions); the future meta-layer passes a
+    predicate backed by the reserved ``refs/notes/clo-retractions`` git-notes
+    namespace so a retracted experiment stops being selectable as best
+    without mutating its commit.
+    """
     direction = policy.objective.direction.value
 
     best: ExperimentRecord | None = None
@@ -163,6 +176,8 @@ def derive_best_experiment(
         if exp.outcome != "success":
             continue
         if exp.primary_after is None:
+            continue
+        if exclude(exp):
             continue
         if best_value is None or _is_better(exp.primary_after, best_value, direction):
             best = exp

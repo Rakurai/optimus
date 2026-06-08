@@ -553,6 +553,39 @@ class TestExternalAbort:
         assert result.total_experiments == 0
 
 
+class TestInterfaceReservations:
+    """Meta-layer reservation fields on RunConfig (PRD #50 D4 / F4, issue #55).
+
+    v1 ignores ``intent`` and ``parent_ref`` entirely: they default to
+    ``None`` and a run that sets them behaves identically to one that does
+    not (always branches from HEAD).
+    """
+
+    def test_intent_and_parent_ref_default_to_none(self, plugin_repo: Path) -> None:
+        ctx = PluginContext.load(plugin_repo)
+        config = RunConfig(plugin_ctx=ctx, adapter=CLISubprocessAdapter())
+        assert config.intent is None
+        assert config.parent_ref is None
+
+    def test_reservation_fields_do_not_change_behavior(self, plugin_repo: Path) -> None:
+        (p1,) = _patch_all_agents(plugin_repo)
+        with p1:
+            ctx = PluginContext.load(plugin_repo)
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLISubprocessAdapter(),
+                run_id="run-reserve-001",
+                intent="discover",
+                parent_ref="deadbeef",
+            )
+            result = optimize(config)
+
+        assert result.status == RunStatus.completed
+        assert result.total_experiments == 3
+        # Branched from HEAD as usual; parent_ref was ignored in v1.
+        assert branch_exists("clo/experiments/run-reserve-001", cwd=plugin_repo)
+
+
 class TestDeriveRunState:
     def test_derive_from_committed_experiments(self, plugin_repo: Path) -> None:
         (p1,) = _patch_all_agents(plugin_repo)

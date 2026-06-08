@@ -67,4 +67,15 @@ A Skill spec is one shape or the other, never both.
 
 **Harness alias.** A Shape-2 Skill spec's `harness_alias` is namespaced by harness (`"claude-code:Read"`, `"cursor:Read"`). Runners declare their `supported_harness_aliases: set[str]`. At chain start the framework reconciles each Role's declared skills against the assigned runner's supported aliases; Shape-2 skills whose alias is not supported are dropped, with a warning logged. Adapters declare skills naively; the framework filters per runner.
 
-**Framework Shape-2 trust posture.** The framework is permissive on which harness aliases an adapter may declare for which Role — it does not maintain a per-Role allowlist of "dangerous" aliases. The actual security boundary is the per-iteration worktree (torn down after the iteration) plus `proposer_precheck`'s post-hoc surface-compliance floor. What a model does inside the worktree is bounded by the worktree's blast radius. Adapters that want narrower trust postures (comfy-opt does, per its PRD) declare narrow skill sets themselves; the framework does not police on their behalf.
+**Framework Shape-2 trust posture.** The framework is permissive on which harness aliases an adapter may declare for which Role — it does not maintain a per-Role allowlist of "dangerous" aliases. The actual security boundary is the per-iteration worktree (torn down after the iteration) plus `proposer_precheck`'s post-hoc surface-compliance floor. What a model does inside the worktree is bounded by the worktree's blast radius. Adapters that want narrower trust postures declare narrow skill sets themselves; the framework does not police on their behalf.
+
+## Reserved terminology (meta-layer)
+
+These terms are reserved for the planned meta-layer (multi-branch exploration, Knowledge Graph, causal evidence model) that will sit above optimus. v1 does not use them; they are documented here so optimus vocabulary does not drift onto them and force a rename when the meta-layer lands (issue #55). Prefer the established optimus term in the left column's "distinct from" note.
+
+- **`memory` / `knowledge`** — the future Knowledge Graph. Optimus has no "memory": the planner's research context arrives through tools/skills and the inline `prior_terminal` rendering (ADR-0008). Do not reintroduce "memory" as an optimus concept.
+- **`verdict`** — the KG's scientific judgment about a finding. Distinct from optimus **`outcome`** (`success` / `revise` / `abandoned`), which is a per-iteration commit fact, not a judgment.
+- **`observation`** — an immutable finding recorded in the KG. Distinct from optimus's per-iteration `ExperimentRecord`.
+- **`exploration vector` / `hypothesis family` / `research program`** — meta-layer branch concepts spanning multiple optimus runs. Optimus reasons about a single branch (a single `run_id`).
+- **`promotion`** — the meta-layer's decision-value "best" across branches. Distinct from optimus's `derive_best_experiment`, which is a read-time query over one branch's history (there is no mutable promotion state in optimus — see Non-Goals).
+- **`delegated`** — KG write-authority. Distinct from optimus's data-confidentiality `trusted` posture, which is unaffected by this reservation.
