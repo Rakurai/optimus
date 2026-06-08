@@ -78,16 +78,7 @@ class MetricTrajectoryEvaluator:
         if sc.max_abandoned_iterations and abandoned_count >= sc.max_abandoned_iterations:
             return CompletionReason.budget_exhausted
 
-        if (
-            sc.target_score is not None
-            and best_experiment is not None
-            and best_experiment.primary_after is not None
-            and reached_target(
-                best_experiment.primary_after,
-                sc.target_score,
-                policy.objective.direction.value,
-            )
-        ):
+        if target_reached(policy, best_experiment):
             return CompletionReason.converged
 
         if sc.no_improvement_after:
@@ -96,6 +87,27 @@ class MetricTrajectoryEvaluator:
                 return CompletionReason.converged
 
         return None
+
+
+def target_reached(policy: Policy, best_experiment: ExperimentRecord | None) -> bool:
+    """True when ``best_experiment`` has met ``policy``'s ``target_score``.
+
+    The single predicate behind both the :class:`MetricTrajectoryEvaluator`
+    ``converged`` verdict and the ``stop_reason`` text the run loop renders
+    for it — keeping the two in one place so the verdict and its description
+    can never disagree on whether the target was the cause.
+    """
+    sc = policy.stop_conditions
+    return (
+        sc.target_score is not None
+        and best_experiment is not None
+        and best_experiment.primary_after is not None
+        and reached_target(
+            best_experiment.primary_after,
+            sc.target_score,
+            policy.objective.direction.value,
+        )
+    )
 
 
 def reached_target(value: float, target: float, direction: str) -> bool:

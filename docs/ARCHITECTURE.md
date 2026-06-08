@@ -208,7 +208,7 @@ Pydantic v2 data models shared across all layers. No behavior, no imports from o
 | `policy.py` | `Policy`, `Objective`, `StopConditions`, `SurfaceConstraints`, optimizer settings |
 | `experiment.py` | `ExperimentRecord` — immutable record parsed from git commit trailers; `outcome: success \| revise \| abandoned` |
 | `evaluation.py` | `EvaluationResult`, `RunnerOutput`, `ExecutionConfig`, `ValidationError` |
-| `agents.py` | `FailureAnalysis`, `SuccessAnalysis`, `ExperimentPlan`, `ProposerResult`, `Lesson`, `FailedDirection` |
+| `agents.py` | `FailureAnalysis`, `SuccessAnalysis`, `ExperimentPlan`, `ProposerResult` |
 | `abandon_envelope.py` | `AbandonedEnvelope` discriminated union: `ProposerCheckBurnoutPayload \| RepairBurnoutPayload \| RoleMalformedPayload` |
 | `role_spec.py` | `RoleSpec` — declarative description of an LLM-mediated workflow Role (response shape, skills builder, prompt builder, Check stages, schema-burnout policy). Pydantic invariants enforce `checks` ↔ `check_burnout_envelope`. |
 | `cli.py` | `CLIError` |

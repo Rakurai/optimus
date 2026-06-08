@@ -27,7 +27,7 @@ from clo.core.git_ops import (
     get_head_sha,
     worktree_context,
 )
-from clo.core.goal_evaluator import GoalEvaluator, MetricTrajectoryEvaluator, reached_target
+from clo.core.goal_evaluator import GoalEvaluator, MetricTrajectoryEvaluator, target_reached
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.role_spec import RoleHalt as _RoleHaltExc
@@ -437,9 +437,9 @@ async def _optimize_async(
             completion_reason = CompletionReason.halted
             break
 
-        # Track this terminal so the next iteration's planner pre-step
-        # (ADR-0008) sees it as ``prior_terminal``. Memory writes happen
-        # inside the next planner runner invocation.
+        # Track this terminal so the next iteration's planner sees it as
+        # ``prior_terminal`` — rendered inline as a "Previous iteration
+        # outcome" section in the planner's dynamic prompt (ADR-0008).
         prior_terminal = terminal
 
         plan = terminal.plan
@@ -631,16 +631,7 @@ def _describe_completion(
         return f"max_abandoned_iterations reached ({sc.max_abandoned_iterations})"
 
     if reason is CompletionReason.converged:
-        if (
-            sc.target_score is not None
-            and best_experiment is not None
-            and best_experiment.primary_after is not None
-            and reached_target(
-                best_experiment.primary_after,
-                sc.target_score,
-                policy.objective.direction.value,
-            )
-        ):
+        if target_reached(policy, best_experiment):
             return f"target_score reached ({sc.target_score})"
         return f"no_improvement_after reached ({sc.no_improvement_after} consecutive)"
 

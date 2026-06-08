@@ -312,6 +312,12 @@ class IterationCommitted:
     stamped), the workflow ``terminal`` that produced it, and the frozen
     :class:`IterationContext`.
 
+    Consume the iteration's evidence from the commit (``commit_ref`` /
+    ``record``), never from ``context.worktree_path``: the commit always
+    lands *after* the iteration worktree is torn down, so that path no
+    longer exists by the time this event fires. The committed artifacts
+    live under ``record.output_subpath`` within ``context.repo_path``.
+
     The seam lives on ``optimize()``, not on ``PlatformAdapter`` — observer
     injection is a meta-level orchestration concern, not a platform one.
     """
