@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 from clo.models.abandon_envelope import AbandonedEnvelope
 from clo.models.agents import (
@@ -76,10 +76,16 @@ class IterationContext:
     prior_terminal: IterationTerminal | None = None
 
 
-def store_iteration_context(
-    ctx: WorkflowContext[Any, Any], msg: IterationInput
-) -> IterationContext:
-    iteration_ctx = IterationContext(
+def iteration_context_from_input(msg: IterationInput) -> IterationContext:
+    """Project an :class:`IterationInput` into the frozen per-iteration context.
+
+    Pure function — no ``WorkflowContext``, no I/O. Used both by
+    :func:`store_iteration_context` (workflow-side, stashes into the state
+    bag) and by the run loop, which needs an ``IterationContext`` to hand
+    to ``IterationObserver``s after a commit without reaching into
+    workflow state.
+    """
+    return IterationContext(
         repo_path=msg.repo_path,
         worktree_path=msg.worktree_path,
         manifest=msg.manifest,
@@ -95,6 +101,12 @@ def store_iteration_context(
         repair_attempts=msg.repair_attempts,
         prior_terminal=msg.prior_terminal,
     )
+
+
+def store_iteration_context(
+    ctx: WorkflowContext[Any, Any], msg: IterationInput
+) -> IterationContext:
+    iteration_ctx = iteration_context_from_input(msg)
     ctx.set_state(ITERATION_CTX_KEY, iteration_ctx)
     return iteration_ctx
 
@@ -285,3 +297,42 @@ class FailureEvalInput:
 RoleMessage = (
     IterationInput | PlanResult | RepairRequest | EvalOutput | RouterOutput | FailureEvalInput
 )
+
+
+@dataclass(frozen=True)
+class IterationCommitted:
+    """Post-commit event handed to each :class:`IterationObserver` (PRD #50 F1).
+
+    Fired synchronously by the run loop after an iteration's commit lands
+    (both the experiment and the abandoned path), before the next
+    ``IterationInput`` is built. Carries everything a downstream consumer
+    (the future meta-layer KG updater) needs to record the iteration's
+    evidence without re-querying git: the commit SHA, the parsed
+    :class:`ExperimentRecord` (with ``commit_sha`` / ``output_subpath``
+    stamped), the workflow ``terminal`` that produced it, and the frozen
+    :class:`IterationContext`.
+
+    The seam lives on ``optimize()``, not on ``PlatformAdapter`` — observer
+    injection is a meta-level orchestration concern, not a platform one.
+    """
+
+    commit_ref: str
+    record: ExperimentRecord
+    terminal: IterationTerminal
+    context: IterationContext
+
+
+@runtime_checkable
+class IterationObserver(Protocol):
+    """Synchronous post-commit hook (PRD #50 F1).
+
+    The run loop fires :meth:`on_iteration_committed` for each registered
+    observer, in order, after every commit and before the next iteration
+    begins. The contract is intentionally synchronous and void-returning:
+    the future KG updater must have fresh evidence available to the
+    planner's tools before the next planning call. An observer that raises
+    halts the chain with a typed payload on ``RunResult.halt`` — the
+    planner cannot usefully proceed with stale meta-layer state.
+    """
+
+    def on_iteration_committed(self, event: IterationCommitted) -> None: ...

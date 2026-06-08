@@ -14,7 +14,6 @@ from clo.core.run_loop import RunConfig, derive_run_state, optimize
 from clo.models.agents import ExperimentPlan, ProposerResult, SuccessAnalysis
 from clo.models.experiment import RunStatus
 
-
 EVALUATOR_TEMPLATE = '''"""Trivial evaluator that returns improving metrics."""
 import argparse
 import json
@@ -347,6 +346,116 @@ class TestMalformedConsumesAbandonedSlots:
         records = get_experiment_log(branch, cwd=plugin_repo)
         # No abandoned commits — halt does not consume the abandoned budget.
         assert [r for r in records if r.outcome == "abandoned"] == []
+
+
+class TestIterationObservers:
+    def test_observer_receives_event_after_each_commit(self, plugin_repo: Path) -> None:
+        """Each commit fires ``on_iteration_committed`` with a populated event."""
+        from clo.messages import IterationCommitted
+
+        events: list[IterationCommitted] = []
+
+        class RecordingObserver:
+            def on_iteration_committed(self, event: IterationCommitted) -> None:
+                events.append(event)
+
+        (p1,) = _patch_all_agents(plugin_repo)
+        with p1:
+            ctx = PluginContext.load(plugin_repo)
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLISubprocessAdapter(),
+                run_id="run-observer-001",
+            )
+            result = optimize(config, iteration_observers=[RecordingObserver()])
+
+        assert result.status == RunStatus.completed
+        # One event per committed experiment.
+        assert len(events) == result.total_experiments == 3
+        for event in events:
+            assert event.commit_ref
+            assert event.record.commit_sha == event.commit_ref
+            assert event.terminal is not None
+            assert event.context.run_id == "run-observer-001"
+
+    def test_zero_observers_is_passthrough(self, plugin_repo: Path) -> None:
+        """No observers → behavior identical to the bare optimize() call."""
+        (p1,) = _patch_all_agents(plugin_repo)
+        with p1:
+            ctx = PluginContext.load(plugin_repo)
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLISubprocessAdapter(),
+                run_id="run-observer-none",
+            )
+            result = optimize(config)
+
+        assert result.status == RunStatus.completed
+        assert result.total_experiments == 3
+        assert result.halt is None
+
+    def test_observer_exception_halts_chain(self, plugin_repo: Path) -> None:
+        """A raising observer halts the chain with a typed ObserverHalt payload."""
+        from clo.core.run_loop import ObserverHalt
+        from clo.messages import IterationCommitted
+
+        class ExplodingObserver:
+            def on_iteration_committed(self, event: IterationCommitted) -> None:
+                raise RuntimeError("kg updater unreachable")
+
+        (p1,) = _patch_all_agents(plugin_repo)
+        with p1:
+            ctx = PluginContext.load(plugin_repo)
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLISubprocessAdapter(),
+                run_id="run-observer-boom",
+            )
+            result = optimize(config, iteration_observers=[ExplodingObserver()])
+
+        assert result.status == RunStatus.aborted
+        assert isinstance(result.halt, ObserverHalt)
+        assert "kg updater unreachable" in result.halt.message
+        # The observer raised after the first commit, so exactly one experiment
+        # landed before the chain halted.
+        assert result.total_experiments == 1
+
+    def test_observer_fires_on_abandoned_path(self, plugin_repo: Path) -> None:
+        """The abandoned commit path also fires observers (PRD #50 F1)."""
+        from unittest.mock import AsyncMock
+
+        from clo.messages import AbandonSignal, IterationCommitted
+        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
+
+        policy_path = plugin_repo / "clo" / "policy.yaml"
+        policy_path.write_text(policy_path.read_text() + "  max_abandoned_iterations: 2\n")
+        add_and_commit("lower max_abandoned_iterations", cwd=plugin_repo)
+
+        events: list[IterationCommitted] = []
+
+        class RecordingObserver:
+            def on_iteration_committed(self, event: IterationCommitted) -> None:
+                events.append(event)
+
+        async def always_abandon(_input: Any) -> AbandonSignal:
+            return AbandonSignal(
+                envelope=ProposerCheckBurnoutPayload(llm_prose="forced abandon"),
+            )
+
+        ctx = PluginContext.load(plugin_repo)
+        config = RunConfig(
+            plugin_ctx=ctx,
+            adapter=CLISubprocessAdapter(),
+            run_id="run-observer-abandon",
+        )
+
+        with patch("clo.core.run_loop.run_iteration", new=AsyncMock(side_effect=always_abandon)):
+            result = optimize(config, iteration_observers=[RecordingObserver()])
+
+        assert result.status == RunStatus.completed
+        assert len(events) == 2
+        assert all(e.record.outcome == "abandoned" for e in events)
+        assert all(e.commit_ref for e in events)
 
 
 class TestDeriveRunState:

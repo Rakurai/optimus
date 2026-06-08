@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
@@ -34,9 +35,12 @@ from clo.llm import TransientCallError
 from clo.messages import (
     AbandonSignal,
     FailureEvalOutput,
+    IterationCommitted,
     IterationInput,
+    IterationObserver,
     IterationTerminal,
     SuccessEvalOutput,
+    iteration_context_from_input,
 )
 from clo.models.evaluation import ExecutionConfig
 from clo.models.experiment import ExperimentRecord, RunState, RunStatus
@@ -77,7 +81,23 @@ class RoleHalt(BaseModel):
     envelope: AbandonedEnvelope
 
 
-HaltSignal = Annotated[TransientHalt | RoleHalt, PydField(discriminator="kind")]
+class ObserverHalt(BaseModel):
+    """Typed signal that an :class:`IterationObserver` raised, halting the chain.
+
+    Symmetric with :class:`TransientHalt` and :class:`RoleHalt` — attached
+    to :attr:`RunResult.halt` so the CLI dispatches on the discriminated
+    union without string-matching ``stop_reason``. The observer seam
+    (PRD #50 F1) fires synchronously after each commit; if it raises, the
+    chain cannot proceed (the next planning call would see stale meta-layer
+    state), so we surface the failure as a halt rather than an abandoned
+    slot. Exits with code 2, same path as a transient halt.
+    """
+
+    kind: Literal["observer"] = "observer"
+    message: str
+
+
+HaltSignal = Annotated[TransientHalt | RoleHalt | ObserverHalt, PydField(discriminator="kind")]
 
 
 def build_record(
@@ -168,11 +188,39 @@ class RunConfig:
     json_output: bool = False
 
 
-def optimize(config: RunConfig) -> RunResult:
-    return asyncio.run(_optimize_async(config))
+def _fire_iteration_observers(
+    observers: Sequence[IterationObserver],
+    event: IterationCommitted,
+) -> str | None:
+    """Fire each observer synchronously, in order (PRD #50 F1).
+
+    Returns ``None`` on success, or the exception text of the first
+    observer that raised. The caller turns a non-``None`` return into an
+    :class:`ObserverHalt` on ``RunResult.halt`` — a raising observer halts
+    the chain rather than abandoning the iteration, because the next
+    planning call would otherwise proceed with stale meta-layer state.
+    """
+    for observer in observers:
+        try:
+            observer.on_iteration_committed(event)
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"
+    return None
 
 
-async def _optimize_async(config: RunConfig) -> RunResult:
+def optimize(
+    config: RunConfig,
+    *,
+    iteration_observers: Sequence[IterationObserver] = (),
+) -> RunResult:
+    return asyncio.run(_optimize_async(config, iteration_observers=iteration_observers))
+
+
+async def _optimize_async(
+    config: RunConfig,
+    *,
+    iteration_observers: Sequence[IterationObserver] = (),
+) -> RunResult:
     run_id = config.run_id or generate_run_id()
     manifest = config.plugin_ctx.manifest
     policy = config.plugin_ctx.policy
@@ -247,6 +295,10 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     abandoned_count = sum(1 for r in history if r.outcome == "abandoned")
     stall_count = derive_stall_count(history, policy) if history else 0
     stop_reason: str | None = None
+    # Set when an IterationObserver raised (PRD #50 F1); collapses the two
+    # commit-path firings into a single post-loop halt return so the loop
+    # stays within one return statement for the observer seam.
+    observer_halt_msg: str | None = None
     # ADR-0008: the prior iteration's terminal is threaded into the next
     # iteration via ``IterationInput.prior_terminal``. The planner's
     # dynamic-prompt builder renders it inline as a "Previous iteration
@@ -390,6 +442,17 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     message=(f"{exp_id} abandoned ({reason}); abandoned_count={abandoned_count}"),
                 )
             )
+            observer_halt_msg = _fire_iteration_observers(
+                iteration_observers,
+                IterationCommitted(
+                    commit_ref=sha,
+                    record=record,
+                    terminal=terminal,
+                    context=iteration_context_from_input(iteration_input),
+                ),
+            )
+            if observer_halt_msg is not None:
+                break
             continue
 
         experiment_count += 1
@@ -416,7 +479,41 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         best_experiment = derive_best_experiment(history, policy)
         stall_count = derive_stall_count(history, policy)
 
+        observer_halt_msg = _fire_iteration_observers(
+            iteration_observers,
+            IterationCommitted(
+                commit_ref=sha,
+                record=record,
+                terminal=terminal,
+                context=iteration_context_from_input(iteration_input),
+            ),
+        )
+        if observer_halt_msg is not None:
+            break
+
     checkout_branch(original_branch, cwd=repo_path)
+
+    if observer_halt_msg is not None:
+        # An IterationObserver raised after a commit landed (PRD #50 F1).
+        # Halt the chain — the next planning call cannot proceed with stale
+        # meta-layer state. Same exit-code-2 posture as a transient halt.
+        progress.emit(
+            ProgressEvent(
+                run_id=run_id,
+                phase="halt",
+                message=f"Iteration observer failed: {observer_halt_msg}",
+            )
+        )
+        return RunResult(
+            run_id=run_id,
+            status=RunStatus.aborted,
+            stop_reason=f"Iteration observer failed: {observer_halt_msg}",
+            total_experiments=experiment_count,
+            best_experiment=best_experiment,
+            best_metrics=best_experiment.metrics_after if best_experiment else {},
+            experiments=history,
+            halt=ObserverHalt(message=observer_halt_msg),
+        )
 
     return RunResult(
         run_id=run_id,

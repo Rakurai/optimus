@@ -49,6 +49,7 @@ def optimize_cmd(
         # from model-output quality failures (which would surface as
         # ``max_abandoned_iterations reached``). Dispatch on the typed
         # ``halt`` field — no string matching on ``stop_reason``.
+        from clo.core.run_loop import ObserverHalt as _ObserverHaltSignal
         from clo.core.run_loop import RoleHalt as _RoleHaltSignal
 
         halt = result.halt
@@ -58,6 +59,9 @@ def optimize_cmd(
                 f"Role {halt.role!r} could not produce valid structured output "
                 f"({halt.envelope.reason})"
             )
+        elif isinstance(halt, _ObserverHaltSignal):
+            code = "observer_halt"
+            message = halt.message
         else:
             code = "transient_halt"
             message = halt.message
