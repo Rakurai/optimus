@@ -25,6 +25,10 @@ class StopConditions(BaseModel):
     max_iterations: int = 20
     target_score: float | None = None
     no_improvement_after: int | None = None
+    # Minimum primary-metric delta for an iteration to count as an
+    # improvement when computing the stall count (issue #54). ``None`` keeps
+    # the pre-existing behavior: any strict improvement resets the stall.
+    improvement_epsilon: float | None = None
     repair_attempts_cap: int = 3
     proposer_check_retry_cap: int = 2
     transient_retry_cap: int = 3

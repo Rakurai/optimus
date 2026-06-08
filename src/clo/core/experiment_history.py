@@ -175,8 +175,12 @@ def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> i
     """Count consecutive non-improving committed iterations.
 
     Revises count as stalls; abandons are invisible to the stall counter.
+    When ``policy.stop_conditions.improvement_epsilon`` is set, an iteration
+    only resets the stall if it beats the running best by at least that
+    delta — a metric crawl below epsilon reads as a plateau (issue #54).
     """
     direction = policy.objective.direction.value
+    epsilon = policy.stop_conditions.improvement_epsilon
 
     best_value: float | None = None
     stall = 0
@@ -187,7 +191,7 @@ def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> i
         if exp.outcome != "success" or exp.primary_after is None:
             stall += 1
             continue
-        if best_value is None or _is_better(exp.primary_after, best_value, direction):
+        if best_value is None or _is_better(exp.primary_after, best_value, direction, epsilon):
             best_value = exp.primary_after
             stall = 0
         else:
@@ -196,7 +200,18 @@ def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> i
     return stall
 
 
-def _is_better(candidate: float, current_best: float, direction: str) -> bool:
+def _is_better(
+    candidate: float,
+    current_best: float,
+    direction: str,
+    epsilon: float | None = None,
+) -> bool:
+    """True if ``candidate`` improves on ``current_best`` in ``direction``.
+
+    With ``epsilon`` set, the improvement must clear that magnitude to
+    count — a sub-epsilon move is treated as no improvement (issue #54).
+    """
+    margin = epsilon or 0.0
     if direction == "maximize":
-        return candidate > current_best
-    return candidate < current_best
+        return candidate > current_best + margin
+    return candidate < current_best - margin

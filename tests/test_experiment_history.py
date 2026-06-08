@@ -382,3 +382,27 @@ class TestDeriveStallCount:
         ]
         policy = _make_policy("maximize")
         assert derive_stall_count(experiments, policy) == 2
+
+    def test_improvement_epsilon_counts_sub_epsilon_as_stall(self) -> None:
+        # Each step improves, but by less than epsilon → reads as a plateau.
+        experiments = [
+            _make_record("exp-001", "success", 0.800),
+            _make_record("exp-002", "success", 0.801),
+            _make_record("exp-003", "success", 0.802),
+        ]
+        policy = Policy(
+            objective={"primary_metric": "f1", "direction": "maximize"},
+            stop_conditions={"improvement_epsilon": 0.05},
+        )
+        assert derive_stall_count(experiments, policy) == 2
+
+    def test_improvement_epsilon_above_threshold_resets(self) -> None:
+        experiments = [
+            _make_record("exp-001", "success", 0.80),
+            _make_record("exp-002", "success", 0.90),
+        ]
+        policy = Policy(
+            objective={"primary_metric": "f1", "direction": "maximize"},
+            stop_conditions={"improvement_epsilon": 0.05},
+        )
+        assert derive_stall_count(experiments, policy) == 0

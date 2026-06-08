@@ -458,6 +458,101 @@ class TestIterationObservers:
         assert all(e.commit_ref for e in events)
 
 
+class TestCompletionReason:
+    def test_budget_exhausted_on_max_iterations(self, plugin_repo: Path) -> None:
+        from clo.models.experiment import CompletionReason
+
+        (p1,) = _patch_all_agents(plugin_repo)
+        with p1:
+            ctx = PluginContext.load(plugin_repo)
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLISubprocessAdapter(),
+                run_id="run-cr-budget",
+            )
+            result = optimize(config)
+
+        assert result.completion_reason == CompletionReason.budget_exhausted
+        assert result.stop_reason == "max_iterations reached (3)"
+
+    def test_converged_on_target_score(self, plugin_repo: Path) -> None:
+        """A reachable target_score ends the run as converged, not budget."""
+        from clo.models.experiment import CompletionReason
+
+        # The mock evaluator climbs quickly; a low target is hit on iter 1.
+        policy_path = plugin_repo / "clo" / "policy.yaml"
+        policy_path.write_text(policy_path.read_text() + "  target_score: 0.82\n")
+        add_and_commit("set target_score", cwd=plugin_repo)
+
+        (p1,) = _patch_all_agents(plugin_repo)
+        with p1:
+            ctx = PluginContext.load(plugin_repo)
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLISubprocessAdapter(),
+                run_id="run-cr-target",
+            )
+            result = optimize(config)
+
+        assert result.completion_reason == CompletionReason.converged
+        assert "target_score" in result.stop_reason
+        # Converged before exhausting the 3-iteration budget.
+        assert result.total_experiments < 3
+
+    def test_halted_sets_completion_reason(self, plugin_repo: Path) -> None:
+        from agent_framework.exceptions import ChatClientException
+
+        from clo.models.experiment import CompletionReason
+
+        def make_failing_client(deployment: str) -> MagicMock:
+            agent = MagicMock()
+            agent.run = AsyncMock(side_effect=ChatClientException("connection refused"))
+            client = MagicMock()
+            client.as_agent.return_value = agent
+            return client
+
+        ctx = PluginContext.load(plugin_repo)
+        assert ctx.policy is not None
+        ctx.policy.stop_conditions.transient_retry_cap = 1
+        config = RunConfig(
+            plugin_ctx=ctx,
+            adapter=CLISubprocessAdapter(),
+            run_id="run-cr-halt",
+        )
+
+        with patch("clo.role_runner.get_openai_client", side_effect=make_failing_client):
+            result = optimize(config)
+
+        assert result.completion_reason == CompletionReason.halted
+
+
+class TestExternalAbort:
+    def test_preset_cancel_event_aborts_before_first_iteration(self, plugin_repo: Path) -> None:
+        """A pre-set cancel_event stops the run with abandoned_externally."""
+        import asyncio
+
+        from clo.models.experiment import CompletionReason
+
+        cancel = asyncio.Event()
+        cancel.set()
+
+        (p1,) = _patch_all_agents(plugin_repo)
+        with p1:
+            ctx = PluginContext.load(plugin_repo)
+            config = RunConfig(
+                plugin_ctx=ctx,
+                adapter=CLISubprocessAdapter(),
+                run_id="run-abort-001",
+                cancel_event=cancel,
+            )
+            result = optimize(config)
+
+        assert result.status == RunStatus.completed
+        assert result.completion_reason == CompletionReason.abandoned_externally
+        # No experiments ran — the abort is checked before any work.
+        assert result.total_experiments == 0
+
+
 class TestDeriveRunState:
     def test_derive_from_committed_experiments(self, plugin_repo: Path) -> None:
         (p1,) = _patch_all_agents(plugin_repo)

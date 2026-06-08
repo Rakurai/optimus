@@ -46,6 +46,44 @@ class RunStatus(StrEnum):
     aborted = "aborted"
 
 
+class CompletionReason(StrEnum):
+    """Why an optimus run ended (PRD #50 D2, issue #54).
+
+    A *sealed* union: the future meta-layer routes on this value, so adding
+    members later would break exhaustive consumers. v1 reserves broadly —
+    the values below the divider are defined but never populated by v1 code
+    paths; they exist so the meta-layer can drop in discover/verify terminal
+    semantics without a breaking enum change.
+
+    v1-populated:
+        converged            — a goal evaluator judged the trajectory done
+                               (stall/plateau or ``target_score`` reached).
+        budget_exhausted     — a budget cap was hit (``max_iterations`` or
+                               ``max_abandoned_iterations``).
+        halted               — the chain stopped on an error/burnout
+                               (transient, Role halt, observer failure).
+        abandoned_externally — a caller set ``RunConfig.cancel_event``.
+
+    Reserved (defined, not populated in v1):
+        goal_satisfied       — a non-metric ``GoalEvaluator`` (discover /
+                               verify) declared its goal met.
+        exhausted            — the search space was provably exhausted.
+        stalled              — distinct from ``converged``: progress stopped
+                               without reaching the goal.
+    """
+
+    converged = "converged"
+    budget_exhausted = "budget_exhausted"
+    halted = "halted"
+    abandoned_externally = "abandoned_externally"
+
+    # Reserved for the meta-layer — defined so the union is sealed now and
+    # adding consumers later is not a breaking change. Not set by v1 code.
+    goal_satisfied = "goal_satisfied"
+    exhausted = "exhausted"
+    stalled = "stalled"
+
+
 class RunState(BaseModel):
     run_id: str
     status: RunStatus

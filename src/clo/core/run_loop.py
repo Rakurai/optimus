@@ -27,6 +27,7 @@ from clo.core.git_ops import (
     get_head_sha,
     worktree_context,
 )
+from clo.core.goal_evaluator import GoalEvaluator, MetricTrajectoryEvaluator, reached_target
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.role_spec import RoleHalt as _RoleHaltExc
@@ -43,7 +44,12 @@ from clo.messages import (
     iteration_context_from_input,
 )
 from clo.models.evaluation import ExecutionConfig
-from clo.models.experiment import ExperimentRecord, RunState, RunStatus
+from clo.models.experiment import (
+    CompletionReason,
+    ExperimentRecord,
+    RunState,
+    RunStatus,
+)
 from clo.models.policy import Policy
 from clo.workflow.workflow import run_iteration
 
@@ -178,6 +184,10 @@ class RunResult(BaseModel):
     best_metrics: dict[str, float] = PydField(default_factory=dict)
     experiments: list[ExperimentRecord] = PydField(default_factory=list)
     halt: HaltSignal | None = None
+    # Typed reason the run ended (issue #54). ``None`` only for the
+    # not-yet-terminated / aborted-before-loop cases (e.g. secrets or
+    # baseline failure, which predate the taxonomy).
+    completion_reason: CompletionReason | None = None
 
 
 @dataclass
@@ -186,6 +196,11 @@ class RunConfig:
     adapter: PlatformAdapter
     run_id: str | None = None
     json_output: bool = False
+    # Meta-layer graceful-abort seam (PRD #50 D5). When set, the run loop
+    # checks ``is_set()`` at the top of each iteration and, if signalled,
+    # returns with ``completion_reason=abandoned_externally``. v1 callers
+    # leave it ``None``.
+    cancel_event: asyncio.Event | None = None
 
 
 def _fire_iteration_observers(
@@ -212,15 +227,24 @@ def optimize(
     config: RunConfig,
     *,
     iteration_observers: Sequence[IterationObserver] = (),
+    goal_evaluator: GoalEvaluator | None = None,
 ) -> RunResult:
-    return asyncio.run(_optimize_async(config, iteration_observers=iteration_observers))
+    return asyncio.run(
+        _optimize_async(
+            config,
+            iteration_observers=iteration_observers,
+            goal_evaluator=goal_evaluator,
+        )
+    )
 
 
 async def _optimize_async(
     config: RunConfig,
     *,
     iteration_observers: Sequence[IterationObserver] = (),
+    goal_evaluator: GoalEvaluator | None = None,
 ) -> RunResult:
+    evaluator = goal_evaluator if goal_evaluator is not None else MetricTrajectoryEvaluator()
     run_id = config.run_id or generate_run_id()
     manifest = config.plugin_ctx.manifest
     policy = config.plugin_ctx.policy
@@ -293,8 +317,10 @@ async def _optimize_async(
     best_experiment = derive_best_experiment(history, policy) if history else None
     experiment_count = sum(1 for r in history if r.outcome != "abandoned")
     abandoned_count = sum(1 for r in history if r.outcome == "abandoned")
-    stall_count = derive_stall_count(history, policy) if history else 0
     stop_reason: str | None = None
+    # Typed reason the loop terminated (issue #54). Set alongside every
+    # ``break`` / mid-loop return; threaded into the final RunResult.
+    completion_reason: CompletionReason | None = None
     # Set when an IterationObserver raised (PRD #50 F1); collapses the two
     # commit-path firings into a single post-loop halt return so the loop
     # stays within one return statement for the observer seam.
@@ -306,8 +332,20 @@ async def _optimize_async(
     prior_terminal: IterationTerminal | None = None
 
     while True:
-        stop_reason = _check_stop_conditions(policy, experiment_count, abandoned_count, stall_count)
-        if stop_reason:
+        # Meta-layer graceful abort (PRD #50 D5): checked before any work so a
+        # cancelled direction stops cleanly with whatever has already landed.
+        if config.cancel_event is not None and config.cancel_event.is_set():
+            stop_reason = "Aborted externally via cancel_event"
+            completion_reason = CompletionReason.abandoned_externally
+            progress.emit(
+                ProgressEvent(run_id=run_id, phase="stop", message=f"Stopped: {stop_reason}")
+            )
+            break
+
+        reason = evaluator.check(history, policy, best_experiment)
+        if reason is not None:
+            stop_reason = _describe_completion(reason, policy, history, best_experiment)
+            completion_reason = reason
             progress.emit(
                 ProgressEvent(run_id=run_id, phase="stop", message=f"Stopped: {stop_reason}")
             )
@@ -357,6 +395,7 @@ async def _optimize_async(
                 best_metrics=best_experiment.metrics_after if best_experiment else {},
                 experiments=history,
                 halt=TransientHalt(message=str(exc)),
+                completion_reason=CompletionReason.halted,
             )
         except _RoleHaltExc as exc:
             # A Role with ``schema_burnout="halt"`` (today: the planner)
@@ -381,10 +420,12 @@ async def _optimize_async(
                 best_metrics=best_experiment.metrics_after if best_experiment else {},
                 experiments=history,
                 halt=RoleHalt(role=exc.role, envelope=exc.envelope),
+                completion_reason=CompletionReason.halted,
             )
 
         if terminal is None:
             stop_reason = "Workflow produced no output"
+            completion_reason = CompletionReason.halted
             break
 
         # Track this terminal so the next iteration's planner pre-step
@@ -394,7 +435,10 @@ async def _optimize_async(
 
         plan = terminal.plan
         if plan.stop_recommendation:
+            # The planner judged further work unproductive — a convergence
+            # signal from the agent rather than a budget/error stop.
             stop_reason = plan.stop_reason or "Agent recommended stop"
+            completion_reason = CompletionReason.converged
             break
 
         output_subpath = f"{run_id}/{exp_id}"
@@ -415,6 +459,7 @@ async def _optimize_async(
             )
         except (TypeError, ValueError) as exc:
             stop_reason = str(exc)
+            completion_reason = CompletionReason.halted
             break
 
         if isinstance(terminal, AbandonSignal):
@@ -423,7 +468,7 @@ async def _optimize_async(
             # discriminator drives the CLO-Abandoned trailer and the progress
             # log, so workflow and run-loop can never drift on the spelling.
             envelope = terminal.envelope
-            reason = envelope.reason
+            abandon_reason = envelope.reason
             sha = commit_abandoned(
                 run_id=run_id,
                 experiment_id=exp_id,
@@ -439,7 +484,9 @@ async def _optimize_async(
                 ProgressEvent(
                     run_id=run_id,
                     phase="abandoned",
-                    message=(f"{exp_id} abandoned ({reason}); abandoned_count={abandoned_count}"),
+                    message=(
+                        f"{exp_id} abandoned ({abandon_reason}); abandoned_count={abandoned_count}"
+                    ),
                 )
             )
             observer_halt_msg = _fire_iteration_observers(
@@ -477,7 +524,6 @@ async def _optimize_async(
         history.append(record)
 
         best_experiment = derive_best_experiment(history, policy)
-        stall_count = derive_stall_count(history, policy)
 
         observer_halt_msg = _fire_iteration_observers(
             iteration_observers,
@@ -513,6 +559,7 @@ async def _optimize_async(
             best_metrics=best_experiment.metrics_after if best_experiment else {},
             experiments=history,
             halt=ObserverHalt(message=observer_halt_msg),
+            completion_reason=CompletionReason.halted,
         )
 
     return RunResult(
@@ -523,6 +570,7 @@ async def _optimize_async(
         best_experiment=best_experiment,
         best_metrics=best_experiment.metrics_after if best_experiment else {},
         experiments=history,
+        completion_reason=completion_reason,
     )
 
 
@@ -551,21 +599,40 @@ def derive_run_state(branch: str, policy: Policy, *, cwd: Path) -> RunState:
     )
 
 
-def _check_stop_conditions(
+def _describe_completion(
+    reason: CompletionReason,
     policy: Policy,
-    experiment_count: int,
-    abandoned_count: int,
-    stall_count: int,
-) -> str | None:
+    history: list[ExperimentRecord],
+    best_experiment: ExperimentRecord | None,
+) -> str:
+    """Render the operator-facing ``stop_reason`` for a goal-evaluator verdict.
+
+    The typed :class:`CompletionReason` is the machine-routable signal; this
+    string is the human-readable companion preserved on ``RunResult`` for
+    ``clo status`` / logs. It reconstructs which specific condition fired so
+    the text matches the pre-evaluator phrasing (existing CLI assertions and
+    operator habits depend on e.g. ``max_iterations reached (3)``).
+    """
     sc = policy.stop_conditions
 
-    if sc.max_iterations and experiment_count >= sc.max_iterations:
-        return f"max_iterations reached ({sc.max_iterations})"
-
-    if sc.max_abandoned_iterations and abandoned_count >= sc.max_abandoned_iterations:
+    if reason is CompletionReason.budget_exhausted:
+        experiment_count = sum(1 for r in history if r.outcome != "abandoned")
+        if sc.max_iterations and experiment_count >= sc.max_iterations:
+            return f"max_iterations reached ({sc.max_iterations})"
         return f"max_abandoned_iterations reached ({sc.max_abandoned_iterations})"
 
-    if sc.no_improvement_after and stall_count >= sc.no_improvement_after:
+    if reason is CompletionReason.converged:
+        if (
+            sc.target_score is not None
+            and best_experiment is not None
+            and best_experiment.primary_after is not None
+            and reached_target(
+                best_experiment.primary_after,
+                sc.target_score,
+                policy.objective.direction.value,
+            )
+        ):
+            return f"target_score reached ({sc.target_score})"
         return f"no_improvement_after reached ({sc.no_improvement_after} consecutive)"
 
-    return None
+    return reason.value
