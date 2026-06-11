@@ -164,6 +164,7 @@ class TestParseCommitMessage:
         assert record.outcome == "abandoned"
         assert record.abandon_reason == "repair_burnout"
         assert record.output_subpath == "run-1/exp-007"
+        assert record.schema_version == 1
         assert isinstance(record.abandon_envelope, RepairBurnoutPayload)
         assert record.abandon_envelope.repair_attempts == 3
 
