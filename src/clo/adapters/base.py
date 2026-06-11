@@ -88,9 +88,10 @@ class PlatformAdapter(Protocol):
 
         The failure_evaluator agent diagnoses why a run produced no comparable
         output. *What* the runner emitted is platform-specific: a CLI
-        subprocess produces an exit code and stdout/stderr; a ComfyUI run
-        produces per-replica decoded flags and a ``comfy_error`` artifact; a
-        future remote-API runner might produce HTTP status codes and a
+        subprocess produces an exit code and stdout/stderr; a node-graph
+        media-generation run produces per-replica decoded flags and a
+        ``runner_error`` artifact; a future remote-API runner might produce
+        HTTP status codes and a
         response body. Adapters render the prose the failure_evaluator needs
         without optimus core reaching past the adapter boundary into
         adapter-specific :class:`RunnerOutput` fields.

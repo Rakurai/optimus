@@ -227,7 +227,7 @@ class TestParseCommitMessage:
             "CLO-Primary-Before: 0.5\n"
             "CLO-Primary-After: 0.7\n\n"
             "```clo-envelope\n"
-            '{"replica_instability": 0.12, "comfy_run_metadata": {"prompt_id": "abc"}}\n'
+            '{"replica_instability": 0.12, "runner_metadata": {"prompt_id": "abc"}}\n'
             "```\n"
         )
         record = parse_commit_message(message)

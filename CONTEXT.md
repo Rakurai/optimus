@@ -58,7 +58,7 @@ Both exit with code 2 and a structured stderr payload; the discriminated union l
 
 **Skill spec.** The framework-owned protocol that crosses the role-runner seam. Carries `name`, `description`, optional `input_schema`, and discriminates two execution shapes:
 
-- **Optimus-executed skill** (Shape 1) — carries an `invoke(args)` callable. The runner exposes the skill to the harnessed model and bridges tool-call traffic back into optimus's process. Used for skills that read optimus-side state (worktree, manifest, chain history): `patch_validator`, `surface_reader`, `diff_reader`, comfy-opt's `comfy_workflow_inspector` / `comfy_goal_reader` / `comfy_eval_artifacts`.
+- **Optimus-executed skill** (Shape 1) — carries an `invoke(args)` callable. The runner exposes the skill to the harnessed model and bridges tool-call traffic back into optimus's process. Used for skills that read optimus-side state (worktree, manifest, chain history): `patch_validator`, `surface_reader`, `diff_reader`, and adapter-specific inspectors (e.g. a node-graph adapter's workflow-inspector / goal-reader / eval-artifacts skills).
 - **Harness-executed skill** (Shape 2) — carries a `harness_alias: str` mapping to the harness's native tool name. The harness runs the tool itself; optimus never sees the call. Used for generic worktree access during proposer attempts (e.g. Claude Code's built-in `Read` / `Edit` / `Bash`).
 
 A Skill spec is one shape or the other, never both.

@@ -67,8 +67,9 @@ wrapping for memory.
 
 The framework still holds no opinion about cross-iteration state. An
 adapter that genuinely needs durable, structured state between iterations
-(e.g. comfy-opt's lever-insight files) overrides `role_runner` for the
-planner and does its own work before delegating to the inner runner. The
+(e.g. an adapter that maintains structured insight files about which
+levers it has tried) overrides `role_runner` for the planner and does its
+own work before delegating to the inner runner. The
 `plugin_dir / "clo" / "memory"` path is no longer created or referenced by
 the framework; an adapter that wants it owns its full lifecycle.
 

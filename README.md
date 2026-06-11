@@ -6,7 +6,7 @@
 
 An optimization run creates a dedicated branch (`clo/experiments/{run-id}`) and iterates through a branching workflow per experiment:
 
-1. **Experiment Planner** — proposes a hypothesis and target surfaces to change. As a deterministic pre-step, the planner's runner projects the previous iteration's terminal into `lessons.md` / `failed_directions.md` (memory is planner-internal state — ADR-0008 — not a separate Role).
+1. **Experiment Planner** — proposes a hypothesis and target surfaces to change. Its recall is the `history_explorer` skill (full committed lineage) plus the previous iteration's terminal, threaded in as `IterationInput.prior_terminal` and rendered inline in its dynamic prompt — research context arrives through tools and the prompt, not a memory file (ADR-0008).
 2. **Patch Proposer Role** — edits files directly in an isolated git worktree, then runs the Role's inline Check stage (framework-floor mechanical pre-check + adapter `proposer_precheck` + adapter `proposer_check`, the umbrella hook that typically wraps an adversarial critic LLM). Mechanical and critic objections share one bounded retry budget.
 3. **Runner** — executes the plugin's runner, collects `RunnerOutput`.
 4. **Result Router** — branches on whether the output is comparable.
@@ -52,7 +52,9 @@ Edit `clo/manifest.json` to declare your optimization surface — the files the 
 ```json
 {
   "id": "my-plugin",
+  "name": "My Plugin",
   "runtime": { "type": "cli", "entrypoint": "python plugin/run.py" },
+  "evaluation": { "evaluator": "clo/evaluator.py" },
   "surface": [
     { "id": "prompt.main", "kind": "prompt", "path": "plugin/prompts/main.md" },
     { "id": "config.runtime", "kind": "json_config", "path": "plugin/config/runtime.json" }
@@ -107,7 +109,6 @@ clo apply             # cherry-pick best experiment's changes to your working tr
 | `clo status` | Current run state, best metrics, experiment count |
 | `clo history` | List all experiments on a run's branch |
 | `clo show` | Full details + diff for one experiment |
-| `clo lessons` | Display accumulated lessons and failed directions |
 
 All commands support `--output json`. CLI tools follow the contract in [docs/best-practices/INTERFACES.md](docs/best-practices/INTERFACES.md): exit 0 = success with bare typed JSON on stdout; non-zero exit = `CLIError` JSON on stderr.
 
@@ -135,7 +136,7 @@ src/clo/
 ├── core/         # Outer loop, git ops, role loop, proposer Role + Check, abandon envelope codec
 ├── workflow/     # Agent Framework graph (executors + edges)
 ├── agents/       # Non-Role agent factory (proposer_critic) + per-role dynamic-prompt builders + context providers
-├── skills/       # Agent tools (history, memory, surface read/write, patch validation, diff reading)
+├── skills/       # Agent tools (history, surface read/write, patch validation, diff reading)
 ├── adapters/     # PlatformAdapter protocol + BasePlatformAdapter (abstract) + CLISubprocessAdapter (built-in) + registry
 ├── models/       # Pydantic v2 data models (incl. abandon-envelope discriminated union)
 ├── prompts/      # Externalized system + per-role user prompt templates

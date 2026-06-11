@@ -260,21 +260,21 @@ class TestBasePlatformAdapter:
 
         ``exit_code`` is a CLI-subprocess concept; the base must not surface
         it. Adapters whose ``RunnerOutput`` carries no meaningful exit code
-        (e.g. comfy-opt) get a default that doesn't lie about it.
+        get a default that doesn't lie about it.
         """
         adapter = self._make_minimal()()
         output = RunnerOutput(
             exit_code=42,  # set, but the default render should not mention it
             stdout="hello",
             stderr=None,
-            artifacts={"trace_path": "/tmp/x", "comfy_error": "..."},
+            artifacts={"trace_path": "/tmp/x", "runner_error": "..."},
         )
         rendered = adapter.describe_runner_output(output)
         assert "exit_code" not in rendered
         assert "42" not in rendered
         assert "hello" in rendered
         assert "(not captured)" in rendered  # stderr=None
-        assert "comfy_error" in rendered and "trace_path" in rendered
+        assert "runner_error" in rendered and "trace_path" in rendered
 
     def test_describe_runner_output_default_renders_empty_stream(self) -> None:
         """``""`` (captured but empty) reads differently from ``None``."""

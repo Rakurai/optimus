@@ -6,8 +6,8 @@ Accepted
 
 ## Context
 
-The comfy-opt adapter (imminent external consumer) raised three capabilities
-it needs from the framework:
+An external consumer adapter raised three capabilities it needs from the
+framework:
 
 1. **LLM-mediated memory synthesis** — cross-iteration consolidation with
    supersession metadata, `no_durable_lesson` judgment, and compression.

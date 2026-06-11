@@ -93,7 +93,6 @@ plugin-root/                 # CLISubprocessAdapter layout
 - `surface_constraints` in Policy is `SurfaceConstraints` — `allowed_ids` and `allowed_kinds`.
 - Tests use `tests/conftest.py` fixtures for manifest/policy data. E2E tests use `examples/invoice-extractor/` as a real plugin.
 - Tests never make LLM calls. Tests mock at `clo.role_runner.get_openai_client` via the shared `conftest.py` fixture (ADR-0003); `DefaultRoleRunner` is the unit under that mock.
-- Memory files are committed to the experiment branch, not the working tree.
 - The proposer's Check stage runs **inline** in `patch_proposer_executor`; do not introduce a peer validator executor or a `validator` agent role. `clo scaffold-check` runs the adapter's static plugin-scaffold check, which is distinct from the per-iteration Check stage.
 
 ## Further reading

@@ -19,8 +19,7 @@ def scaffold(
 
     Generates the plugin layout that :class:`~clo.adapters.cli_subprocess.CLISubprocessAdapter`
     consumes — the framework's built-in adapter, used when ``manifest.platform``
-    is unset. Adapters with their own plugin layout (e.g. comfy-opt) ship their
-    own scaffolder.
+    is unset. Adapters with their own plugin layout ship their own scaffolder.
     """
     base = Path.cwd() / name
     base.mkdir(exist_ok=True)

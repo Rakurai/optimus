@@ -205,7 +205,7 @@ Pydantic v2 data models shared across all layers. No behavior, no imports from o
 | Model module | Contents |
 |---|---|
 | `manifest.py` | `Manifest` — plugin identity, runtime, contracts, optimization surface, secrets, platform config |
-| `policy.py` | `Policy`, `Objective`, `StopConditions`, `SurfaceConstraints`, optimizer settings |
+| `policy.py` | `Policy`, `ObjectiveConfig`, `StopConditions`, `SurfaceConstraints`, `SecretsPolicy`, `OptimizerConfig` |
 | `experiment.py` | `ExperimentRecord` — immutable record parsed from git commit trailers; `outcome: success \| revise \| abandoned` |
 | `evaluation.py` | `EvaluationResult`, `RunnerOutput`, `ExecutionConfig`, `ValidationError` |
 | `agents.py` | `FailureAnalysis`, `SuccessAnalysis`, `ExperimentPlan`, `ProposerResult` |
@@ -309,7 +309,7 @@ Top-level peer to `clo/llm.py`. Owns the seam established by ADR-0006: "given an
 - **`SkillSpec`** — framework-owned protocol that crosses the seam. Pydantic `model_validator` enforces exclusivity between Shape 1 (optimus-executed: carries `invoke`) and Shape 2 (harness-executed: carries `harness_alias`). The skill modules (`patch_validator`, `surface_reader`, `patch_writer`, `history_explorer`, `diff_reader`) emit `SkillSpec` lists via `skills/_helper.py:build_skill()`; `DefaultRoleRunner` reconstitutes an `agent_framework.Skill` from them internally.
 - **`RoleRunner`** Protocol — declares `supported_harness_aliases: set[str]` and `run_role(instructions, dynamic_prompt, skills, response_format, ctx) -> T`.
 - **`DefaultRoleRunner`** — the concrete runner shipped by the framework. Wraps `agent_framework.Agent` and owns its own bounded **schema retry** for `response_format` (`policy.stop_conditions.schema_retry_cap`); on exhaustion it raises `StructuredOutputError`, which the framework re-emits as `CLO-Abandoned: <role>_malformed`. Check retry stays framework-side in `core/role_loop.py`. Internally `run_role` is a thin shell over `typed_call` (below) — it pulls caps and `deployment` off `IterationContext` and delegates the actual call mechanics.
-- **`typed_call`** — the framework's reusable call primitive: `instructions + prompt + response_format + caps → parsed pydantic value`. Schema retry plus transient classification, **without any chain-level semantics** — no `RoleSpec`, `AbandonSignal`, `RoleHalt`, Check stages, or abandon envelopes. Adapters use it for internal LLM calls that need the same retry/exception patterns as Roles but are *not* Roles (e.g. comfy-opt's VLM contact-sheet analyzer inside its deterministic plugin evaluator). Raises `StructuredOutputError` on schema-retry exhaustion and `TransientCallError` on transient exhaustion; the caller decides what those mean. Telemetry / cost / wire-level trust hooks attach to `classified_run` (the single LLM call site), so additions there flow through `typed_call` automatically.
+- **`typed_call`** — the framework's reusable call primitive: `instructions + prompt + response_format + caps → parsed pydantic value`. Schema retry plus transient classification, **without any chain-level semantics** — no `RoleSpec`, `AbandonSignal`, `RoleHalt`, Check stages, or abandon envelopes. Adapters use it for internal LLM calls that need the same retry/exception patterns as Roles but are *not* Roles (e.g. a vision-model output analyzer inside an adapter's deterministic plugin evaluator). Raises `StructuredOutputError` on schema-retry exhaustion and `TransientCallError` on transient exhaustion; the caller decides what those mean. Telemetry / cost / wire-level trust hooks attach to `classified_run` (the single LLM call site), so additions there flow through `typed_call` automatically.
 
 `adapter.role_runner(role) -> RoleRunner` is on the `PlatformAdapter` protocol; `BasePlatformAdapter` returns `DefaultRoleRunner` from a lazy per-role cache (`_runner_cache: dict[AgentRole, RoleRunner]`). The framework calls it once per Role at chain start. After resolution, the framework reconciles each Role's declared skills against `runner.supported_harness_aliases` — Shape-2 specs whose alias is unsupported are dropped via a `ProgressEvent("skill_reconciliation", …)`.
 
@@ -521,8 +521,8 @@ The framework itself does not mandate a plugin directory layout — the
 `PlatformAdapter` chosen for a plugin defines what files exist and where.
 The layout below is the **`CLISubprocessAdapter` plugin contract**: the
 shape `clo scaffold` generates and what `examples/invoice-extractor/`
-follows. Adapters with their own plugin contract (e.g. comfy-opt) ship
-their own scaffolder and document their own layout.
+follows. Adapters with their own plugin contract ship their own
+scaffolder and document their own layout.
 
 ```
 plugin-root/                       ← CLISubprocessAdapter layout

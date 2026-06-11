@@ -12,7 +12,8 @@ methods must be overridden — a forgotten override fails at class-definition
 time, not at first call.
 
 The framework's built-in :class:`~clo.adapters.cli_subprocess.CLISubprocessAdapter`
-is one concrete subclass; comfy-opt's ``ComfyOptPlatformAdapter`` is another.
+is one concrete subclass; an external adapter targeting another platform
+(e.g. a node-graph media-generation runtime) is another.
 """
 
 from __future__ import annotations

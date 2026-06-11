@@ -79,4 +79,4 @@ Ideas from the original MCP server design that could enhance skills:
 
 - Microsoft Agent Framework native adapter.
 - Container-based adapter for arbitrary runtimes.
-- Adapters for specific plugin frameworks (ComfyUI, LangChain, etc.).
+- Adapters for specific plugin frameworks (node-graph media generators, agent-pipeline frameworks, etc.).
