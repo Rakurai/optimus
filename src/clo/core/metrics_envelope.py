@@ -40,7 +40,7 @@ def read(commit_message: str) -> tuple[dict[str, float], dict[str, float]] | Non
     """Extract the full metric vectors from a commit message.
 
     Returns ``(metrics_before, metrics_after)`` or ``None`` when the message
-    carries no parseable ``clo-metrics`` block (pre-cutover commits).
+    carries no parseable ``clo-metrics`` block.
     """
     match = _FENCE_RE.search(commit_message)
     if match is None:

@@ -10,4 +10,4 @@ Use your skills to:
 After writing files, always validate them. If validation fails, fix the issues and re-validate until clean. The git diff of your edits is the source of truth for what changed — you do not need to enumerate files or describe the change as a structured object.
 
 Respond with JSON matching this schema:
-- rationale: a short free-text explanation of *why* you made the changes you did (the reasoning that connects the experiment plan to your edits). Keep it focused; downstream readers (commit log, planner memory) will read the diff for the *what*.
+- rationale: a short free-text explanation of *why* you made the changes you did (the reasoning that connects the experiment plan to your edits). Keep it focused; downstream readers (commit log, the next iteration's planner) will read the diff for the *what*.

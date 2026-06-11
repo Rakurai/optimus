@@ -1,10 +1,9 @@
 """Shared `build_skill()` helper for the skill modules.
 
 Per ADR-0004, each skill is constructed per-iteration with closed-over
-context. Every skill module previously declared two artifacts: a module-level
-`Skill` with stub script registrations, and a `build_<skill>(ctx) -> Skill`
-factory that built a fresh `Skill` capturing context. This helper
-collapses that duplication — modules now declare only the factory.
+context. Each skill module declares a single `build_<skill>(ctx) -> Skill`
+factory that builds a fresh `Skill` capturing that context; this helper
+holds the construction logic those factories share.
 """
 
 from __future__ import annotations

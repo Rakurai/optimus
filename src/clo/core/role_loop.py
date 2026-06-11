@@ -22,8 +22,8 @@ Every role's executor follows the same control-flow shape:
          :class:`ProposerCheckBurnoutPayload`. Schema-only roles never
          see this outcome because they register zero check stages.
 
-The four non-proposer LLM roles (planner, success/failure evaluators,
-memory summarizer) register ``checks=[]`` and only ever observe the
+The three non-proposer LLM roles (planner, success evaluator, failure
+evaluator) register ``checks=[]`` and only ever observe the
 schema-burnout terminal. The proposer registers two stages — the
 framework-floor mechanical pre-check and the adapter's umbrella critic
 (``adapter.proposer_check``).

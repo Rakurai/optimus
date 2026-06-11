@@ -63,7 +63,7 @@ class RunnerOutput(BaseModel):
     ``ExecutionConfig.output_dir``) or JSON-encoded payloads. The producing
     adapter is the only consumer; optimus core does not interpret values.
     Keys prefixed with ``_`` are reserved for adapter-internal bookkeeping
-    (e.g. legacy ``_eval_result``). Typing may strengthen once a second
+    (e.g. ``_eval_result``). Typing may strengthen once a second
     adapter exists and a real cross-adapter contract emerges."""
 
 

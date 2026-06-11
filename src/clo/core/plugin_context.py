@@ -55,7 +55,6 @@ class PluginPaths:
     manifest: Path
     policy: Path
     trace_dir: Path
-    memory_dir: Path
 
     @classmethod
     def from_root(cls, root: Path) -> PluginPaths:
@@ -65,7 +64,6 @@ class PluginPaths:
             manifest=clo / "manifest.json",
             policy=clo / "policy.yaml",
             trace_dir=clo / "traces",
-            memory_dir=clo / "memory",
         )
 
 

@@ -1,10 +1,10 @@
-"""Pluggable termination judgment for the optimization loop (issue #54).
+"""Pluggable termination judgment for the optimization loop.
 
 The run loop asks a :class:`GoalEvaluator` each iteration whether the run is
-done and, if so, *why* — a typed :class:`CompletionReason`. v1 ships exactly
-one implementation, :class:`MetricTrajectoryEvaluator`, which subsumes the
-former hardcoded ``_check_stop_conditions`` plus ``target_score`` activation
-and the ``improvement_epsilon`` plateau rule.
+done and, if so, *why* — a typed :class:`CompletionReason`. The default
+implementation, :class:`MetricTrajectoryEvaluator`, judges termination from
+budget exhaustion, the ``target_score`` threshold, and the
+``improvement_epsilon`` plateau rule.
 
 The seam (PRD #50 D1/D3) exists so the future meta-layer can drop in
 discover/verify terminal semantics without touching the run loop. The
@@ -42,15 +42,14 @@ class GoalEvaluator(Protocol):
 
 
 class MetricTrajectoryEvaluator:
-    """The v1 default: terminate on budget, plateau, or target (issue #54).
+    """The default evaluator: terminate on budget, plateau, or target.
 
     Judges termination purely from metric movement on the committed history:
 
     * ``max_iterations`` / ``max_abandoned_iterations`` budgets exhausted →
       :attr:`CompletionReason.budget_exhausted`.
     * ``target_score`` reached by the current best (direction-aware) →
-      :attr:`CompletionReason.converged`. This activates the formerly dead
-      ``target_score`` field.
+      :attr:`CompletionReason.converged`.
     * ``no_improvement_after`` consecutive non-improving iterations (where
       "improving" honors ``improvement_epsilon``) → :attr:`converged`.
 

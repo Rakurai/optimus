@@ -73,7 +73,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
         if runner_path.exists():
             return self._run_runner_script(plugin_dir, config)
 
-        # Legacy: plugin has only evaluator.py — run combined and stash result for evaluate()
+        # Plugin has only evaluator.py: run combined and stash result for evaluate()
         result = self.run_and_evaluate(plugin_dir, manifest, config)
         return RunnerOutput(
             exit_code=0,
@@ -94,7 +94,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
         if runner_path.exists() and evaluator_path.exists():
             return self._run_evaluator_script(output, plugin_dir)
 
-        # Legacy path: evaluator result was stashed in artifacts by run()
+        # Evaluator-only plugin: the result was stashed in artifacts by run()
         raw = output.artifacts.get("_eval_result")
         if raw:
             return EvaluationResult.model_validate_json(raw)
@@ -201,7 +201,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
     def run_and_evaluate(
         self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
     ) -> EvaluationResult:
-        """Legacy combined path — used when a plugin has only ``evaluator.py``."""
+        """Combined run-and-evaluate path for plugins that ship only ``evaluator.py``."""
         if manifest.evaluation is None:
             return EvaluationResult(aggregate_metrics={})
 

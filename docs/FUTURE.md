@@ -36,12 +36,10 @@ Runner and evaluator scripts are subprocess-only (two-script contract: `runner.p
 - Python callable interface for faster iteration.
 - Direct function call instead of subprocess invocation for both runner and evaluator.
 
-## Memory compaction
+## History compaction
 
-Memory is append-only. Future:
+Experiment lineage is append-only on the experiment branch. Future:
 
-- Automatic summarization of lessons when memory files grow large.
-- Suppression of trivial memory entries (currently always-write on all outcomes).
 - Commit squashing on experiment branches.
 - Branch pruning for abandoned exploration paths.
 

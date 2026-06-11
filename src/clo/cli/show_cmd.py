@@ -76,7 +76,7 @@ def show(
 def _render_abandon_envelope(envelope: object) -> None:
     """Render the discriminated-union payload for ``clo show`` text mode."""
     if envelope is None:
-        typer.echo("(no structured payload — pre-cutover prose-only commit)")
+        typer.echo("(no structured payload — prose-only commit)")
         return
     if isinstance(envelope, ProposerCheckBurnoutPayload):
         typer.echo(f"Proposer attempts: {envelope.proposer_attempts}")

@@ -49,8 +49,8 @@ _FENCE_RE = re.compile(rf"```{_FENCE_TAG}\s*\n(.*?)\n```", re.DOTALL)
 class AbandonEnvelopeDecodeError(ValueError):
     """Raised when a commit body lacks a parseable abandon envelope.
 
-    Pre-cutover prose-only abandoned commits trigger this — callers that
-    need backward compatibility should catch it and fall back to the
+    Prose-only abandoned commits without a fenced envelope trigger this —
+    callers that need to handle them should catch it and fall back to the
     ``CLO-Abandoned`` trailer.
     """
 
@@ -71,7 +71,7 @@ def read(commit_message: str) -> AbandonedEnvelope:
     """Extract the discriminated-union payload from a commit message.
 
     Raises :class:`AbandonEnvelopeDecodeError` for messages with no fenced
-    block (pre-cutover commits) or with malformed JSON.
+    block or with malformed JSON.
     """
     match = _FENCE_RE.search(commit_message)
     if match is None:

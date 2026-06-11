@@ -57,7 +57,6 @@ class TestPluginPaths:
         assert paths.manifest == tmp_path / "clo" / "manifest.json"
         assert paths.policy == tmp_path / "clo" / "policy.yaml"
         assert paths.trace_dir == tmp_path / "clo" / "traces"
-        assert paths.memory_dir == tmp_path / "clo" / "memory"
 
 
 class TestPluginContextLoad:

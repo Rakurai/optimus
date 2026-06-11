@@ -28,8 +28,8 @@ _VALID_OUTCOMES: frozenset[str] = frozenset({"success", "revise", "abandoned"})
 def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | None:
     """Parse a CLO experiment commit message.
 
-    Returns None for legacy commits that use the old CLO-Passed trailer,
-    so callers can skip them cleanly.
+    Returns None for commits carrying the ``CLO-Passed`` trailer instead of
+    ``CLO-Outcome``, so callers can skip them cleanly.
     """
     lines = message.splitlines()
 
@@ -53,7 +53,7 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         if current_section is not None:
             sections.setdefault(current_section, []).append(line)
 
-    # Legacy commits use CLO-Passed — skip them rather than crashing
+    # CLO-Passed marks a commit shape this parser does not model — skip it
     if "CLO-Passed" in trailers:
         return None
 
@@ -78,7 +78,7 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
     lesson = "\n".join(sections.get("Lesson", [])).strip()
 
     # Prefer the machine-parseable clo-metrics block (full vector); fall back
-    # to scraping the human-readable Result: section for pre-cutover commits.
+    # to scraping the human-readable Result: section when it is absent.
     metrics = read_metrics_envelope(message)
     if metrics is not None:
         metrics_before, metrics_after = metrics
@@ -90,9 +90,9 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         try:
             envelope = read_abandon_envelope(message)
         except AbandonEnvelopeDecodeError:
-            # Pre-cutover prose-only abandoned commits: trailers still tell us
-            # the iteration was abandoned and why; the structured payload is
-            # simply unavailable.
+            # Prose-only abandoned commits without the structured envelope:
+            # trailers still tell us the iteration was abandoned and why; the
+            # structured payload is simply unavailable.
             envelope = None
 
     return ExperimentRecord(
@@ -161,8 +161,8 @@ def derive_best_experiment(
     """Derive the best success experiment from history at read time.
 
     ``exclude`` is a retraction-predicate seam (PRD #50 F3): candidates for
-    which it returns ``True`` are filtered out before selection. v1 callers
-    leave the default (no exclusions); the future meta-layer passes a
+    which it returns ``True`` are filtered out before selection. The default
+    applies no exclusions; the future meta-layer passes a
     predicate backed by the reserved ``refs/notes/clo-retractions`` git-notes
     namespace so a retracted experiment stops being selectable as best
     without mutating its commit.

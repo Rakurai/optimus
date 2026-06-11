@@ -31,7 +31,8 @@ def build_iteration_workflow() -> Workflow:
     (``SuccessEvalOutput`` | ``FailureEvalOutput`` | ``AbandonSignal``)
     directly from the executor that makes the final decision; there is no
     convergence/merge node. The run loop owns record construction and
-    memory threading (ADR-0008).
+    threads each terminal into the next iteration as ``prior_terminal``
+    (ADR-0008).
 
     The proposer Role's Check stage runs inline within
     ``patch_proposer_executor`` (PRD #16 Slice 4) — there is no separate

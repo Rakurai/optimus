@@ -263,8 +263,8 @@ class EvalOutput:
 
 # Workflow terminal types (ADR-0010). The workflow yields exactly one of
 # these three messages from the executor that makes the final routing
-# decision; the run loop owns record construction, memory threading, and
-# commit. There is no convergence/merge node — each terminal carries
+# decision; the run loop owns record construction, prior-terminal
+# threading, and commit. There is no convergence/merge node — each terminal carries
 # ``plan: ExperimentPlan`` so the run-loop dispatch never reaches into
 # workflow state.
 IterationTerminal = SuccessEvalOutput | FailureEvalOutput | AbandonSignal

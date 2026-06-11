@@ -218,7 +218,7 @@ Pydantic v2 data models shared across all layers. No behavior, no imports from o
 Deterministic orchestration. No `agents/`, `skills/`, or `workflow/` imports.
 
 - **`run_loop.py`** — Outer loop driver. Derives run state from git history, checks stop conditions, creates worktrees, invokes the iteration workflow, builds an `ExperimentRecord` from the workflow's terminal, commits the result (or writes an abandoned envelope). Threads `prior_terminal: IterationTerminal | None` through every `IterationInput`: the prior iteration's `SuccessEvalOutput | FailureEvalOutput | AbandonSignal`, or `None` on the first iteration. Memory writes are not a run-loop concern (ADR-0008).
-- **`git_ops.py`** — All git subprocess calls: branching, worktree lifecycle, commit with CLO trailers, raw commit retrieval, memory-file append helpers consumed by the default planner runner.
+- **`git_ops.py`** — All git subprocess calls: branching, worktree lifecycle, commit with CLO trailers, raw commit retrieval.
 - **`experiment_history.py`** — Pure parsing and derivation logic. Parses commit messages into `ExperimentRecord`s, derives best experiment from history (filtering abandoned commits out of selection), computes stall count. No I/O.
 - **`abandon_envelope.py`** — Codec for the abandoned-iteration commit body: writes the typed `AbandonedEnvelope` as a fenced JSON block (`clo-abandon-envelope`) and parses it back. The `CLO-Abandoned: <reason>` trailer lives alongside for cheap routing.
 - **`role_loop.py`** — Generic agent + retry-with-Feedback state machine shared by every LLM role. Returns `RolePassed | RoleSchemaBurnout | RoleCheckBurnout`. Schema-only roles register `checks=()`; the proposer executor registers its two Check stages (framework-floor mechanical pre-check + adapter umbrella critic) directly at the call site — there is no separate proposer loop module.
@@ -298,7 +298,7 @@ The `IterationContext` shape (frozen dataclass in `clo.messages`):
 | `run_id` / `experiment_id` / `baseline_ref` | `str` | Lineage identifiers. |
 | `output_dir` | `Path \| None` | Plugin-rooted artifact dir (survives worktree teardown). |
 | `repair_attempts` | `int` | In-iteration repair-loop counter. |
-| `prior_terminal` | `IterationTerminal \| None` | Previous iteration's terminal (`None` on first iteration). The planner's `RoleRunner` is the Role that consumes it, projecting it into memory before delegating (ADR-0008). |
+| `prior_terminal` | `IterationTerminal \| None` | Previous iteration's terminal (`None` on first iteration). The planner's dynamic prompt renders it inline as a "Previous iteration outcome" section; full lineage is queried through the `history_explorer` skill (ADR-0008). |
 
 The outer loop in `run_loop.py` invokes this workflow repeatedly until a stop condition is met or a `TransientCallError` halts the chain.
 
@@ -506,8 +506,7 @@ repo/
 │   └── exp-001/          ← isolated copy of experiment branch
 │       ├── plugin/       ← agent writes changes here
 │       └── clo/
-│           ├── traces/   ← evaluator dumps traces
-│           └── memory/
+│           └── traces/   ← evaluator dumps traces
 ├── src/                  ← optimizer code (untouched)
 └── clo/                  ← plugin metadata
 ```
