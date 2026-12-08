@@ -5,7 +5,7 @@ from importlib.resources import files
 from typing import TYPE_CHECKING
 
 from clo.adapters.base import AgentRole
-from clo.llm import get_openai_client
+from clo.llm import Endpoint, get_openai_client
 
 if TYPE_CHECKING:
     from agent_framework import Agent, ContextProvider, Skill
@@ -34,6 +34,7 @@ def _build_agent(
     skills: Sequence[Skill],
     context_providers: Sequence[ContextProvider] = (),
     addendum: str = "",
+    endpoint: Endpoint | None = None,
 ) -> Agent:
     """Construct an ``agent_framework.Agent`` from a fully-resolved name and prompt.
 
@@ -42,7 +43,11 @@ def _build_agent(
     """
     from agent_framework import SkillsProvider
 
-    client = get_openai_client(deployment)
+    client = (
+        get_openai_client(deployment)
+        if endpoint is None
+        else get_openai_client(deployment, endpoint)
+    )
     skills_provider = SkillsProvider(skills=list(skills))
     full_instructions = instructions if not addendum else f"{instructions}\n\n{addendum}"
     return client.as_agent(
@@ -58,6 +63,7 @@ def create_agent(
     skills: Sequence[Skill],
     context_providers: Sequence[ContextProvider] = (),
     addendum: str = "",
+    endpoint: Endpoint | None = None,
 ) -> Agent:
     """Non-Role agent factory — used only by ``proposer_critic``.
 
@@ -76,6 +82,7 @@ def create_agent(
         skills=skills,
         context_providers=context_providers,
         addendum=addendum,
+        endpoint=endpoint,
     )
 
 

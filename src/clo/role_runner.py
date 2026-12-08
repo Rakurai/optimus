@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self, runtime_checkab
 
 from pydantic import BaseModel, model_validator
 
-from clo.llm import StructuredOutputError, classified_run, get_openai_client
+from clo.llm import Endpoint, StructuredOutputError, classified_run, get_openai_client
 
 if TYPE_CHECKING:
     from agent_framework import Agent
@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DefaultRoleRunner",
+    "Endpoint",
     "RoleRunner",
     "SkillSpec",
     "get_openai_client",
@@ -173,6 +174,7 @@ async def typed_call[T: BaseModel](
     transient_retry_cap: int,
     skills: Sequence[SkillSpec] = (),
     agent_name: str = "typed-call",
+    endpoint: Endpoint | None = None,
 ) -> T:
     """Run a structured-output LLM call with schema retry and transient classification.
 
@@ -192,6 +194,10 @@ async def typed_call[T: BaseModel](
     pulls the caps and deployment from :class:`IterationContext`; chain-level
     abandon semantics live one layer up in :func:`clo.core.role_spec.drive_role`.
 
+    ``endpoint`` addresses an explicit OpenAI-compatible endpoint for this
+    call, overriding the environment-selected one; ``deployment`` is then the
+    model name that endpoint serves.
+
     Telemetry / cost / wire-level trust hooks attach to
     :func:`clo.llm.classified_run` (the single LLM call site), so additions
     there flow through ``typed_call`` automatically.
@@ -207,6 +213,7 @@ async def typed_call[T: BaseModel](
             instructions=instructions,
             deployment=deployment,
             framework_skill=framework_skill,
+            endpoint=endpoint,
         )
         try:
             _response, value = await classified_run(
@@ -271,11 +278,17 @@ def _build_framework_agent(
     instructions: str,
     deployment: str,
     framework_skill: Any,  # noqa: ANN401 -- ``agent_framework.Skill``
+    endpoint: Endpoint | None = None,
 ) -> Agent:
     """Build an ``agent_framework.Agent`` with the framework skill registered."""
     from agent_framework import SkillsProvider
 
-    client = get_openai_client(deployment)
+    # Only pass ``endpoint`` when set so one-argument test doubles keep working.
+    client = (
+        get_openai_client(deployment)
+        if endpoint is None
+        else get_openai_client(deployment, endpoint)
+    )
     skills_provider = SkillsProvider(skills=[framework_skill])
     return client.as_agent(
         name=name,

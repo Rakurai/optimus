@@ -47,6 +47,21 @@ class TestGetOpenAIClient:
             model="local-model", base_url="http://localhost:4001/v1", api_key="sk-test"
         )
 
+    def test_explicit_endpoint_overrides_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("AZURE_AI_PROJECT_ENDPOINT", "https://example.azure.test")
+        monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:4001/v1")
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
+        client_cls = MagicMock()
+        monkeypatch.setattr("agent_framework_openai.OpenAIChatCompletionClient", client_cls)
+        from clo.llm import Endpoint, get_openai_client
+
+        client = get_openai_client("local-model", Endpoint("http://localhost:1337/v1", "lm-studio"))
+
+        assert client is client_cls.return_value
+        client_cls.assert_called_once_with(
+            model="local-model", base_url="http://localhost:1337/v1", api_key="lm-studio"
+        )
+
     def test_azure_endpoint_wins_over_openai_base_url(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

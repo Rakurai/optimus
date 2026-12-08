@@ -146,3 +146,25 @@ def test_typed_call_propagates_transient_burnout() -> None:
                     transient_retry_cap=2,
                 )
             )
+
+
+def test_typed_call_passes_explicit_endpoint_to_client_factory() -> None:
+    from clo.llm import Endpoint
+
+    endpoint = Endpoint("http://localhost:1337/v1", "lm-studio")
+    client = _agent_with_responses(_ok_response(_Schema(answer="hi")))
+
+    with patch("clo.role_runner.get_openai_client", return_value=client) as factory:
+        asyncio.run(
+            typed_call(
+                instructions="be helpful",
+                prompt="what?",
+                response_format=_Schema,
+                deployment="local-model",
+                schema_retry_cap=0,
+                transient_retry_cap=0,
+                endpoint=endpoint,
+            )
+        )
+
+    factory.assert_called_once_with("local-model", endpoint)

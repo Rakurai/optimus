@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ValidationError
@@ -69,7 +70,17 @@ class StructuredOutputError(LLMError):
         )
 
 
-def get_openai_client(deployment: str) -> OpenAIChatCompletionClient:
+@dataclass(frozen=True)
+class Endpoint:
+    """An explicit OpenAI-compatible endpoint for one call."""
+
+    base_url: str
+    api_key: str
+
+
+def get_openai_client(
+    deployment: str, endpoint: Endpoint | None = None
+) -> OpenAIChatCompletionClient:
     """Create an OpenAIChatCompletionClient for ``deployment``.
 
     Azure AI Project is the default: when AZURE_AI_PROJECT_ENDPOINT is set,
@@ -79,8 +90,19 @@ def get_openai_client(deployment: str) -> OpenAIChatCompletionClient:
     with OPENAI_API_KEY, and ``deployment`` is the model name the endpoint
     serves. The Azure variable wins when both are set, so an existing Azure
     setup never changes behavior because of an unrelated OPENAI_BASE_URL.
+
+    An explicit ``endpoint`` overrides all of the above for this one client,
+    so a single process can address several endpoints (e.g. a frontier
+    gateway and a local model server).
     """
     from agent_framework_openai import OpenAIChatCompletionClient
+
+    if endpoint is not None:
+        return OpenAIChatCompletionClient(
+            model=deployment,
+            base_url=endpoint.base_url,
+            api_key=endpoint.api_key,
+        )
 
     azure_endpoint = os.environ.get("AZURE_AI_PROJECT_ENDPOINT")
     if azure_endpoint:
