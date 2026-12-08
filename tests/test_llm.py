@@ -24,10 +24,54 @@ class TestLLMError:
 class TestGetOpenAIClient:
     def test_missing_endpoint_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("AZURE_AI_PROJECT_ENDPOINT", raising=False)
+        monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
         from clo.llm import get_openai_client
 
         with pytest.raises(LLMError, match="AZURE_AI_PROJECT_ENDPOINT"):
             get_openai_client("gpt-4o")
+
+    def test_openai_compatible_endpoint_used_without_azure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("AZURE_AI_PROJECT_ENDPOINT", raising=False)
+        monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:4001/v1")
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        client_cls = MagicMock()
+        monkeypatch.setattr("agent_framework_openai.OpenAIChatCompletionClient", client_cls)
+        from clo.llm import get_openai_client
+
+        client = get_openai_client("local-model")
+
+        assert client is client_cls.return_value
+        client_cls.assert_called_once_with(
+            model="local-model", base_url="http://localhost:4001/v1", api_key="sk-test"
+        )
+
+    def test_azure_endpoint_wins_over_openai_base_url(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("AZURE_AI_PROJECT_ENDPOINT", "https://example.azure.test")
+        monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:4001/v1")
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        client_cls = MagicMock()
+        monkeypatch.setattr("agent_framework_openai.OpenAIChatCompletionClient", client_cls)
+        monkeypatch.setattr("azure.identity.DefaultAzureCredential", MagicMock())
+        from clo.llm import get_openai_client
+
+        get_openai_client("gpt-4o")
+
+        kwargs = client_cls.call_args.kwargs
+        assert kwargs["azure_endpoint"] == "https://example.azure.test"
+        assert "base_url" not in kwargs
+
+    def test_base_url_without_api_key_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("AZURE_AI_PROJECT_ENDPOINT", raising=False)
+        monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:4001/v1")
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        from clo.llm import get_openai_client
+
+        with pytest.raises(LLMError, match="OPENAI_API_KEY"):
+            get_openai_client("local-model")
 
 
 class _FakeSchema(BaseModel):

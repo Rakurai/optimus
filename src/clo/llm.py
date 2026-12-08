@@ -70,23 +70,42 @@ class StructuredOutputError(LLMError):
 
 
 def get_openai_client(deployment: str) -> OpenAIChatCompletionClient:
-    """Create an OpenAIChatCompletionClient via Azure AI Project.
+    """Create an OpenAIChatCompletionClient for ``deployment``.
 
-    Requires AZURE_AI_PROJECT_ENDPOINT env var and Azure CLI login
-    or managed identity for DefaultAzureCredential.
+    Azure AI Project is the default: when AZURE_AI_PROJECT_ENDPOINT is set,
+    the client authenticates with DefaultAzureCredential (Azure CLI login or
+    managed identity). Otherwise, when OPENAI_BASE_URL is set, the client
+    talks to that OpenAI-compatible endpoint (a LiteLLM proxy, Ollama, ...)
+    with OPENAI_API_KEY, and ``deployment`` is the model name the endpoint
+    serves. The Azure variable wins when both are set, so an existing Azure
+    setup never changes behavior because of an unrelated OPENAI_BASE_URL.
     """
     from agent_framework_openai import OpenAIChatCompletionClient
-    from azure.identity import DefaultAzureCredential
 
-    endpoint = os.environ.get("AZURE_AI_PROJECT_ENDPOINT")
-    if not endpoint:
-        raise LLMError("AZURE_AI_PROJECT_ENDPOINT environment variable is required")
+    azure_endpoint = os.environ.get("AZURE_AI_PROJECT_ENDPOINT")
+    if azure_endpoint:
+        from azure.identity import DefaultAzureCredential
 
-    credential = DefaultAzureCredential()
-    return OpenAIChatCompletionClient(
-        model=deployment,
-        azure_endpoint=endpoint,
-        credential=credential,
+        return OpenAIChatCompletionClient(
+            model=deployment,
+            azure_endpoint=azure_endpoint,
+            credential=DefaultAzureCredential(),
+        )
+
+    base_url = os.environ.get("OPENAI_BASE_URL")
+    if base_url:
+        api_key = os.environ.get("OPENAI_API_KEY")
+        if not api_key:
+            raise LLMError("OPENAI_API_KEY environment variable is required with OPENAI_BASE_URL")
+        return OpenAIChatCompletionClient(
+            model=deployment,
+            base_url=base_url,
+            api_key=api_key,
+        )
+
+    raise LLMError(
+        "AZURE_AI_PROJECT_ENDPOINT environment variable is required "
+        "(or OPENAI_BASE_URL and OPENAI_API_KEY for an OpenAI-compatible endpoint)"
     )
 
 

@@ -25,7 +25,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for diagrams and detailed layer
 - Python 3.12+
 - [uv](https://docs.astral.sh/uv/)
 - Git
-- Azure OpenAI endpoint (via `AZURE_AI_PROJECT_ENDPOINT` + `az login`)
+- A model endpoint, either Azure OpenAI (via `AZURE_AI_PROJECT_ENDPOINT` + `az login`) or any OpenAI-compatible server such as a LiteLLM proxy or Ollama (via `OPENAI_BASE_URL` + `OPENAI_API_KEY`; the policy's deployment name is then the model name the server serves). Azure wins when both are set.
 
 ## Installation
 

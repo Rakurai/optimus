@@ -376,7 +376,7 @@ Hook surface (every hook receives `IterationContext` directly when it needs cont
 
 ### LLM (`src/clo/llm.py`)
 
-Azure OpenAI client factory via `DefaultAzureCredential` + `AZURE_AI_PROJECT_ENDPOINT`. Every `agent.run` site — `DefaultRoleRunner` per attempt and the adapter-side `proposer_critic` — goes through `classified_run(agent, prompt, response_format, transient_retry_cap)`, which:
+Client factory: Azure OpenAI via `DefaultAzureCredential` + `AZURE_AI_PROJECT_ENDPOINT` when that variable is set; otherwise an OpenAI-compatible endpoint via `OPENAI_BASE_URL` + `OPENAI_API_KEY`, with the deployment name used as the model name. Azure wins when both are set. Every `agent.run` site — `DefaultRoleRunner` per attempt and the adapter-side `proposer_critic` — goes through `classified_run(agent, prompt, response_format, transient_retry_cap)`, which:
 
 - Retries `TransientCallError`-class failures (network, transport timeout, 5xx, auth, rate-limit, content-filter) with exponential backoff up to the configured cap. Content-filter is a one-shot transient — no retry, since the same prompt will fail the same way.
 - Re-raises `StructuredOutputError` for malformed structured output (Pydantic validation, JSON parse, empty content). For Roles, `DefaultRoleRunner` catches this inside its bounded schema-retry loop and re-raises on burnout; the framework's `core/role_loop.py` re-emits as `<role>_malformed`. The adapter-side critic's malformed output flows back as Feedback prose.
