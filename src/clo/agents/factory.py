@@ -43,11 +43,7 @@ def _build_agent(
     """
     from agent_framework import SkillsProvider
 
-    client = (
-        get_openai_client(deployment)
-        if endpoint is None
-        else get_openai_client(deployment, endpoint)
-    )
+    client = get_openai_client(deployment, endpoint)
     skills_provider = SkillsProvider(skills=list(skills))
     full_instructions = instructions if not addendum else f"{instructions}\n\n{addendum}"
     return client.as_agent(

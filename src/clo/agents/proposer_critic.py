@@ -9,6 +9,8 @@ from clo.agents.factory import _build_agent
 if TYPE_CHECKING:
     from agent_framework import Agent, ContextProvider, Skill
 
+    from clo.llm import Endpoint
+
 
 SYSTEM_PROMPT = files("clo.prompts").joinpath("proposer_critic.md").read_text()
 
@@ -18,6 +20,7 @@ def create_proposer_critic(
     skills: Sequence[Skill],
     context_providers: Sequence[ContextProvider] = (),
     addendum: str = "",
+    endpoint: Endpoint | None = None,
 ) -> Agent:
     """Create the adversarial proposer-critic agent.
 
@@ -37,4 +40,5 @@ def create_proposer_critic(
         skills=skills,
         context_providers=context_providers,
         addendum=addendum,
+        endpoint=endpoint,
     )

@@ -165,7 +165,7 @@ def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
         "patch-proposer": patcher,
     }
 
-    def side_effect(deployment: str) -> MagicMock:
+    def side_effect(deployment: str, endpoint: object = None) -> MagicMock:
         client = MagicMock()
 
         def as_agent(**kwargs: Any) -> Any:
@@ -260,7 +260,7 @@ class TestTransientHalt:
 
         original_branch = current_branch(cwd=plugin_repo)
 
-        def make_failing_client(deployment: str) -> MagicMock:
+        def make_failing_client(deployment: str, endpoint: object = None) -> MagicMock:
             agent = MagicMock()
             agent.run = AsyncMock(side_effect=ChatClientException("connection refused"))
             client = MagicMock()
@@ -504,7 +504,7 @@ class TestCompletionReason:
 
         from clo.models.experiment import CompletionReason
 
-        def make_failing_client(deployment: str) -> MagicMock:
+        def make_failing_client(deployment: str, endpoint: object = None) -> MagicMock:
             agent = MagicMock()
             agent.run = AsyncMock(side_effect=ChatClientException("connection refused"))
             client = MagicMock()

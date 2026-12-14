@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ValidationError
@@ -75,7 +75,7 @@ class Endpoint:
     """An explicit OpenAI-compatible endpoint for one call."""
 
     base_url: str
-    api_key: str
+    api_key: str = field(repr=False)
 
 
 def get_openai_client(

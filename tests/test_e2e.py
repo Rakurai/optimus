@@ -94,7 +94,7 @@ def _patch_agents():
         "patch-proposer": patcher,
     }
 
-    def side_effect(deployment: str) -> MagicMock:
+    def side_effect(deployment: str, endpoint: object = None) -> MagicMock:
         client = MagicMock()
 
         def as_agent(**kwargs: Any) -> Any:

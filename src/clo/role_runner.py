@@ -283,12 +283,7 @@ def _build_framework_agent(
     """Build an ``agent_framework.Agent`` with the framework skill registered."""
     from agent_framework import SkillsProvider
 
-    # Only pass ``endpoint`` when set so one-argument test doubles keep working.
-    client = (
-        get_openai_client(deployment)
-        if endpoint is None
-        else get_openai_client(deployment, endpoint)
-    )
+    client = get_openai_client(deployment, endpoint)
     skills_provider = SkillsProvider(skills=[framework_skill])
     return client.as_agent(
         name=name,
