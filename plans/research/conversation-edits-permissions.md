@@ -2,7 +2,7 @@
 
 Feature `conversation` (roadmap entry `k-conversation`), branch `feature/conversation/main`, from `main` at `24ecf9d`. Reported 2026-12-15.
 
-Two spikes ran: issue #2 (conversation trace) and issue #4 (permissions and data visibility). Harness, traces and full findings: `plans/conversation/spike-results/` (`findings.md`, `findings-permissions.md`, `traces/`). Reproduce with `uv run python run_spike.py` and `uv run python run_permissions.py` in that directory. `run_spike.py` clears the traces folder, including the permissions traces, so run `run_permissions.py` after it.
+Two spikes ran: issue #2 (conversation trace) and issue #4 (permissions and data visibility). Full findings: `conversation-findings.md` and `conversation-permissions-findings.md` in this directory. The harness and traces (`plans/conversation/spike-results/`, reproduced with `uv run python run_spike.py` then `run_permissions.py` there; `run_spike.py` clears the traces folder, including the permissions traces) were retired at feature completion and are recoverable from merge commit `51e29d8` in Git history.
 
 ## Evidence limits
 
@@ -22,7 +22,7 @@ Workload: sampler baseline 20 steps. A first edit (200 steps) is rejected by a C
 - **Git retention.** Every design left one experiment commit with trailers and a lesson. The rejected edit, the objection and the evaluator direction exist only in transcripts outside Git.
 - **Process ownership.** The driver owns every client and its CLI children; the stub and trap run in a separate orchestrator process. Closing two concurrent clients in non-reverse order raised an anyio cancel-scope `RuntimeError`.
 - **Other CLI behavior.** An inherited shell variable (`CLAUDE_CODE_USE_BEDROCK`) would route to a live endpoint, so the harness uses an allow-listed environment. The default tool set plus system prompt costs about 77 KB per request, against 4.8 KB with only Read and Edit. A conversation has one base URL, so frontier and local stages cannot share one. An Edit after an external file rewrite was accepted without a re-read in this probe.
-- **Abstractions.** An options wrapper and a second session API were not shown necessary. One plain options function (about 25 lines) with `ClaudeSDKClient` and `resume`/`continue_conversation` covered everything. What was needed: an environment scrubber, reverse-order client closing, a ledger for (b), and session-id persistence if resume is wanted. `findings.md` lists what each repository would own. In comfy-opt, endpoint tiers become per-client environment, and its `get_openai_client` test seam has no equivalent there, so its tests would need the stub gateway.
+- **Abstractions.** An options wrapper and a second session API were not shown necessary. One plain options function (about 25 lines) with `ClaudeSDKClient` and `resume`/`continue_conversation` covered everything. What was needed: an environment scrubber, reverse-order client closing, a ledger for (b), and session-id persistence if resume is wanted. `conversation-findings.md` lists what each repository would own. In comfy-opt, endpoint tiers become per-client environment, and its `get_openai_client` test seam has no equivalent there, so its tests would need the stub gateway.
 
 ## Spike B: permissions and data visibility
 
@@ -43,7 +43,7 @@ Workload: sampler baseline 20 steps. A first edit (200 steps) is rejected by a C
 | 0 | Hook denial not counted | 3 | 2 | Committed |
 | 1 | All three | 3 | 2 | Committed |
 
-  The full table, with hook denial and Check evaluation counts, is in `findings-permissions.md`.
+  The full table, with hook denial and Check evaluation counts, is in `conversation-permissions-findings.md`.
 
 ## Decisions the evidence bears on
 

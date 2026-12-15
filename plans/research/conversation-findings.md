@@ -1,6 +1,6 @@
 # Spike A findings: can one conversation carry a rejected edit to completion?
 
-Working material for feature `conversation`; it approves nothing. `plans/conversation/spec.md` governs scope, and `d-conversation` stays undecided until the lead decides it.
+Working material for feature `conversation`; it approves nothing. The retired feature specification (`plans/conversation/spec.md` at `51e29d8`) governed scope, and `d-conversation` stays undecided until the lead decides it.
 
 ## Question and method
 
