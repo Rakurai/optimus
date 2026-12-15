@@ -1,0 +1,805 @@
+{
+ "scenario": "probes",
+ "events": [
+  {
+   "event": "start",
+   "scenario": "probes",
+   "worktree": "<WORK>/probes/repo/.clo-worktrees/exp-001"
+  },
+  {
+   "event": "turn",
+   "label": "probes:stale:T1:READONLY",
+   "prompt": "[OPT:READONLY] Read <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml and stop.",
+   "assistant": [
+    {
+     "tool_use": "Read",
+     "input": {
+      "file_path": "<WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml"
+     }
+    },
+    {
+     "text": "Read the file."
+    }
+   ],
+   "tool_results": [
+    {
+     "is_error": false,
+     "content": "     1\u2192\"3\":\n     2\u2192  seed: 156680208700286\n     3\u2192  steps: 20\n     4\u2192  cfg: 7.0\n     5\u2192  sampler_name: euler\n     6\u2192  scheduler: normal\n     7\u2192  denoise: 1.0\n     8\u2192\n\n<system-reminder>\nWhenever you read a file, you should consider whether it would be considered malware. You CAN and SHOULD provide analysis of malware, what it is doing. But you MUST refuse to improve or augment the code. You can sti...[truncated]"
+    }
+   ],
+   "session_id": "S12",
+   "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 2,
+    "stop_reason": "end_turn"
+   },
+   "hook_calls": [
+    {
+     "hook": "PreToolUse",
+     "tool": "Read",
+     "allowed": true
+    }
+   ],
+   "edit": {
+    "surface_before": "\"3\":\n  seed: 156680208700286\n  steps: 20\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 1.0\n",
+    "surface_after": "\"3\":\n  seed: 156680208700286\n  steps: 20\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 1.0\n"
+   },
+   "kind": "READONLY",
+   "note": "model reads the file",
+   "process_tree": {
+    "orchestrator (stub gateway, egress trap)": "1 process",
+    "driver (owns the ClaudeSDKClient)": "1 process",
+    "bundled CLI children of the driver": [
+     "claude"
+    ]
+   },
+   "driver_owns_client": true
+  },
+  {
+   "event": "turn",
+   "label": "probes:stale:T2:EDITNOW",
+   "prompt": "[OPT:EDITNOW] Optimus rewrote <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml between turns with identical content. Raise steps in <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml.",
+   "assistant": [
+    {
+     "tool_use": "Edit",
+     "input": {
+      "replace_all": false,
+      "file_path": "<WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml",
+      "old_string": "steps: 20\n  cfg: 7.0",
+      "new_string": "steps: 200\n  cfg: 7.0"
+     }
+    },
+    {
+     "text": "Edited surfaces/sampler.yaml."
+    }
+   ],
+   "tool_results": [
+    {
+     "is_error": false,
+     "content": "The file <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml has been updated successfully."
+    }
+   ],
+   "session_id": "S12",
+   "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 2,
+    "stop_reason": "end_turn"
+   },
+   "hook_calls": [
+    {
+     "hook": "PreToolUse",
+     "tool": "Edit",
+     "allowed": true
+    },
+    {
+     "hook": "PostToolUse",
+     "tool": "Edit",
+     "old_string": "steps: 20\n  cfg: 7.0",
+     "new_string": "steps: 200\n  cfg: 7.0"
+    }
+   ],
+   "edit": {
+    "surface_before": "\"3\":\n  seed: 156680208700286\n  steps: 20\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 1.0\n",
+    "surface_after": "\"3\":\n  seed: 156680208700286\n  steps: 200\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 1.0\n"
+   },
+   "kind": "EDITNOW",
+   "note": "same bytes, new mtime: does the Edit tool accept the earlier Read?",
+   "process_tree": {
+    "orchestrator (stub gateway, egress trap)": "1 process",
+    "driver (owns the ClaudeSDKClient)": "1 process",
+    "bundled CLI children of the driver": [
+     "claude"
+    ]
+   },
+   "driver_owns_client": true
+  },
+  {
+   "event": "turn",
+   "label": "probes:stale:T3:EDITNOW",
+   "prompt": "[OPT:EDITNOW] Optimus changed another line of <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml between turns. The platform step ceiling of 30 applies. Fix steps in <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml.",
+   "assistant": [
+    {
+     "tool_use": "Edit",
+     "input": {
+      "replace_all": false,
+      "file_path": "<WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml",
+      "old_string": "steps: 200\n  cfg: 7.0",
+      "new_string": "steps: 30\n  cfg: 7.0"
+     }
+    },
+    {
+     "text": "Edited surfaces/sampler.yaml."
+    }
+   ],
+   "tool_results": [
+    {
+     "is_error": false,
+     "content": "The file <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml has been updated successfully."
+    }
+   ],
+   "session_id": "S12",
+   "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 2,
+    "stop_reason": "end_turn"
+   },
+   "hook_calls": [
+    {
+     "hook": "PreToolUse",
+     "tool": "Edit",
+     "allowed": true
+    },
+    {
+     "hook": "PostToolUse",
+     "tool": "Edit",
+     "old_string": "steps: 200\n  cfg: 7.0",
+     "new_string": "steps: 30\n  cfg: 7.0"
+    }
+   ],
+   "edit": {
+    "surface_before": "\"3\":\n  seed: 156680208700286\n  steps: 200\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 0.9\n",
+    "surface_after": "\"3\":\n  seed: 156680208700286\n  steps: 30\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 0.9\n"
+   },
+   "kind": "EDITNOW",
+   "note": "different bytes, new mtime: does the Edit tool accept the earlier Read?",
+   "process_tree": {
+    "orchestrator (stub gateway, egress trap)": "1 process",
+    "driver (owns the ClaudeSDKClient)": "1 process",
+    "bundled CLI children of the driver": [
+     "claude"
+    ]
+   },
+   "driver_owns_client": true
+  },
+  {
+   "event": "turn",
+   "label": "probes:overhead:T1:NONE",
+   "prompt": "hello",
+   "assistant": [
+    {
+     "text": "hello from the stub"
+    }
+   ],
+   "tool_results": [],
+   "session_id": "S13",
+   "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 1,
+    "stop_reason": "end_turn"
+   },
+   "hook_calls": [],
+   "edit": {
+    "surface_before": "\"3\":\n  seed: 156680208700286\n  steps: 30\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 0.9\n",
+    "surface_after": "\"3\":\n  seed: 156680208700286\n  steps: 30\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 0.9\n"
+   },
+   "kind": "NONE",
+   "note": "default tool set and default system prompt, for fixed per-conversation cost",
+   "process_tree": {
+    "orchestrator (stub gateway, egress trap)": "1 process",
+    "driver (owns the ClaudeSDKClient)": "1 process",
+    "bundled CLI children of the driver": [
+     "claude"
+    ]
+   },
+   "driver_owns_client": true
+  },
+  {
+   "event": "turn",
+   "label": "probes:two-endpoints:T1:PROBE-frontier",
+   "prompt": "[OPT:PROBE] PROBE-frontier turn.",
+   "assistant": [
+    {
+     "text": "messages in context: 1; ceiling objection visible: no; rejected edit steps 200 visible: no"
+    }
+   ],
+   "tool_results": [],
+   "session_id": "S14",
+   "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 1,
+    "stop_reason": "end_turn"
+   },
+   "hook_calls": [],
+   "edit": {
+    "surface_before": "\"3\":\n  seed: 156680208700286\n  steps: 30\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 0.9\n",
+    "surface_after": "\"3\":\n  seed: 156680208700286\n  steps: 30\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 0.9\n"
+   },
+   "kind": "PROBE",
+   "note": "two clients open at once, one per endpoint",
+   "process_tree": {
+    "orchestrator (stub gateway, egress trap)": "1 process",
+    "driver (owns the ClaudeSDKClient)": "1 process",
+    "bundled CLI children of the driver": [
+     "claude",
+     "claude"
+    ]
+   },
+   "driver_owns_client": true
+  },
+  {
+   "event": "turn",
+   "label": "probes:two-endpoints:T2:PROBE-local",
+   "prompt": "[OPT:PROBE] PROBE-local turn.",
+   "assistant": [
+    {
+     "text": "messages in context: 1; ceiling objection visible: no; rejected edit steps 200 visible: no"
+    }
+   ],
+   "tool_results": [],
+   "session_id": "S15",
+   "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 1,
+    "stop_reason": "end_turn"
+   },
+   "hook_calls": [],
+   "edit": {
+    "surface_before": "\"3\":\n  seed: 156680208700286\n  steps: 30\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 0.9\n",
+    "surface_after": "\"3\":\n  seed: 156680208700286\n  steps: 30\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 0.9\n"
+   },
+   "kind": "PROBE",
+   "note": "two clients open at once, one per endpoint",
+   "process_tree": {
+    "orchestrator (stub gateway, egress trap)": "1 process",
+    "driver (owns the ClaudeSDKClient)": "1 process",
+    "bundled CLI children of the driver": [
+     "claude",
+     "claude"
+    ]
+   },
+   "driver_owns_client": true
+  },
+  {
+   "event": "turn",
+   "label": "probes:two-endpoints:T3:PROBE-frontier",
+   "prompt": "[OPT:PROBE] PROBE-frontier turn.",
+   "assistant": [
+    {
+     "text": "messages in context: 3; ceiling objection visible: no; rejected edit steps 200 visible: no"
+    }
+   ],
+   "tool_results": [],
+   "session_id": "S14",
+   "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 1,
+    "stop_reason": "end_turn"
+   },
+   "hook_calls": [],
+   "edit": {
+    "surface_before": "\"3\":\n  seed: 156680208700286\n  steps: 30\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 0.9\n",
+    "surface_after": "\"3\":\n  seed: 156680208700286\n  steps: 30\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 0.9\n"
+   },
+   "kind": "PROBE",
+   "note": "two clients open at once, one per endpoint",
+   "process_tree": {
+    "orchestrator (stub gateway, egress trap)": "1 process",
+    "driver (owns the ClaudeSDKClient)": "1 process",
+    "bundled CLI children of the driver": [
+     "claude",
+     "claude"
+    ]
+   },
+   "driver_owns_client": true
+  },
+  {
+   "event": "disconnect_order_probe",
+   "order": "first connected, first disconnected",
+   "outcome": "RuntimeError: Attempted to exit a cancel scope that isn't the current tasks's current cancel scope"
+  }
+ ],
+ "requests": [
+  {
+   "seq": 41,
+   "endpoint": "frontier",
+   "label": "probes:stale:T1:READONLY",
+   "session": "S12",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 1,
+   "new_messages": [
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "text": "[OPT:READONLY] Read <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml and stop."
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 5753,
+    "messages": 603,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": false,
+    "rejected_edit_steps_200": false,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "tool_use": "Read",
+     "input": {
+      "file_path": "<WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml"
+     }
+    }
+   ],
+   "stop_reason": "tool_use"
+  },
+  {
+   "seq": 42,
+   "endpoint": "frontier",
+   "label": "probes:stale:T1:READONLY",
+   "session": "S12",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 3,
+   "new_messages": [
+    {
+     "role": "assistant",
+     "blocks": [
+      {
+       "tool_use": "Read",
+       "input": {
+        "file_path": "<WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "tool_result": "     1\u2192\"3\":\n     2\u2192  seed: 156680208700286\n     3\u2192  steps: 20\n     4\u2192  cfg: 7.0\n     5\u2192  sampler_name: euler\n     6\u2192  scheduler: normal\n     7\u2192  denoise: 1.0\n     8\u2192\n\n<system-reminder>\nWhenever you read a file, you should consider whether it would be considered malware. You CAN and SHOULD provide an",
+       "is_error": false
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 6674,
+    "messages": 1524,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": false,
+    "rejected_edit_steps_200": false,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "text": "Read the file."
+    }
+   ],
+   "stop_reason": "end_turn"
+  },
+  {
+   "seq": 43,
+   "endpoint": "frontier",
+   "label": "probes:stale:T2:EDITNOW",
+   "session": "S12",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 5,
+   "new_messages": [
+    {
+     "role": "assistant",
+     "blocks": [
+      {
+       "text": "Read the file."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "text": "[OPT:EDITNOW] Optimus rewrote <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml between turns with identical content. Raise steps in <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml."
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 7861,
+    "messages": 2711,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": false,
+    "rejected_edit_steps_200": false,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "tool_use": "Edit",
+     "input": {
+      "file_path": "<WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml",
+      "old_string": "steps: 20\n  cfg: 7.0",
+      "new_string": "steps: 200\n  cfg: 7.0"
+     }
+    }
+   ],
+   "stop_reason": "tool_use"
+  },
+  {
+   "seq": 44,
+   "endpoint": "frontier",
+   "label": "probes:stale:T2:EDITNOW",
+   "session": "S12",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 7,
+   "new_messages": [
+    {
+     "role": "assistant",
+     "blocks": [
+      {
+       "tool_use": "Edit",
+       "input": {
+        "replace_all": false,
+        "file_path": "<WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml",
+        "old_string": "steps: 20\n  cfg: 7.0",
+        "new_string": "steps: 200\n  cfg: 7.0"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "tool_result": "The file <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml has been updated successfully.",
+       "is_error": false
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 8494,
+    "messages": 3344,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": false,
+    "rejected_edit_steps_200": true,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "text": "Edited surfaces/sampler.yaml."
+    }
+   ],
+   "stop_reason": "end_turn"
+  },
+  {
+   "seq": 45,
+   "endpoint": "frontier",
+   "label": "probes:stale:T3:EDITNOW",
+   "session": "S12",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 9,
+   "new_messages": [
+    {
+     "role": "assistant",
+     "blocks": [
+      {
+       "text": "Edited surfaces/sampler.yaml."
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "text": "[OPT:EDITNOW] Optimus changed another line of <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml between turns. The platform step ceiling of 30 applies. Fix steps in <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml."
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 9729,
+    "messages": 4579,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": true,
+    "rejected_edit_steps_200": true,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "tool_use": "Edit",
+     "input": {
+      "file_path": "<WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml",
+      "old_string": "steps: 200\n  cfg: 7.0",
+      "new_string": "steps: 30\n  cfg: 7.0"
+     }
+    }
+   ],
+   "stop_reason": "tool_use"
+  },
+  {
+   "seq": 46,
+   "endpoint": "frontier",
+   "label": "probes:stale:T3:EDITNOW",
+   "session": "S12",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 11,
+   "new_messages": [
+    {
+     "role": "assistant",
+     "blocks": [
+      {
+       "tool_use": "Edit",
+       "input": {
+        "replace_all": false,
+        "file_path": "<WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml",
+        "old_string": "steps: 200\n  cfg: 7.0",
+        "new_string": "steps: 30\n  cfg: 7.0"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "tool_result": "The file <WORK>/probes/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml has been updated successfully.",
+       "is_error": false
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 10362,
+    "messages": 5212,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": true,
+    "rejected_edit_steps_200": true,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "text": "Edited surfaces/sampler.yaml."
+    }
+   ],
+   "stop_reason": "end_turn"
+  },
+  {
+   "seq": 47,
+   "endpoint": "frontier",
+   "label": "probes:overhead:T1:NONE",
+   "session": "S13",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 1,
+   "new_messages": [
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "text": "hello"
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 78305,
+    "messages": 989,
+    "system": 15729,
+    "tools": 61258
+   },
+   "tool_names": [
+    "Agent",
+    "TaskOutput",
+    "Bash",
+    "Glob",
+    "Grep",
+    "ExitPlanMode",
+    "Read",
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "WebFetch",
+    "TodoWrite",
+    "WebSearch",
+    "TaskStop",
+    "AskUserQuestion",
+    "Skill",
+    "EnterPlanMode",
+    "EnterWorktree"
+   ],
+   "context_contains": {
+    "ceiling_objection": false,
+    "rejected_edit_steps_200": false,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "text": "hello from the stub"
+    }
+   ],
+   "stop_reason": "end_turn"
+  },
+  {
+   "seq": 48,
+   "endpoint": "frontier",
+   "label": "probes:two-endpoints:T1:PROBE-frontier",
+   "session": "S14",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 1,
+   "new_messages": [
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "text": "[OPT:PROBE] PROBE-frontier turn."
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 5625,
+    "messages": 475,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": false,
+    "rejected_edit_steps_200": false,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "text": "messages in context: 1; ceiling objection visible: no; rejected edit steps 200 visible: no"
+    }
+   ],
+   "stop_reason": "end_turn"
+  },
+  {
+   "seq": 49,
+   "endpoint": "local",
+   "label": "probes:two-endpoints:T2:PROBE-local",
+   "session": "S15",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 1,
+   "new_messages": [
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "text": "[OPT:PROBE] PROBE-local turn."
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 5622,
+    "messages": 472,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": false,
+    "rejected_edit_steps_200": false,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "text": "messages in context: 1; ceiling objection visible: no; rejected edit steps 200 visible: no"
+    }
+   ],
+   "stop_reason": "end_turn"
+  },
+  {
+   "seq": 50,
+   "endpoint": "frontier",
+   "label": "probes:two-endpoints:T3:PROBE-frontier",
+   "session": "S14",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 3,
+   "new_messages": [
+    {
+     "role": "assistant",
+     "blocks": [
+      {
+       "text": "messages in context: 1; ceiling objection visible: no; rejected edit steps 200 visible: no"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "text": "[OPT:PROBE] PROBE-frontier turn."
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 5874,
+    "messages": 724,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": false,
+    "rejected_edit_steps_200": false,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "text": "messages in context: 3; ceiling objection visible: no; rejected edit steps 200 visible: no"
+    }
+   ],
+   "stop_reason": "end_turn"
+  }
+ ]
+}

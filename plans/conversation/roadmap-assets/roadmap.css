@@ -1,0 +1,209 @@
+/* PoC roadmap presentation · roadmap-assets v1
+   Shared by every roadmap; not edited for routine content changes. No network fetches.
+   Palette is a portable subset of the Nocturne tokens.
+
+   Re-theming: edit only the :root block below (and the matching light values in the
+   @media print block at the end). Everything else reads these variables.
+     --bg --surface        page background; raised panels (next slice, "ask")
+     --text --muted --faint  primary, secondary, tertiary text
+     --n-600/700/800       neutral lines and borders, light to dark
+     --accent              highlight (next slice, decisions, links to action)
+     --a-200 … --a-900     accent ramp: text on accent, links, fills, glow
+     --font --mono         text and code-like text (hashes)
+     --r                   corner radius
+     --label               width of the left label column inside route items
+*/
+:root{
+  --bg:#161826;--surface:#232532;--text:#e9e9ed;--muted:#b2b6ca;--faint:#9397ab;
+  --n-600:#75798c;--n-700:#595d6c;--n-800:#3f424d;
+  --accent:#9184d9;--a-200:#e7e5fe;--a-300:#d2cefd;--a-400:#b5abfc;--a-600:#796cbf;--a-700:#5d5294;--a-800:#423a6a;--a-900:#2b2741;
+  --font:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --r:8px;--label:128px;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{background:var(--bg);color-scheme:dark}
+body{margin:0;color:var(--text);font:400 15px/1.55 var(--font);-webkit-font-smoothing:antialiased;
+  background:radial-gradient(900px 520px at 0 0,var(--a-900),transparent 70%) no-repeat,var(--bg)}
+a{color:var(--a-300);text-underline-offset:3px;text-decoration-color:color-mix(in srgb,var(--a-300) 45%,transparent)}
+a:hover{color:var(--a-200);text-decoration-color:currentColor}
+a.broken{text-decoration:underline wavy var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+::selection{background:color-mix(in srgb,var(--accent) 30%,transparent)}
+h1,h2,h3{font-weight:500;letter-spacing:-.015em;line-height:1.15;margin:0;text-wrap:balance}
+p{margin:0;text-wrap:pretty}
+
+/* page grid: snapshot and route span; outcome | now side by side */
+.roadmap{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:44px 56px;max-width:1080px;
+  margin:0 0 0 clamp(16px,7vw,112px);padding:56px 24px 120px 0}
+.roadmap>*{min-width:0}
+.snapshot,.route{grid-column:1/-1}
+.roadmap h2{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:14px}
+
+/* snapshot */
+.snapshot{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px 40px}
+.snapshot .project{flex-basis:100%;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+.snapshot h1{font-size:40px;margin-right:auto}
+.snapshot dl{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0;font-size:13px}
+.snapshot dl>div{display:flex;flex-direction:column;max-width:34ch}
+.snapshot dt{color:var(--faint);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase}
+.snapshot dd{margin:0;color:var(--muted)}
+.snapshot dd a{font-family:var(--mono);font-size:12.5px}
+.snapshot::after{content:"Planning snapshot at this revision. Issues and requirements may have moved since.";
+  flex-basis:100%;font-size:12px;color:var(--faint);padding-top:14px;
+  background:linear-gradient(to right,var(--n-800),transparent 80%) no-repeat 0 0/100% 1px}
+
+/* outcome */
+.goal{font-size:21px;line-height:1.4;margin-bottom:22px;max-width:42ch}
+.conditions{list-style:none;margin:0 0 20px;padding:0;display:grid;gap:12px}
+.conditions>li{position:relative;padding-left:60px;font-size:14px}
+.conditions>li::before{content:"Open";position:absolute;left:0;top:1px;width:48px;padding:2px 0;text-align:center;font-size:10px;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--muted);border:1px solid var(--n-700);border-radius:4px}
+.conditions>li[data-met]::before{content:"Met";color:var(--a-200);background:var(--a-800);border-color:var(--a-800)}
+.conditions .via{display:block;font-size:12.5px;color:var(--faint)}
+.conditions .via::before{content:"Expected from "}
+.conditions [data-met] .via::before{content:"Met by "}
+.bounds{font-size:13px;color:var(--muted);max-width:60ch}
+.bounds::before{content:"Outside this PoC";display:block;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:2px}
+
+/* now */
+.now>p{font-size:14.5px;margin-bottom:12px;max-width:62ch}
+.now>.ask{margin-top:20px;padding:14px 16px;border-radius:var(--r);background:var(--surface);
+  box-shadow:0 0 0 1px var(--a-700),0 0 28px -8px color-mix(in srgb,var(--accent) 45%,transparent)}
+.now>.ask::before{content:"Decision needed from you";display:block;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--a-300);margin-bottom:6px}
+
+/* route: spine, nodes, labels */
+.route ol,.route ul{list-style:none;margin:0;padding:0}
+.route>ol{padding-left:44px}
+.route>ol>li{position:relative;padding-bottom:40px;border-radius:4px;transition:background-color .15s,box-shadow .15s}
+.route>ol>li::after{content:"";position:absolute;left:-31px;top:0;bottom:0;width:2px;background:var(--n-700)}
+.route>ol>li[data-state=delivered]::after{background:var(--a-600)}
+.route>ol>.horizon~li::after{background:repeating-linear-gradient(to bottom,var(--n-600) 0 5px,transparent 5px 11px)}
+.route>ol>li::before{content:"";position:absolute;z-index:1;left:-38px;top:3px;width:16px;height:16px;border-radius:50%;
+  border:2px solid var(--muted);background:var(--bg)}
+.route>ol>li[data-state=delivered]::before{background:var(--accent);border-color:var(--accent)}
+.route>ol>li[data-state=active]::before,.route>ol>li[data-state=authorized]::before{border-color:var(--accent);
+  background:radial-gradient(circle,var(--accent) 0 3px,var(--bg) 3.5px);box-shadow:0 0 0 4px var(--a-900),0 0 14px var(--a-700)}
+.route>ol>li[data-next]::before{border-color:var(--a-400);box-shadow:0 0 0 4px var(--a-900),0 0 18px color-mix(in srgb,var(--accent) 60%,transparent)}
+.route>ol>.horizon~li::before{border-style:dashed;border-color:var(--n-600)}
+.route>ol>li[data-kind=spike]::before{border-radius:3px;transform:scale(.85)}
+.route>ol>.decision::before,.route>ol>.horizon~.decision::before{border-style:solid;border-radius:2px;transform:rotate(45deg) scale(.78);border:2px solid var(--accent);background:var(--bg)}
+
+.route h3{font-size:20px;margin-bottom:8px;max-width:46ch}
+.route h3::before{content:"Proposed";display:block;margin-bottom:6px;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.slice[data-state=delivered]>h3::before{content:"Accepted"}
+.slice[data-state=active]>h3::before{content:"In progress";color:var(--a-300)}
+.slice[data-state=authorized]>h3::before{content:"Authorized · issue published";color:var(--a-300)}
+.slice[data-next]>h3::before{content:"Proposed next";color:var(--a-300)}
+.slice[data-next][data-state=authorized]>h3::before{content:"Next · authorized, issue published"}
+.horizon~.slice>h3::before,.horizon~.parallel .slice>h3::before{content:"Tentative"}
+.slice[data-kind=spike]>h3::before{content:"Spike · proposed"}
+.slice[data-kind=spike][data-state=authorized]>h3::before{content:"Spike · issue published"}
+.slice[data-kind=spike][data-state=active]>h3::before{content:"Spike · in progress"}
+.slice[data-kind=spike][data-state=delivered]>h3::before{content:"Spike · done"}
+.horizon~[data-kind=spike]>h3::before{content:"Spike · tentative"}
+.decision>h3::before{content:"Open decision";color:var(--a-300)}
+
+.slice>p,.decision>p{font-size:14.5px;max-width:68ch;margin-bottom:8px}
+.slice>.enables{color:var(--a-300)}
+.slice>.enables,.slice>.why,.slice>.findings,.route aside>p{position:relative;padding-left:var(--label)}
+.slice>.enables::before,.slice>.why::before,.slice>.findings::before,.route aside>p::before{position:absolute;left:0;top:.3em;
+  font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);line-height:1.4}
+.slice>.enables::before{content:"Then possible"}
+.slice[data-state=delivered]>.enables::before{content:"Now possible"}
+.slice>.why::before{content:"Why next"}
+.slice>.findings::before{content:"Findings"}
+.route aside{display:grid;gap:4px;margin-top:12px;font-size:13px;color:var(--muted);max-width:76ch}
+.route aside>.requires::before{content:"Requires"}
+.route aside>.after::before{content:"Sequenced after"}
+.route aside>.awaits::before{content:"Waits on"}
+.route aside>.informs::before{content:"Informs"}
+.route aside>.affects::before{content:"Affects"}
+.route aside>.links::before{content:"Work items"}
+.route aside>.unblocks::before{content:"Unblocks"}
+
+/* delivered and tentative carry less detail; their words stay full contrast */
+.slice[data-state=delivered]>h3,.horizon~.slice>h3,.parallel .slice>h3{font-size:17px}
+.slice[data-state=delivered]>p:not([class]),.horizon~.slice>p:not([class]),.horizon~.parallel .slice>p:not([class]){color:var(--muted)}
+
+/* the recommended next slice */
+.route>ol>.slice[data-next]{margin-bottom:40px;padding:18px 20px 20px;background:var(--surface);border-radius:var(--r);
+  box-shadow:0 0 0 1px var(--a-700),0 12px 40px -14px rgba(0,0,0,.7)}
+.route>ol>.slice[data-next]::before{top:21px}
+.route>ol>.slice[data-next]::after{bottom:-40px}
+
+/* decisions sit on the route, before what they affect */
+.route>ol>.decision{margin-bottom:40px;padding:16px 18px 18px;border-radius:var(--r);border:1px solid var(--a-700);
+  background:color-mix(in srgb,var(--a-900) 55%,transparent)}
+.route>ol>.decision::before{top:19px;left:-39px}
+.route>ol>.decision::after{left:-32px;bottom:-41px}
+.options{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px;margin:14px 0 4px}
+.options>li{padding:12px 14px;border-radius:6px;background:var(--bg);box-shadow:0 0 0 1px var(--n-800);font-size:14px}
+.options>li>strong{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-weight:500;margin-bottom:4px}
+.options>li[data-recommended]{box-shadow:0 0 0 1px var(--a-700)}
+.options>li[data-recommended]>strong::after{content:"Planner's leaning";font-size:10px;letter-spacing:.06em;text-transform:uppercase;
+  padding:1px 8px;border-radius:6px;background:var(--a-800);color:var(--a-200)}
+.options .then{display:block;margin-top:8px;font-size:13px;color:var(--muted)}
+.options .then::before{content:"Route if chosen: ";color:var(--faint)}
+
+/* planning horizon */
+.route>ol>.horizon{padding:22px 0 40px;background:linear-gradient(to right,var(--n-600),transparent 75%) no-repeat 0 10px/100% 1px}
+.route>ol>.horizon::before{top:9px;height:2px;border:0;border-radius:0;background:var(--n-600)}
+.horizon>p{font-size:13px;color:var(--muted);max-width:66ch}
+.horizon>p::before{content:"Planning horizon · below this line the route is tentative";display:block;margin-bottom:4px;
+  font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text)}
+
+/* independent work */
+.parallel>p{font-size:13px;color:var(--muted);margin-bottom:14px;max-width:66ch}
+.parallel>p::before{content:"Independent · either order";display:block;margin-bottom:4px;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text)}
+.parallel>ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.parallel .slice{padding:14px 16px;border-radius:var(--r);border:1px solid var(--n-700);transition:background-color .15s}
+.horizon~.parallel .slice{border-style:dashed}
+.parallel .slice aside>p{padding-left:0}
+.parallel .slice aside>p::before{position:static;display:block}
+.parallel .slice>.enables{padding-left:0}
+.parallel .slice>.enables::before{position:static;display:block}
+
+/* end of route */
+
+.roadmap:has(.conditions>li):not(:has(.conditions>li:not([data-met]))) .route>ol::after{content:"Complete · all conditions met";color:var(--a-300);
+  background:radial-gradient(circle at 14px 11px,var(--accent) 0 6px,var(--bg) 6.5px 8px,var(--accent) 8.5px 10px,transparent 10.5px) no-repeat}
+
+/* optional disclosure */
+.route details{margin-top:10px;font-size:13.5px;color:var(--muted);max-width:68ch}
+.route summary{cursor:pointer;width:fit-content;color:var(--a-300);list-style:none}
+.route summary::-webkit-details-marker{display:none}
+.route summary::before{content:"+ "}
+.route details[open]>summary::before{content:"− "}
+.route summary:hover{color:var(--a-200)}
+.route details>:not(summary){margin-top:6px}
+
+/* relation tracing (roadmap.js, optional) */
+.route li.related{background-color:color-mix(in srgb,var(--accent) 10%,transparent);box-shadow:0 0 0 10px color-mix(in srgb,var(--accent) 10%,transparent)}
+
+@media (max-width:820px){
+  .roadmap{grid-template-columns:minmax(0,1fr);gap:36px;margin-left:16px;padding-top:32px}
+  .snapshot h1{font-size:32px}
+}
+@media (max-width:600px){
+  .slice>.enables,.slice>.why,.slice>.findings,.route aside>p{padding-left:0}
+  .slice>.enables::before,.slice>.why::before,.slice>.findings::before,.route aside>p::before{position:static;display:block}
+}
+@media print{
+  :root{--bg:#fbfbfe;--surface:#f3f5fe;--text:#292b31;--muted:#3f424d;--faint:#595d6c;
+    --n-600:#9397ab;--n-700:#b2b6ca;--n-800:#e4e7f5;
+    --accent:#796cbf;--a-200:#2b2741;--a-300:#423a6a;--a-400:#796cbf;--a-600:#968ae0;--a-700:#b5abfc;--a-800:#e7e5fe;--a-900:#f5f4ff}
+  html,body{background:none;color-scheme:light}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .roadmap{margin:0;padding:0;max-width:none;gap:28px 40px}
+  .route>ol>li,.parallel .slice,.options>li{break-inside:avoid}
+  .route>ol>.slice[data-next]{box-shadow:0 0 0 1px var(--a-700)}
+}
+
+/* Project scale reuses route markup; merged is distinct from user acceptance. */
+.roadmap[data-scale=project] .slice[data-state=delivered]:not([data-kind=spike])>h3::before{content:"Merged"}
+.roadmap[data-scale=project] .slice[data-state=authorized]:not([data-kind=spike])>h3::before{content:"Authorized"}
+.roadmap[data-scale=project] .slice[data-next][data-state=authorized]:not([data-kind=spike])>h3::before{content:"Next · authorized"}
+
+.slice[data-tentative][data-state=proposed]>h3::before{content:"Tentative"}
+.slice[data-kind=spike][data-tentative]>h3::before{content:"Tentative spike"}
