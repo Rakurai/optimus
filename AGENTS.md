@@ -31,7 +31,7 @@ Python 3.12+, Ruff lint/format with line length 100, `mypy --strict`. Use `uv ru
 - `plans/<feature>/plan.html` owns the feature's route through slices and spikes. Tentative later work is planning context.
 - `plans/<feature>/notes.md` and `spike-results/` hold unresolved reasoning and supporting evidence.
 - `docs/FUTURE.md` lists deferred capabilities and is input to roadmap planning, not an approved commitment.
-- `docs/discussions/` and `docs/research/` hold working and reference material for the planned meta-layer and related investigations. They are not canonical and approve nothing.
+- `docs/discussions/` holds working material for the planned meta-layer. It is not canonical and approves nothing.
 
 The slice issue selects an increment and its acceptance criteria against the feature specification and applicable repository docs. Read those owners before design or implementation. Setup placeholders identify missing decisions, not approved requirements.
 
