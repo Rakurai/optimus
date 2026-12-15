@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conversations, edits and permissions · Feature plan</title>
+<link rel="stylesheet" href="roadmap-assets/roadmap.css">
+<script src="roadmap-assets/roadmap.js" defer></script>
+</head>
+<body>
+<main class="roadmap" data-scale="feature">
+
+<header class="snapshot">
+  <p class="project">Feature plan</p>
+  <h1>Conversations, edits and permissions</h1>
+  <dl>
+    <div><dt>Reconciled</dt><dd><time datetime="2026-12-15">15 Dec 2026</time></dd></div>
+    <div><dt>Revision</dt><dd>feature/git-truth/main from main @ 24ecf9d</dd></div>
+  </dl>
+</header>
+
+<section class="outcome" id="outcome">
+  <h2>Feature outcome</h2>
+  <p class="goal">A written, reproducible finding that says who remembers a rejected edit, how a permitted edit is enforced and corrected, and how history reaches the agent. Specification: <code>plans/conversation/spec.md</code>.</p>
+</section>
+
+<section class="route" id="route">
+  <h2>Route</h2>
+  <ol>
+    <li class="slice" id="k-conversation-trace" data-state="proposed" data-next data-kind="spike">
+      <h3>Spike: trace one complete experiment through native SDK calls</h3>
+      <p>Run the sampler workload (baseline 20 steps, a rejected edit, a corrected edit, a platform run, local evaluation) as one long conversation and as fresh seeded conversations, against the real CLI and a stub gateway.</p>
+      <p class="why">Conversation lifetime shapes the number of agents, the adapter interface and what crosses a trust boundary. The harness it builds is reused by the permissions spike.</p>
+      <aside>
+        <p class="informs">One long conversation versus fresh seeded conversations (<code>d-conversation</code>)</p>
+        <p class="informs">Which process owns the client, and whether an options wrapper or session API is needed</p>
+      </aside>
+    </li>
+    <li class="slice" id="k-conversation-permissions" data-state="tentative" data-kind="spike">
+      <h3>Spike: effective permissions and data visibility</h3>
+      <p>Show a permitted edit and history lookup succeeding headlessly, an out-of-surface edit denied and corrected, recursive searches not exposing protected fixtures, and the child process receiving the intended settings.</p>
+      <p class="why">Published after the trace spike's findings arrive.</p>
+      <aside>
+        <p class="informs">Hook versus permission mode versus tool exposure</p>
+        <p class="informs">History tools versus a searchable projection of history</p>
+      </aside>
+    </li>
+  </ol>
+  <p>No implementation slice is planned. The lead settles the decisions above in project planning once findings arrive.</p>
+</section>
+
+</main>
+</body>
+</html>
