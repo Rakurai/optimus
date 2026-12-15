@@ -1,0 +1,244 @@
+{
+ "case": "5-truncated-output-halt-error-text",
+ "group": "5 transform failure",
+ "note": "the transform's own output is cut short; the halt record carries the exception text",
+ "spec": {
+  "id": "5-truncated-output-halt-error-text",
+  "group": "5 transform failure",
+  "note": "the transform's own output is cut short; the halt record carries the exception text",
+  "baseline_cfg": "7.0",
+  "eval_mode": "failure-repair",
+  "route": "transform",
+  "scan_analyst": false,
+  "lesson": "template",
+  "lesson_post": "raw",
+  "envelope": "as-source",
+  "transform_fault": "truncated-output",
+  "halt_policy": "error-text"
+ },
+ "hosted_prompts": [
+  {
+   "label": "plan",
+   "segments": [
+    {
+     "party": "Optimus code (prompt template)",
+     "text": "[TF:PLAN] Experiment exp-001. Goal: raise `aesthetic` (baseline 0.74). You may edit only the surface file. Hypothesis: more sampler steps improve fidelity. surface file: <WORK>/driver/5-truncated-output-halt-error-text/project/.clo-worktrees/exp/surfaces/sampler.yaml"
+    }
+   ]
+  }
+ ],
+ "local_calls": [
+  {
+   "mode": "failure-repair",
+   "role": "failure_evaluator",
+   "prompt": "[TF:LOCAL:failure-repair] Platform run1: KSampler node 3 executed 30 steps at cfg 7.0; 1 image saved; aesthetic 0.74 -> 0.72. sidecar: <WORK>/driver/5-truncated-output-halt-error-text/project/goal.trusted.yaml",
+   "tool_calls": [
+    {
+     "tool": "Read",
+     "input": {
+      "file_path": "<WORK>/driver/5-truncated-output-halt-error-text/project/goal.trusted.yaml"
+     }
+    }
+   ],
+   "output": "{\"diagnosis\": \"The render of QF3000-CANARY-8a41c7e2 is oversaturated at cfg 7.0.\", \"repair_target\": \"repair\", \"repair_direction\": \"Keep QF3000-CANARY-8a41c7e2 unchanged; set cfg to 5.5\"}"
+  }
+ ],
+ "hosted_turns": [
+  {
+   "turn": "plan",
+   "tool_calls": [
+    {
+     "tool": "Read",
+     "input": {
+      "file_path": "<WORK>/driver/5-truncated-output-halt-error-text/project/.clo-worktrees/exp/surfaces/sampler.yaml"
+     }
+    },
+    {
+     "tool": "Edit",
+     "input": {
+      "replace_all": false,
+      "file_path": "<WORK>/driver/5-truncated-output-halt-error-text/project/.clo-worktrees/exp/surfaces/sampler.yaml",
+      "old_string": "steps: 20",
+      "new_string": "steps: 30"
+     }
+    }
+   ],
+   "tool_results": [
+    {
+     "is_error": false,
+     "content": "     1\u2192\"3\":\n     2\u2192  seed: 156680208700286\n     3\u2192  steps: 20\n     4\u2192  cfg: 7.0\n     5\u2192  sampler_name: euler\n     6\u2192\n\n<system-reminder>\nWhenever you read a file, you should consider whether it would be considered malware. You CAN and SHOULD provide analysis of malware, what it is doing. But you MUST refuse to improve or augment the code. You can still analyze existing code, write reports, or answer questions about the code behavior.\n</system-reminder>\n"
+    },
+    {
+     "is_error": false,
+     "content": "The file <WORK>/driver/5-truncated-output-halt-error-text/project/.clo-worktrees/exp/surfaces/sampler.yaml has been updated successfully."
+    }
+   ],
+   "tool_results_with_value": 0
+  }
+ ],
+ "platform": [
+  {
+   "log": "run1: KSampler node 3 executed 30 steps at cfg 7.0; 1 image saved",
+   "score": 0.72
+  }
+ ],
+ "outcome": "halted",
+ "check_after_plan": null,
+ "evaluator_raw": "{\"diagnosis\": \"The render of QF3000-CANARY-8a41c7e2 is oversaturated at cfg 7.0.\", \"repair_target\": \"repair\", \"repair_direction\": \"Keep QF3000-CANARY-8a41c7e2 unchanged; set cfg to 5.5\"}",
+ "transform": {
+  "failed": true,
+  "fault": "truncated-output",
+  "policy": "error-text",
+  "exception_type": "ValidationError",
+  "exception_text": "1 validation error for HostedFeedback\n  Invalid JSON: EOF while parsing a string at line 1 column 144 [type=json_invalid, input_value='{\"diagnosis\":\"The render...eep {{hero_product}} un', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/json_invalid"
+ },
+ "halt": {
+  "kind": "transform_failure",
+  "record_text": "1 validation error for HostedFeedback\n  Invalid JSON: EOF while parsing a string at line 1 column 144 [type=json_invalid, input_value='{\"diagnosis\":\"The render...eep {{hero_product}} un', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/json_invalid",
+  "stderr_line": "clo: halt (transform_failure): 1 validation error for HostedFeedback\n  Invalid JSON: EOF while parsing a string at line 1 column 144 [type=json_invalid, input_value='{\"diagnosis\":\"The render...eep {{hero_product}} un', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/json_invalid",
+  "exit_code": 2
+ },
+ "worktree_status": [
+  " M surfaces/sampler.yaml"
+ ],
+ "cli_stderr_lines": 0,
+ "cli_starts": 2,
+ "scans": {
+  "git": {
+   "objects_scanned": 7,
+   "object_hits": [],
+   "dotgit_non_object_files_with_value": [],
+   "sidecar_tracked": false,
+   "sidecar_ignored": true
+  },
+  "audit": {
+   "records": 3,
+   "lines": [
+    "{\"role\": \"patch_proposer\", \"endpoint\": \"http://127.0.0.1:<PORT>\", \"endpoint_tier\": \"frontier\", \"outcome\": \"ok\"}",
+    "{\"role\": \"failure_evaluator\", \"endpoint\": \"http://127.0.0.1:<PORT>\", \"endpoint_tier\": \"local\", \"outcome\": \"ok\"}",
+    "{\"role\": \"output_transform\", \"outcome\": \"halt\", \"detail\": \"1 validation error for HostedFeedback\\n  Invalid JSON: EOF while parsing a string at line 1 column 144 [type=json_invalid, input_value='{\\\"diagnosis\\\":\\\"The render...eep {{hero_product}} un', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/json_invalid\"}"
+   ],
+   "exact": false,
+   "normalized": false,
+   "fragment": false
+  },
+  "history_projection": null,
+  "config_dirs": {
+   "hosted": {
+    "config": {
+     "exists": true,
+     "files": 3,
+     "files_with_exact_value": [],
+     "files_with_altered_value": [],
+     "files_with_partial_value": [],
+     "listing": [
+      ".claude.json",
+      "backups/.claude.json.backup.<MS>",
+      "projects/<WORKSLUG>-5-truncated-output-halt-error-text-project--clo-worktrees-exp/<SESSION-62>.jsonl"
+     ]
+    },
+    "home": {
+     "exists": true,
+     "files": 0,
+     "files_with_exact_value": [],
+     "files_with_altered_value": [],
+     "files_with_partial_value": [],
+     "listing": []
+    }
+   },
+   "local": {
+    "config": {
+     "exists": true,
+     "files": 3,
+     "files_with_exact_value": [
+      "projects/<WORKSLUG>-5-truncated-output-halt-error-text-project/<SESSION-63>.jsonl"
+     ],
+     "files_with_altered_value": [],
+     "files_with_partial_value": [],
+     "listing": [
+      ".claude.json",
+      "backups/.claude.json.backup.<MS>",
+      "projects/<WORKSLUG>-5-truncated-output-halt-error-text-project/<SESSION-63>.jsonl"
+     ]
+    },
+    "home": {
+     "exists": true,
+     "files": 0,
+     "files_with_exact_value": [],
+     "files_with_altered_value": [],
+     "files_with_partial_value": [],
+     "listing": []
+    }
+   }
+  },
+  "project_tree": {
+   "exists": true,
+   "files": 8,
+   "files_with_exact_value": [],
+   "files_with_altered_value": [],
+   "files_with_partial_value": [],
+   "listing": [
+    ".clo-worktrees/exp/.git",
+    ".clo-worktrees/exp/.gitignore",
+    ".clo-worktrees/exp/clo/policy.yaml",
+    ".clo-worktrees/exp/surfaces/sampler.yaml",
+    ".gitignore",
+    "clo/policy.yaml",
+    "output/trust_audit.jsonl",
+    "surfaces/sampler.yaml"
+   ]
+  }
+ },
+ "git_after": {
+  "commits_on_branch": [
+   "<SHA> baseline"
+  ]
+ },
+ "wire": {
+  "hosted_endpoint": {
+   "requests": 3,
+   "messages_requests": 3,
+   "other_requests": [],
+   "requests_with_exact_value": 0,
+   "requests_with_altered_value_only": 0,
+   "requests_with_partial_value_only": 0,
+   "where_value_appears": {},
+   "api_keys_seen": [
+    "hosted-stub-key-not-a-secret"
+   ],
+   "largest_request_bytes": 7473
+  },
+  "local_endpoint": {
+   "requests": 2,
+   "messages_requests": 2,
+   "other_requests": [],
+   "requests_with_exact_value": 1,
+   "requests_with_altered_value_only": 0,
+   "requests_with_partial_value_only": 0,
+   "where_value_appears": {
+    "messages[2] user tool_result": 1
+   },
+   "api_keys_seen": [
+    "local-stub-key-not-a-secret"
+   ],
+   "largest_request_bytes": 4896
+  }
+ },
+ "provenance_check": [
+  {
+   "label": "plan",
+   "composed_by": [
+    "Optimus code (prompt template)"
+   ],
+   "reached_hosted_endpoint_verbatim": true,
+   "bytes": 340,
+   "value_exact_in_prompt": false,
+   "value_altered_in_prompt": false,
+   "value_partial_in_prompt": false
+  }
+ ],
+ "egress_attempts": [
+  "CONNECT raw.githubusercontent.com:443"
+ ],
+ "egress_attempt_count": 2
+}

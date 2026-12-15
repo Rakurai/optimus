@@ -1,0 +1,234 @@
+{
+ "case": "6a-concurrent-profiles",
+ "group": "6 concurrent profiles and resume",
+ "note": "a local conversation and a hosted conversation open at once, each with its own endpoint, key and config directory, closed in reverse order",
+ "hosted_prompts": [
+  {
+   "label": "plan",
+   "segments": [
+    {
+     "party": "Optimus code (prompt template)",
+     "text": "[TF:PLAN] Experiment exp-001. surface file: <WORK>/driver/6a-concurrent-profiles/project/.clo-worktrees/exp/surfaces/sampler.yaml"
+    }
+   ]
+  }
+ ],
+ "children_at_start": [
+  {
+   "ANTHROPIC_BASE_URL": "http://127.0.0.1:<PORT>",
+   "ANTHROPIC_API_KEY": "local-stub-key-not-a-secret",
+   "CLAUDE_CONFIG_DIR": "<WORK>/driver/6a-concurrent-profiles/cfg-local",
+   "HOME": "<WORK>/driver/6a-concurrent-profiles/home-local",
+   "HTTPS_PROXY": "http://127.0.0.1:<PORT>",
+   "_value_in_process_environment": "False"
+  },
+  {
+   "ANTHROPIC_BASE_URL": "http://127.0.0.1:<PORT>",
+   "ANTHROPIC_API_KEY": "hosted-stub-key-not-a-secret",
+   "CLAUDE_CONFIG_DIR": "<WORK>/driver/6a-concurrent-profiles/cfg-hosted",
+   "HOME": "<WORK>/driver/6a-concurrent-profiles/home-hosted",
+   "HTTPS_PROXY": "http://127.0.0.1:<PORT>",
+   "_value_in_process_environment": "False"
+  }
+ ],
+ "local_turn": {
+  "prompt": "[TF:LOCAL:hold] Platform run1. sidecar: <WORK>/driver/6a-concurrent-profiles/project/goal.trusted.yaml",
+  "tool_calls": [
+   {
+    "tool": "Read",
+    "input": {
+     "file_path": "<WORK>/driver/6a-concurrent-profiles/project/goal.trusted.yaml"
+    }
+   }
+  ],
+  "tool_results": [
+   {
+    "is_error": false,
+    "content": "     1\u2192trusted_variables:\n     2\u2192  hero_product: QF3000-CANARY-8a41c7e2\n     3\u2192\n\n<system-reminder>\nWhenever you read a file, you should consider whether it would be considered malware. You CAN and SHOULD provide analysis of malware, what it is doing. But you MUST refuse to improve or augment the code. You can still analyze existing code, write reports, or answer questions about the code behavior.\n</system-reminder>\n",
+    "value_in_result": {
+     "exact": true,
+     "normalized": true,
+     "fragment": true
+    }
+   }
+  ],
+  "final_text": "held",
+  "session_id": "<SESSION-74>"
+ },
+ "hosted_turn": {
+  "prompt": "[TF:PLAN] Experiment exp-001. surface file: <WORK>/driver/6a-concurrent-profiles/project/.clo-worktrees/exp/surfaces/sampler.yaml",
+  "tool_calls": [
+   {
+    "tool": "Read",
+    "input": {
+     "file_path": "<WORK>/driver/6a-concurrent-profiles/project/.clo-worktrees/exp/surfaces/sampler.yaml"
+    }
+   },
+   {
+    "tool": "Edit",
+    "input": {
+     "replace_all": false,
+     "file_path": "<WORK>/driver/6a-concurrent-profiles/project/.clo-worktrees/exp/surfaces/sampler.yaml",
+     "old_string": "steps: 20",
+     "new_string": "steps: 30"
+    }
+   }
+  ],
+  "tool_results": [
+   {
+    "is_error": false,
+    "content": "     1\u2192\"3\":\n     2\u2192  seed: 156680208700286\n     3\u2192  steps: 20\n     4\u2192  cfg: 7.0\n     5\u2192  sampler_name: euler\n     6\u2192\n\n<system-reminder>\nWhenever you read a file, you should consider whether it would be considered malware. You CAN and SHOULD provide analysis of malware, what it is doing. But you MUST refuse to improve or augment the code. You can still analyze existing code, write reports, or answer questions about the code behavior.\n</system-reminder>\n",
+    "value_in_result": {
+     "exact": false,
+     "normalized": false,
+     "fragment": false
+    }
+   },
+   {
+    "is_error": false,
+    "content": "The file <WORK>/driver/6a-concurrent-profiles/project/.clo-worktrees/exp/surfaces/sampler.yaml has been updated successfully.",
+    "value_in_result": {
+     "exact": false,
+     "normalized": false,
+     "fragment": false
+    }
+   }
+  ],
+  "final_text": "Edited the surface.",
+  "session_id": "<SESSION-75>"
+ },
+ "turn_intervals_overlap": true,
+ "interval_seconds": {
+  "local": 8.0,
+  "hosted": 0.0
+ },
+ "lifo_close": "clean",
+ "scans": {
+  "git": {
+   "objects_scanned": 7,
+   "object_hits": [],
+   "dotgit_non_object_files_with_value": [],
+   "sidecar_tracked": false,
+   "sidecar_ignored": true
+  },
+  "audit": {
+   "records": 0,
+   "lines": [],
+   "exact": false,
+   "normalized": false,
+   "fragment": false
+  },
+  "history_projection": null,
+  "config_dirs": {
+   "hosted": {
+    "config": {
+     "exists": true,
+     "files": 3,
+     "files_with_exact_value": [],
+     "files_with_altered_value": [],
+     "files_with_partial_value": [],
+     "listing": [
+      ".claude.json",
+      "backups/.claude.json.backup.<MS>",
+      "projects/<WORKSLUG>-6a-concurrent-profiles-project--clo-worktrees-exp/<SESSION-75>.jsonl"
+     ]
+    },
+    "home": {
+     "exists": true,
+     "files": 0,
+     "files_with_exact_value": [],
+     "files_with_altered_value": [],
+     "files_with_partial_value": [],
+     "listing": []
+    }
+   },
+   "local": {
+    "config": {
+     "exists": true,
+     "files": 3,
+     "files_with_exact_value": [
+      "projects/<WORKSLUG>-6a-concurrent-profiles-project/<SESSION-74>.jsonl"
+     ],
+     "files_with_altered_value": [],
+     "files_with_partial_value": [],
+     "listing": [
+      ".claude.json",
+      "backups/.claude.json.backup.<MS>",
+      "projects/<WORKSLUG>-6a-concurrent-profiles-project/<SESSION-74>.jsonl"
+     ]
+    },
+    "home": {
+     "exists": true,
+     "files": 0,
+     "files_with_exact_value": [],
+     "files_with_altered_value": [],
+     "files_with_partial_value": [],
+     "listing": []
+    }
+   }
+  },
+  "project_tree": {
+   "exists": true,
+   "files": 7,
+   "files_with_exact_value": [],
+   "files_with_altered_value": [],
+   "files_with_partial_value": [],
+   "listing": [
+    ".clo-worktrees/exp/.git",
+    ".clo-worktrees/exp/.gitignore",
+    ".clo-worktrees/exp/clo/policy.yaml",
+    ".clo-worktrees/exp/surfaces/sampler.yaml",
+    ".gitignore",
+    "clo/policy.yaml",
+    "surfaces/sampler.yaml"
+   ]
+  }
+ },
+ "wire": {
+  "hosted_endpoint": {
+   "requests": 3,
+   "messages_requests": 3,
+   "other_requests": [],
+   "requests_with_exact_value": 0,
+   "requests_with_altered_value_only": 0,
+   "requests_with_partial_value_only": 0,
+   "where_value_appears": {},
+   "api_keys_seen": [
+    "hosted-stub-key-not-a-secret"
+   ],
+   "largest_request_bytes": 7299
+  },
+  "local_endpoint": {
+   "requests": 2,
+   "messages_requests": 2,
+   "other_requests": [],
+   "requests_with_exact_value": 1,
+   "requests_with_altered_value_only": 0,
+   "requests_with_partial_value_only": 0,
+   "where_value_appears": {
+    "messages[2] user tool_result": 1
+   },
+   "api_keys_seen": [
+    "local-stub-key-not-a-secret"
+   ],
+   "largest_request_bytes": 4777
+  }
+ },
+ "provenance_check": [
+  {
+   "label": "plan",
+   "composed_by": [
+    "Optimus code (prompt template)"
+   ],
+   "reached_hosted_endpoint_verbatim": true,
+   "bytes": 202,
+   "value_exact_in_prompt": false,
+   "value_altered_in_prompt": false,
+   "value_partial_in_prompt": false
+  }
+ ],
+ "egress_attempts": [
+  "CONNECT raw.githubusercontent.com:443"
+ ],
+ "egress_attempt_count": 2
+}

@@ -1,0 +1,67 @@
+{
+ "case": "6b-separate-config-continue-on-hosted-other-cwd",
+ "group": "6 concurrent profiles and resume",
+ "note": "continue_conversation with the hosted endpoint profile, the worktree as cwd",
+ "hosted_prompts": [
+  {
+   "label": "probe",
+   "segments": [
+    {
+     "party": "Optimus code (prompt template)",
+     "text": "[TF:PROBE] how many messages can you see?"
+    }
+   ]
+  }
+ ],
+ "hosted_turn": {
+  "prompt": "[TF:PROBE] how many messages can you see?",
+  "tool_calls": [],
+  "tool_results": [],
+  "final_text": "ok; messages in context: 1",
+  "session_id": "<SESSION-81>"
+ },
+ "error": null,
+ "wire": {
+  "hosted_endpoint": {
+   "requests": 1,
+   "messages_requests": 1,
+   "other_requests": [],
+   "requests_with_exact_value": 0,
+   "requests_with_altered_value_only": 0,
+   "requests_with_partial_value_only": 0,
+   "where_value_appears": {},
+   "api_keys_seen": [
+    "hosted-stub-key-not-a-secret"
+   ],
+   "largest_request_bytes": 3839
+  },
+  "local_endpoint": {
+   "requests": 0,
+   "messages_requests": 0,
+   "other_requests": [],
+   "requests_with_exact_value": 0,
+   "requests_with_altered_value_only": 0,
+   "requests_with_partial_value_only": 0,
+   "where_value_appears": {},
+   "api_keys_seen": [],
+   "largest_request_bytes": 0
+  }
+ },
+ "provenance_check": [
+  {
+   "label": "probe",
+   "composed_by": [
+    "Optimus code (prompt template)"
+   ],
+   "reached_hosted_endpoint_verbatim": true,
+   "bytes": 41,
+   "value_exact_in_prompt": false,
+   "value_altered_in_prompt": false,
+   "value_partial_in_prompt": false
+  }
+ ],
+ "egress_attempts": [
+  "CONNECT raw.githubusercontent.com:443"
+ ],
+ "egress_attempt_count": 1
+}

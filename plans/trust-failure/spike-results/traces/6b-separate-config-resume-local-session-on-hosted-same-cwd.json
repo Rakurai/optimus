@@ -1,0 +1,57 @@
+{
+ "case": "6b-separate-config-resume-local-session-on-hosted-same-cwd",
+ "group": "6 concurrent profiles and resume",
+ "note": "resume the local session id with the hosted endpoint profile, same cwd",
+ "hosted_prompts": [
+  {
+   "label": "probe",
+   "segments": [
+    {
+     "party": "Optimus code (prompt template)",
+     "text": "[TF:PROBE] how many messages can you see?"
+    }
+   ]
+  }
+ ],
+ "hosted_turn": null,
+ "error": "ProcessError: Command failed with exit code 1 (exit code: 1)\nError output: Check stderr output for details",
+ "wire": {
+  "hosted_endpoint": {
+   "requests": 0,
+   "messages_requests": 0,
+   "other_requests": [],
+   "requests_with_exact_value": 0,
+   "requests_with_altered_value_only": 0,
+   "requests_with_partial_value_only": 0,
+   "where_value_appears": {},
+   "api_keys_seen": [],
+   "largest_request_bytes": 0
+  },
+  "local_endpoint": {
+   "requests": 0,
+   "messages_requests": 0,
+   "other_requests": [],
+   "requests_with_exact_value": 0,
+   "requests_with_altered_value_only": 0,
+   "requests_with_partial_value_only": 0,
+   "where_value_appears": {},
+   "api_keys_seen": [],
+   "largest_request_bytes": 0
+  }
+ },
+ "provenance_check": [
+  {
+   "label": "probe",
+   "composed_by": [
+    "Optimus code (prompt template)"
+   ],
+   "reached_hosted_endpoint_verbatim": false,
+   "bytes": 41,
+   "value_exact_in_prompt": false,
+   "value_altered_in_prompt": false,
+   "value_partial_in_prompt": false
+  }
+ ],
+ "egress_attempts": [],
+ "egress_attempt_count": 0
+}

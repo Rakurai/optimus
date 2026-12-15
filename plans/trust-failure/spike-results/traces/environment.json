@@ -1,0 +1,14 @@
+{
+ "claude_agent_sdk": "0.1.48",
+ "bundled_cli": "2.1.71",
+ "python": "3.15.2",
+ "platform": "macOS-26.7.1-arm64-arm-64bit-Mach-O",
+ "totals": {
+  "hosted_endpoint_requests": 191,
+  "local_endpoint_requests": 74,
+  "egress_attempts": [
+   "CONNECT raw.githubusercontent.com:443"
+  ],
+  "egress_attempt_count": 93
+ }
+}

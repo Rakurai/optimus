@@ -1,0 +1,116 @@
+{
+ "case": "6b-separate-config-end-state",
+ "group": "6 concurrent profiles and resume",
+ "note": "what each config directory holds after the steps",
+ "hosted_prompts": [],
+ "scans": {
+  "git": {
+   "objects_scanned": 7,
+   "object_hits": [],
+   "dotgit_non_object_files_with_value": [],
+   "sidecar_tracked": false,
+   "sidecar_ignored": true
+  },
+  "audit": {
+   "records": 0,
+   "lines": [],
+   "exact": false,
+   "normalized": false,
+   "fragment": false
+  },
+  "history_projection": null,
+  "config_dirs": {
+   "local": {
+    "config": {
+     "exists": true,
+     "files": 3,
+     "files_with_exact_value": [
+      "projects/<WORKSLUG>-6b-separate-config-project/<SESSION-79>.jsonl"
+     ],
+     "files_with_altered_value": [],
+     "files_with_partial_value": [],
+     "listing": [
+      ".claude.json",
+      "backups/.claude.json.backup.<MS>",
+      "projects/<WORKSLUG>-6b-separate-config-project/<SESSION-79>.jsonl"
+     ]
+    },
+    "home": {
+     "exists": true,
+     "files": 0,
+     "files_with_exact_value": [],
+     "files_with_altered_value": [],
+     "files_with_partial_value": [],
+     "listing": []
+    }
+   },
+   "hosted": {
+    "config": {
+     "exists": true,
+     "files": 5,
+     "files_with_exact_value": [],
+     "files_with_altered_value": [],
+     "files_with_partial_value": [],
+     "listing": [
+      ".claude.json",
+      "backups/.claude.json.backup.<MS>",
+      "projects/<WORKSLUG>-6b-separate-config-project/<SESSION-82>.jsonl",
+      "projects/<WORKSLUG>-6b-separate-config-project/<SESSION-80>.jsonl",
+      "projects/<WORKSLUG>-6b-separate-config-project--clo-worktrees-exp/<SESSION-81>.jsonl"
+     ]
+    },
+    "home": {
+     "exists": true,
+     "files": 0,
+     "files_with_exact_value": [],
+     "files_with_altered_value": [],
+     "files_with_partial_value": [],
+     "listing": []
+    }
+   }
+  },
+  "project_tree": {
+   "exists": true,
+   "files": 7,
+   "files_with_exact_value": [],
+   "files_with_altered_value": [],
+   "files_with_partial_value": [],
+   "listing": [
+    ".clo-worktrees/exp/.git",
+    ".clo-worktrees/exp/.gitignore",
+    ".clo-worktrees/exp/clo/policy.yaml",
+    ".clo-worktrees/exp/surfaces/sampler.yaml",
+    ".gitignore",
+    "clo/policy.yaml",
+    "surfaces/sampler.yaml"
+   ]
+  }
+ },
+ "wire": {
+  "hosted_endpoint": {
+   "requests": 0,
+   "messages_requests": 0,
+   "other_requests": [],
+   "requests_with_exact_value": 0,
+   "requests_with_altered_value_only": 0,
+   "requests_with_partial_value_only": 0,
+   "where_value_appears": {},
+   "api_keys_seen": [],
+   "largest_request_bytes": 0
+  },
+  "local_endpoint": {
+   "requests": 0,
+   "messages_requests": 0,
+   "other_requests": [],
+   "requests_with_exact_value": 0,
+   "requests_with_altered_value_only": 0,
+   "requests_with_partial_value_only": 0,
+   "where_value_appears": {},
+   "api_keys_seen": [],
+   "largest_request_bytes": 0
+  }
+ },
+ "provenance_check": [],
+ "egress_attempts": [],
+ "egress_attempt_count": 0
+}

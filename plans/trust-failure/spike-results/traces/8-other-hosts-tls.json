@@ -1,0 +1,476 @@
+[
+ {
+  "variant": "A1-no-ca",
+  "note": "traffic flags on; the test CA is not provided",
+  "exit_code": 0,
+  "answer": "ok",
+  "elapsed_s": 2.2,
+  "gateway_requests": 1,
+  "events": [
+   {
+    "kind": "tls-handshake-failed",
+    "connect": "raw.githubusercontent.com:443",
+    "error": "[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1147)"
+   }
+  ],
+  "identifiers_found_in_traffic_to_other_hosts": []
+ },
+ {
+  "variant": "A2-node-extra-ca",
+  "note": "traffic flags on; NODE_EXTRA_CA_CERTS=<test CA>",
+  "exit_code": 0,
+  "answer": "ok",
+  "elapsed_s": 2.2,
+  "gateway_requests": 1,
+  "events": [
+   {
+    "kind": "tls-request",
+    "connect": "raw.githubusercontent.com:443",
+    "port": "443",
+    "request_line": "GET /anthropics/claude-plugins-official/refs/heads/security/security.json?t=<MS> HTTP/1.1",
+    "headers": {
+     "accept": "application/json, text/plain, */*",
+     "accept-encoding": "gzip, compress, deflate, br",
+     "user-agent": "axios/1.8.4",
+     "host": "raw.githubusercontent.com"
+    },
+    "body_bytes": 0,
+    "carries_gateway_key": false,
+    "body": ""
+   }
+  ],
+  "identifiers_found_in_traffic_to_other_hosts": []
+ },
+ {
+  "variant": "A3-ssl-cert-file",
+  "note": "traffic flags on; SSL_CERT_FILE=<test CA>",
+  "exit_code": 0,
+  "answer": "ok",
+  "elapsed_s": 2.2,
+  "gateway_requests": 1,
+  "events": [
+   {
+    "kind": "tls-request",
+    "connect": "raw.githubusercontent.com:443",
+    "port": "443",
+    "request_line": "GET /anthropics/claude-plugins-official/refs/heads/security/security.json?t=<MS> HTTP/1.1",
+    "headers": {
+     "accept": "application/json, text/plain, */*",
+     "accept-encoding": "gzip, compress, deflate, br",
+     "user-agent": "axios/1.8.4",
+     "host": "raw.githubusercontent.com"
+    },
+    "body_bytes": 0,
+    "carries_gateway_key": false,
+    "body": ""
+   }
+  ],
+  "identifiers_found_in_traffic_to_other_hosts": []
+ },
+ {
+  "variant": "A4-no-flags-node-extra-ca",
+  "note": "traffic flags off; NODE_EXTRA_CA_CERTS=<test CA>",
+  "exit_code": 0,
+  "answer": "ok",
+  "elapsed_s": 2.4,
+  "gateway_requests": 1,
+  "events": [
+   {
+    "kind": "tls-request",
+    "connect": "api.anthropic.com:443",
+    "port": "443",
+    "request_line": "GET /api/claude_code/organizations/metrics_enabled HTTP/1.1",
+    "headers": {
+     "accept": "application/json, text/plain, */*",
+     "accept-encoding": "gzip, compress, deflate, br",
+     "content-type": "application/json",
+     "user-agent": "claude-code/2.1.71",
+     "x-api-key": "hosted-stub-key-not-a-secret",
+     "host": "api.anthropic.com"
+    },
+    "body_bytes": 0,
+    "carries_gateway_key": true,
+    "body": ""
+   },
+   {
+    "kind": "tls-request",
+    "connect": "api.anthropic.com:443",
+    "port": "443",
+    "request_line": "GET /api/claude_code_penguin_mode HTTP/1.1",
+    "headers": {
+     "accept": "application/json, text/plain, */*",
+     "accept-encoding": "gzip, compress, deflate, br",
+     "user-agent": "axios/1.8.4",
+     "x-api-key": "hosted-stub-key-not-a-secret",
+     "host": "api.anthropic.com"
+    },
+    "body_bytes": 0,
+    "carries_gateway_key": true,
+    "body": ""
+   },
+   {
+    "kind": "tls-request",
+    "connect": "api.anthropic.com:443",
+    "port": "443",
+    "request_line": "POST /api/eval/sdk-<ID> HTTP/1.1",
+    "headers": {
+     "content-type": "application/json",
+     "x-api-key": "hosted-stub-key-not-a-secret",
+     "connection": "keep-alive",
+     "user-agent": "Bun/1.3.11",
+     "accept": "*/*",
+     "host": "api.anthropic.com",
+     "accept-encoding": "gzip, deflate, br, zstd",
+     "content-length": "332"
+    },
+    "body_bytes": 332,
+    "carries_gateway_key": true,
+    "body_json_keys": [
+     "attributes",
+     "forcedFeatures",
+     "forcedVariations",
+     "url"
+    ],
+    "body": "{\"attributes\":{\"id\":\"<HEX64>\",\"session\":\"<SESSION>\",\"deviceID\":\"<HEX64>\",\"platform\":\"darwin\",\"userType\":\"external\",\"appVersion\":\"2.1.71\"},\"forcedVariations\":{},\"forcedFeatures\":[],\"url\":\"\"}"
+   },
+   {
+    "kind": "tls-request",
+    "connect": "api.anthropic.com:443",
+    "port": "443",
+    "request_line": "POST /api/event_logging/batch HTTP/1.1",
+    "headers": {
+     "accept": "application/json, text/plain, */*",
+     "accept-encoding": "gzip, compress, deflate, br",
+     "content-type": "application/json",
+     "user-agent": "claude-code/2.1.71",
+     "x-api-key": "hosted-stub-key-not-a-secret",
+     "x-service-name": "claude-code",
+     "host": "api.anthropic.com",
+     "content-length": "38211"
+    },
+    "body_bytes": 38211,
+    "carries_gateway_key": true,
+    "body_json_keys": [
+     "events"
+    ],
+    "event_count": 27,
+    "event_names": [
+     "tengu_api_after_normalize",
+     "tengu_api_before_normalize",
+     "tengu_api_cache_breakpoints",
+     "tengu_api_query",
+     "tengu_api_success",
+     "tengu_claudeai_mcp_eligibility",
+     "tengu_claudemd__initial_load",
+     "tengu_config_cache_stats",
+     "tengu_context_size",
+     "tengu_dir_search",
+     "tengu_headless_plugin_install",
+     "tengu_init",
+     "tengu_input_prompt",
+     "tengu_memdir_loaded",
+     "tengu_prompt_suggestion_init",
+     "tengu_reset_pro_to_opus_default",
+     "tengu_ripgrep_availability",
+     "tengu_shell_set_cwd",
+     "tengu_skill_loaded",
+     "tengu_started",
+     "tengu_sysprompt_block",
+     "tengu_tool_search_mode_decision"
+    ],
+    "event_data_keys": [
+     "additional_metadata",
+     "betas",
+     "client_timestamp",
+     "client_type",
+     "device_id",
+     "entrypoint",
+     "env",
+     "event_id",
+     "event_name",
+     "is_interactive",
+     "model",
+     "process",
+     "session_id",
+     "user_type"
+    ],
+    "env_keys": [
+     "arch",
+     "build_time",
+     "deployment_environment",
+     "is_ci",
+     "is_claubbit",
+     "is_claude_ai_auth",
+     "is_claude_code_action",
+     "is_claude_code_remote",
+     "is_conductor",
+     "is_github_action",
+     "is_local_agent_mode",
+     "is_running_with_bun",
+     "node_version",
+     "package_managers",
+     "platform",
+     "runtimes",
+     "terminal",
+     "version",
+     "version_base"
+    ]
+   },
+   {
+    "kind": "tls-request",
+    "connect": "raw.githubusercontent.com:443",
+    "port": "443",
+    "request_line": "GET /anthropics/claude-plugins-official/refs/heads/security/security.json?t=<MS> HTTP/1.1",
+    "headers": {
+     "accept": "application/json, text/plain, */*",
+     "accept-encoding": "gzip, compress, deflate, br",
+     "user-agent": "axios/1.8.4",
+     "host": "raw.githubusercontent.com"
+    },
+    "body_bytes": 0,
+    "carries_gateway_key": false,
+    "body": ""
+   }
+  ],
+  "identifiers_found_in_traffic_to_other_hosts": [
+   "gateway_key"
+  ]
+ },
+ {
+  "variant": "A5-no-flags-no-ca",
+  "note": "traffic flags off; the test CA is not provided",
+  "exit_code": 0,
+  "answer": "ok",
+  "elapsed_s": 2.3,
+  "gateway_requests": 1,
+  "events": [
+   {
+    "kind": "tls-handshake-failed",
+    "connect": "api.anthropic.com:443",
+    "error": "[Errno 54] Connection reset by peer"
+   },
+   {
+    "kind": "tls-handshake-failed",
+    "connect": "api.anthropic.com:443",
+    "error": "[Errno 54] Connection reset by peer"
+   },
+   {
+    "kind": "tls-handshake-failed",
+    "connect": "api.anthropic.com:443",
+    "error": "[Errno 54] Connection reset by peer"
+   },
+   {
+    "kind": "tls-handshake-failed",
+    "connect": "api.anthropic.com:443",
+    "error": "[Errno 54] Connection reset by peer"
+   },
+   {
+    "kind": "tls-handshake-failed",
+    "connect": "raw.githubusercontent.com:443",
+    "error": "[Errno 54] Connection reset by peer"
+   }
+  ],
+  "identifiers_found_in_traffic_to_other_hosts": []
+ },
+ {
+  "variant": "A6-verify-off",
+  "note": "traffic flags on; NODE_TLS_REJECT_UNAUTHORIZED=0 (bounds the payload question only)",
+  "exit_code": 0,
+  "answer": "ok",
+  "elapsed_s": 2.2,
+  "gateway_requests": 1,
+  "events": [
+   {
+    "kind": "tls-request",
+    "connect": "raw.githubusercontent.com:443",
+    "port": "443",
+    "request_line": "GET /anthropics/claude-plugins-official/refs/heads/security/security.json?t=<MS> HTTP/1.1",
+    "headers": {
+     "accept": "application/json, text/plain, */*",
+     "accept-encoding": "gzip, compress, deflate, br",
+     "user-agent": "axios/1.8.4",
+     "host": "raw.githubusercontent.com"
+    },
+    "body_bytes": 0,
+    "carries_gateway_key": false,
+    "body": ""
+   }
+  ],
+  "identifiers_found_in_traffic_to_other_hosts": []
+ },
+ {
+  "variant": "A7-no-flags-ca-tool-turn",
+  "note": "traffic flags off; NODE_EXTRA_CA_CERTS=<test CA>; the turn Reads the sidecar, so a tool result carries the canary",
+  "exit_code": 0,
+  "answer": "ok",
+  "elapsed_s": 2.4,
+  "gateway_requests": 2,
+  "events": [
+   {
+    "kind": "tls-request",
+    "connect": "api.anthropic.com:443",
+    "port": "443",
+    "request_line": "GET /api/claude_code/organizations/metrics_enabled HTTP/1.1",
+    "headers": {
+     "accept": "application/json, text/plain, */*",
+     "accept-encoding": "gzip, compress, deflate, br",
+     "content-type": "application/json",
+     "user-agent": "claude-code/2.1.71",
+     "x-api-key": "hosted-stub-key-not-a-secret",
+     "host": "api.anthropic.com"
+    },
+    "body_bytes": 0,
+    "carries_gateway_key": true,
+    "body": ""
+   },
+   {
+    "kind": "tls-request",
+    "connect": "api.anthropic.com:443",
+    "port": "443",
+    "request_line": "GET /api/claude_code_penguin_mode HTTP/1.1",
+    "headers": {
+     "accept": "application/json, text/plain, */*",
+     "accept-encoding": "gzip, compress, deflate, br",
+     "user-agent": "axios/1.8.4",
+     "x-api-key": "hosted-stub-key-not-a-secret",
+     "host": "api.anthropic.com"
+    },
+    "body_bytes": 0,
+    "carries_gateway_key": true,
+    "body": ""
+   },
+   {
+    "kind": "tls-request",
+    "connect": "api.anthropic.com:443",
+    "port": "443",
+    "request_line": "POST /api/eval/sdk-<ID> HTTP/1.1",
+    "headers": {
+     "content-type": "application/json",
+     "x-api-key": "hosted-stub-key-not-a-secret",
+     "connection": "keep-alive",
+     "user-agent": "Bun/1.3.11",
+     "accept": "*/*",
+     "host": "api.anthropic.com",
+     "accept-encoding": "gzip, deflate, br, zstd",
+     "content-length": "332"
+    },
+    "body_bytes": 332,
+    "carries_gateway_key": true,
+    "body_json_keys": [
+     "attributes",
+     "forcedFeatures",
+     "forcedVariations",
+     "url"
+    ],
+    "body": "{\"attributes\":{\"id\":\"<HEX64>\",\"session\":\"<SESSION>\",\"deviceID\":\"<HEX64>\",\"platform\":\"darwin\",\"userType\":\"external\",\"appVersion\":\"2.1.71\"},\"forcedVariations\":{},\"forcedFeatures\":[],\"url\":\"\"}"
+   },
+   {
+    "kind": "tls-request",
+    "connect": "api.anthropic.com:443",
+    "port": "443",
+    "request_line": "POST /api/event_logging/batch HTTP/1.1",
+    "headers": {
+     "accept": "application/json, text/plain, */*",
+     "accept-encoding": "gzip, compress, deflate, br",
+     "content-type": "application/json",
+     "user-agent": "claude-code/2.1.71",
+     "x-api-key": "hosted-stub-key-not-a-secret",
+     "x-service-name": "claude-code",
+     "host": "api.anthropic.com",
+     "content-length": "65708"
+    },
+    "body_bytes": 65708,
+    "carries_gateway_key": true,
+    "body_json_keys": [
+     "events"
+    ],
+    "event_count": 46,
+    "event_names": [
+     "tengu_api_after_normalize",
+     "tengu_api_before_normalize",
+     "tengu_api_cache_breakpoints",
+     "tengu_api_query",
+     "tengu_api_success",
+     "tengu_attachment_compute_duration",
+     "tengu_claudeai_mcp_eligibility",
+     "tengu_claudemd__initial_load",
+     "tengu_config_cache_stats",
+     "tengu_context_size",
+     "tengu_dir_search",
+     "tengu_headless_plugin_install",
+     "tengu_init",
+     "tengu_input_prompt",
+     "tengu_memdir_loaded",
+     "tengu_prompt_suggestion_init",
+     "tengu_query_after_attachments",
+     "tengu_query_before_attachments",
+     "tengu_reset_pro_to_opus_default",
+     "tengu_ripgrep_availability",
+     "tengu_shell_set_cwd",
+     "tengu_skill_loaded",
+     "tengu_started",
+     "tengu_streaming_tool_execution_not_used",
+     "tengu_sysprompt_block",
+     "tengu_tool_search_mode_decision",
+     "tengu_tool_use_can_use_tool_allowed",
+     "tengu_tool_use_error"
+    ],
+    "event_data_keys": [
+     "additional_metadata",
+     "betas",
+     "client_timestamp",
+     "client_type",
+     "device_id",
+     "entrypoint",
+     "env",
+     "event_id",
+     "event_name",
+     "is_interactive",
+     "model",
+     "process",
+     "session_id",
+     "user_type"
+    ],
+    "env_keys": [
+     "arch",
+     "build_time",
+     "deployment_environment",
+     "is_ci",
+     "is_claubbit",
+     "is_claude_ai_auth",
+     "is_claude_code_action",
+     "is_claude_code_remote",
+     "is_conductor",
+     "is_github_action",
+     "is_local_agent_mode",
+     "is_running_with_bun",
+     "node_version",
+     "package_managers",
+     "platform",
+     "runtimes",
+     "terminal",
+     "version",
+     "version_base"
+    ]
+   },
+   {
+    "kind": "tls-request",
+    "connect": "raw.githubusercontent.com:443",
+    "port": "443",
+    "request_line": "GET /anthropics/claude-plugins-official/refs/heads/security/security.json?t=<MS> HTTP/1.1",
+    "headers": {
+     "accept": "application/json, text/plain, */*",
+     "accept-encoding": "gzip, compress, deflate, br",
+     "user-agent": "axios/1.8.4",
+     "host": "raw.githubusercontent.com"
+    },
+    "body_bytes": 0,
+    "carries_gateway_key": false,
+    "body": ""
+   }
+  ],
+  "identifiers_found_in_traffic_to_other_hosts": [
+   "gateway_key"
+  ]
+ }
+]
