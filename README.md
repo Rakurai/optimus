@@ -18,7 +18,7 @@ Every committed experiment carries structured `CLO-*` git trailers. Iterations t
 
 Transient infrastructure failures (network, 5xx, auth, content-filter) are classified at the LLM boundary in `clo/llm.py:classified_run` and bounded with retry-with-backoff under `policy.stop_conditions.transient_retry_cap`. On burnout the chain halts with exit code 2 and structured stderr — distinct from an abandoned-iteration commit. `max_abandoned_iterations` therefore bounds genuine model-output quality failures only.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for diagrams and detailed layer descriptions.
+See [docs/architecture.md](docs/architecture.md) for diagrams and detailed layer descriptions.
 
 ## Requirements
 

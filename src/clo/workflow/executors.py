@@ -463,7 +463,7 @@ async def failure_evaluator_executor(
       to the run loop as a workflow terminal (ADR-0010). This is
       workflow-external burnout (the repair counter is workflow state,
       not Role state) so the envelope is constructed inline rather than
-      on the spec — see CONTEXT.md §"Role-internal vs workflow-external
+      on the spec — see docs/GLOSSARY.md §"Role-internal vs workflow-external
       burnout" / PRD #19.
     * ``repair_target == "revise"`` → :class:`FailureEvalOutput` yielded
       to the run loop as a workflow terminal.

@@ -98,7 +98,7 @@ response against `response_format`. `BasePlatformAdapter` returns
   `messages[system]` + `messages[user]`; Claude CLI `--system-prompt` + body).
 - **Skills cross as `SkillSpec`, not `agent_framework.Skill`.** The framework
   owns the protocol so non-`agent_framework` runners aren't forced to import it.
-  See [CONTEXT.md § Skills](../../CONTEXT.md) for the Shape 1 / Shape 2 split
+  See [GLOSSARY.md § Skills](../GLOSSARY.md) for the Shape 1 / Shape 2 split
   and the namespaced `harness_alias` convention.
 - **Runners receive `IterationContext`, not a narrower wrapper.** Same context
   type every other adapter hook receives. Runners legitimately read
@@ -187,6 +187,6 @@ response against `response_format`. `BasePlatformAdapter` returns
   Subprocess runners get their own tests at the runner-module level.
 - **`agents/*.py` is no longer a per-Role wrapper layer.** Only
   `factory.py`, `proposer_critic.py`, `prompts.py`, and `context.py`
-  remain — see [ARCHITECTURE.md § Agents](../ARCHITECTURE.md).
+  remain — see [architecture.md § Agents](../architecture.md).
 - **`docs/runner.PRD.md`** captured the design space; the seam now lives
   in `src/clo/role_runner.py`.
