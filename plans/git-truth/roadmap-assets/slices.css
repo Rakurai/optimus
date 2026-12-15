@@ -1,0 +1,104 @@
+/* Slice × module view · roadmap-assets v1 (optional module)
+   Load only when the roadmap has a .features section and .touches lists, after roadmap.css.
+   Depends on roadmap.css variables (--bg --surface --text --muted --faint --accent
+   --n-600/700/800 --a-* --r --label); it defines none of its own.
+   Static: .features is a plain list and each slice's .touches list reads in the route.
+   With slices.js: the list becomes a matrix built from those same lists. */
+.features{grid-column:1/-1}
+.features>ol{margin:0;padding-left:18px;columns:2 220px;font-size:14px;color:var(--muted)}
+.features>ol>li[data-excluded]::after{content:" · outside this feature";color:var(--faint)}
+.features.has-matrix>ol{display:none}
+
+.slice>.touches{position:relative;list-style:none;margin:12px 0 0;padding:0 0 0 var(--label);display:grid;gap:3px;font-size:13px;color:var(--muted);max-width:76ch}
+.slice>.touches::before{content:"By module";position:absolute;left:0;top:.3em;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);line-height:1.4}
+.parallel .slice>.touches{padding-left:0}
+.parallel .slice>.touches::before{position:static;display:block}
+
+.mx-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:14px}
+.mx-hint{font-size:13px;color:var(--muted);margin-right:auto;max-width:60ch}
+.mx-nav{font:inherit;font-size:13px;color:var(--text);background:transparent;border:1px solid var(--n-700);border-radius:var(--r);padding:5px 12px;cursor:pointer}
+.mx-nav:hover{background:color-mix(in srgb,var(--text) 7%,transparent)}
+.mx-nav:active{background:color-mix(in srgb,var(--text) 14%,transparent)}
+.mx-nav:disabled{opacity:.45;cursor:default;background:transparent}
+.mx-scroll{overflow-x:auto;overscroll-behavior-x:contain;cursor:grab;padding-bottom:8px;scrollbar-color:var(--n-700) transparent;
+  -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
+.mx-scroll.at-end{-webkit-mask-image:none;mask-image:none}
+.mx-scroll.dragging{cursor:grabbing;user-select:none}
+.mx-scroll:focus-visible{outline-offset:4px}
+.mx-grid{display:grid;width:max-content;column-gap:6px;padding-right:40px}
+
+/* row labels */
+.mx-rh{position:sticky;left:0;z-index:3;display:flex;align-items:center;min-height:44px;padding:0 16px 0 0;font-size:13px;background:var(--bg);
+  background-image:linear-gradient(to right,color-mix(in srgb,var(--text) 7%,transparent),transparent) ;background-size:100% 1px;background-position:bottom;background-repeat:no-repeat}
+.mx-rh.out{color:var(--faint)}
+.mx-rh.sec{min-height:34px;align-items:flex-end;padding-bottom:6px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);background-image:none}
+.mx-rh.top{background-image:none}
+.mx-rh.foot{align-items:flex-start;padding-top:12px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);background-image:none}
+
+/* group row: independent work, horizon */
+.mx-g{position:relative;align-self:end;margin:0 2px 8px;padding-bottom:6px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--text);
+  background:linear-gradient(var(--n-600),var(--n-600)) no-repeat bottom/100% 1px}
+.mx-g::before,.mx-g::after{content:"";position:absolute;bottom:0;width:1px;height:6px;background:var(--n-600)}
+.mx-g::before{left:0}.mx-g::after{right:0}
+
+/* column band + spine */
+.mx-c,.mx-hc,.mx-fc{position:relative;background:color-mix(in srgb,var(--text) 3%,transparent)}
+.mx-c{display:flex;min-height:44px;padding:5px 10px;
+  background-image:linear-gradient(color-mix(in srgb,var(--text) 6%,transparent),color-mix(in srgb,var(--text) 6%,transparent));background-size:100% 1px;background-position:bottom;background-repeat:no-repeat}
+.mx-c::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--n-800)}
+.mx-col-delivered.mx-c::before{background:var(--a-700)}
+.mx-col-tentative.mx-c::before{background:repeating-linear-gradient(to bottom,var(--n-700) 0 4px,transparent 4px 9px)}
+.mx-c.out{background-color:color-mix(in srgb,var(--text) 1.5%,transparent);background-image:repeating-linear-gradient(135deg,transparent 0 7px,color-mix(in srgb,var(--text) 8%,transparent) 7px 8px)}
+.mx-c.out::before,.mx-c.sec::before{display:none}
+.mx-c.sec{min-height:34px;background:transparent}
+.mx-sel{background-color:color-mix(in srgb,var(--accent) 9%,transparent)}
+.mx-col-next:not(.out):not(.sec){background-color:color-mix(in srgb,var(--accent) 6%,var(--surface))}
+
+/* header cells */
+.mx-hc{display:flex;flex-direction:column;gap:6px;padding:10px 10px 12px;border-radius:var(--r) var(--r) 0 0}
+.mx-hb{all:unset;display:flex;flex-direction:column;gap:4px;cursor:pointer;border-radius:4px}
+.mx-hb:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.mx-k{font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.mx-col-active .mx-k,.mx-col-next .mx-k,.mx-col-authorized .mx-k{color:var(--a-300)}
+.mx-ti{font-size:13.5px;font-weight:500;line-height:1.25;color:var(--text);text-wrap:balance}
+.mx-hb:hover .mx-ti{color:var(--a-200)}
+.mx-hb[aria-expanded=true] .mx-ti{font-size:16px}
+.mx-aw{font-size:11.5px;color:var(--muted);line-height:1.35}
+.mx-aw::before{content:"";display:inline-block;width:7px;height:7px;margin-right:6px;border:1.5px solid var(--accent);transform:rotate(45deg) translateY(-1px)}
+.mx-why{font-size:12.5px;line-height:1.45;color:var(--muted);text-wrap:pretty}
+.mx-jump{font-size:12px}
+.mx-col-spike .mx-hb{align-items:center}
+.mx-col-spike .mx-hb[aria-expanded=false] .mx-ti{writing-mode:vertical-rl;transform:rotate(180deg);font-size:12px;color:var(--muted)}
+.mx-col-spike .mx-hb[aria-expanded=false] .mx-k{display:none}
+
+/* footer cells */
+.mx-fc{min-height:18px;padding:10px 10px 12px;border-radius:0 0 var(--r) var(--r);font-size:12.5px;line-height:1.45;color:var(--a-300)}
+.mx-fl{display:block;font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--faint);margin-bottom:3px}
+
+/* blocks: one per touched module, joined vertically when adjacent */
+.mx-b{position:relative;z-index:1;flex:1;min-height:32px;border-radius:6px;padding:7px 9px;font-size:12.5px;line-height:1.4;cursor:pointer}
+.mx-b.jt{margin-top:-5px;border-top-left-radius:0;border-top-right-radius:0}
+.mx-b.jb{margin-bottom:-5px;border-bottom-left-radius:0;border-bottom-right-radius:0}
+.mx-col-delivered .mx-b{background:var(--a-700);color:var(--a-200)}
+.mx-col-active .mx-b,.mx-col-authorized .mx-b{background:var(--a-800);color:var(--a-200);box-shadow:inset 1px 0 0 var(--accent),inset -1px 0 0 var(--accent)}
+.mx-col-active .mx-b:not(.jt),.mx-col-authorized .mx-b:not(.jt){box-shadow:inset 1px 0 0 var(--accent),inset -1px 0 0 var(--accent),inset 0 1px 0 var(--accent)}
+.mx-col-active .mx-b:not(.jb),.mx-col-authorized .mx-b:not(.jb){box-shadow:inset 1px 0 0 var(--accent),inset -1px 0 0 var(--accent),inset 0 -1px 0 var(--accent)}
+.mx-col-active .mx-b:not(.jt):not(.jb),.mx-col-authorized .mx-b:not(.jt):not(.jb){box-shadow:inset 0 0 0 1px var(--accent)}
+.mx-col-proposed .mx-b{background:var(--n-800);color:var(--text)}
+.mx-col-next .mx-b{background:color-mix(in srgb,var(--accent) 30%,var(--surface));color:var(--text)}
+.mx-col-tentative .mx-b{background:var(--bg);color:var(--muted);border:1px dashed var(--n-600)}
+.mx-col-tentative .mx-b.jt{border-top:0}
+.mx-col-tentative .mx-b.jb{border-bottom:0}
+.mx-col-spike .mx-b{flex:none;align-self:center;margin:0 auto;width:14px;min-height:14px;height:14px;padding:0;border-radius:2px;background:var(--bg);border:1.5px solid var(--muted);box-shadow:none}
+.mx-col-spike.mx-sel .mx-b{width:auto;height:auto;min-height:32px;flex:1;padding:7px 9px;border-style:dashed;color:var(--muted)}
+.mx-b:hover{filter:brightness(1.12)}
+
+/* horizon column */
+.mx-hz{position:relative;display:flex;justify-content:center}
+.mx-hz::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px dashed var(--n-600)}
+.mx-hz.head{align-items:flex-start;padding-top:10px}
+.mx-hz.head span{position:relative;writing-mode:vertical-rl;transform:rotate(180deg);font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--text);background:var(--bg);padding:6px 0}
+
+@media print{.features.has-matrix>ol{display:block}.mx{display:none}}
+
+.roadmap[data-scale=project] .features>ol>li[data-excluded]::after{content:" · outside this project"}
