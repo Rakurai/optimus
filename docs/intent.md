@@ -1,0 +1,25 @@
+# Project intent
+
+`clo` improves an LLM-based plugin toward a measurable goal without a human in the loop for each change. Its defining behavior is a closed experiment loop: propose a change to the plugin, run it, evaluate the result against the goal metric, and keep or discard the change, with every outcome recorded in Git.
+
+## Users and representative use
+
+The users are engineers who own an LLM-based plugin (a prompt-and-config pipeline such as an invoice extractor, an agent pipeline, or a media-generation workflow) and have a way to score its output. They declare which files an agent may change (the optimization surface), supply a runner that executes the plugin and an evaluator that scores it, and start an optimization run. They return to a branch of committed experiments, each with its hypothesis, metric movement and lesson, and apply the best result to their plugin.
+
+## Outcome
+
+A run produces a reviewable, resumable lineage of experiments on a dedicated branch. Each iteration ends in exactly one of three recorded outcomes: success (the metric moved and the lesson is recorded), revise (a negative result worth remembering), or abandoned (the model produced unusable output and the iteration is marked, not counted against the iteration budget). The engineer can stop at any point without losing work, and the best experiment is derived from history at read time.
+
+## Boundaries
+
+- Agents may change only files declared in the optimization surface. This boundary holds regardless of adapter.
+- The plugin owner owns the goal: evaluation is expressed in the plugin's business metric, not code aesthetics.
+- `clo` is a single-branch, sequential optimizer. It holds no memory beyond Git history and the previous iteration's outcome.
+- Platform-specific plugin execution belongs to adapters. The framework supplies primitives and leaves policy to adapters.
+- Cost and token-budget enforcement are outside the framework.
+
+## Direction and open questions
+
+Optimus is intended as the executor primitive of a larger system: a meta-layer would choose which research directions to run across branches, and a knowledge graph would carry transferable understanding between problems. That direction is working material, not an approved design. The open questions, ranked by definition risk, are in the meta-layer discussion draft. Whether and when the meta-layer becomes a feature is a project-planning decision.
+
+Unsettled for planning: the sequence of the next features, whether the Claude Agent SDK harness replaces the current role-runner stack (see the research draft), and which adapters are first-class.
