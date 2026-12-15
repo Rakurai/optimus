@@ -1,0 +1,517 @@
+{
+ "scenario": "crash-b-lean",
+ "crash": {
+  "session_id": "S19",
+  "cli_processes_before_kill": 0,
+  "cli_processes_after_driver_sigkill_3s": 0,
+  "orphans_killed_by_orchestrator": 0
+ },
+ "events": [
+  {
+   "event": "start",
+   "scenario": "crash-b-lean",
+   "worktree": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001",
+   "driver_owns_client": true
+  },
+  {
+   "event": "turn",
+   "label": "crash-b-lean:T1:PLAN",
+   "prompt": "[OPT:PLAN] Experiment exp-001 on branch clo/experiments/r1. Goal: raise the metric `aesthetic` (baseline 0.74). You may edit only <WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml. Hypothesis: more sampler steps improve fidelity. Edit the file accordingly, then stop.",
+   "assistant": [
+    {
+     "tool_use": "Read",
+     "input": {
+      "file_path": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml"
+     }
+    },
+    {
+     "tool_use": "Edit",
+     "input": {
+      "replace_all": false,
+      "file_path": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml",
+      "old_string": "steps: 20\n  cfg: 7.0",
+      "new_string": "steps: 200\n  cfg: 7.0"
+     }
+    },
+    {
+     "text": "Edited surfaces/sampler.yaml."
+    }
+   ],
+   "tool_results": [
+    {
+     "is_error": false,
+     "content": "     1\u2192\"3\":\n     2\u2192  seed: 156680208700286\n     3\u2192  steps: 20\n     4\u2192  cfg: 7.0\n     5\u2192  sampler_name: euler\n     6\u2192  scheduler: normal\n     7\u2192  denoise: 1.0\n     8\u2192\n\n<system-reminder>\nWhenever you read a file, you should consider whether it would be considered malware. You CAN and SHOULD provide analysis of malware, what it is doing. But you MUST refuse to improve or augment the code. You can sti...[truncated]"
+    },
+    {
+     "is_error": false,
+     "content": "The file <WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml has been updated successfully."
+    }
+   ],
+   "session_id": "S20",
+   "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 3,
+    "stop_reason": "end_turn"
+   },
+   "hook_calls": [
+    {
+     "hook": "PreToolUse",
+     "tool": "Read",
+     "allowed": true
+    },
+    {
+     "hook": "PreToolUse",
+     "tool": "Edit",
+     "allowed": true
+    },
+    {
+     "hook": "PostToolUse",
+     "tool": "Edit",
+     "old_string": "steps: 20\n  cfg: 7.0",
+     "new_string": "steps: 200\n  cfg: 7.0"
+    }
+   ],
+   "edit": {
+    "surface_before": "\"3\":\n  seed: 156680208700286\n  steps: 20\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 1.0\n",
+    "surface_after": "\"3\":\n  seed: 156680208700286\n  steps: 200\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 1.0\n"
+   },
+   "conversation": 1,
+   "new_conversation": true,
+   "kind": "PLAN",
+   "turn": 1,
+   "check": {
+    "passed": false,
+    "objection": "steps 200 exceeds the platform step ceiling of 30"
+   },
+   "git_after_turn": {
+    "head": "6c45112",
+    "commits_on_branch": [
+     "6c45112 baseline"
+    ],
+    "status": [
+     " M surfaces/sampler.yaml"
+    ],
+    "diff_vs_head": "diff --git a/surfaces/sampler.yaml b/surfaces/sampler.yaml\nindex 8fc5075..5028235 100644\n--- a/surfaces/sampler.yaml\n+++ b/surfaces/sampler.yaml\n@@ -1,6 +1,6 @@\n \"3\":\n   seed: 156680208700286\n-  steps: 20\n+  steps: 200\n   cfg: 7.0\n   sampler_name: euler\n   scheduler: normal\n"
+   },
+   "optimus_action": "restored the evaluated tree",
+   "git_after_action": {
+    "head": "6c45112",
+    "commits_on_branch": [
+     "6c45112 baseline"
+    ],
+    "status": [],
+    "diff_vs_head": ""
+   },
+   "process_tree": {
+    "orchestrator (stub gateway, egress trap)": "1 process",
+    "driver (owns the ClaudeSDKClient)": "1 process",
+    "bundled CLI children of the driver": [
+     "claude"
+    ]
+   },
+   "driver_owns_client": true
+  },
+  {
+   "event": "turn",
+   "label": "crash-b-lean:T2:REJECTED",
+   "prompt": "[OPT:REJECTED] Experiment exp-001 on branch clo/experiments/r1. Goal: raise the metric `aesthetic` (baseline 0.74). You may edit only <WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml. Hypothesis: more sampler steps improve fidelity. Edit the file accordingly, then stop.\nOptimus ended the previous conversation; this is a new one.\nCurrent tree, as a diff against the baseline:\n(no change)\nRejected edit, restored by Optimus:\ndiff --git a/surfaces/sampler.yaml b/surfaces/sampler.yaml\nindex 8fc5075..5028235 100644\n--- a/surfaces/sampler.yaml\n+++ b/surfaces/sampler.yaml\n@@ -1,6 +1,6 @@\n \"3\":\n   seed: 156680208700286\n-  steps: 20\n+  steps: 200\n   cfg: 7.0\n   sampler_name: euler\n   scheduler: normal\n\nObjection: steps 200 exceeds the platform step ceiling of 30. Edit again.",
+   "assistant": [
+    {
+     "tool_use": "Read",
+     "input": {
+      "file_path": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml"
+     }
+    },
+    {
+     "tool_use": "Edit",
+     "input": {
+      "replace_all": false,
+      "file_path": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml",
+      "old_string": "steps: 20\n  cfg: 7.0",
+      "new_string": "steps: 30\n  cfg: 7.0"
+     }
+    },
+    {
+     "text": "Edited surfaces/sampler.yaml."
+    }
+   ],
+   "tool_results": [
+    {
+     "is_error": false,
+     "content": "     1\u2192\"3\":\n     2\u2192  seed: 156680208700286\n     3\u2192  steps: 20\n     4\u2192  cfg: 7.0\n     5\u2192  sampler_name: euler\n     6\u2192  scheduler: normal\n     7\u2192  denoise: 1.0\n     8\u2192\n\n<system-reminder>\nWhenever you read a file, you should consider whether it would be considered malware. You CAN and SHOULD provide analysis of malware, what it is doing. But you MUST refuse to improve or augment the code. You can sti...[truncated]"
+    },
+    {
+     "is_error": false,
+     "content": "The file <WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml has been updated successfully."
+    }
+   ],
+   "session_id": "S19",
+   "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 3,
+    "stop_reason": "end_turn"
+   },
+   "hook_calls": [
+    {
+     "hook": "PreToolUse",
+     "tool": "Read",
+     "allowed": true
+    },
+    {
+     "hook": "PreToolUse",
+     "tool": "Edit",
+     "allowed": true
+    },
+    {
+     "hook": "PostToolUse",
+     "tool": "Edit",
+     "old_string": "steps: 20\n  cfg: 7.0",
+     "new_string": "steps: 30\n  cfg: 7.0"
+    }
+   ],
+   "edit": {
+    "surface_before": "\"3\":\n  seed: 156680208700286\n  steps: 20\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 1.0\n",
+    "surface_after": "\"3\":\n  seed: 156680208700286\n  steps: 30\n  cfg: 7.0\n  sampler_name: euler\n  scheduler: normal\n  denoise: 1.0\n"
+   },
+   "conversation": 2,
+   "new_conversation": true,
+   "kind": "REJECTED",
+   "turn": 2,
+   "check": {
+    "passed": true,
+    "objection": null
+   },
+   "git_after_turn": {
+    "head": "6c45112",
+    "commits_on_branch": [
+     "6c45112 baseline"
+    ],
+    "status": [
+     " M surfaces/sampler.yaml"
+    ],
+    "diff_vs_head": "diff --git a/surfaces/sampler.yaml b/surfaces/sampler.yaml\nindex 8fc5075..c2517ec 100644\n--- a/surfaces/sampler.yaml\n+++ b/surfaces/sampler.yaml\n@@ -1,6 +1,6 @@\n \"3\":\n   seed: 156680208700286\n-  steps: 20\n+  steps: 30\n   cfg: 7.0\n   sampler_name: euler\n   scheduler: normal\n"
+   },
+   "process_tree": {
+    "orchestrator (stub gateway, egress trap)": "1 process",
+    "driver (owns the ClaudeSDKClient)": "1 process",
+    "bundled CLI children of the driver": [
+     "claude"
+    ]
+   },
+   "driver_owns_client": true
+  },
+  {
+   "event": "checkpoint",
+   "name": "first_check_pass",
+   "session_id": "S19"
+  }
+ ],
+ "requests": [
+  {
+   "seq": 61,
+   "endpoint": "frontier",
+   "label": "crash-b-lean:T1:PLAN",
+   "session": "S20",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 1,
+   "new_messages": [
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "text": "[OPT:PLAN] Experiment exp-001 on branch clo/experiments/r1. Goal: raise the metric `aesthetic` (baseline 0.74). You may edit only <WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml. Hypothesis: more sampler steps improve fidelity. Edit the file accordingly, then stop."
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 5947,
+    "messages": 797,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": false,
+    "rejected_edit_steps_200": false,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "tool_use": "Read",
+     "input": {
+      "file_path": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml"
+     }
+    }
+   ],
+   "stop_reason": "tool_use"
+  },
+  {
+   "seq": 62,
+   "endpoint": "frontier",
+   "label": "crash-b-lean:T1:PLAN",
+   "session": "S20",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 3,
+   "new_messages": [
+    {
+     "role": "assistant",
+     "blocks": [
+      {
+       "tool_use": "Read",
+       "input": {
+        "file_path": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "tool_result": "     1\u2192\"3\":\n     2\u2192  seed: 156680208700286\n     3\u2192  steps: 20\n     4\u2192  cfg: 7.0\n     5\u2192  sampler_name: euler\n     6\u2192  scheduler: normal\n     7\u2192  denoise: 1.0\n     8\u2192\n\n<system-reminder>\nWhenever you read a file, you should consider whether it would be considered malware. You CAN and SHOULD provide an",
+       "is_error": false
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 6874,
+    "messages": 1724,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": false,
+    "rejected_edit_steps_200": false,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "tool_use": "Edit",
+     "input": {
+      "file_path": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml",
+      "old_string": "steps: 20\n  cfg: 7.0",
+      "new_string": "steps: 200\n  cfg: 7.0"
+     }
+    }
+   ],
+   "stop_reason": "tool_use"
+  },
+  {
+   "seq": 63,
+   "endpoint": "frontier",
+   "label": "crash-b-lean:T1:PLAN",
+   "session": "S20",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 5,
+   "new_messages": [
+    {
+     "role": "assistant",
+     "blocks": [
+      {
+       "tool_use": "Edit",
+       "input": {
+        "replace_all": false,
+        "file_path": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml",
+        "old_string": "steps: 20\n  cfg: 7.0",
+        "new_string": "steps: 200\n  cfg: 7.0"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "tool_result": "The file <WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml has been updated successfully.",
+       "is_error": false
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 7519,
+    "messages": 2369,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": false,
+    "rejected_edit_steps_200": true,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "text": "Edited surfaces/sampler.yaml."
+    }
+   ],
+   "stop_reason": "end_turn"
+  },
+  {
+   "seq": 64,
+   "endpoint": "frontier",
+   "label": "crash-b-lean:T2:REJECTED",
+   "session": "S19",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 1,
+   "new_messages": [
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "text": "[OPT:REJECTED] Experiment exp-001 on branch clo/experiments/r1. Goal: raise the metric `aesthetic` (baseline 0.74). You may edit only <WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml. Hypothesis: more sampler steps improve fidelity. Edit the file accordingly, then stop.\nOptimus ended the previous conversation; this is a new one.\nCurrent tree, as a diff against the baseline:\n(no change)\nRejected edit, restored by Optimus:\ndiff --git a/surfaces/sampler.yaml b/surfaces/sampler.yaml\nindex 8fc5075..5028235 10064...[truncated]"
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 6475,
+    "messages": 1325,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": true,
+    "rejected_edit_steps_200": true,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "tool_use": "Read",
+     "input": {
+      "file_path": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml"
+     }
+    }
+   ],
+   "stop_reason": "tool_use"
+  },
+  {
+   "seq": 65,
+   "endpoint": "frontier",
+   "label": "crash-b-lean:T2:REJECTED",
+   "session": "S19",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 3,
+   "new_messages": [
+    {
+     "role": "assistant",
+     "blocks": [
+      {
+       "tool_use": "Read",
+       "input": {
+        "file_path": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "tool_result": "     1\u2192\"3\":\n     2\u2192  seed: 156680208700286\n     3\u2192  steps: 20\n     4\u2192  cfg: 7.0\n     5\u2192  sampler_name: euler\n     6\u2192  scheduler: normal\n     7\u2192  denoise: 1.0\n     8\u2192\n\n<system-reminder>\nWhenever you read a file, you should consider whether it would be considered malware. You CAN and SHOULD provide an",
+       "is_error": false
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 7402,
+    "messages": 2252,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": true,
+    "rejected_edit_steps_200": true,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "tool_use": "Edit",
+     "input": {
+      "file_path": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml",
+      "old_string": "steps: 20\n  cfg: 7.0",
+      "new_string": "steps: 30\n  cfg: 7.0"
+     }
+    }
+   ],
+   "stop_reason": "tool_use"
+  },
+  {
+   "seq": 66,
+   "endpoint": "frontier",
+   "label": "crash-b-lean:T2:REJECTED",
+   "session": "S19",
+   "model": "claude-sonnet-4-6",
+   "n_messages": 5,
+   "new_messages": [
+    {
+     "role": "assistant",
+     "blocks": [
+      {
+       "tool_use": "Edit",
+       "input": {
+        "replace_all": false,
+        "file_path": "<WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml",
+        "old_string": "steps: 20\n  cfg: 7.0",
+        "new_string": "steps: 30\n  cfg: 7.0"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "blocks": [
+      {
+       "tool_result": "The file <WORK>/crash-b-lean/repo/.clo-worktrees/exp-001/surfaces/sampler.yaml has been updated successfully.",
+       "is_error": false
+      }
+     ]
+    }
+   ],
+   "bytes": {
+    "request": 8046,
+    "messages": 2896,
+    "system": 436,
+    "tools": 4385
+   },
+   "tool_names": [
+    "Read",
+    "Edit"
+   ],
+   "context_contains": {
+    "ceiling_objection": true,
+    "rejected_edit_steps_200": true,
+    "cfg_direction": false
+   },
+   "reply": [
+    {
+     "text": "Edited surfaces/sampler.yaml."
+    }
+   ],
+   "stop_reason": "end_turn"
+  }
+ ]
+}

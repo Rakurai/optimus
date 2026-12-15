@@ -1,0 +1,27 @@
+{
+ "scenario": "crash-a--resume-fresh-checkout",
+ "events": [
+  {
+   "event": "start",
+   "scenario": "resume-fresh-checkout",
+   "worktree": "<WORK>/crash-a/fresh-checkout",
+   "git_at_restart": {
+    "head": "6c45112",
+    "commits_on_branch": [
+     "6c45112 baseline"
+    ],
+    "status": [],
+    "diff_vs_head": ""
+   },
+   "driver_owns_client": true
+  },
+  {
+   "event": "restart_error",
+   "error_type": "ProcessError",
+   "error": "Command failed with exit code 1 (exit code: 1)\nError output: Check stderr output for details",
+   "cli_stderr": [],
+   "cli_direct_stderr": "No conversation found with session ID: S16"
+  }
+ ],
+ "requests": []
+}
