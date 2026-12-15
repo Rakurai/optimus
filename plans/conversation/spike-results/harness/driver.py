@@ -359,6 +359,16 @@ async def run_experiment(
         turn_no += 1
         label = f"{session.args.scenario}:T{turn_no}:{kind}"
         record = await design.turn(kind, label, worktree)
+        denials = sum(1 for h in record["hook_calls"] if h.get("allowed") is False)
+        if session.args.count_hook_denials and denials:
+            checks += denials
+            record["hook_denials_counted_as_check_rejections"] = denials
+            if checks > session.args.check_cap:
+                record["kind"] = kind
+                record["turn"] = turn_no
+                events.emit("turn", **record)
+                events.emit("abandoned", reason="proposer_check_burnout (hook denials counted)")
+                return
         result = wl.check(worktree)
         record["kind"] = kind
         record["turn"] = turn_no
@@ -375,7 +385,7 @@ async def run_experiment(
             record["git_after_action"] = wl.git_state(worktree)
             events.emit("turn", **record)
             checks += 1
-            if checks > CHECK_CAP:
+            if checks > session.args.check_cap:
                 events.emit("abandoned", reason="proposer_check_burnout")
                 return
             kind = "REJECTED"
@@ -648,6 +658,8 @@ def main() -> None:
     parser.add_argument("--config-dir", type=Path, required=True)
     parser.add_argument("--home", type=Path, required=True)
     parser.add_argument("--session-id")
+    parser.add_argument("--check-cap", type=int, default=CHECK_CAP)
+    parser.add_argument("--count-hook-denials", action="store_true")
     args = parser.parse_args()
     for var in ("CLAUDECODE",):
         os.environ.pop(var, None)
