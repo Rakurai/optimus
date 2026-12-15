@@ -22,4 +22,6 @@ A run produces a reviewable, resumable lineage of experiments on a dedicated bra
 
 Optimus is intended as the executor primitive of a larger system: a meta-layer would choose which research directions to run across branches, and a knowledge graph would carry transferable understanding between problems. That direction is working material, not an approved design. The open questions, ranked by definition risk, are in the meta-layer discussion draft. Whether and when the meta-layer becomes a feature is a project-planning decision.
 
-Unsettled for planning: the sequence of the next features, whether the Claude Agent SDK harness replaces the current role-runner stack (see the research draft), and which adapters are first-class.
+Settled direction: the Claude Agent SDK becomes the sole agent runtime and replaces the Microsoft Agent Framework agent layer. Local and hosted models are reached through SDK-compatible deployment configuration, and endpoint selection follows the design's conversation and confidentiality boundaries. A live conversation may carry context across edits and feedback, but every result the engineer relies on stays recoverable from Git after the session ends. The number of agents, their responsibilities, conversation lifetimes, tools and adapter interfaces are derived from the experiment workload and remain to be designed.
+
+Unsettled for planning: the sequence of the next features, which tree a later experiment inherits, and which adapters are first-class.
