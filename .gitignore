@@ -10,3 +10,6 @@ dist/
 clo/traces/
 my-plugin/
 .DS_Store
+/.workflow/
+/.scratch/
+/.claude/worktrees/

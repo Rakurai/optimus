@@ -404,7 +404,7 @@ Schema burnout abandons the iteration with a
 :class:`RoleMalformedPayload`. Repair-burnout (the workflow-external
 ``repair_attempts_cap``) is constructed inline in the executor body —
 that is workflow-state burnout, not Role-loop burnout, so it doesn't
-belong on the spec (CONTEXT.md §"Role-internal vs workflow-external
+belong on the spec (docs/GLOSSARY.md §"Role-internal vs workflow-external
 burnout"; PRD #19).
 
 Routing between ``repair`` and ``revise`` outcomes also lives in the
