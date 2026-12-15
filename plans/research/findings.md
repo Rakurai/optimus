@@ -4,9 +4,9 @@ Evidence base: Optimus `main` at `24ecf9d` (worktree `feature/git-truth/main`), 
 
 Files in this directory:
 
-- `spike_harness.py`: the harness. `uv run --python 3.12 python plans/git-truth/spike-results/spike_harness.py [section ...]` prints the traces. Sections: `cases lineage paths restart failed output clone best loc`.
+- `spike_harness.py`: the harness. `uv run --python 3.12 python plans/research/spike_harness.py [section ...]` prints the traces. Sections: `cases lineage paths restart failed output clone best loc`.
 - `trace-output.md`: the full generated trace (every case under every driver, every field the issue asks for). Shas differ per run; descriptions such as `[steps=7 extra=Y lora=-]` and verdicts do not.
-- `test_patch_loss_regression.py`: the 7-versus-20 case drafted as a regression test. `uv run --python 3.12 pytest plans/git-truth/spike-results/test_patch_loss_regression.py` gives 2 passed, 1 xfailed (the xfail is the defect on `main`). It sits outside `testpaths`, so `make check` is unaffected (run on the whole repo: 324 passed).
+- `test_patch_loss_regression.py`: the 7-versus-20 case drafted as a regression test. `uv run --python 3.12 pytest plans/research/test_patch_loss_regression.py` gives 2 passed, 1 xfailed (the xfail is the defect on `main`). It sits outside `testpaths`, so `make check` is unaffected (run on the whole repo: 324 passed).
 
 ## Answer in one paragraph
 

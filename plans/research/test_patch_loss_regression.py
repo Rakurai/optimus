@@ -3,7 +3,7 @@
 Lives under plans/ on purpose: the spike writes nothing under tests/. It is not collected by
 `make check` (`testpaths = ["tests"]`). Run it with:
 
-    uv run --python 3.12 pytest plans/git-truth/spike-results/test_patch_loss_regression.py
+    uv run --python 3.12 pytest plans/research/test_patch_loss_regression.py
 
 When the commit shape is chosen, the implementation slice moves the first test into tests/
 against the real implementation and drops the xfail marker. The oracle is stated in terms of

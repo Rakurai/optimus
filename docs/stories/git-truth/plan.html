@@ -27,10 +27,10 @@
 <section class="route" id="route">
   <h2>Route</h2>
   <ol>
-    <li class="slice" id="k-git-truth-trace" data-state="proposed" data-next data-kind="spike">
+    <li class="slice" id="k-git-truth-trace" data-state="delivered" data-kind="spike">
       <h3>Spike: make Git tell the truth</h3>
-      <p>Trace an improvement, a comparable regression, an exhausted repair and a restart in real Git, including a zero score, an added file and a deletion.</p>
-      <p class="why">The reproduced patch-loss defect scores one tree and records another. The spike needs no model and no gateway, and its findings settle three roadmap decisions.</p>
+      <p>Trace an improvement, a comparable regression, an exhausted repair and a restart in real Git, including a zero score, an added file and a deletion. Issue <a href="https://github.com/Rakurai/optimus/issues/1">#1</a>, closed.</p>
+      <p class="findings">On <code>main</code> the experiment commit never holds the evaluated tree: the 7-step iteration is scored at 0.875 and committed with 20 steps. A single commit of the evaluated tree or a patch commit plus metadata commit both let a fresh checkout recover and explain the result. Recommendations, not choices: single commit, inherit the evaluated tree, discard on restart, retain no failed edits. Report and evidence: <code>plans/research/report.md</code>, commit <code>e836bc1</code>.</p>
       <aside>
         <p class="informs">Which tree the next experiment inherits (<code>d-next-tree</code>)</p>
         <p class="informs">Restart behavior (<code>d-restart</code>)</p>

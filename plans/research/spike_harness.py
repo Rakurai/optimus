@@ -14,7 +14,7 @@ Two kinds of driver feed the same analysis:
   ("patch+meta" and "single") with plumbing chosen to answer the spike's
   questions. It is a model of a design, not a proposal for code.
 
-Run `uv run --python 3.12 python plans/git-truth/spike-results/spike_harness.py --help`.
+Run `uv run --python 3.12 python plans/research/spike_harness.py --help`.
 """
 
 from __future__ import annotations
