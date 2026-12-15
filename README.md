@@ -18,7 +18,7 @@ Every committed experiment carries structured `CLO-*` git trailers. Iterations t
 
 Transient infrastructure failures (network, 5xx, auth, content-filter) are classified at the LLM boundary in `clo/llm.py:classified_run` and bounded with retry-with-backoff under `policy.stop_conditions.transient_retry_cap`. On burnout the chain halts with exit code 2 and structured stderr — distinct from an abandoned-iteration commit. `max_abandoned_iterations` therefore bounds genuine model-output quality failures only.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for diagrams and detailed layer descriptions.
+See [docs/architecture.md](docs/architecture.md) for diagrams and detailed layer descriptions.
 
 ## Requirements
 
@@ -110,7 +110,7 @@ clo apply             # cherry-pick best experiment's changes to your working tr
 | `clo history` | List all experiments on a run's branch |
 | `clo show` | Full details + diff for one experiment |
 
-All commands support `--output json`. CLI tools follow the contract in [docs/best-practices/INTERFACES.md](docs/best-practices/INTERFACES.md): exit 0 = success with bare typed JSON on stdout; non-zero exit = `CLIError` JSON on stderr.
+All commands support `--output json`. Exit 0 = success with bare typed JSON on stdout; non-zero exit = `CLIError` JSON on stderr; exit code 2 is reserved for halts. See [docs/architecture.md](docs/architecture.md) for the full contract.
 
 ## Development
 
@@ -147,10 +147,13 @@ src/clo/
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md) — system diagrams, layer responsibilities, data flow
+- [Intent](docs/intent.md) — who `clo` is for and what it guarantees
+- [Architecture](docs/architecture.md) — system diagrams, layer responsibilities, data flow
+- [Glossary](docs/GLOSSARY.md) — canonical terms
+- [Code standards](docs/CODE_STANDARDS.md) and [test standards](docs/TEST_STANDARDS.md) — engineering conventions
 - [Future work](docs/FUTURE.md) — planned enhancements beyond v1
 - [ADRs](docs/adr/) — architecture decision records
-- [Best practices](docs/best-practices/) — coding conventions
+- [Workflow primer](docs/agents/workflow.md) — branch, planning and validation choices for agent-driven delivery
 
 ## Example plugin
 

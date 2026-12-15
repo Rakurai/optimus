@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Git records the tree that was evaluated · Feature plan</title>
+<link rel="stylesheet" href="roadmap-assets/roadmap.css">
+<script src="roadmap-assets/roadmap.js" defer></script>
+</head>
+<body>
+<main class="roadmap" data-scale="feature">
+
+<header class="snapshot">
+  <p class="project">Feature plan</p>
+  <h1>Git records the tree that was evaluated</h1>
+  <dl>
+    <div><dt>Reconciled</dt><dd><time datetime="2026-12-15">15 Dec 2026</time></dd></div>
+    <div><dt>Revision</dt><dd>feature/git-truth/main from main @ 24ecf9d</dd></div>
+  </dl>
+</header>
+
+<section class="outcome" id="outcome">
+  <h2>Feature outcome</h2>
+  <p class="goal">A written, reproducible finding that says what commit shape lets a fresh checkout recover the tree the platform evaluated, explain its metric movement, and tell which tree a later experiment inherited. Specification: <code>plans/git-truth/spec.md</code>.</p>
+</section>
+
+<section class="route" id="route">
+  <h2>Route</h2>
+  <ol>
+    <li class="slice" id="k-git-truth-trace" data-state="delivered" data-kind="spike">
+      <h3>Spike: make Git tell the truth</h3>
+      <p>Trace an improvement, a comparable regression, an exhausted repair and a restart in real Git, including a zero score, an added file and a deletion. Issue <a href="https://github.com/Rakurai/optimus/issues/1">#1</a>, closed.</p>
+      <p class="findings">On <code>main</code> the experiment commit never holds the evaluated tree: the 7-step iteration is scored at 0.875 and committed with 20 steps. A single commit of the evaluated tree or a patch commit plus metadata commit both let a fresh checkout recover and explain the result. Recommendations, not choices: single commit, inherit the evaluated tree, discard on restart, retain no failed edits. Report and evidence: <code>plans/research/report.md</code>, commit <code>e836bc1</code>.</p>
+      <aside>
+        <p class="informs">Which tree the next experiment inherits (<code>d-next-tree</code>)</p>
+        <p class="informs">Restart behavior (<code>d-restart</code>)</p>
+        <p class="informs">Failed edits (<code>d-failed-edits</code>)</p>
+        <p class="informs">Repairing the current implementation (<code>d-current-fix</code>)</p>
+      </aside>
+    </li>
+  </ol>
+  <p>No implementation slice is planned. The lead settles the decisions above in project planning once findings arrive, and the next increment follows from that.</p>
+</section>
+
+</main>
+</body>
+</html>

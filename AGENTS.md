@@ -1,103 +1,66 @@
-# AGENTS.md
+# Project guidance
 
-Agent-facing entry point for this repository. Works with any coding agent (Claude, Copilot, Codex, Cursor, etc.).
+`clo` (Closed-Loop Plugin Optimizer) is a CLI that autonomously optimizes LLM-based plugins through a closed experiment loop. Git commits are the only state store.
 
-## What This Is
+Read `docs/agents/workflow.md` for repository choices and validation sources. Read `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` for design, implementation, and review; read `docs/DOC_STANDARDS.md` before prose edits. Use these committed documents as the project's operative standards.
 
-`clo` (Closed-Loop Plugin Optimizer) — a CLI that autonomously optimizes LLM-based plugins via a closed experiment loop. Git commits are the only state store.
+At assignment start, apply published and local-only entries in `docs/agents/overrides/accepted/` for the role, skills and standards in use. Supervisors consult `docs/agents/overrides/proposed/` for their role before dispatch.
 
 ## Commands
 
 ```bash
 uv sync --dev                                # install (editable)
-make check                                   # lint + test (single validation command)
+make check                                   # lint + typecheck + test (single validation command)
 uv run pytest                                # tests only (no LLM calls)
-uv run pytest -m smoke                       # real LLM calls, not run in CI
+uv run pytest -m smoke                       # real LLM calls, not run in CI; needs explicit authorization
 uv run ruff check src/ tests/ examples/      # lint only
 uv run clo --help                            # CLI entry point
 ```
 
-## Architecture
+Python 3.12+, Ruff lint/format with line length 100, `mypy --strict`. Use `uv run`; do not use `pip`.
 
-Full diagrams and data flow: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+## Document owners
 
-### Optimization loop
+- `docs/intent.md` owns durable product purpose, users, behavior, and boundaries across features.
+- `docs/architecture.md` owns approved engineering structure and architectural constraints: the optimization loop, layer boundaries, the Role primitive, halt versus abandon semantics, the CLI output contract, and non-goals.
+- `docs/GLOSSARY.md` owns the canonical terms (Role, Check stage, halt, abandon, Role runner, reserved meta-layer terms). Use them exactly in code, comments, ADRs and plans.
+- `docs/adr/` records consequential decisions and rationale. Operative rules live in their owning documents; superseded decisions are history.
+- `docs/stories/<slug>/story.md` owns a feature's outcome, behavior and acceptance criteria. This project keeps stories in the repository.
+- `plans/roadmap.html` owns project outcomes, the feature sequence, and cross-feature route decisions.
+- `plans/<feature>/spec.md` owns the feature's approved implementation requirements and changes to established behavior.
+- `plans/<feature>/plan.html` owns the feature's route through slices and spikes. Tentative later work is planning context.
+- `plans/<feature>/notes.md` and `spike-results/` hold unresolved reasoning and supporting evidence.
+- `docs/FUTURE.md` lists deferred capabilities and is input to roadmap planning, not an approved commitment.
+- `docs/discussions/` holds working material for the planned meta-layer. It is not canonical and approves nothing.
 
-`src/clo/core/run_loop.py:optimize()` drives the main loop. Each iteration is a branching workflow:
+The slice issue selects an increment and its acceptance criteria against the feature specification and applicable repository docs. Read those owners before design or implementation. Setup placeholders identify missing decisions, not approved requirements.
 
-1. **Experiment Planner** proposes a hypothesis + target surfaces (runs at iteration start).
-2. **Patch Proposer Role** runs the proposer agent in a bounded retry-with-Feedback loop. Inline within the same executor, the Role's **Check stage** runs the framework-floor mechanical pre-check (surface compliance + syntax) followed by `adapter.proposer_precheck` and `adapter.proposer_check` (the umbrella hook that typically wraps an adversarial critic LLM). Mechanical and critic objections share one retry budget (`policy.stop_conditions.proposer_check_retry_cap`).
-3. **Runner** executes the plugin via `adapter.run()`, producing `RunnerOutput`.
-4. **Result Router** calls `adapter.has_comparable_output()` to branch:
-   - **Success path** → plugin evaluator (`adapter.evaluate()`) → **Success Evaluator** agent → commit with `CLO-Outcome: success`.
-   - **Failure path** → **Failure Evaluator** agent decides:
-     - `repair` → back to proposer (≤ `repair_attempts_cap`, same worktree). `FailureAnalysis` rides the typed `RepairRequest` edge directly to the proposer — there is no state-bag handoff.
-     - `revise` → commit as negative result with `CLO-Outcome: revise`.
-5. **Workflow yields a typed `IterationTerminal`** (`SuccessEvalOutput | FailureEvalOutput | AbandonSignal`) via `WorkflowContext.yield_output`. The run loop builds an `ExperimentRecord`, commits with the appropriate `CLO-Outcome` trailer (or writes an abandoned envelope), and threads the terminal into the next iteration's `IterationInput.prior_terminal`. Per ADR-0008 the planner's research context arrives through tools/skills (`history_explorer`) and an inline "Previous iteration outcome" rendering of `prior_terminal` in its dynamic prompt — there is no memory-file side-channel.
+## Project conventions
 
-Iterations that exhaust the proposer Check budget, the schema-retry budget of any LLM role, or the repair attempts cap emit an **Abandoned** marker commit. The body carries a typed discriminated-union `AbandonedEnvelope` (fenced JSON, codec in `core/abandon_envelope.py`); the trailer `CLO-Abandoned: <reason>` is preserved alongside for cheap routing. Abandoned iterations do not consume `max_iterations` slots; they bound separately under `max_abandoned_iterations`.
+- `surface_constraints` in `Policy` is `SurfaceConstraints` with `allowed_ids` and `allowed_kinds`.
+- Tests use `tests/conftest.py` fixtures for manifest and policy data. End-to-end tests use `examples/invoice-extractor/` as a real plugin. Tests never make LLM calls; they mock at `clo.role_runner.get_openai_client` through the shared fixture.
+- The proposer's Check stage runs inline in `patch_proposer_executor`. Do not introduce a peer validator executor or a `validator` agent role. `clo scaffold-check` is the adapter's static plugin-scaffold check and is distinct from the per-iteration Check stage.
+- Resolve adapters through `registry.load_adapter`. Never instantiate `CLISubprocessAdapter` directly.
+- Package layering is enforced by `tests/test_layer_boundaries.py`.
 
-The pipeline is modeled as an async workflow graph in `src/clo/workflow/` using Microsoft Agent Framework (`@executor` + `WorkflowBuilder`). Executors pre-merge `instructions` (base prompt + adapter addendum) and `dynamic_prompt` (per-iteration content + trigger) framework-side, then drive a `RoleRunner` (resolved via `adapter.role_runner(role)` and cached at chain start) through `core/role_loop.py` — the shared retry-with-Feedback state machine. The proposer reuses that same loop, registering two Check stages — the framework-floor mechanical pre-check and `adapter.proposer_check` — directly in its executor. Schema retry lives runner-side; Check retry lives framework-side. Dynamic per-iteration context is injected through `IterationContextProvider`. Platform adapters contribute prompt addenda, per-role context providers, the proposer Check hooks, and (optionally) `RoleRunner` overrides via the `PlatformAdapter` protocol.
+## Documentation and execution
 
-### Key design decisions
+Put temporary documents in the checkout's gitignored `.scratch/<scope>/<purpose>/`. Use the feature, issue, PR or sprint as the scope and name files for their contents. Reserve a meaningfully named purpose directory exclusively (`mkdir` without `-p`); add a random suffix when it already exists or concurrent writers are expected.
 
-- **Git as state**: experiment history is reconstructed from commit messages via `get_experiment_log()` → `parse_commit_message()` in `experiment_history.py`. No mutable promotion state — `derive_best_experiment()` queries history at read time and filters abandoned commits out of selection.
-- **`outcome: Literal["success", "revise", "abandoned"]`** on `ExperimentRecord`. Commits use `CLO-Outcome` trailers. Abandoned iterations also carry `CLO-Abandoned: <reason>` plus the structured envelope body.
-- **Role primitive**: every LLM role (`experiment_planner`, `patch_proposer`, `success_evaluator`, `failure_evaluator`) goes through `core/role_loop.py:run_role_loop()` — the shared `agent + retry + (optional Check)` machine. Only the proposer registers Check stages (composed via `PROPOSER_SPEC.checks_builder`); the others register `checks=()` and only ever observe schema burnout.
-- **`RoleSpec` + `drive_role`**: a declarative Role description (`models/role_spec.py`) plus a uniform driver (`core/role_spec.py`) that resolves the runner, builds skills + dynamic prompt, runs `run_role_loop`, and maps the outcome to `T | AbandonSignal` — except `schema_burnout="halt"`, which raises `RoleHalt`. Trivial executors (`experiment_planner`, `success_evaluator`) are thin shells over `run_role_executor(SPEC, msg, ctx, iteration_ctx)` (defined in `workflow/executors.py`); divergent executors (`patch_proposer`, `failure_evaluator`) call `drive_role` directly because they own workflow-state-aware routing on top of the Role's parsed value (proposer dispatches between `ProposerOutput` and `AbandonSignal`; failure_evaluator dispatches between `RepairRequest`, `FailureEvalOutput`, and an inline `RepairBurnoutPayload` when `repair_attempts_cap` is exhausted). Concrete specs live in `workflow/role_specs.py` — `PLANNER_SPEC` halts on schema burnout, `PROPOSER_SPEC` carries a `checks_builder` that closes the framework-floor mechanical pre-check and `adapter.proposer_check` over the iteration's plan plus a `check_burnout_envelope` that constructs `ProposerCheckBurnoutPayload`, `SUCCESS_EVAL_SPEC` and `FAILURE_EVAL_SPEC` abandon on burnout.
-- **Halt vs abandon**: `RunResult.halt` is a discriminated union (`TransientHalt | RoleHalt | None`). Transient infrastructure burnout (`classified_run` exhausts retries) and Role schema burnout configured as `"halt"` (reserved for Roles with no upstream correction signal — the planner is the canonical example, ADR-0009) both exit with code 2 and a typed payload; neither consumes a `max_abandoned_iterations` slot. `max_abandoned_iterations` bounds recoverable model-output quality failures only.
-- **Surface boundary enforcement**: `Policy.surface_constraints` + `Manifest.surface` define which files agents may read/write. The framework-floor mechanical pre-check (`core/proposer_precheck.py`) and the `patch_validator` skill both enforce this. Adapters layer on top via `proposer_precheck` / `proposer_check` and cannot suppress the framework floor.
-- **Two agent-construction paths**: every workflow Role goes through `DefaultRoleRunner` in `src/clo/role_runner.py` (the `RoleRunner` seam from ADR-0006); the runner owns schema retry. `agents/factory.py:create_agent()` is the explicit non-Role agent factory used only by `proposer_critic` (intentionally not a workflow Role). The `agents/` package contains exactly four modules: `factory.py`, `proposer_critic.py`, `prompts.py` (dynamic-prompt builders), and `context.py`. Adapters with internal LLM calls that need the same schema-retry / transient-classification machinery but are *not* Roles use `clo.role_runner.typed_call` — the chain-level-free primitive that `DefaultRoleRunner.run_role` itself delegates to. Tests mock at the LLM boundary by patching `clo.role_runner.get_openai_client` (ADR-0003) and never make LLM calls.
-- **Planner context arrives through tools + prompt**: ADR-0008. The run loop threads `prior_terminal: IterationTerminal | None` through `IterationInput`. `BasePlatformAdapter.role_runner` returns a plain `DefaultRoleRunner` for every role including `experiment_planner` — no special-case wrapping. The planner's recall is the `history_explorer` skill (full committed lineage) plus an inline "Previous iteration outcome" section rendered from `prior_terminal` by `agents/prompts.py:format_prior_terminal`. There is no framework memory directory, memory-file projection, or memory Role. External adapters that need durable cross-iteration state override `role_runner` for the planner and own that work themselves.
-- **Externalized prompts**: system prompts live in `src/clo/prompts/*.md`, loaded via `importlib.resources`. Dynamic per-iteration content is injected via `IterationContextProvider` using `str.format_map()` on `*_user.md` templates.
-- **Skills** (`src/clo/skills/`) use `agent_framework.Skill` + `@skill.script()`. They expose structured tool access (history, file read/write, surface compliance, diff reading) to agents via `SkillsProvider`.
-- **Failure classification at the LLM boundary**: `clo/llm.py` defines `TransientCallError` (network / 5xx / auth / content-filter) and `StructuredOutputError` (Pydantic / JSON parse / empty content). Every `agent.run` site goes through `classified_run()`, which retries transient errors with exponential backoff up to `policy.stop_conditions.transient_retry_cap` and re-raises malformed-output failures for the role's Feedback retry. Transient burnout halts the chain (exit code 2, structured stderr); it does not consume an abandoned slot. The proposer's adapter-side critic LLM is exempt from chain-halt — a transient there becomes Feedback prose to the next proposer attempt.
+The session that settles a durable decision updates its owner. Approved intent may lead code on development branches; actual implementation and verification establish progress. Completed work merged into the default branch supports its documentation claims.
 
-### Layer boundaries (enforced by `tests/test_layer_boundaries.py`)
+Feature completion preserves only still-relevant durable meaning, archives the HTML plan beside the story in `docs/stories/<slug>/`, and removes that feature's spent planning directory. Slice completion retains it. Keep one home per fact and use Git history for obsolete material.
 
-| Layer | May import from | Must NOT import from |
-|-------|----------------|---------------------|
-| `models/` | stdlib, third-party only | any `clo.*` |
-| `core/` | `models/`, `llm`, `role_runner` | `agents/`, `skills/`, `workflow/`, `cli/` |
-| `adapters/` | `models/`, `role_runner` | `agents/`, `skills/`, `workflow/`, `cli/` |
-| `skills/` | `models/`, `core/` | `agents/`, `workflow/`, `cli/` |
-| `agents/` | `models/`, `core/`, `skills/`, `llm`, `role_runner` | `workflow/`, `cli/` |
-| `role_runner` | `models/`, `core/`, `skills/`, `llm` | `agents/`, `workflow/`, `cli/` |
-| `workflow/` | everything except `cli/` | `cli/` |
-| `cli/` | anything | — |
+Outcomes and tests provide evidence, not authority to redefine requirements. The repository primer records branch, tracker and validation choices. The implementor supplies workers with their assignment and applicable workflow guidance.
 
-### Plugin directory layout
+## Standards and authorization
 
-The framework reads only `clo/manifest.json` and `clo/policy.yaml` directly; everything else under `clo/` is an adapter convention. The layout below is the **`CLISubprocessAdapter` plugin contract** (the framework's built-in adapter, used when `manifest.platform` is unset and what `clo scaffold` generates). External adapters define their own.
+When a capability change alters which coding or testing conventions apply, use `poc:standards-compilation` to reassess the affected guidance. If the skill is unavailable, return the evidence and affected standards to the engineer. Editing the standards requires engineer authorization for that correction.
 
-```
-plugin-root/                 # CLISubprocessAdapter layout
-├── clo/
-│   ├── manifest.json    # Manifest schema
-│   ├── policy.yaml      # Policy schema
-│   ├── runner.py        # executes the plugin, emits RunnerOutput
-│   └── evaluator.py     # reads traces, emits EvaluationResult
-└── plugin/              # the actual plugin code
-```
+Ordinary bounded maintenance may proceed under project standards and existing authorization. For active slice work, publish only what your assignment authorizes:
 
-### Adapter layer (`src/clo/adapters/`)
+- A designer publishes the in-scope task breakdown.
+- An implementor pushes the slice branch and opens the slice PR into the feature branch.
+- A worker pushes its task branch only when the assignment says so.
 
-- **`PlatformAdapter`** Protocol (`base.py`) — the seam between core/workflow and concrete platforms.
-- **`BasePlatformAdapter`** (`base_adapter.py`) — abstract base concrete adapters subclass. Concrete no-op defaults for advisory hooks; `run` / `evaluate` / `scaffold_check` / `has_comparable_output` declared `@abstractmethod`.
-- **`CLISubprocessAdapter`** (`cli_subprocess.py`) — built-in concrete adapter for the two-script plugin contract above. Owns subprocess plumbing for `run` / `evaluate` / `scaffold_check` directly. Resolved by default when `manifest.platform` is unset.
-- **`registry.py`** — `load_adapter(manifest, policy)` resolves `manifest.platform`: `pkg.mod:Class` → explicit import; bare name → entry-point lookup in the `clo.platforms` group; unset → `CLISubprocessAdapter`. All CLI commands that need an adapter (`optimize`, `scaffold-check`, `evaluate`) go through this — never instantiate `CLISubprocessAdapter` directly.
-
-## Conventions
-
-- Python 3.12+, Ruff lint/format, line-length 100.
-- `surface_constraints` in Policy is `SurfaceConstraints` — `allowed_ids` and `allowed_kinds`.
-- Tests use `tests/conftest.py` fixtures for manifest/policy data. E2E tests use `examples/invoice-extractor/` as a real plugin.
-- Tests never make LLM calls. Tests mock at `clo.role_runner.get_openai_client` via the shared `conftest.py` fixture (ADR-0003); `DefaultRoleRunner` is the unit under that mock.
-- The proposer's Check stage runs **inline** in `patch_proposer_executor`; do not introduce a peer validator executor or a `validator` agent role. `clo scaffold-check` runs the adapter's static plugin-scaffold check, which is distinct from the per-iteration Check stage.
-
-## Further reading
-
-- [Architecture & diagrams](docs/ARCHITECTURE.md)
-- [Future work](docs/FUTURE.md)
-- [ADRs](docs/adr/)
-- [Best practices](docs/best-practices/)
+Merge requires the lead's authorization.

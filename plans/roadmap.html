@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Optimus · Project roadmap</title>
+<link rel="stylesheet" href="roadmap-assets/roadmap.css">
+<script src="roadmap-assets/roadmap.js" defer></script>
+</head>
+<body>
+<main class="roadmap" data-scale="project">
+
+<header class="snapshot">
+  <p class="project">Project roadmap</p>
+  <h1>Optimus</h1>
+  <dl>
+    <div><dt>Reconciled</dt><dd><time datetime="2026-12-15">15 Dec 2026</time></dd></div>
+    <div><dt>Revision</dt><dd>main @ d520cb8, uncommitted draft</dd></div>
+  </dl>
+</header>
+
+<section class="outcome" id="outcome">
+  <h2>Project outcome</h2>
+  <p class="goal">An engineer gives Optimus a plugin, a measurable goal and the files it may change. Optimus runs experiments through the Claude Agent SDK as its only agent runtime, and leaves a Git history from which the engineer can see what was actually evaluated, recover the best change, and resume after the session is gone.</p>
+  <p>The first route question is how an SDK-native Optimus should work. The research features below answer it. Their findings decide the implementation features, which are not yet planned.</p>
+</section>
+
+<section class="route" id="route">
+  <h2>Route toward the outcome</h2>
+  <ol>
+    <li class="parallel">
+      <p>The two features share one acceptance check: from a fresh checkout, the engineer can recover the exact tree the platform evaluated. They can run together.</p>
+      <ol>
+        <li class="slice" id="k-git-truth" data-state="proposed" data-next data-kind="spike">
+          <h3>Research: Git records the tree that was evaluated</h3>
+          <p>Settles how an experiment is committed, which tree the history diff and <code>clo apply</code> use, and how a restart behaves.</p>
+          <p class="why">A confirmed defect scores one tree and records another, so every later design choice depends on a trustworthy record. It needs no model and no gateway.</p>
+          <details>
+            <summary>Spike: make Git tell the truth</summary>
+            <p><strong>Question.</strong> What commit shape lets a fresh checkout recover the evaluated tree, explain its metric movement, and tell which tree a later experiment inherited?</p>
+            <p><strong>Decision it can change.</strong> Patch commit versus single commit, the measured parent, the history diff base, the target of <code>clo apply</code>, and where failed edits and bulky run output live.</p>
+            <p><strong>Observation that settles it.</strong> With real Git, trace an improvement, a comparable regression, an exhausted repair and a restart. Include a zero score, an added file and a deletion. For each, record the measured parent, evaluated tree, experiment SHA, history diff, next parent, observer event and the tree <code>clo apply</code> restores. Check actual paths, since ordinary diffs omit untracked files and broad staging can pick up unrelated output.</p>
+            <p><strong>Carried in.</strong> The confirmed case where the iteration ran 7 steps but the commit kept 20 becomes a regression test.</p>
+          </details>
+          <aside>
+            <p class="informs"><a href="#d-next-tree">Which tree the next experiment inherits</a></p>
+            <p class="informs"><a href="#d-restart">Restart behavior</a></p>
+            <p class="informs"><a href="#d-failed-edits">Failed edits</a></p>
+            <p class="informs"><a href="#d-current-fix">Repairing the current implementation</a></p>
+          </aside>
+        </li>
+        <li class="slice" id="k-conversation" data-state="proposed" data-kind="spike">
+          <h3>Research: conversations, edits and permissions</h3>
+          <p>Settles who remembers a rejected edit, how a permitted edit is enforced and corrected, and how history reaches the agent.</p>
+          <p class="why">Conversation lifetime shapes the number of agents, the adapter interface and what crosses a trust boundary. The permissions spike reuses the real CLI and stub gateway the conversation spike builds.</p>
+          <details>
+            <summary>Spike: trace one complete experiment through native SDK calls</summary>
+            <p><strong>Question.</strong> Can one conversation carry a rejected edit through correction, platform execution, local evaluation and repair without Optimus assembling a repair history?</p>
+            <p><strong>Decision it can change.</strong> One long conversation versus fresh conversations seeded with selected evidence, which process owns the client, and whether Optimus needs its own options wrapper or session API.</p>
+            <p><strong>Observation that settles it.</strong> A runnable experiment on the imported sampler workflow: baseline 20 steps, a first edit rejected, a corrected edit, a platform run, local evaluation. Capture the evidence each turn receives, the actual file edit and what Git retains. Report the code, prompts, tools, hooks, configuration and fixtures the team would own across both repositories. If two designs remain plausible, vary only the one conversation choice on the same workload.</p>
+          </details>
+          <details>
+            <summary>Spike: effective permissions and data visibility</summary>
+            <p><strong>Question.</strong> What can the agent actually see and do under the pinned CLI?</p>
+            <p><strong>Decision it can change.</strong> Hook versus permission mode versus tool exposure for the optimization surface, and history tools versus a searchable projection of history.</p>
+            <p><strong>Observation that settles it.</strong> Against a stub gateway and harmless fixtures: a permitted edit and a history lookup succeed headlessly; an out-of-surface edit is denied and can be corrected; recursive searches do not expose protected fixtures; protected fixtures survive a hook failure; the child process receives the intended settings and environment. With <code>dontAsk</code>, an exposed edit can still need approval and be denied.</p>
+          </details>
+          <aside>
+            <p class="informs"><a href="#d-endpoint">Endpoint selection</a></p>
+            <p class="informs"><a href="#d-transcripts">Transcript lifetime</a></p>
+          </aside>
+        </li>
+      </ol>
+    </li>
+
+    <li class="slice" id="k-trust-failure" data-state="proposed" data-tentative data-kind="spike">
+      <h3>Research: confidentiality and failure behavior</h3>
+      <p>Settles where a hosted model may receive evidence and how each SDK failure becomes an experiment outcome.</p>
+      <details>
+        <summary>Spike: trace confidential data through success and failure</summary>
+        <p><strong>Question.</strong> Where can a confidential value travel, and what stops it?</p>
+        <p><strong>Decision it can change.</strong> The local-analyst boundary, transcript lifetime, audit records, and whether endpoint follows the conversation or the confidentiality class.</p>
+        <p><strong>Observation that settles it.</strong> Put a unique synthetic value in the local sidecar. Script a successful evaluation, a repair direction containing the value, a malformed result and a transform failure. Inspect the actual requests at both stub endpoints, Git history, history-tool results, audit records and transcript destinations. The local consumer receives its input; the hosted endpoint and Git stay free of the value; a transform failure halts before forwarding. Include concurrent calls with different endpoint profiles, and a resumed conversation if the design uses one.</p>
+      </details>
+      <details>
+        <summary>Spike: connect SDK failures to experiment outcomes</summary>
+        <p><strong>Question.</strong> For each failure kind, does native SDK recovery suffice, and does the iteration abandon or the chain halt?</p>
+        <p><strong>Decision it can change.</strong> Halt versus abandon per failure kind, whether a custom parsing fallback is needed, and what a zero Check retry cap means.</p>
+        <p><strong>Observation that settles it.</strong> Drive a scripted gateway through rate limiting, service unavailability, authentication failure, a stalled or interrupted stream, malformed output after an edit, cancellation and a decision to stop before editing. At Check retry caps 0 and 1, count edit attempts and Checks, and inspect the final tree. Record the CLI result, whether an iteration slot was consumed, whether an observer fired, and what happened to the client, worktree and branch.</p>
+      </details>
+      <aside>
+        <p class="requires"><a href="#k-conversation">Conversations, edits and permissions</a> — reuses its real-CLI and stub-gateway harness.</p>
+        <p class="informs"><a href="#d-halt-abandon">Halt versus abandon for SDK failures</a></p>
+      </aside>
+    </li>
+
+    <li class="slice" id="k-gateway" data-state="proposed" data-tentative data-kind="spike">
+      <h3>Research: the working gateway on Optimus tasks</h3>
+      <p>Measures whether the intended local and hosted models do the real work within their context limits.</p>
+      <details>
+        <summary>Spike: measure the working gateway</summary>
+        <p><strong>Question.</strong> Do the working models complete Optimus tasks, and how much does keeping a conversation open cost?</p>
+        <p><strong>Decision it can change.</strong> Conversation length and compaction tolerance, which conversations can stay open, and the vision-plus-schema design if the analyst is in scope.</p>
+        <p><strong>Observation that settles it.</strong> Record SDK and bundled CLI versions, gateway build, endpoint aliases and context limits. Verify history retrieval, the intended edit, correction after feedback and the evaluator's next action. Measure first-pass and eventual success, retries, cold start, memory, tokens and elapsed time on the sequential workload, with two simultaneous clients where a design keeps one conversation open during another call. Distinguish an observed working combination from vendor support, and identify distribution and deployment terms before shipping.</p>
+      </details>
+      <aside>
+        <p class="requires"><a href="#k-conversation">Conversations, edits and permissions</a> — which conversation shapes to measure.</p>
+        <p class="awaits">Your authorization for each live run, naming the endpoint and the observation it should establish.</p>
+      </aside>
+    </li>
+
+    <li class="slice" id="s-design" data-state="proposed" data-tentative>
+      <h3>Choose the SDK-native design</h3>
+      <p>The team agrees where conversations begin and end, what crosses each trust boundary, what Optimus and its adapters maintain, and which current ADRs are superseded.</p>
+      <aside>
+        <p class="requires"><a href="#k-git-truth">Git records the tree that was evaluated</a> and <a href="#k-conversation">Conversations, edits and permissions</a></p>
+        <p class="awaits"><a href="#d-next-tree">Which tree the next experiment inherits</a>, <a href="#d-restart">Restart behavior</a></p>
+      </aside>
+    </li>
+
+    <li class="slice" id="s-loop" data-state="proposed" data-tentative>
+      <h3>Run the experiment loop on the SDK</h3>
+      <p>An engineer runs <code>clo optimize</code> and gets recoverable, resumable experiments from SDK conversations.</p>
+      <aside>
+        <p class="requires"><a href="#s-design">Choose the SDK-native design</a></p>
+      </aside>
+    </li>
+
+    <li class="slice" id="s-consumer" data-state="proposed" data-tentative>
+      <h3>Move the first consumer adapter</h3>
+      <p>A real plugin with local evaluation of confidential inputs runs on the new adapter interface. This needs changes in the sibling repository.</p>
+      <aside>
+        <p class="requires"><a href="#s-loop">Run the experiment loop on the SDK</a></p>
+      </aside>
+    </li>
+
+    <li class="decision" id="d-next-tree">
+      <h3>Which tree does the next experiment inherit after a comparable regression?</h3>
+      <p>An output can be comparable yet score worse than its parent. Continuing from it while recording the historical best as the before score misdescribes the experiment.</p>
+      <ul class="options">
+        <li><strong>Inherit the evaluated tree</strong> The next experiment starts from what was just evaluated and records it as the measured parent. <span class="then">History stays a straight line, and the history diff and best-experiment selection must handle a lower score on the line.</span></li>
+        <li><strong>Inherit the best tree</strong> The next experiment starts from the best result so far. <span class="then">Regressions stay in history as negative results and the branch no longer carries them forward, so the history becomes a tree of attempts.</span></li>
+      </ul>
+      <aside><p class="affects"><a href="#k-git-truth">Git records the tree that was evaluated</a> — the commit shape depends on this.</p></aside>
+    </li>
+
+    <li class="decision" id="d-restart">
+      <h3>What happens to an interrupted iteration on restart?</h3>
+      <ul class="options">
+        <li><strong>Discard it</strong> The current behavior: resume from the last committed experiment. <span class="then">Simplest. Work already done and paid for is lost.</span></li>
+        <li><strong>Resume from its patch commit</strong> If the edited tree is already committed, restart runs and evaluates it. <span class="then">Requires a recoverable record of an unevaluated patch and a rule for stale ones.</span></li>
+      </ul>
+      <aside><p class="affects"><a href="#k-git-truth">Git records the tree that was evaluated</a></p></aside>
+    </li>
+
+    <li class="decision" id="d-failed-edits">
+      <h3>Do rejected and exhausted edits stay inspectable, and where?</h3>
+      <ul class="options">
+        <li><strong>Not retained</strong> Only evaluated experiments are in Git. <span class="then">Cleanest history. An abandoned iteration shows only its reason.</span></li>
+        <li><strong>Retained outside the experiment branch</strong> For example a side ref per iteration. <span class="then">The engineer can inspect why an iteration failed. The record needs a lifetime and cleanup rule.</span></li>
+      </ul>
+      <aside><p class="affects"><a href="#k-git-truth">Git records the tree that was evaluated</a></p></aside>
+    </li>
+
+    <li class="decision" id="d-endpoint">
+      <h3>Does the endpoint follow the conversation or the confidentiality class?</h3>
+      <ul class="options">
+        <li><strong>Per conversation</strong> Each conversation has one fixed endpoint. <span class="then">Simple to configure and audit. A conversation cannot see both confidential and hosted-safe evidence.</span></li>
+        <li><strong>Per confidentiality class</strong> The same task can use different endpoints depending on the data it needs. <span class="then">More flexible. Needs a classification rule and more audit.</span></li>
+      </ul>
+      <aside><p class="affects"><a href="#k-trust-failure">Confidentiality and failure behavior</a>, <a href="#s-design">Choose the SDK-native design</a></p></aside>
+    </li>
+
+    <li class="decision" id="d-transcripts">
+      <h3>How long are SDK transcripts kept, and what audit record is required?</h3>
+      <p>A transcript can hold material a successful-output check would miss.</p>
+      <ul class="options">
+        <li><strong>Ephemeral</strong> Delete transcripts after the iteration. <span class="then">Least exposure. Debugging relies on a separate audit record.</span></li>
+        <li><strong>Retained for a defined period</strong> <span class="then">Helps debugging and review. Needs a storage location outside Git and a confidentiality review.</span></li>
+      </ul>
+      <aside><p class="affects"><a href="#k-trust-failure">Confidentiality and failure behavior</a></p></aside>
+    </li>
+
+    <li class="decision" id="d-halt-abandon">
+      <h3>Which SDK failures halt the chain and which abandon the iteration?</h3>
+      <p>Today transient infrastructure failure and unrecoverable planner output halt the chain without using an abandoned slot. The SDK adds failure kinds with no current mapping.</p>
+      <aside><p class="affects"><a href="#k-trust-failure">Confidentiality and failure behavior</a> — its failure spike supplies the evidence.</p></aside>
+    </li>
+
+    <li class="decision" id="d-current-fix">
+      <h3>Is the Git patch-loss defect repaired on the current implementation?</h3>
+      <ul class="options">
+        <li><strong>Carry it into the redesign only</strong> It becomes a regression test for the new design. <span class="then">No work on code that is being replaced. The defect remains until the redesign ships.</span></li>
+        <li><strong>Repair the current code first</strong> <span class="then">A smaller, earlier change that protects current users. It spends effort on a path the redesign will replace.</span></li>
+      </ul>
+      <aside><p class="affects"><a href="#k-git-truth">Git records the tree that was evaluated</a> — the spike's findings shape any repair.</p></aside>
+    </li>
+  </ol>
+</section>
+
+<section id="ground-rules">
+  <h2>Ground rules for research</h2>
+  <ul>
+    <li>Offline fixtures, temporary Git repositories and a scripted gateway establish deterministic claims. A real CLI against a stub establishes permission and protocol behavior.</li>
+    <li>A live model run needs the engineer's explicit authorization each time, naming the endpoint and the observation it should establish.</li>
+    <li>Findings return to the project planner as a written note with the evidence, so the roadmap decisions above can be revisited.</li>
+    <li>The fixed boundaries are the three recorded outcomes, Git as the only durable experiment state, the optimization-surface boundary, the sequential single-branch loop, and halt versus abandon semantics. Anything else is open to redesign, and a change to what the engineer observes is raised as a decision.</li>
+  </ul>
+</section>
+
+</main>
+</body>
+</html>

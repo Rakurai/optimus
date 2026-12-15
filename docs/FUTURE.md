@@ -75,6 +75,19 @@ Ideas from the original MCP server design that could enhance skills:
 - Successful patterns tracking (beyond lessons and failed directions).
 - Branch-level summaries with metric trajectories and "still promising" assessment.
 
+## Evaluator utilities
+
+- A `per_field` breakdown convention in `EvaluationResult.details`, alongside the existing per-case breakdown, so the failure evaluator can reason about which fields fail.
+- A `clo.eval_utils` module shipping `flatten_json` (dot-notation flattening with array index alignment and case-insensitive matching) and `field_level_f1`, lowering the bar for structured-output evaluators.
+
+## Lean mode
+
+A policy toggle that stops agents reading surface contents and forces them to work from metrics and the failure diagnosis. Trades generality for a smaller token budget.
+
+## Auto-generated skills
+
+Skills are hand-written factories closing over iteration context. Deriving skill definitions from interview transcripts through a knowledge graph is a longer-term direction, related to the coding-agent role runners above.
+
 ## Additional platform adapters
 
 - Microsoft Agent Framework native adapter.
