@@ -2,12 +2,7 @@
 
 Working material for feature `runtime-evidence`; it approves nothing. Issue: Rakurai/optimus #10, delivered in PR #11. The retired feature specification (`plans/runtime-evidence/spec.md` at `ea2d93c`) governed scope and the findings rule: this note states what was observed, which options the evidence rules out, and which it leaves open. It recommends nothing, and `d-halt-abandon` stays open. The harness and traces named below were retired with the planning directory and are recoverable from `plans/runtime-evidence/spike-results/` at merge commit `be22d4c`.
 
-## Delivery report
-
-- **Delivered.** Spike A, "bound the structured-output loop", was investigated by one agent on branch `feature/runtime-evidence/spike-10` and merged into `feature/runtime-evidence/main` through PR #11. A second agent reviewed it read-only against the issue, the committed traces, the findings rule and the source. It found no blocking defect, and two wording defects were corrected: a sufficiency verdict on the Role-turn question, and an overstated use of `target_surfaces`. The reviewer did not rerun the harness.
-- **Not delivered.** Spike B, "measure the working gateway", was not published or run. It needs the release rule for what a hosted conversation may be told (`d-endpoint`) and the lead's authorization for each live run, naming the endpoint and the observation. The roadmap keeps it as a tentative route entry.
-- **Evidence summary.** In the omitted-tool case the CLI had no bound of its own within 5,731 requests and 126 s. `max_turns=2` and a budget at stub-reported usage each ended it, while `max_turns=5` and `MAX_STRUCTURED_OUTPUT_RETRIES=2` did not. In the malformed case the CLI ended the turn after 5 failed `StructuredOutput` calls with `is_error: true`, the only limit ending with that value. Interrupted turns and failed API calls are separate rows below.
-- **Process notes.** The repository has no `spike` label, so issue #10 was published unlabelled. The investigator added a fourth case and an environment-variable control beyond the issue, both disclosed in the method.
+The delivery report for the whole feature, including spike B, is in `runtime-evidence-report.md`.
 
 ## Method
 
