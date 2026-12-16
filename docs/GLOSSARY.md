@@ -54,6 +54,16 @@ Both exit with code 2 and a structured stderr payload; the discriminated union l
 
 **Runner context.** Runners receive `IterationContext` as their context argument, same as every other adapter hook (no narrower `RunContext` wrapper). Runners legitimately read `iteration_index` and `worktree_path` (for tracing and Shape-2 skill bridging); reading `history` / `manifest` / `policy` is a smell — it means the framework's dynamic-prompt rendering missed something the Role needs and is leaking framework state past the seam. The framework's Check-retry attempt number rides in `dynamic_prompt` as Feedback prose, not as `IterationContext` metadata.
 
+## Experiment record
+
+**Evaluated tree.** The declared-surface snapshot the adapter scored, taken right after `adapter.evaluate`. A success experiment's commit holds exactly this surface.
+
+**Measured parent.** The most recent `success` experiment, or the baseline when none exists. Its tree is the next iteration's starting tree and its score is the next `primary_before`. A comparable regression and a `0.0` score are both carried forward.
+
+**Baseline record.** The first commit on a run branch, carrying `CLO-Baseline: measured`, the baseline's primary score and its metrics block. It is not an experiment and is never a candidate for best among experiments. A run branch without one is legacy.
+
+**Marker commit.** The empty commit for a revise or abandoned iteration. It has its parent's tree, so the starting surface and score are unchanged.
+
 ## Skills
 
 **Skill spec.** The framework-owned protocol that crosses the role-runner seam. Carries `name`, `description`, optional `input_schema`, and discriminates two execution shapes:

@@ -11,20 +11,25 @@ from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
 from clo.core.abandon_envelope import AbandonedEnvelope
-from clo.core.experiment_history import derive_best_experiment, derive_stall_count
+from clo.core.experiment_history import (
+    derive_baseline,
+    derive_best_experiment,
+    derive_measured_parent_score,
+    derive_stall_count,
+)
 from clo.core.git_ops import (
-    add_and_commit,
     branch_exists,
-    checkout_branch,
     cleanup_orphaned_worktrees,
     commit_abandoned,
+    commit_baseline,
     commit_experiment,
-    create_branch,
-    current_branch,
     experiment_branch_name,
     generate_run_id,
+    get_branch_tip,
     get_experiment_log,
     get_head_sha,
+    get_raw_experiment_commits,
+    snapshot_surface,
     worktree_context,
 )
 from clo.core.goal_evaluator import GoalEvaluator, MetricTrajectoryEvaluator, target_reached
@@ -43,8 +48,9 @@ from clo.messages import (
     SuccessEvalOutput,
     iteration_context_from_input,
 )
-from clo.models.evaluation import ExecutionConfig
+from clo.models.evaluation import EvaluationResult, ExecutionConfig
 from clo.models.experiment import (
+    BaselineRecord,
     CompletionReason,
     ExperimentRecord,
     RunState,
@@ -247,6 +253,73 @@ def optimize(
     )
 
 
+def _resolve_baseline(
+    config: RunConfig,
+    run_id: str,
+    branch: str,
+    plugin_env: dict[str, str],
+    progress: ProgressEmitter,
+) -> tuple[BaselineRecord | None, EvaluationResult] | RunResult:
+    """Read the run branch's baseline record, or measure and record it on a new branch.
+
+    Returns an aborted :class:`RunResult` when the branch has no baseline
+    record or the fresh measurement yields no metrics; nothing is committed
+    in either case.
+    """
+    repo_path = config.plugin_ctx.paths.root
+    manifest = config.plugin_ctx.manifest
+    policy = config.plugin_ctx.policy
+    if policy is None:
+        raise ValueError("RunConfig requires a PluginContext with policy loaded")
+    primary_metric = policy.objective.primary_metric
+
+    if branch_exists(branch, cwd=repo_path):
+        recorded = derive_baseline(get_raw_experiment_commits(branch, cwd=repo_path))
+        if recorded is None:
+            return RunResult(
+                run_id=run_id,
+                status=RunStatus.aborted,
+                stop_reason=(
+                    f"Run {run_id!r} has a branch without a recorded baseline measurement; "
+                    "it cannot be continued. Use a new run id."
+                ),
+            )
+        return recorded, EvaluationResult(aggregate_metrics=recorded.metrics)
+
+    exec_config = ExecutionConfig(
+        policy_path=config.plugin_ctx.paths.policy,
+        trace_dir=config.plugin_ctx.paths.trace_dir,
+        output_dir=repo_path / "clo" / "output" / run_id / "baseline",
+        env=plugin_env,
+    )
+    adapter = config.adapter
+    runner_output = adapter.run(repo_path, manifest, exec_config)
+    baseline_eval = adapter.evaluate(runner_output, repo_path, manifest)
+    progress.emit(
+        ProgressEvent(
+            run_id=run_id,
+            phase="baseline",
+            message=f"Baseline evaluation: metrics={baseline_eval.aggregate_metrics}",
+        )
+    )
+    if not baseline_eval.aggregate_metrics:
+        return RunResult(
+            run_id=run_id,
+            status=RunStatus.aborted,
+            stop_reason="Baseline evaluation returned no metrics",
+        )
+    commit_baseline(
+        run_id=run_id,
+        primary_metric=primary_metric,
+        metrics=baseline_eval.aggregate_metrics,
+        start=get_head_sha(cwd=repo_path),
+        policy_path=config.plugin_ctx.paths.policy,
+        branch=branch,
+        cwd=repo_path,
+    )
+    return derive_baseline(get_raw_experiment_commits(branch, cwd=repo_path)), baseline_eval
+
+
 async def _optimize_async(
     config: RunConfig,
     *,
@@ -272,53 +345,21 @@ async def _optimize_async(
     plugin_env = scope_secrets_for_plugin(secrets, manifest)
 
     branch = experiment_branch_name(run_id)
-    original_branch = current_branch(cwd=repo_path)
-
-    if not branch_exists(branch, cwd=repo_path):
-        create_branch(branch, cwd=repo_path)
-        if config.plugin_ctx.paths.policy.exists():
-            add_and_commit(
-                f"clo: start run {run_id}",
-                cwd=repo_path,
-                paths=[str(config.plugin_ctx.paths.policy)],
-            )
-    else:
-        checkout_branch(branch, cwd=repo_path)
+    primary_metric = policy.objective.primary_metric
 
     progress.emit(
         ProgressEvent(
             run_id=run_id,
             phase="start",
-            message=f"Starting optimization: primary_metric={policy.objective.primary_metric}",
+            message=f"Starting optimization: primary_metric={primary_metric}",
         )
     )
 
     output_base = repo_path / "clo" / "output"
-    exec_config = ExecutionConfig(
-        policy_path=config.plugin_ctx.paths.policy,
-        trace_dir=config.plugin_ctx.paths.trace_dir,
-        output_dir=output_base / run_id / "baseline",
-        env=plugin_env,
-    )
-    runner_output = adapter.run(repo_path, manifest, exec_config)
-    baseline_eval = adapter.evaluate(runner_output, repo_path, manifest)
-    baseline_has_metrics = bool(baseline_eval.aggregate_metrics)
-
-    progress.emit(
-        ProgressEvent(
-            run_id=run_id,
-            phase="baseline",
-            message=f"Baseline evaluation: metrics={baseline_eval.aggregate_metrics}",
-        )
-    )
-
-    if not baseline_has_metrics:
-        checkout_branch(original_branch, cwd=repo_path)
-        return RunResult(
-            run_id=run_id,
-            status=RunStatus.aborted,
-            stop_reason="Baseline evaluation returned no metrics",
-        )
+    resolved = _resolve_baseline(config, run_id, branch, plugin_env, progress)
+    if isinstance(resolved, RunResult):
+        return resolved
+    baseline, baseline_eval = resolved
 
     cleanup_orphaned_worktrees(repo_path, active_run_id=run_id)
 
@@ -334,6 +375,8 @@ async def _optimize_async(
     # commit-path firings into a single post-loop halt return so the loop
     # stays within one return statement for the observer seam.
     observer_halt_msg: str | None = None
+    # Set when the run stops on an infrastructure failure the loop cannot recover from.
+    abort_message: str | None = None
     # ADR-0008: the prior iteration's terminal is threaded into the next
     # iteration via ``IterationInput.prior_terminal``. The planner's
     # dynamic-prompt builder renders it inline as a "Previous iteration
@@ -361,7 +404,7 @@ async def _optimize_async(
             break
 
         exp_id = f"exp-{experiment_count + abandoned_count + 1:03d}"
-        baseline_ref = get_head_sha(cwd=repo_path)
+        baseline_ref = get_branch_tip(branch, cwd=repo_path)
 
         try:
             with worktree_context(repo_path, branch, f"wt-{run_id}-{exp_id}") as worktree:
@@ -382,12 +425,23 @@ async def _optimize_async(
                 )
 
                 terminal = await run_iteration(iteration_input)
+                if isinstance(terminal, SuccessEvalOutput):
+                    # The evaluated tree must still be the worktree's tree
+                    # (ADR-0012): re-snapshot before teardown and compare.
+                    final_tree = snapshot_surface(
+                        worktree, manifest.surface, parent=baseline_ref
+                    )
+                    if final_tree != terminal.surface_tree:
+                        abort_message = (
+                            f"Infrastructure failure: the surface of {exp_id} changed after it "
+                            "was evaluated, so the evaluated tree cannot be recorded"
+                        )
+                        break
         except TransientCallError as exc:
             # Transient infrastructure failure — halt the chain without
             # consuming an abandoned-iteration slot (PRD #17 Slice 1). The
             # CLI dispatches on the typed ``halt`` field — never on
             # ``stop_reason`` text — and exits with code 2.
-            checkout_branch(original_branch, cwd=repo_path)
             progress.emit(
                 ProgressEvent(
                     run_id=run_id,
@@ -412,7 +466,6 @@ async def _optimize_async(
             # retry budget. Symmetric with the transient-halt path —
             # exits with code 2 and a typed payload, never consumes an
             # abandoned-iteration slot (ADR-0009).
-            checkout_branch(original_branch, cwd=repo_path)
             progress.emit(
                 ProgressEvent(
                     run_id=run_id,
@@ -451,11 +504,8 @@ async def _optimize_async(
             break
 
         output_subpath = f"{run_id}/{exp_id}"
-        primary_metric = policy.objective.primary_metric
 
-        primary_before = (
-            best_experiment.metrics_after.get(primary_metric) if best_experiment else None
-        ) or baseline_eval.aggregate_metrics.get(primary_metric)
+        primary_before = derive_measured_parent_score(history, baseline)
 
         try:
             record = build_record(
@@ -483,6 +533,7 @@ async def _optimize_async(
                 experiment_id=exp_id,
                 envelope=envelope,
                 output_subpath=output_subpath,
+                branch=branch,
                 cwd=repo_path,
             )
             abandoned_count += 1
@@ -526,6 +577,8 @@ async def _optimize_async(
             metrics_after=record.metrics_after,
             lesson=record.lesson,
             output_subpath=output_subpath,
+            branch=branch,
+            tree=terminal.surface_tree if isinstance(terminal, SuccessEvalOutput) else None,
             cwd=repo_path,
         )
         record.commit_sha = sha
@@ -546,28 +599,26 @@ async def _optimize_async(
         if observer_halt_msg is not None:
             break
 
-    checkout_branch(original_branch, cwd=repo_path)
-
-    if observer_halt_msg is not None:
-        # An IterationObserver raised after a commit landed (PRD #50 F1).
-        # Halt the chain — the next planning call cannot proceed with stale
-        # meta-layer state. Same exit-code-2 posture as a transient halt.
-        progress.emit(
-            ProgressEvent(
-                run_id=run_id,
-                phase="halt",
-                message=f"Iteration observer failed: {observer_halt_msg}",
-            )
-        )
+    if observer_halt_msg is not None or abort_message is not None:
+        # An IterationObserver raised after a commit landed (PRD #50 F1): halt
+        # the chain, since the next planning call cannot proceed with stale
+        # meta-layer state (same exit-code-2 posture as a transient halt). Or
+        # the evaluated surface changed after evaluation (ADR-0012): abort with
+        # nothing recorded for that experiment.
+        halt: HaltSignal | None = None
+        if observer_halt_msg is not None:
+            abort_message = f"Iteration observer failed: {observer_halt_msg}"
+            halt = ObserverHalt(message=observer_halt_msg)
+        progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=str(abort_message)))
         return RunResult(
             run_id=run_id,
             status=RunStatus.aborted,
-            stop_reason=f"Iteration observer failed: {observer_halt_msg}",
+            stop_reason=str(abort_message),
             total_experiments=experiment_count,
             best_experiment=best_experiment,
             best_metrics=best_experiment.metrics_after if best_experiment else {},
             experiments=history,
-            halt=ObserverHalt(message=observer_halt_msg),
+            halt=halt,
             completion_reason=CompletionReason.halted,
         )
 

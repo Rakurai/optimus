@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import shutil
+import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from clo.core.experiment_history import (
 )
 from clo.core.metrics_envelope import write as write_metrics_envelope
 from clo.models.experiment import ExperimentRecord
+from clo.models.manifest import SurfaceEntry
 
 # Commit schema version stamped on every CLO commit. Readers branch on it
 # when fields are added; absence means a pre-versioning commit.
@@ -32,12 +34,16 @@ __all__ = [
     "checkout_paths",
     "cleanup_orphaned_worktrees",
     "commit_abandoned",
+    "commit_baseline",
     "commit_experiment",
+    "commit_tree_to_branch",
     "create_branch",
+    "create_branch_ref",
     "create_worktree",
     "current_branch",
     "experiment_branch_name",
     "generate_run_id",
+    "get_branch_tip",
     "get_commit_diff",
     "get_diff_stat",
     "get_diff_text",
@@ -47,6 +53,7 @@ __all__ = [
     "init_repo",
     "list_branches",
     "remove_worktree",
+    "snapshot_surface",
     "worktree_context",
 ]
 
@@ -93,6 +100,80 @@ def create_branch(branch: str, *, cwd: Path) -> None:
         raise _wrap_git_error(exc) from exc
 
 
+def _add_surface_path(repo: git.Repo, rel: str) -> None:
+    """Stage ``rel`` in the current index without force-adding ignored files.
+
+    Ignored files inside a surface directory are skipped by ``git add``. An
+    explicitly named surface file that is ignored and not tracked is skipped
+    too, so a ``.env`` or cache can never enter the recorded tree.
+    """
+    try:
+        repo.git.add("-A", "--", rel)
+    except git.GitCommandError as add_exc:
+        try:
+            repo.git.check_ignore("-q", "--", rel)
+        except git.GitCommandError:
+            raise add_exc from None
+
+
+def snapshot_surface(worktree: Path, surface: list[SurfaceEntry], *, parent: str) -> str:
+    """Return the sha of a tree holding ``parent``'s tree with the surface re-read from disk.
+
+    Works in a temporary index so the worktree's own index is untouched. Only
+    declared surface paths change: each is staged from the worktree when it
+    still exists and removed from the seeded index when it does not, so edits,
+    additions and deletions all follow. Unrelated files, run output and ignored
+    untracked files never enter the tree.
+    """
+    repo = _repo(worktree)
+    root = Path(repo.working_tree_dir or worktree)
+    try:
+        with (
+            tempfile.TemporaryDirectory(prefix="clo-index-") as tmp,
+            repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
+        ):
+            repo.git.read_tree(parent)
+            for entry in surface:
+                rel = entry.path.rstrip("/")
+                if (root / rel).exists():
+                    _add_surface_path(repo, rel)
+                else:
+                    repo.git.rm("-r", "--cached", "--ignore-unmatch", "-q", "--", rel)
+            return str(repo.git.write_tree()).strip()
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+
+
+def create_branch_ref(branch: str, *, at: str, cwd: Path) -> None:
+    """Create ``branch`` at commit ``at`` without checking it out.
+
+    Fails if the branch already exists.
+    """
+    repo = _repo(cwd)
+    try:
+        repo.git.update_ref(f"refs/heads/{branch}", at, "0" * 40)
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+
+
+def commit_tree_to_branch(
+    *, tree: str, message: str, branch: str, parent: str, cwd: Path
+) -> str:
+    """Commit ``tree`` on ``branch`` as a child of ``parent`` and advance the branch.
+
+    The ref moves with a compare-and-swap against ``parent``, so the call fails
+    with ``GitError`` when the branch has moved since ``parent`` was read. HEAD,
+    the index and the working tree of the checkout are never touched.
+    """
+    repo = _repo(cwd)
+    try:
+        sha = str(repo.git.commit_tree(tree, "-p", parent, "-m", message)).strip()
+        repo.git.update_ref(f"refs/heads/{branch}", sha, parent)
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    return sha
+
+
 def checkout_branch(branch: str, *, cwd: Path) -> None:
     repo = _repo(cwd)
     try:
@@ -121,27 +202,45 @@ def get_head_sha(*, cwd: Path) -> str:
     return repo.head.commit.hexsha
 
 
+_ARTIFACT_EXCLUDES = (":(exclude)clo/traces", ":(exclude)clo/output")
+
+
+def _diff_with_added_files(repo: git.Repo, baseline: str | None, *diff_args: str) -> str:
+    """Diff the working tree against ``baseline`` including untracked, non-ignored files.
+
+    The worktree's own index is untouched: the working tree is staged into a
+    temporary index, and framework artifacts under ``clo/traces/`` and
+    ``clo/output/`` are left out.
+    """
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
+    ):
+        repo.git.read_tree("HEAD")
+        repo.git.add("-A", "--", ".", *_ARTIFACT_EXCLUDES)
+        return str(repo.git.diff("--cached", *diff_args, baseline or "HEAD"))
+
+
 def get_diff_stat(*, cwd: Path, baseline: str | None = None) -> list[str]:
+    """Return changed paths against ``baseline`` (or HEAD), including added files."""
     repo = _repo(cwd)
     try:
-        output = repo.git.diff("--name-only", baseline or "HEAD")
+        output = _diff_with_added_files(repo, baseline, "--name-only")
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
-    if not output:
-        return []
-    return str(output).splitlines()
+    return output.splitlines() if output else []
 
 
 def get_diff_text(*, cwd: Path, baseline: str | None = None) -> str:
     """Return the unified diff text against ``baseline`` (or HEAD if None).
 
-    Includes both committed and uncommitted (working-tree + staged) changes,
-    so the validator sees the iteration's full proposer-edit state regardless
-    of whether the proposer committed.
+    Includes committed and uncommitted (working-tree, staged and untracked
+    non-ignored) changes, so the Check stage sees the iteration's full
+    proposer-edit state regardless of whether the proposer committed.
     """
     repo = _repo(cwd)
     try:
-        return str(repo.git.diff(baseline or "HEAD"))
+        return _diff_with_added_files(repo, baseline)
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
 
@@ -163,6 +262,82 @@ def experiment_branch_name(run_id: str) -> str:
     return f"clo/experiments/{run_id}"
 
 
+def _sha(repo: git.Repo, rev: str) -> str:
+    return str(repo.git.rev_parse("--verify", rev)).strip()
+
+
+def get_branch_tip(branch: str, *, cwd: Path) -> str:
+    """Return the commit sha ``branch`` points at."""
+    repo = _repo(cwd)
+    try:
+        return _sha(repo, f"refs/heads/{branch}^{{commit}}")
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+
+
+def _commit_on_branch(
+    *, message: str, branch: str, tree: str | None, cwd: Path
+) -> str:
+    """Commit ``tree`` (default: the tip's own tree) on top of ``branch``'s tip.
+
+    No checkout, index or ``git add`` is involved: what is committed is exactly
+    ``tree``, or an empty marker when ``tree`` is omitted.
+    """
+    repo = _repo(cwd)
+    try:
+        tip = _sha(repo, f"refs/heads/{branch}^{{commit}}")
+        if tree is None:
+            tree = _sha(repo, f"{tip}^{{tree}}")
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    return commit_tree_to_branch(tree=tree, message=message, branch=branch, parent=tip, cwd=cwd)
+
+
+def commit_baseline(
+    *,
+    run_id: str,
+    primary_metric: str,
+    metrics: dict[str, float],
+    start: str,
+    policy_path: Path | None,
+    branch: str,
+    cwd: Path,
+) -> str:
+    """Create ``branch`` with the measured baseline as its first commit.
+
+    The commit's parent is ``start``; its tree is ``start``'s tree plus a
+    snapshot of the policy file. The primary checkout is not touched.
+    """
+    score = metrics.get(primary_metric)
+    trailers = "\n".join(
+        [
+            f"CLO-Run: {run_id}",
+            "CLO-Baseline: measured",
+            f"CLO-Primary-Metric: {primary_metric}",
+            f"CLO-Primary-After: {score if score is not None else 'N/A'}",
+            f"CLO-Schema: {CLO_SCHEMA_VERSION}",
+        ]
+    )
+    message = (
+        f"clo: baseline {run_id}\n\n{trailers}\n\n" + write_metrics_envelope(None, metrics)
+    )
+    repo = _repo(cwd)
+    try:
+        with (
+            tempfile.TemporaryDirectory(prefix="clo-index-") as tmp,
+            repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
+        ):
+            repo.git.read_tree(start)
+            if policy_path is not None and policy_path.exists():
+                repo.git.add("-f", "--", str(policy_path))
+            tree = str(repo.git.write_tree()).strip()
+        sha = str(repo.git.commit_tree(tree, "-p", start, "-m", message)).strip()
+        repo.git.update_ref(f"refs/heads/{branch}", sha, "0" * 40)
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    return sha
+
+
 def commit_experiment(
     *,
     run_id: str,
@@ -177,8 +352,15 @@ def commit_experiment(
     metrics_after: dict[str, float] | None = None,
     lesson: str = "",
     output_subpath: str = "",
+    branch: str,
+    tree: str | None = None,
     cwd: Path,
 ) -> str:
+    """Record an experiment on ``branch`` and return the new commit sha.
+
+    ``tree`` is the evaluated surface tree for a success; omit it for an empty
+    marker commit that keeps the tip's tree.
+    """
     subject = f"clo-exp: {hypothesis[:60]}"
 
     result_lines = []
@@ -223,14 +405,7 @@ def commit_experiment(
     message = (
         f"{subject}\n\n" + "\n\n".join(body_parts) + "\n\n" + trailers + "\n\n" + metrics_block
     )
-
-    repo = _repo(cwd)
-    try:
-        repo.git.add("-A")
-        repo.git.commit(allow_empty=True, m=message)
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-    return repo.head.commit.hexsha
+    return _commit_on_branch(message=message, branch=branch, tree=tree, cwd=cwd)
 
 
 def commit_abandoned(
@@ -239,14 +414,16 @@ def commit_abandoned(
     experiment_id: str,
     envelope: AbandonedEnvelope,
     output_subpath: str = "",
+    branch: str,
     cwd: Path,
 ) -> str:
-    """Marker commit for an abandoned iteration (PRD #16 Slice 5).
+    """Empty marker commit for an abandoned iteration (PRD #16 Slice 5).
 
-    The body is a fenced JSON block produced by ``abandon_envelope.write``;
-    the ``CLO-Outcome: abandoned`` and ``CLO-Abandoned: <reason>`` trailers
-    survive for cheap routing. ``CLO-Output-Dir`` (when set) lets forensic
-    tooling locate iteration artifacts after the worktree is torn down.
+    The marker keeps the tip's tree. The body is a fenced JSON block produced
+    by ``abandon_envelope.write``; the ``CLO-Outcome: abandoned`` and
+    ``CLO-Abandoned: <reason>`` trailers survive for cheap routing.
+    ``CLO-Output-Dir`` (when set) lets forensic tooling locate iteration
+    artifacts after the worktree is torn down.
     """
     reason = envelope.reason
     subject = f"clo-abandoned: {experiment_id} ({reason})"
@@ -263,14 +440,7 @@ def commit_abandoned(
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
     message = f"{subject}\n\n{body}\n\n" + "\n".join(trailer_lines)
-
-    repo = _repo(cwd)
-    try:
-        repo.git.add("-A")
-        repo.git.commit(allow_empty=True, m=message)
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-    return repo.head.commit.hexsha
+    return _commit_on_branch(message=message, branch=branch, tree=None, cwd=cwd)
 
 
 # ---------------------------------------------------------------------------

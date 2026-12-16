@@ -4,21 +4,28 @@ from pathlib import Path
 from typing import Literal
 
 import git
+import pytest
 
 from clo.core.experiment_history import (
     RawCommit,
+    derive_baseline,
     derive_best_experiment,
     derive_experiment_log,
+    derive_measured_parent_score,
     derive_stall_count,
     parse_commit_message,
 )
 from clo.core.git_ops import (
     commit_abandoned,
     commit_experiment,
+    create_branch,
     get_head_sha,
 )
-from clo.models.experiment import ExperimentRecord
+from clo.models.experiment import BaselineRecord, ExperimentRecord
 from clo.models.policy import Policy
+from clo.skills.history_explorer import search_experiments
+
+BRANCH = "clo/experiments/run-test"
 
 
 def _make_record(
@@ -48,6 +55,7 @@ def _make_policy(direction: str = "maximize") -> Policy:
 
 class TestParseCommitMessage:
     def test_roundtrip_success(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
         commit_experiment(
             run_id="run-20260511-143022",
             experiment_id="exp-001",
@@ -60,6 +68,7 @@ class TestParseCommitMessage:
             metrics_before={"field_f1": 0.812},
             metrics_after={"field_f1": 0.846},
             lesson="Column anchoring improves recall.",
+            branch=BRANCH,
             cwd=git_repo,
         )
         sha = get_head_sha(cwd=git_repo)
@@ -81,6 +90,7 @@ class TestParseCommitMessage:
         assert record.commit_sha == sha
 
     def test_roundtrips_full_metric_vector(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
         commit_experiment(
             run_id="run-1",
             experiment_id="exp-001",
@@ -92,6 +102,7 @@ class TestParseCommitMessage:
             primary_after=0.846,
             metrics_before={"field_f1": 0.812, "latency_p95_ms": 4200.0},
             metrics_after={"field_f1": 0.846, "latency_p95_ms": 4350.0},
+            branch=BRANCH,
             cwd=git_repo,
         )
         message = git.Repo(git_repo).head.commit.message
@@ -122,6 +133,7 @@ class TestParseCommitMessage:
         assert record.schema_version is None
 
     def test_roundtrip_revise(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
         commit_experiment(
             run_id="run-20260511-143022",
             experiment_id="exp-003",
@@ -131,6 +143,7 @@ class TestParseCommitMessage:
             primary_metric="field_f1",
             primary_before=0.846,
             primary_after=None,
+            branch=BRANCH,
             cwd=git_repo,
         )
         message = git.Repo(git_repo).head.commit.message
@@ -141,6 +154,7 @@ class TestParseCommitMessage:
         assert record.primary_after is None
 
     def test_roundtrip_abandoned(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
         from clo.core.abandon_envelope import RepairBurnoutPayload
         from clo.models.agents import FailureAnalysis
 
@@ -156,6 +170,7 @@ class TestParseCommitMessage:
                 repair_attempts=3,
             ),
             output_subpath="run-1/exp-007",
+            branch=BRANCH,
             cwd=git_repo,
         )
         message = git.Repo(git_repo).head.commit.message
@@ -169,6 +184,7 @@ class TestParseCommitMessage:
         assert record.abandon_envelope.repair_attempts == 3
 
     def test_output_dir_trailer_on_success(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
         commit_experiment(
             run_id="run-2",
             experiment_id="exp-001",
@@ -179,6 +195,7 @@ class TestParseCommitMessage:
             primary_before=0.5,
             primary_after=0.6,
             output_subpath="run-2/exp-001",
+            branch=BRANCH,
             cwd=git_repo,
         )
         message = git.Repo(git_repo).head.commit.message
@@ -432,3 +449,119 @@ class TestDeriveStallCount:
             stop_conditions={"improvement_epsilon": 0.05},
         )
         assert derive_stall_count(experiments, policy) == 0
+
+
+_BASELINE_MESSAGE = (
+    "clo: baseline run-1\n\nCLO-Run: run-1\nCLO-Baseline: measured\n"
+    "CLO-Primary-Metric: f1\nCLO-Primary-After: 0.4\nCLO-Schema: 2\n\n"
+    "```clo-metrics\n"
+    '{"metrics_before": {}, "metrics_after": {"f1": 0.4, "recall": 0.25}}\n'
+    "```"
+)
+
+_EXP_MESSAGE = (
+    "clo-exp: t\n\nCLO-Run: run-1\nCLO-Experiment: exp-001\n"
+    "CLO-Outcome: success\nCLO-Primary-Metric: f1\n"
+    "CLO-Primary-Before: 0.4\nCLO-Primary-After: 0.3"
+)
+
+
+def _baseline(score: float | None) -> BaselineRecord:
+    return BaselineRecord(run_id="run-1", primary_metric="f1", primary_score=score)
+
+
+class TestDeriveBaseline:
+    def test_parses_run_metric_vector_and_sha(self) -> None:
+        baseline = derive_baseline([RawCommit(sha="abc", message=_BASELINE_MESSAGE)])
+        assert baseline == BaselineRecord(
+            run_id="run-1",
+            primary_metric="f1",
+            primary_score=0.4,
+            metrics={"f1": 0.4, "recall": 0.25},
+            commit_sha="abc",
+        )
+
+    def test_none_without_a_baseline_commit(self) -> None:
+        raw = [RawCommit(sha="a", message="initial\n\nsetup")]
+        assert derive_baseline(raw) is None
+
+    def test_zero_baseline_score_is_kept(self) -> None:
+        message = _BASELINE_MESSAGE.replace("Primary-After: 0.4", "Primary-After: 0.0")
+        baseline = derive_baseline([RawCommit(sha="abc", message=message)])
+        assert baseline is not None
+        assert baseline.primary_score == 0.0
+
+    def test_log_skips_the_baseline_commit(self) -> None:
+        raw = [
+            RawCommit(sha="abc", message=_BASELINE_MESSAGE),
+            RawCommit(sha="def", message=_EXP_MESSAGE),
+        ]
+        assert [r.experiment_id for r in derive_experiment_log(raw)] == ["exp-001"]
+
+    def test_baseline_cannot_become_best(self) -> None:
+        raw = [
+            RawCommit(sha="abc", message=_BASELINE_MESSAGE),
+            RawCommit(sha="def", message=_EXP_MESSAGE),
+        ]
+        best = derive_best_experiment(derive_experiment_log(raw), _make_policy("maximize"))
+        assert best is not None
+        assert best.experiment_id == "exp-001"
+
+
+class TestDeriveMeasuredParentScore:
+    def test_baseline_when_no_success(self) -> None:
+        assert derive_measured_parent_score([], _baseline(0.4)) == 0.4
+
+    def test_latest_success_wins(self) -> None:
+        history = [_make_record("exp-001", "success", 0.6), _make_record("exp-002", "success", 0.7)]
+        assert derive_measured_parent_score(history, _baseline(0.4)) == 0.7
+
+    def test_comparable_regression_is_carried_forward(self) -> None:
+        history = [_make_record("exp-001", "success", 0.8), _make_record("exp-002", "success", 0.5)]
+        assert derive_measured_parent_score(history, _baseline(0.4)) == 0.5
+
+    def test_revise_and_abandoned_markers_do_not_move_the_parent(self) -> None:
+        history = [
+            _make_record("exp-001", "success", 0.6),
+            _make_record("exp-002", "revise", 0.9),
+            _make_record("exp-003", "abandoned", None),
+        ]
+        assert derive_measured_parent_score(history, _baseline(0.4)) == 0.6
+
+    def test_only_markers_falls_back_to_baseline(self) -> None:
+        history = [
+            _make_record("exp-001", "revise", 0.9),
+            _make_record("exp-002", "abandoned", None),
+        ]
+        assert derive_measured_parent_score(history, _baseline(0.4)) == 0.4
+
+    def test_zero_success_score_is_not_replaced_by_baseline(self) -> None:
+        history = [
+            ExperimentRecord(
+                run_id="r",
+                experiment_id="exp-001",
+                hypothesis="h",
+                change_description="c",
+                primary_after=0.0,
+            )
+        ]
+        assert derive_measured_parent_score(history, _baseline(0.4)) == 0.0
+
+    def test_zero_baseline_is_returned_as_zero(self) -> None:
+        assert derive_measured_parent_score([], _baseline(0.0)) == 0.0
+
+    def test_none_without_history_or_baseline(self) -> None:
+        assert derive_measured_parent_score([], None) is None
+
+
+class TestSearchDisplaysZeroAsAScore:
+    def test_zero_primary_after_is_shown_and_none_is_not(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        records = [_make_record("exp-001", "success", 0.0), _make_record("exp-002", "revise", None)]
+        monkeypatch.setattr(
+            "clo.skills.history_explorer.get_experiment_log", lambda branch, cwd: records
+        )
+        lines = search_experiments("b", ".").splitlines()
+        assert lines[0].startswith("[exp-001] SUCCESS | f1=0.0")
+        assert lines[1].startswith("[exp-002] REVISE | N/A")
