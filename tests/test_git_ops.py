@@ -10,7 +10,9 @@ from clo.core.git_ops import (
     add_and_commit,
     branch_exists,
     commit_experiment,
+    commit_tree_to_branch,
     create_branch,
+    create_branch_ref,
     current_branch,
     experiment_branch_name,
     generate_run_id,
@@ -18,8 +20,10 @@ from clo.core.git_ops import (
     get_diff_stat,
     get_experiment_log,
     get_head_sha,
+    snapshot_surface,
 )
 from clo.core.metrics_envelope import read as read_metrics_envelope
+from clo.models.manifest import SurfaceEntry
 
 
 class TestBranchOps:
@@ -218,3 +222,88 @@ class TestUtilities:
     def test_experiment_branch_name(self) -> None:
         name = experiment_branch_name("run-20260511-143022")
         assert name == "clo/experiments/run-20260511-143022"
+
+
+def _surface(*paths: str, directory: bool = False) -> list[SurfaceEntry]:
+    return [
+        SurfaceEntry(id=f"s{i}", kind="prompt", path=p, directory=directory)
+        for i, p in enumerate(paths)
+    ]
+
+
+def _tree_files(sha: str, cwd: Path) -> set[str]:
+    out = git.Repo(cwd).git.ls_tree("-r", "--name-only", sha)
+    return set(out.splitlines())
+
+
+class TestSnapshotSurface:
+    @pytest.fixture
+    def repo(self, git_repo: Path) -> Path:
+        (git_repo / "plugin").mkdir()
+        (git_repo / "plugin" / "a.md").write_text("a\n")
+        (git_repo / "plugin" / "b.md").write_text("b\n")
+        add_and_commit("surface", cwd=git_repo)
+        return git_repo
+
+    def test_unchanged_surface_equals_parent_tree(self, repo: Path) -> None:
+        parent = get_head_sha(cwd=repo)
+        tree = snapshot_surface(repo, _surface("plugin/a.md"), parent=parent)
+        assert tree == git.Repo(repo).commit(parent).tree.hexsha
+
+    def test_edit_add_delete(self, repo: Path) -> None:
+        parent = get_head_sha(cwd=repo)
+        (repo / "plugin" / "a.md").write_text("edited\n")
+        (repo / "plugin" / "c.md").write_text("new\n")
+        (repo / "plugin" / "b.md").unlink()
+        surface = _surface("plugin", directory=True)
+        tree = snapshot_surface(repo, surface, parent=parent)
+        assert _tree_files(tree, repo) == {"README.md", "plugin/a.md", "plugin/c.md"}
+        assert git.Repo(repo).git.show(f"{tree}:plugin/a.md") == "edited"
+
+    def test_unrelated_and_output_excluded_and_index_unchanged(self, repo: Path) -> None:
+        parent = get_head_sha(cwd=repo)
+        (repo / "stray.txt").write_text("x")
+        (repo / "clo" / "output").mkdir(parents=True)
+        (repo / "clo" / "output" / "r.json").write_text("{}")
+        (repo / "plugin" / "a.md").write_text("edited\n")
+        before = git.Repo(repo).git.diff("--cached", "--name-only")
+        tree = snapshot_surface(repo, _surface("plugin/a.md"), parent=parent)
+        files = _tree_files(tree, repo)
+        assert "stray.txt" not in files
+        assert not any(f.startswith("clo/") for f in files)
+        assert git.Repo(repo).git.diff("--cached", "--name-only") == before
+
+
+class TestCommitTreeToBranch:
+    def test_commits_without_touching_checkout(self, repo_with_run: Path) -> None:
+        repo = repo_with_run
+        head_before = get_head_sha(cwd=repo)
+        parent = git.Repo(repo).commit("run-branch").hexsha
+        tree = git.Repo(repo).commit(parent).tree.hexsha
+        sha = commit_tree_to_branch(
+            tree=tree, message="m", branch="run-branch", parent=parent, cwd=repo
+        )
+        assert git.Repo(repo).commit("run-branch").hexsha == sha
+        assert git.Repo(repo).commit(sha).parents[0].hexsha == parent
+        assert get_head_sha(cwd=repo) == head_before
+        assert current_branch(cwd=repo) != "run-branch"
+        assert not git.Repo(repo).git.status("--porcelain")
+
+    def test_fails_when_branch_moved(self, repo_with_run: Path) -> None:
+        repo = repo_with_run
+        stale = git.Repo(repo).commit("run-branch").hexsha
+        tree = git.Repo(repo).commit(stale).tree.hexsha
+        commit_tree_to_branch(tree=tree, message="one", branch="run-branch", parent=stale, cwd=repo)
+        with pytest.raises(GitError):
+            commit_tree_to_branch(
+                tree=tree, message="two", branch="run-branch", parent=stale, cwd=repo
+            )
+
+    def test_create_branch_ref_rejects_existing(self, repo_with_run: Path) -> None:
+        with pytest.raises(GitError):
+            create_branch_ref("run-branch", at=get_head_sha(cwd=repo_with_run), cwd=repo_with_run)
+
+    @pytest.fixture
+    def repo_with_run(self, git_repo: Path) -> Path:
+        create_branch_ref("run-branch", at=get_head_sha(cwd=git_repo), cwd=git_repo)
+        return git_repo
