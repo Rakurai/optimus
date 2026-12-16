@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import os
+import re
 import shutil
 import tempfile
 from collections.abc import Generator
@@ -650,6 +651,23 @@ def cleanup_orphaned_worktrees(repo_path: Path, active_run_id: str | None = None
         cleaned.append(entry)
 
     return cleaned
+
+
+def discard_run_worktrees(repo_path: Path, run_id: str) -> list[Path]:
+    """Remove the worktrees a killed attempt of ``run_id`` left behind.
+
+    Matches ``wt-<run_id>-exp-<n>`` exactly, so ``run-1`` never matches ``run-10``.
+    """
+    worktrees_dir = repo_path / ".clo-worktrees"
+    if not worktrees_dir.exists():
+        return []
+    pattern = re.compile(rf"wt-{re.escape(run_id)}-exp-\d+")
+    discarded: list[Path] = []
+    for entry in sorted(worktrees_dir.iterdir()):
+        if entry.is_dir() and pattern.fullmatch(entry.name):
+            remove_worktree(repo_path, entry)
+            discarded.append(entry)
+    return discarded
 
 
 @contextmanager
