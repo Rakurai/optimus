@@ -19,25 +19,31 @@ encoding (``write``) and the parser (``read``).
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from clo.models.abandon_envelope import (
     ENVELOPE_ADAPTER,
     AbandonedEnvelope,
+    AbandonStage,
     ProposerCheckBurnoutPayload,
     RepairBurnoutPayload,
     RoleMalformedPayload,
     RoleMalformedReason,
 )
+from clo.models.agents import FailureAnalysis
 
 __all__ = [
     "ENVELOPE_ADAPTER",
     "AbandonEnvelopeDecodeError",
+    "AbandonStage",
     "AbandonedEnvelope",
     "ProposerCheckBurnoutPayload",
     "RepairBurnoutPayload",
     "RoleMalformedPayload",
     "RoleMalformedReason",
+    "abandon_stage",
     "read",
+    "release_envelope",
     "write",
 ]
 
@@ -53,6 +59,52 @@ class AbandonEnvelopeDecodeError(ValueError):
     callers that need to handle them should catch it and fall back to the
     ``CLO-Abandoned`` trailer.
     """
+
+
+_STAGE_BY_REASON: dict[str, AbandonStage] = {
+    "planner_malformed": "plan",
+    "proposer_malformed": "propose",
+    "proposer_check_burnout": "check",
+    "success_evaluator_malformed": "evaluate_success",
+    "failure_evaluator_malformed": "evaluate_failure",
+    "repair_burnout": "repair",
+}
+
+
+def abandon_stage(reason: str) -> AbandonStage | None:
+    """Stage at which an abandon reason stopped the iteration; ``None`` if unknown."""
+    return _STAGE_BY_REASON.get(reason)
+
+
+def release_envelope(envelope: AbandonedEnvelope) -> AbandonedEnvelope:
+    """Return the releasable form of an envelope: counts kept, content emptied.
+
+    Pure. Empties every field that can hold the rejected edit or model output
+    (objections, prose, raw output, failure diagnosis and directions).
+    """
+    if isinstance(envelope, ProposerCheckBurnoutPayload):
+        counts = dict(envelope.objection_counts)
+        if envelope.objections:
+            counts = dict(Counter(o.severity for o in envelope.objections))
+        return ProposerCheckBurnoutPayload(
+            objections=[],
+            objection_counts=counts,
+            llm_prose="",
+            proposer_attempts=envelope.proposer_attempts,
+        )
+    if isinstance(envelope, RepairBurnoutPayload):
+        return RepairBurnoutPayload(
+            final_failure=FailureAnalysis(
+                diagnosis="",
+                repair_target=envelope.final_failure.repair_target,
+                repair_direction=None,
+                revise_direction=None,
+            ),
+            repair_attempts=envelope.repair_attempts,
+        )
+    return RoleMalformedPayload(
+        reason=envelope.reason, last_raw_output="", retry_count=envelope.retry_count
+    )
 
 
 def write(payload: AbandonedEnvelope) -> str:

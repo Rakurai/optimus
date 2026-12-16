@@ -5,7 +5,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
-from clo.core.abandon_envelope import AbandonEnvelopeDecodeError
+from clo.core.abandon_envelope import (
+    AbandonEnvelopeDecodeError,
+    abandon_stage,
+    release_envelope,
+)
 from clo.core.abandon_envelope import read as read_abandon_envelope
 from clo.core.metrics_envelope import read as read_metrics_envelope
 from clo.models.experiment import BaselineRecord, ExperimentRecord
@@ -86,9 +90,11 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         metrics_before, metrics_after = _parse_result_section(sections.get("Result", []))
 
     envelope = None
+    stage = None
     if outcome == "abandoned":
+        stage = abandon_stage(abandon_reason)
         try:
-            envelope = read_abandon_envelope(message)
+            envelope = release_envelope(read_abandon_envelope(message))
         except AbandonEnvelopeDecodeError:
             # Prose-only abandoned commits without the structured envelope:
             # trailers still tell us the iteration was abandoned and why; the
@@ -110,6 +116,8 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         commit_sha=sha,
         abandon_reason=abandon_reason,
         abandon_envelope=envelope,
+        abandon_stage=stage,
+        measured_parent=trailers.get("CLO-Measured-Parent"),
         output_subpath=output_subpath,
         schema_version=schema_version,
     )
@@ -168,17 +176,27 @@ def derive_baseline(raw_commits: list[RawCommit]) -> BaselineRecord | None:
     return None
 
 
-def derive_measured_parent_score(
+def derive_measured_parent(
     history: list[ExperimentRecord], baseline: BaselineRecord | None
-) -> float | None:
-    """Score of the measured parent: the latest success, else the baseline.
+) -> tuple[str, float | None] | None:
+    """Commit and score of the measured parent: the latest success, else the baseline.
 
-    ``0.0`` is a score and is returned as is; ``None`` means no score is known.
+    ``None`` means no parent is known. ``0.0`` is a score and is returned as is.
     """
     for exp in reversed(history):
         if exp.outcome == "success":
-            return exp.primary_after
-    return baseline.primary_score if baseline is not None else None
+            return exp.commit_sha, exp.primary_after
+    if baseline is None:
+        return None
+    return baseline.commit_sha, baseline.primary_score
+
+
+def derive_measured_parent_score(
+    history: list[ExperimentRecord], baseline: BaselineRecord | None
+) -> float | None:
+    """Score of the measured parent (see :func:`derive_measured_parent`)."""
+    parent = derive_measured_parent(history, baseline)
+    return parent[1] if parent is not None else None
 
 
 def derive_experiment_log(raw_commits: list[RawCommit]) -> list[ExperimentRecord]:

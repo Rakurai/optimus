@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pytest
 
+from clo.core.abandon_envelope import release_envelope
 from clo.core.run_loop import build_record
 from clo.messages import AbandonSignal, FailureEvalOutput, SuccessEvalOutput
 from clo.models.abandon_envelope import RoleMalformedPayload
@@ -116,7 +117,8 @@ class TestAbandonTerminal:
         assert record.hypothesis == ""
         assert record.change_description == ""
         assert record.abandon_reason == "proposer_malformed"
-        assert record.abandon_envelope is envelope
+        assert record.abandon_envelope == release_envelope(envelope)
+        assert record.abandon_stage == "propose"
 
 
 class TestErrorPaths:
