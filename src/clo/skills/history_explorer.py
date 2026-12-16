@@ -41,7 +41,9 @@ def search_experiments(
     lines = []
     for exp in experiments:
         status = exp.outcome.upper()
-        metric_str = f"{exp.primary_metric}={exp.primary_after}" if exp.primary_after is not None else "N/A"
+        metric_str = (
+            f"{exp.primary_metric}={exp.primary_after}" if exp.primary_after is not None else "N/A"
+        )
         lines.append(f"[{exp.experiment_id}] {status} | {metric_str} | {exp.hypothesis[:60]}")
     return "\n".join(lines)
 

@@ -358,6 +358,43 @@ class TestSnapshotSurface:
         assert not any(f.startswith("clo/") for f in files)
         assert git.Repo(repo).git.diff("--cached", "--name-only") == before
 
+    def test_ignored_files_inside_a_surface_directory_are_not_recorded(self, repo: Path) -> None:
+        (repo / ".gitignore").write_text("__pycache__/\nsecret.txt\n")
+        add_and_commit("ignore", cwd=repo)
+        parent = get_head_sha(cwd=repo)
+        (repo / "plugin" / "__pycache__").mkdir()
+        (repo / "plugin" / "__pycache__" / "x.pyc").write_text("bytecode")
+        (repo / "plugin" / "secret.txt").write_text("token")
+        (repo / "plugin" / "c.md").write_text("new\n")
+        tree = snapshot_surface(repo, _surface("plugin", directory=True), parent=parent)
+        assert _tree_files(tree, repo) == {
+            ".gitignore",
+            "README.md",
+            "plugin/a.md",
+            "plugin/b.md",
+            "plugin/c.md",
+        }
+
+    def test_an_ignored_untracked_surface_file_is_skipped_not_an_error(self, repo: Path) -> None:
+        (repo / ".gitignore").write_text("secret.txt\n")
+        add_and_commit("ignore", cwd=repo)
+        parent = get_head_sha(cwd=repo)
+        (repo / "secret.txt").write_text("token")
+        tree = snapshot_surface(repo, _surface("secret.txt"), parent=parent)
+        assert tree == git.Repo(repo).commit(parent).tree.hexsha
+
+    def test_a_tracked_surface_file_matching_an_ignore_pattern_is_still_recorded(
+        self, repo: Path
+    ) -> None:
+        (repo / "plugin" / "notes.md").write_text("one\n")
+        add_and_commit("notes", cwd=repo)
+        (repo / ".gitignore").write_text("notes.md\n")
+        add_and_commit("ignore", cwd=repo)
+        parent = get_head_sha(cwd=repo)
+        (repo / "plugin" / "notes.md").write_text("two\n")
+        tree = snapshot_surface(repo, _surface("plugin/notes.md"), parent=parent)
+        assert git.Repo(repo).git.show(f"{tree}:plugin/notes.md") == "two"
+
 
 class TestCommitTreeToBranch:
     def test_commits_without_touching_checkout(self, repo_with_run: Path) -> None:

@@ -100,13 +100,30 @@ def create_branch(branch: str, *, cwd: Path) -> None:
         raise _wrap_git_error(exc) from exc
 
 
+def _add_surface_path(repo: git.Repo, rel: str) -> None:
+    """Stage ``rel`` in the current index without force-adding ignored files.
+
+    Ignored files inside a surface directory are skipped by ``git add``. An
+    explicitly named surface file that is ignored and not tracked is skipped
+    too, so a ``.env`` or cache can never enter the recorded tree.
+    """
+    try:
+        repo.git.add("-A", "--", rel)
+    except git.GitCommandError as add_exc:
+        try:
+            repo.git.check_ignore("-q", "--", rel)
+        except git.GitCommandError:
+            raise add_exc from None
+
+
 def snapshot_surface(worktree: Path, surface: list[SurfaceEntry], *, parent: str) -> str:
     """Return the sha of a tree holding ``parent``'s tree with the surface re-read from disk.
 
     Works in a temporary index so the worktree's own index is untouched. Only
-    declared surface paths change: each is removed from the seeded index and
-    added back from the worktree when it still exists, so edits, additions and
-    deletions all follow. Unrelated files and run output never enter the tree.
+    declared surface paths change: each is staged from the worktree when it
+    still exists and removed from the seeded index when it does not, so edits,
+    additions and deletions all follow. Unrelated files, run output and ignored
+    untracked files never enter the tree.
     """
     repo = _repo(worktree)
     root = Path(repo.working_tree_dir or worktree)
@@ -118,9 +135,10 @@ def snapshot_surface(worktree: Path, surface: list[SurfaceEntry], *, parent: str
             repo.git.read_tree(parent)
             for entry in surface:
                 rel = entry.path.rstrip("/")
-                repo.git.rm("-r", "--cached", "--ignore-unmatch", "-q", "--", rel)
                 if (root / rel).exists():
-                    repo.git.add("-A", "-f", "--", rel)
+                    _add_surface_path(repo, rel)
+                else:
+                    repo.git.rm("-r", "--cached", "--ignore-unmatch", "-q", "--", rel)
             return str(repo.git.write_tree()).strip()
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
