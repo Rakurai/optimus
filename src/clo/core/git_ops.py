@@ -51,6 +51,7 @@ __all__ = [
     "get_head_sha",
     "get_raw_experiment_commits",
     "init_repo",
+    "install_surface",
     "list_branches",
     "remove_worktree",
     "snapshot_surface",
@@ -142,6 +143,64 @@ def snapshot_surface(worktree: Path, surface: list[SurfaceEntry], *, parent: str
             return str(repo.git.write_tree()).strip()
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
+
+
+def _commit_files(repo: git.Repo, commit: str, rel: str) -> dict[str, bytes]:
+    """Return the blobs of ``commit`` at or under ``rel``, keyed by repo-relative path."""
+    tree = repo.commit(commit).tree
+    try:
+        node = tree if rel in ("", ".") else tree[rel]
+    except KeyError:
+        return {}
+    if isinstance(node, git.Blob):
+        return {rel: node.data_stream.read()}
+    if not isinstance(node, git.Tree):
+        return {}
+    return {
+        str(item.path): item.data_stream.read()
+        for item in node.traverse()
+        if isinstance(item, git.Blob)
+    }
+
+
+def install_surface(
+    commit: str, surface: list[SurfaceEntry], *, cwd: Path
+) -> tuple[list[str], list[str]]:
+    """Make each declared surface path equal to ``commit``'s tree in the working tree.
+
+    Files from the commit are written when missing or different. Files under a
+    surface path that the commit lacks are deleted, unless Git ignores them.
+    Nothing outside the surface paths is read or written. Returns the written
+    and deleted repo-relative paths, each sorted.
+    """
+    repo = _repo(cwd)
+    root = Path(repo.working_tree_dir or cwd)
+    written: set[str] = set()
+    deleted: set[str] = set()
+    try:
+        for entry in surface:
+            rel = entry.path.rstrip("/")
+            wanted = _commit_files(repo, commit, rel)
+            for path, data in wanted.items():
+                target = root / path
+                if target.is_file() and target.read_bytes() == data:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+                written.add(path)
+            present = str(
+                repo.git.ls_files("-z", "--cached", "--others", "--exclude-standard", "--", rel)
+            )
+            for path in filter(None, present.split("\0")):
+                target = root / path
+                if path not in wanted and target.is_file():
+                    target.unlink()
+                    deleted.add(path)
+    except (git.GitCommandError, git.BadName, ValueError) as exc:
+        if isinstance(exc, git.GitCommandError):
+            raise _wrap_git_error(exc) from exc
+        raise GitError(f"Cannot install surface from {commit}: {exc}") from exc
+    return sorted(written), sorted(deleted)
 
 
 def create_branch_ref(branch: str, *, at: str, cwd: Path) -> None:
