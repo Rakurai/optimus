@@ -38,7 +38,7 @@ from clo.core.abandon_envelope import RepairBurnoutPayload
 # attributes so the proposer spec's adapter-stage closure (and tests
 # that monkey-patch the diff helpers) can reach them via attribute
 # lookup on this module.
-from clo.core.git_ops import get_diff_stat, get_diff_text
+from clo.core.git_ops import get_diff_stat, get_diff_text, snapshot_surface
 from clo.core.proposer_precheck import check_surface_compliance, check_syntax
 from clo.core.role_spec import drive_role
 from clo.messages import (
@@ -393,6 +393,17 @@ async def evaluation_executor(msg: RouterOutput, ctx: WorkflowContext[EvalOutput
     eval_result = adapter.evaluate(
         msg.runner_output, iteration_ctx.worktree_path, iteration_ctx.manifest
     )
+    # Capture the evaluated surface now, before any later step can touch the
+    # worktree (ADR-0012). No baseline ref means no parent tree to build on.
+    surface_tree = (
+        snapshot_surface(
+            iteration_ctx.worktree_path,
+            iteration_ctx.manifest.surface,
+            parent=iteration_ctx.baseline_ref,
+        )
+        if iteration_ctx.baseline_ref
+        else None
+    )
     # Thread the plan onto the edge so success_evaluator (and the run-loop
     # terminal dispatch, ADR-0010) doesn't need state-bag access.
     plan = ctx.get_state(_PLAN_STATE_KEY) or ExperimentPlan(hypothesis="unknown")
@@ -401,6 +412,7 @@ async def evaluation_executor(msg: RouterOutput, ctx: WorkflowContext[EvalOutput
             evaluation_result=eval_result,
             proposer_result=msg.proposer_result,
             plan=plan,
+            surface_tree=surface_tree,
         )
     )
 

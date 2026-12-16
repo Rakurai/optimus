@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from clo.models.abandon_envelope import AbandonedEnvelope
+from clo.models.abandon_envelope import AbandonedEnvelope, AbandonStage
 
 
 class CommitTrailers(BaseModel):
@@ -35,8 +35,20 @@ class ExperimentRecord(BaseModel):
     repair_attempts: int = 0
     abandon_reason: str = ""
     abandon_envelope: AbandonedEnvelope | None = None
+    abandon_stage: AbandonStage | None = None
+    measured_parent: str | None = None
     output_subpath: str = ""
     schema_version: int | None = None
+
+
+class BaselineRecord(BaseModel):
+    """The measured baseline recorded by a run branch's first commit."""
+
+    run_id: str
+    primary_metric: str = ""
+    primary_score: float | None = None
+    metrics: dict[str, float] = Field(default_factory=dict)
+    commit_sha: str = ""
 
 
 class RunStatus(StrEnum):

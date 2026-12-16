@@ -7,6 +7,8 @@ six agent roles, `has_comparable_output` router, `CLO-Outcome` trailer,
 abandon markers, `post_process` hook, and the two-script plugin contract
 all stand).
 
+Amended by ADR-0012: the Check-stage diff also covers untracked added files.
+
 ## Context
 
 A pre-Role-primitive design had the `patch_proposer` emit a structured

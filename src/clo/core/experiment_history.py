@@ -5,10 +5,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
-from clo.core.abandon_envelope import AbandonEnvelopeDecodeError
+from clo.core.abandon_envelope import (
+    AbandonEnvelopeDecodeError,
+    abandon_stage,
+    release_envelope,
+)
 from clo.core.abandon_envelope import read as read_abandon_envelope
 from clo.core.metrics_envelope import read as read_metrics_envelope
-from clo.models.experiment import ExperimentRecord
+from clo.models.experiment import BaselineRecord, ExperimentRecord
 from clo.models.policy import Policy
 
 
@@ -86,9 +90,11 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         metrics_before, metrics_after = _parse_result_section(sections.get("Result", []))
 
     envelope = None
+    stage = None
     if outcome == "abandoned":
+        stage = abandon_stage(abandon_reason)
         try:
-            envelope = read_abandon_envelope(message)
+            envelope = release_envelope(read_abandon_envelope(message))
         except AbandonEnvelopeDecodeError:
             # Prose-only abandoned commits without the structured envelope:
             # trailers still tell us the iteration was abandoned and why; the
@@ -110,6 +116,8 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         commit_sha=sha,
         abandon_reason=abandon_reason,
         abandon_envelope=envelope,
+        abandon_stage=stage,
+        measured_parent=trailers.get("CLO-Measured-Parent"),
         output_subpath=output_subpath,
         schema_version=schema_version,
     )
@@ -141,10 +149,60 @@ def _parse_int(value: str | None) -> int | None:
         return None
 
 
+def _is_baseline(message: str) -> bool:
+    return any(line.startswith("CLO-Baseline:") for line in message.splitlines()[1:])
+
+
+def derive_baseline(raw_commits: list[RawCommit]) -> BaselineRecord | None:
+    """Read the ``CLO-Baseline: measured`` commit, or None when the branch has none."""
+    for commit in raw_commits:
+        if not _is_baseline(commit.message):
+            continue
+        trailers: dict[str, str] = {}
+        for line in commit.message.splitlines()[1:]:
+            match = _TRAILER_RE.match(line)
+            if match:
+                trailers[match.group(1)] = match.group(2)
+        if trailers.get("CLO-Baseline") != "measured":
+            continue
+        envelope = read_metrics_envelope(commit.message)
+        return BaselineRecord(
+            run_id=trailers.get("CLO-Run", ""),
+            primary_metric=trailers.get("CLO-Primary-Metric", ""),
+            primary_score=_parse_float(trailers.get("CLO-Primary-After", "")),
+            metrics=envelope[1] if envelope is not None else {},
+            commit_sha=commit.sha,
+        )
+    return None
+
+
+def derive_measured_parent(
+    history: list[ExperimentRecord], baseline: BaselineRecord | None
+) -> tuple[str, float | None] | None:
+    """Commit and score of the measured parent: the latest success, else the baseline.
+
+    ``None`` means no parent is known. ``0.0`` is a score and is returned as is.
+    """
+    for exp in reversed(history):
+        if exp.outcome == "success":
+            return exp.commit_sha, exp.primary_after
+    if baseline is None:
+        return None
+    return baseline.commit_sha, baseline.primary_score
+
+
+def derive_measured_parent_score(
+    history: list[ExperimentRecord], baseline: BaselineRecord | None
+) -> float | None:
+    """Score of the measured parent (see :func:`derive_measured_parent`)."""
+    parent = derive_measured_parent(history, baseline)
+    return parent[1] if parent is not None else None
+
+
 def derive_experiment_log(raw_commits: list[RawCommit]) -> list[ExperimentRecord]:
     records: list[ExperimentRecord] = []
     for commit in raw_commits:
-        if "CLO-Run:" not in commit.message:
+        if "CLO-Run:" not in commit.message or _is_baseline(commit.message):
             continue
         record = parse_commit_message(commit.message, sha=commit.sha)
         if record is not None:
@@ -184,6 +242,46 @@ def derive_best_experiment(
             best_value = exp.primary_after
 
     return best
+
+
+@dataclass(frozen=True)
+class NoImprovement:
+    """No experiment strictly beat the baseline, so nothing is applied.
+
+    ``best`` and ``best_score`` describe the best comparable success when one
+    exists, and are ``None`` when there is none.
+    """
+
+    baseline_score: float
+    best: ExperimentRecord | None
+    best_score: float | None
+
+
+def derive_apply_target(
+    history: list[ExperimentRecord],
+    baseline: BaselineRecord | None,
+    policy: Policy,
+) -> ExperimentRecord | NoImprovement | None:
+    """Select the experiment ``clo apply`` installs, with the baseline as a candidate.
+
+    Returns ``None`` when the branch has no baseline record (or its score is
+    unknown), so the caller can refuse. Otherwise returns the best comparable
+    success only when strictly better than the baseline score under the
+    objective direction, with no ``improvement_epsilon``; a tie or regression
+    returns ``NoImprovement``. ``0.0`` is a score.
+    """
+    if baseline is None or baseline.primary_score is None:
+        return None
+    best = derive_best_experiment(history, policy)
+    best_score = best.primary_after if best is not None else None
+    direction = policy.objective.direction.value
+    if best is not None and best_score is not None and _is_better(
+        best_score, baseline.primary_score, direction
+    ):
+        return best
+    return NoImprovement(
+        baseline_score=baseline.primary_score, best=best, best_score=best_score
+    )
 
 
 def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> int:

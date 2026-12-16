@@ -28,11 +28,17 @@ class ProposerCheckObjection(BaseModel):
     message: str
 
 
+AbandonStage = Literal[
+    "plan", "propose", "check", "evaluate_success", "evaluate_failure", "repair"
+]
+
+
 class ProposerCheckBurnoutPayload(BaseModel):
     """Proposer Role's Check stage exhausted its retry budget."""
 
     reason: Literal["proposer_check_burnout"] = "proposer_check_burnout"
     objections: list[ProposerCheckObjection] = Field(default_factory=list)
+    objection_counts: dict[str, int] = Field(default_factory=dict)
     llm_prose: str = ""
     proposer_attempts: int = 0
 

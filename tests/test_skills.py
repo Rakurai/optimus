@@ -44,6 +44,7 @@ def _setup_repo_with_experiments(tmp_path: Path) -> tuple[Path, str]:
         metrics_before={"f1": 0.7},
         metrics_after={"f1": 0.85},
         lesson="Headers help",
+        branch=branch,
         cwd=repo,
     )
     commit_experiment(
@@ -57,6 +58,7 @@ def _setup_repo_with_experiments(tmp_path: Path) -> tuple[Path, str]:
         primary_after=0.6,
         metrics_before={"f1": 0.85},
         metrics_after={"f1": 0.6},
+        branch=branch,
         cwd=repo,
     )
     return repo, branch

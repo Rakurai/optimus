@@ -137,6 +137,7 @@ class SuccessEvalOutput:
         default_factory=lambda: EvaluationResult(aggregate_metrics={})
     )
     plan: ExperimentPlan = field(default_factory=lambda: ExperimentPlan(hypothesis="unknown"))
+    surface_tree: str | None = None
 
 
 @dataclass(frozen=True)
@@ -259,6 +260,7 @@ class EvalOutput:
     )
     proposer_result: ProposerResult | None = None
     plan: ExperimentPlan = field(default_factory=lambda: ExperimentPlan(hypothesis="unknown"))
+    surface_tree: str | None = None
 
 
 # Workflow terminal types (ADR-0010). The workflow yields exactly one of

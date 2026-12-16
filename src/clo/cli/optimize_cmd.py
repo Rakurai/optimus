@@ -33,15 +33,30 @@ def optimize_cmd(
         return
 
     from clo.adapters.registry import load_adapter
+    from clo.core.git_ops import generate_run_id
 
+    effective_run_id = run_id or generate_run_id()
     config = RunConfig(
         plugin_ctx=ctx,
         adapter=load_adapter(ctx.manifest, ctx.policy),
-        run_id=run_id or None,
+        run_id=effective_run_id,
         json_output=(output == OutputFormat.json),
     )
 
-    result = optimize(config)
+    try:
+        result = optimize(config)
+    except KeyboardInterrupt:
+        message = (
+            "Interrupted: the current iteration was discarded and nothing was recorded "
+            f"for it. Continue with: clo optimize --run-id {effective_run_id}"
+        )
+        if output == OutputFormat.json:
+            from clo.models.cli import CLIError
+
+            typer.echo(CLIError(code="interrupted", message=message).model_dump_json(), err=True)
+        else:
+            typer.echo(message, err=True)
+        raise typer.Exit(code=130) from None
     if result.halt is not None:
         # The chain halted on an infrastructure or Role-level failure
         # (PRD #17 Slice 1 / ADR-0009). Exit 2 so orchestration layers
