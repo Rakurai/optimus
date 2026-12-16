@@ -22,7 +22,7 @@
 <section class="outcome" id="outcome">
   <h2>Project outcome</h2>
   <p class="goal">An engineer gives Optimus a plugin, a measurable goal and the files it may change. Optimus runs experiments through the Claude Agent SDK as its only agent runtime, and leaves a Git history from which the engineer can see what was actually evaluated, recover the best change, and resume after the session is gone.</p>
-  <p>The route question is how an SDK-native Optimus should work. Research features answered it, and the implementation is planned as three features in sequence, with the first consumer adapter after them. The first release milestone is a usable local optimizer, reached after Git-recorded experiments and the SDK-native loop. Hosted support is scheduled against a concrete consumer need. Most findings come from scripted stubs and synthetic evaluators. The one live evidence is a single run of each of two models on a small scripted workload.</p>
+  <p>The route question is how an SDK-native Optimus should work. Research features answered it, and the implementation is planned as three features in sequence, with the first consumer adapter after them. The first release milestone is a usable local optimizer, reached after Git-recorded experiments and the SDK-native loop. Hosted support is deferred from the first release and stays on the route for a consumer that needs it. Most findings come from scripted stubs and synthetic evaluators. The one live evidence is a single run of each of two models on a small scripted workload.</p>
 </section>
 
 <section class="route" id="route">
@@ -30,11 +30,10 @@
   <ol>
     <li class="slice" id="f-record" data-state="proposed" data-next>
       <h3>Git-recorded experiments</h3>
-      <p>An engineer recovers the exact measured change of any experiment from a fresh clone, and <code>clo apply</code> installs an experiment only when it strictly improves on the baseline. Git records the tree the platform evaluated, the baseline measurement and the measured parent, including a carried regression, a zero score, an addition and a deletion. Interruption restores the caller's branch, and history created before the change stays inspectable with an explicit diagnostic where strict improvement cannot be established. The faults the research found are in scope: <code>clo apply</code> deletes files, a best score of 0.0 is kept, the baseline wins over a lone regression, and the caller's branch is restored after an interrupt. The Check stage must also see added files before this feature commits a candidate that contains one, since recording new files while validating only tracked edits would make the record inconsistent. The settled rules are in <a href="#d-commit-shape">commit shape</a>, <a href="#d-next-tree">inherited tree</a>, <a href="#d-best">what counts as best</a> and <a href="#d-restart">restart</a>. This feature does not touch the agent layer, so it is useful on the current loop and does not wait on the SDK decisions.</p>
+      <p>An engineer recovers the exact measured change of any experiment from a fresh clone, and <code>clo apply</code> installs an experiment only when it strictly improves on the baseline. Git records the tree the platform evaluated, the baseline measurement and the measured parent, including a carried regression, a zero score, an addition and a deletion. An abandoned iteration records which experiment stopped, at what stage, why, and which measured parent remains in effect, as a releasable diagnostic. The rejected edit and the transcript are discarded. Interruption restores the caller's branch, and history created before the change stays inspectable with an explicit diagnostic where strict improvement cannot be established. The faults the research found are in scope: <code>clo apply</code> deletes files, a best score of 0.0 is kept, the baseline wins over a lone regression, and the caller's branch is restored after an interrupt. The Check stage must also see added files before this feature commits a candidate that contains one, since recording new files while validating only tracked edits would make the record inconsistent. The settled rules are in <a href="#d-commit-shape">commit shape</a>, <a href="#d-next-tree">inherited tree</a>, <a href="#d-best">what counts as best</a> and <a href="#d-restart">restart</a>. This feature does not touch the agent layer, so it is useful on the current loop and does not wait on the SDK decisions.</p>
       <aside>
         <p class="requires"><a href="#k-git-truth">Research: Git records the tree that was evaluated</a> — delivered.</p>
-        <p class="awaits"><a href="#d-failed-edits">Failed edit retention</a></p>
-        <p class="links"><a href="#d-current-fix">Repair on the current implementation</a> — settled</p>
+        <p class="links"><a href="#d-current-fix">Repair on the current implementation</a> and <a href="#d-failed-edits">failed edit retention</a> — settled</p>
         <p class="links"><a href="sdk-integration/plan.html">Integration plan, record slice</a> — planning input, not the feature plan</p>
       </aside>
     </li>
@@ -52,13 +51,14 @@
       </aside>
     </li>
 
-    <li class="slice" id="f-hosted" data-state="proposed">
+    <li class="slice" id="f-hosted" data-state="proposed" data-tentative>
       <h3>Hosted endpoint release boundary</h3>
+      <p>Deferred from the first release, which is the local optimizer. This feature returns to the route when a consumer needs hosted reasoning together with private evaluation. The text below is planning context.</p>
       <p>An engineer uses a hosted model with a local evaluator, and only approved facts leave the local boundary. The hosted requests, durable lessons, history and audit carry only approved evidence. Release failure halts before publication, hosted conversations cannot reach local evidence or resume local transcripts, and the intended deployment enforces gateway-only egress and a forwarded-request ceiling for metered use, each demonstrated and not assumed. A separately authorized live spike observes whether a hosted model can repair a file from approved evidence when the exact action is withheld. The value spike in the SDK-native loop asks whether an agent can find a useful edit at all. This one asks only whether the restricted feedback still carries enough information. The feature ends by publishing the adapter contract for execution, release and audit. Hosted configuration stays disabled until its controls pass.</p>
       <p>Inherited-regression recovery, long and compacted conversations and the cost of work lost on restart are not scheduled. Each becomes a targeted, separately authorized live run if a result would change a settled or recommended decision, and until then claims stay scoped to short conversations.</p>
       <aside>
         <p class="requires"><a href="#f-sdk-loop">SDK-native experiment loop</a></p>
-        <p class="awaits"><a href="#d-hosted-need">Hosted reasoning requirement</a>, <a href="#d-endpoint">Release of local evidence</a>, <a href="#d-lesson">Lesson authorship</a>, <a href="#d-hosted-reach">Hosted conversation reach</a>, <a href="#d-transcripts">Transcript lifetime</a>, <a href="#d-egress">Network egress</a>, and a deployment owner for filesystem, process and egress enforcement</p>
+        <p class="awaits"><a href="#d-endpoint">Release of local evidence</a>, <a href="#d-lesson">Lesson authorship</a>, <a href="#d-hosted-reach">Hosted conversation reach</a>, <a href="#d-transcripts">Transcript lifetime</a>, <a href="#d-egress">Network egress</a>, and a deployment owner for filesystem, process and egress enforcement</p>
         <p class="links"><a href="sdk-integration/plan.html">Integration plan, trust and live slices</a> — planning input</p>
       </aside>
     </li>
@@ -67,19 +67,9 @@
       <h3>Move the first consumer adapter</h3>
       <p>A real plugin with local evaluation of confidential inputs runs on the new adapter interface, with standalone evaluation and a baseline-to-repair optimize chain on an imported target. The change is made in the sibling repository under separate authorization. This repository publishes the contract and does not edit that checkout.</p>
       <aside>
-        <p class="requires"><a href="#f-sdk-loop">SDK-native experiment loop</a>, and <a href="#f-hosted">Hosted endpoint release boundary</a> only if hosted reasoning is required</p>
-        <p class="awaits"><a href="#d-hosted-need">Hosted reasoning requirement</a></p>
+        <p class="requires"><a href="#f-sdk-loop">SDK-native experiment loop</a>, and <a href="#f-hosted">Hosted endpoint release boundary</a> only if the consumer needs hosted reasoning</p>
+        <p class="awaits">The consumer owner's acceptance of local-only operation. The consumer's existing design calls for frontier planning and proposing, so hosted reasoning may be essential to it, in which case the port waits for the hosted feature while the local release proceeds.</p>
       </aside>
-    </li>
-
-    <li class="decision" id="d-hosted-need">
-      <h3>Is hosted reasoning required for the first useful comfy-opt deployment?</h3>
-      <p>Committing to the comfy-opt consumer and committing to mixed-trust execution are separate decisions. The release boundary costs deployment controls, a published adapter contract and live authorizations, and it is justified only by a consumer that needs hosted reasoning together with private evaluation.</p>
-      <ul class="options">
-        <li><strong>Required</strong> The first useful deployment needs a hosted model and local confidential evaluation. <span class="then">The release boundary earns its place, and the hosted feature follows the SDK-native loop.</span></li>
-        <li><strong>Local first</strong> The consumer is useful running entirely locally. <span class="then">A usable local optimizer is the first milestone, the consumer adapter needs only the SDK-native loop, and the hosted feature is scheduled against a concrete need.</span></li>
-      </ul>
-      <aside><p class="affects"><a href="#f-hosted">Hosted endpoint release boundary</a>, <a href="#s-consumer">Move the first consumer adapter</a></p></aside>
     </li>
 
     <li class="decision" id="d-conversation">
@@ -127,16 +117,6 @@
         <li><strong>A searchable projection of history</strong> A directory the agent can search with built-in tools. <span class="then">Less code to own. The projection must contain nothing a hosted model should not see.</span></li>
       </ul>
       <aside><p class="affects"><a href="#f-sdk-loop">SDK-native experiment loop</a>, <a href="#f-hosted">Hosted endpoint release boundary</a></p></aside>
-    </li>
-
-    <li class="decision" id="d-failed-edits">
-      <h3>What must an engineer be able to explain from a fresh clone after an abandonment?</h3>
-      <p>Git keeps neither the rejected edit nor the objection; both exist only in transcripts. This is a different need from the 7-versus-20 defect, which made a completed measurement false. A rejected edit serves forensic inspection. A retaining ref must sit outside <code>clo/experiments/*</code>.</p>
-      <ul class="options">
-        <li><strong>A durable, releasable reason</strong> The reason for abandonment, the stage that failed and a safe diagnostic are recorded in Git. <span class="then">Cleanest history, and an engineer can say why the iteration ended. The exact rejected bytes are gone with the transcript.</span></li>
-        <li><strong>The reason, plus the rejected edit retained on a ref outside the experiment branch</strong> <span class="then">An engineer can reconstruct the attempt. The ref needs a lifetime and cleanup rule and a confidentiality review.</span></li>
-      </ul>
-      <aside><p class="affects"><a href="#d-transcripts">Transcript lifetime</a>, <a href="#f-record">Git-recorded experiments</a></p></aside>
     </li>
 
     <li class="decision" id="d-endpoint">
@@ -194,6 +174,16 @@
   <details class="landed">
     <summary>Settled decisions</summary>
     <ol>
+      <li class="decision" id="d-hosted-need">
+        <h3>Is hosted reasoning required for the first useful comfy-opt deployment?</h3>
+        <p class="findings"><strong>Settled:</strong> hosted support is deferred for the first release. The local optimizer ships first, and mixed-trust execution stays on the route for the consumer that needs it. Committing to the consumer and committing to mixed-trust execution are separate decisions. If hosted reasoning is essential to comfy-opt, that gates the comfy-opt port and not the local release. Reopens when a consumer owner states that hosted reasoning is required.</p>
+        <aside><p class="affects"><a href="#f-hosted">Hosted endpoint release boundary</a>, <a href="#s-consumer">Move the first consumer adapter</a></p></aside>
+      </li>
+      <li class="decision" id="d-failed-edits">
+        <h3>What must an engineer be able to explain from a fresh clone after an abandonment?</h3>
+        <p class="findings"><strong>Settled:</strong> which experiment was abandoned, at what stage, why it stopped, and which measured parent remains in effect. A releasable diagnostic sufficient to answer those questions is recorded in Git. The rejected bytes and the transcript are discarded, and the 7-versus-20 defect, which made a completed measurement false, is a different need from forensic inspection. The audit record a hosted deployment requires remains open under <a href="#d-transcripts">transcript lifetime</a>.</p>
+        <aside><p class="affects"><a href="#d-transcripts">Transcript lifetime</a>, <a href="#f-record">Git-recorded experiments</a></p></aside>
+      </li>
       <li class="decision" id="d-current-fix">
         <h3>Is the Git patch-loss defect repaired on the current implementation?</h3>
         <p class="findings"><strong>Settled:</strong> the current code is repaired first, as <a href="#f-record">Git-recorded experiments</a>. That feature runs on the current loop and does not wait on the SDK decisions. The faults that survive a minimal repair are in scope: deletions in <code>clo apply</code>, a best score of 0.0, a lone comparable regression becoming best, and the checkout left on the experiment branch after an interrupt. The Check stage must see added files before the feature commits a candidate containing one. The estimate was 60 to 100 changed lines plus 150 to 250 lines of tests.</p>
