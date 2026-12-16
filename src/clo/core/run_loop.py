@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,7 @@ from clo.core.git_ops import (
     commit_abandoned,
     commit_baseline,
     commit_experiment,
+    discard_run_worktrees,
     experiment_branch_name,
     generate_run_id,
     get_branch_tip,
@@ -325,6 +327,16 @@ def _resolve_baseline(
     return derive_baseline(get_raw_experiment_commits(branch, cwd=repo_path)), baseline_eval
 
 
+def _discard_uncommitted_output(run_output: Path, history: Sequence[ExperimentRecord]) -> None:
+    """Remove ``exp-*`` output directories of ``run_output`` that no recorded experiment names."""
+    if not run_output.is_dir():
+        return
+    recorded = {r.experiment_id for r in history}
+    for entry in run_output.glob("exp-*"):
+        if entry.is_dir() and entry.name not in recorded:
+            shutil.rmtree(entry, ignore_errors=True)
+
+
 async def _optimize_async(
     config: RunConfig,
     *,
@@ -366,9 +378,11 @@ async def _optimize_async(
         return resolved
     baseline, baseline_eval = resolved
 
+    discard_run_worktrees(repo_path, run_id)
     cleanup_orphaned_worktrees(repo_path, active_run_id=run_id)
 
     history = get_experiment_log(branch, cwd=repo_path)
+    _discard_uncommitted_output(output_base / run_id, history)
     best_experiment = derive_best_experiment(history, policy) if history else None
     experiment_count = sum(1 for r in history if r.outcome != "abandoned")
     abandoned_count = sum(1 for r in history if r.outcome == "abandoned")
@@ -442,6 +456,11 @@ async def _optimize_async(
                             "was evaluated, so the evaluated tree cannot be recorded"
                         )
                         break
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            # An interrupt discards the attempt: the worktree is already gone
+            # (``worktree_context``); remove its output and let the interrupt pass.
+            shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
+            raise
         except TransientCallError as exc:
             # Transient infrastructure failure — halt the chain without
             # consuming an abandoned-iteration slot (PRD #17 Slice 1). The
