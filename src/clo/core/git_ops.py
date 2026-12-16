@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import shutil
+import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -121,27 +122,45 @@ def get_head_sha(*, cwd: Path) -> str:
     return repo.head.commit.hexsha
 
 
+_ARTIFACT_EXCLUDES = (":(exclude)clo/traces", ":(exclude)clo/output")
+
+
+def _diff_with_added_files(repo: git.Repo, baseline: str | None, *diff_args: str) -> str:
+    """Diff the working tree against ``baseline`` including untracked, non-ignored files.
+
+    The worktree's own index is untouched: the working tree is staged into a
+    temporary index, and framework artifacts under ``clo/traces/`` and
+    ``clo/output/`` are left out.
+    """
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
+    ):
+        repo.git.read_tree("HEAD")
+        repo.git.add("-A", "--", ".", *_ARTIFACT_EXCLUDES)
+        return str(repo.git.diff("--cached", *diff_args, baseline or "HEAD"))
+
+
 def get_diff_stat(*, cwd: Path, baseline: str | None = None) -> list[str]:
+    """Return changed paths against ``baseline`` (or HEAD), including added files."""
     repo = _repo(cwd)
     try:
-        output = repo.git.diff("--name-only", baseline or "HEAD")
+        output = _diff_with_added_files(repo, baseline, "--name-only")
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
-    if not output:
-        return []
-    return str(output).splitlines()
+    return output.splitlines() if output else []
 
 
 def get_diff_text(*, cwd: Path, baseline: str | None = None) -> str:
     """Return the unified diff text against ``baseline`` (or HEAD if None).
 
-    Includes both committed and uncommitted (working-tree + staged) changes,
-    so the validator sees the iteration's full proposer-edit state regardless
-    of whether the proposer committed.
+    Includes committed and uncommitted (working-tree, staged and untracked
+    non-ignored) changes, so the Check stage sees the iteration's full
+    proposer-edit state regardless of whether the proposer committed.
     """
     repo = _repo(cwd)
     try:
-        return str(repo.git.diff(baseline or "HEAD"))
+        return _diff_with_added_files(repo, baseline)
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
 
