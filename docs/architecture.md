@@ -218,8 +218,8 @@ Pydantic v2 data models shared across all layers. No behavior, no imports from o
 Deterministic orchestration. No `agents/`, `skills/`, or `workflow/` imports.
 
 - **`run_loop.py`** — Outer loop driver. Derives run state from git history, checks stop conditions, creates worktrees, invokes the iteration workflow, builds an `ExperimentRecord` from the workflow's terminal, commits the result (or writes an abandoned envelope). Threads `prior_terminal: IterationTerminal | None` through every `IterationInput`: the prior iteration's `SuccessEvalOutput | FailureEvalOutput | AbandonSignal`, or `None` on the first iteration. Memory writes are not a run-loop concern (ADR-0008).
-- **`git_ops.py`** — All git subprocess calls: branching, worktree lifecycle, commit with CLO trailers, raw commit retrieval.
-- **`experiment_history.py`** — Pure parsing and derivation logic. Parses commit messages into `ExperimentRecord`s, derives best experiment from history (filtering abandoned commits out of selection), computes stall count. No I/O.
+- **`git_ops.py`** — All git calls: branch refs, worktree lifecycle, the evaluated-surface snapshot, plumbing commits with CLO trailers (ADR-0012), raw commit retrieval, and the Check-stage diff helpers.
+- **`experiment_history.py`** — Pure parsing and derivation logic. Parses commit messages into `ExperimentRecord`s and the baseline record into a `BaselineRecord`, derives best experiment from history (filtering abandoned commits out of selection), derives the measured parent's score, computes stall count. No I/O.
 - **`abandon_envelope.py`** — Codec for the abandoned-iteration commit body: writes the typed `AbandonedEnvelope` as a fenced JSON block (`clo-abandon-envelope`) and parses it back. The `CLO-Abandoned: <reason>` trailer lives alongside for cheap routing.
 - **`role_loop.py`** — Generic agent + retry-with-Feedback state machine shared by every LLM role. Returns `RolePassed | RoleSchemaBurnout | RoleCheckBurnout`. Schema-only roles register `checks=()`; the proposer executor registers its two Check stages (framework-floor mechanical pre-check + adapter umbrella critic) directly at the call site — there is no separate proposer loop module.
 - **`role_spec.py`** — Uniform driver for `RoleSpec`-described Roles. `drive_role(spec, msg, ctx)` resolves the runner via `adapter.role_runner(spec.role)`, builds skills + dynamic prompt, runs `run_role_loop`, and maps the outcome to `T | AbandonSignal` — except `schema_burnout="halt"`, which raises `RoleHalt`. The exception lives here; the run loop catches it alongside `TransientCallError`.
@@ -418,6 +418,7 @@ Inline citations above point at these ADRs in `docs/adr/`. Quick map for triage:
 | 0009 | Planner schema burnout halts the chain (no upstream correction signal). |
 | 0010 | Workflow yields typed `IterationTerminal`s; the run loop owns commit shape. |
 | 0011 | Framework provides primitives, not policy (no role-slot inflation). |
+| 0012 | The experiment commit records the evaluated tree; baseline record; plumbing commits. |
 
 ---
 
@@ -490,6 +491,12 @@ gitGraph
     merge clo/experiments/run-20260511-143022 id: "clo apply (exp-002 changes)" type: HIGHLIGHT
 ```
 
+**Experiment record.** Each completed experiment is one commit whose tree is the starting tree with the declared surface replaced by the snapshot the adapter evaluated, additions and deletions included. Commits are created by plumbing on the run branch ref (ADR-0012); the primary checkout is never switched to the run branch and nothing is staged outside `manifest.surface`, so run output (`clo/output`), traces and unrelated files cannot enter the record. `evaluation_executor` takes the snapshot right after `adapter.evaluate`; the run loop snapshots the worktree again before committing and aborts the run if the two differ.
+
+**Baseline record.** The first commit on the run branch carries the baseline measurement (`CLO-Baseline: measured`, the primary score and the full metrics block). It is not an experiment: `derive_experiment_log` skips it. A restart reads it instead of measuring again. A run branch without it predates this record and cannot be continued.
+
+**Measured parent.** The most recent `success` experiment, or the baseline when there is none. Its score is the next experiment's `primary_before`, including `0.0`; a comparable regression is carried forward. Revise and abandoned commits are empty commits with their parent's tree, so the branch tip always holds the starting tree and `git show <experiment>` is the history diff against the measured parent. The starting-tree rule is provisional.
+
 Commit messages carry structured CLO trailers (`CLO-Run`, `CLO-Experiment`, `CLO-Outcome`, `CLO-Primary-Before`, `CLO-Primary-After`) for machine-parseable history queries. Abandoned iterations additionally carry `CLO-Abandoned: <reason>` and a fenced ` ```clo-abandon-envelope ` JSON body whose schema is the discriminated union in `models/abandon_envelope.py`. The "best" experiment is derived at query time from `outcome == "success"` commits — abandoned commits are filtered out of selection, so the parser-level envelope shape never perturbs chain semantics.
 
 **Adapter-private commit-body envelope.** Adapters with rich `EvaluationResult.details` (per-replica scores, platform forensic metadata, etc.) MAY round-trip an opaque payload through a fenced ` ```clo-envelope ` JSON block in the success-commit body, parallel to the `clo-abandon-envelope` block on the abandoned path. Optimus does not parse this block — its schema is adapter-defined and consumed only by the producing adapter (typically by its planner-side context provider on subsequent iterations). The trailer parser tolerates the block's presence: trailers extract correctly and the four prose sections (`Hypothesis` / `Change` / `Result` / `Lesson`) are not polluted, regardless of fence position. If a future need arises for `clo show` to render adapter-specific success metadata, the right shape is an adapter hook (parallel to `describe_runner_output`), not a framework parser.
@@ -510,6 +517,8 @@ repo/
 ├── src/                  ← optimizer code (untouched)
 └── clo/                  ← plugin metadata
 ```
+
+The Check stage's diff covers the worktree's edits against the iteration's baseline ref, including untracked added files and excluding framework artifacts under `clo/traces/` and `clo/output/`.
 
 The patch proposer agent may **read** any file in the worktree but may only **write** files within the declared optimization surface. Surface compliance is enforced at three layers: the `patch_writer` skill rejects out-of-surface writes before they happen; the `patch_validator` skill lets the agent self-check; and the proposer Role's framework-floor mechanical pre-check validates the final diff before the runner executes. Adapters may add their own diff-shape rules via `proposer_precheck`; they cannot suppress the floor.
 
@@ -571,7 +580,7 @@ adapters inherit these whether they want to or not:
 | **Repair burnout** | Repair attempts exceed `repair_attempts_cap` | Abandoned commit with `CLO-Abandoned: repair_burnout` and a `RepairBurnoutPayload` body carrying the final `FailureAnalysis`. |
 | **Transient LLM failure** | Network, 5xx, auth, content-filter, rate-limit, transport timeout — exhausts `transient_retry_cap` retries with backoff | `classified_run` raises `TransientCallError`; the run loop halts the chain with exit code 2 and structured stderr. **Does not** consume `max_abandoned_iterations`. The proposer's adapter-side critic LLM is exempt — a transient there becomes Feedback prose to the next proposer attempt. |
 | **Role schema-burnout (halt)** | A Role with `schema_burnout="halt"` (the `experiment_planner` is the canonical example, since it has no upstream correction signal) exhausts its schema-retry budget | `drive_role` raises `RoleHalt`; the run loop catches it alongside `TransientCallError` and surfaces a typed `RoleHalt` payload on `RunResult.halt`. Exit code 2, structured stderr (`code: role_halt`). **Does not** consume `max_abandoned_iterations` — the planner has no upstream correction signal, so retrying with similar context only burns budget (ADR-0009). |
-| **Infrastructure failure** | Git error, disk full | Abort run. Last committed experiment is the recovery point. |
+| **Infrastructure failure** | Git error, disk full, evaluated-snapshot mismatch at commit time | Abort run. Last committed experiment is the recovery point. |
 
 ---
 
