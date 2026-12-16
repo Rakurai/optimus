@@ -98,7 +98,7 @@ The only failed API calls in this spike are the stub's own refusals (HTTP 400 `i
 
 ## Turns ended by the harness wall limit
 
-The three rows above (`omit` with no control, `max_turns=5`, retries env) are the only runs without a result. The harness cancelled the receive loop at the wall limit and called `disconnect()`, which returned in 0.01 s each time. The surface file was 28 (the Edit had applied) in each. The CLI child had exited 1.5 s later in each. These rows establish no outcome beyond that window.
+The three rows above (`omit` with no control, `max_turns=5`, retries env) are the only runs without a result. The harness cancelled the receive loop at the wall limit of 120 s (the `omit` run with no control recorded 126.4 s elapsed, because the receive loop kept running past the limit) and called `disconnect()`, which returned in 0.01 s each time. In `traces/summary.md` the interrupt rows for `valid`, `malformed` and `malformed-then-valid` show 3.0 s although no interrupt was issued; those turns ended in under 0.05 s. The surface file was 28 (the Edit had applied) in each. The CLI child had exited 1.5 s later in each. These rows establish no outcome beyond that window.
 
 ## Role turns that return a typed result
 
@@ -107,7 +107,7 @@ Listed from `docs/architecture.md` and `src/clo/models/agents.py`, `src/clo/work
 | Role (response type) | what the tree and tool results show | what only a typed result supplies | observed |
 | --- | --- | --- | --- |
 | `patch_proposer` (`ProposerResult`: `rationale`) | In the `valid` case the tree shows the diff (`steps: 20` to `28`) and the tool results show a successful Read and Edit. The same tree and tool results appeared in `omit`, `malformed` and every limit row that ended after the Edit. | `rationale`, which the run loop writes as the commit's change description. The diff shows what changed; no field of the tree or tool results carried a reason. | scripted case; the `rationale` field itself was not scripted |
-| `experiment_planner` (`ExperimentPlan`: `hypothesis`, `target_surfaces`, `change_strategy`, `expected_impact`, `stop_recommendation`, `stop_reason`) | Its skills hold `history_explorer` only, so its turn changes no tree; its tool results would be history reads. | every field: the run loop reads `stop_recommendation`, and the hypothesis and `target_surfaces` flow to the proposer's prompt and the commit. | read from source, not scripted |
+| `experiment_planner` (`ExperimentPlan`: `hypothesis`, `target_surfaces`, `change_strategy`, `expected_impact`, `stop_recommendation`, `stop_reason`) | Its skills hold `history_explorer` only, so its turn changes no tree; its tool results would be history reads. | every field: the run loop reads `stop_recommendation`, and the hypothesis is written to the commit and appears in later prompts, and `target_surfaces` appears in the proposer's prompt. | read from source, not scripted |
 | `success_evaluator` (`SuccessAnalysis`: `lesson`, `success_summary`) | Its skills hold `history_explorer` only, so no tree change; tool results would be history reads. | `lesson` and `success_summary`, which go into the commit. | read from source, not scripted |
 | `failure_evaluator` (`FailureAnalysis`: `diagnosis`, `repair_target`, `repair_direction`, `revise_direction`) | Its skills hold `history_explorer` only, so no tree change. | `repair_target`, which routes the iteration to a repair attempt, a revise commit or burnout, and the directions. | read from source, not scripted |
 
@@ -140,7 +140,7 @@ Result fields as a signal:
 - Leaves open: classification by `subtype` plus the tree; whether a later CLI version changes these names.
 
 Whether a turn that leaves a diff needs a typed result:
-- Established: for the `patch_proposer`-shaped turn the diff and tool results were complete without a result in every ending that followed the Edit, and the typed result carried only fields the stub's schema defined. The evidence does not show what a real model's `rationale` would contain.
+- Established: for the `patch_proposer`-shaped turn the tree showed the diff and the tool results showed the Read and Edit in every ending that followed the Edit, with or without a result. The stub's result fields were not scripted for content, so the evidence does not show what a real model's `rationale` would contain.
 - Leaves open: whether each Role needs structured output; this spike made no such test.
 
 `d-halt-abandon`:
