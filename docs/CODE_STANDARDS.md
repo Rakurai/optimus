@@ -1,6 +1,6 @@
 # Coding standards
 
-These standards govern engineering decisions in `clo`: module shape, contracts, failures, model calls and near-code prose. They do not decide product behavior or architecture. `make check` (ruff, ruff format, mypy, pytest) is the validation command; this document covers what it cannot check.
+These standards govern engineering decisions in `clo`: module shape, contracts, failures, model calls and near-code prose. They do not decide product behavior or architecture. `make check` (ruff, mypy, pytest) is the validation command; this document covers what it cannot check.
 
 ## Module shape and seams
 

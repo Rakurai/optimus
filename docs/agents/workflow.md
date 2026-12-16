@@ -22,7 +22,7 @@ This primer owns repository-specific choices. Setup resolves values from reposit
 | Jira project | None. The project runs without Jira. |
 | Jira parent / issue-selection convention | Not applicable with repository Markdown stories. |
 | Pause label | `poc:paused` (not yet created on the repository). |
-| Validation command sources | `Makefile`: `make check` runs ruff check, ruff format check, mypy and pytest. CI runs from `.github/workflows/`. |
+| Validation command sources | `Makefile`: `make check` runs ruff check, mypy and pytest. CI runs from `.github/workflows/` and matches it. No formatter check runs: the engineer's agent setup forbids running `ruff format`, so layout is left as written. |
 | Validation environment/cost boundaries | `make check` and `uv run pytest` make no LLM calls and may run freely. `uv run pytest -m smoke` makes real LLM calls and needs the engineer's explicit authorization for each run. |
 
 These branch defaults apply to new features; active work retains its actual branch names. Slice issues identify their actual feature and slice branches and planning directory. Native issue relationships are preferred; body links use the plugin's issue contract. A generic ready label is not proof of an approved breakdown or available dependency.

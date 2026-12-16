@@ -15,26 +15,27 @@
   <h1>Optimus</h1>
   <dl>
     <div><dt>Reconciled</dt><dd><time datetime="2026-12-16">16 Dec 2026</time></dd></div>
-    <div><dt>Revision</dt><dd>main @ ca30feb</dd></div>
+    <div><dt>Revision</dt><dd>main @ 00e62be (local)</dd></div>
   </dl>
 </header>
 
 <section class="outcome" id="outcome">
   <h2>Project outcome</h2>
   <p class="goal">An engineer gives Optimus a plugin, a measurable goal and the files it may change. Optimus runs experiments through the Claude Agent SDK as its only agent runtime, and leaves a Git history from which the engineer can see what was actually evaluated, recover the best change, and resume after the session is gone.</p>
-  <p>The route question is how an SDK-native Optimus should work. Research features answered it, and the implementation is planned as three features in sequence, with the first consumer adapter after them. The first release milestone is a usable local optimizer, reached after Git-recorded experiments and the SDK-native loop. Hosted support is deferred from the first release and stays on the route for a consumer that needs it. Most findings come from scripted stubs and synthetic evaluators. The one live evidence is a single run of each of two models on a small scripted workload.</p>
+  <p>The route question is how an SDK-native Optimus should work. Research features answered it. The implementation runs Git-recorded experiments, then the SDK-native loop. After the loop, the first consumer adapter (comfy-opt, single trust tier) and concurrent runs with run control can proceed in parallel. The first release milestone is a usable local optimizer, reached after Git-recorded experiments and the SDK-native loop. Hosted support is deferred from the first release and stays on the route for a consumer that needs it; comfy-opt's mixed-trust operation is that consumer. Trellis, a local studio that drives comfy-opt through <code>clo evaluate</code> and <code>clo optimize</code>, is the reason concurrent runs and run control are on the route. Most findings come from scripted stubs and synthetic evaluators. The one live evidence is a single run of each of two models on a small scripted workload.</p>
 </section>
 
 <section class="route" id="route">
   <h2>Route toward the outcome</h2>
   <ol>
-    <li class="slice" id="f-record" data-state="proposed" data-next>
+    <li class="slice" id="f-record" data-state="active" data-next>
       <h3>Git-recorded experiments</h3>
       <p>An engineer recovers the exact measured change of any experiment from a fresh clone, and <code>clo apply</code> installs an experiment only when it strictly improves on the baseline. Git records the tree the platform evaluated, the baseline measurement and the measured parent, including a carried regression, a zero score, an addition and a deletion. An abandoned iteration records which experiment stopped, at what stage, why, and which measured parent remains in effect, as a releasable diagnostic. The rejected edit and the transcript are discarded. Interruption restores the caller's branch, and history created before the change stays inspectable with an explicit diagnostic where strict improvement cannot be established. The faults the research found are in scope: <code>clo apply</code> deletes files, a best score of 0.0 is kept, the baseline wins over a lone regression, and the caller's branch is restored after an interrupt. The Check stage must also see added files before this feature commits a candidate that contains one, since recording new files while validating only tracked edits would make the record inconsistent. The settled rules are in <a href="#d-commit-shape">commit shape</a>, <a href="#d-next-tree">inherited tree</a>, <a href="#d-best">what counts as best</a> and <a href="#d-restart">restart</a>. This feature does not touch the agent layer, so it is useful on the current loop and does not wait on the SDK decisions.</p>
       <aside>
         <p class="requires"><a href="#k-git-truth">Research: Git records the tree that was evaluated</a> — delivered.</p>
         <p class="links"><a href="#d-current-fix">Repair on the current implementation</a> and <a href="#d-failed-edits">failed edit retention</a> — settled</p>
         <p class="links"><a href="sdk-integration/plan.html">Integration plan, record slice</a> — planning input, not the feature plan</p>
+        <p class="links">In progress: slice issue #15, slice PR #21 open on <code>feature/git-recorded-experiments/slice-15</code></p>
       </aside>
     </li>
 
@@ -43,11 +44,31 @@
       <p>An engineer runs <code>clo optimize</code> on the invoice plugin and the loop runs on the Claude Agent SDK, with every exit bounded and accounted for. One conversation per iteration edits the candidate, answers Check objections and receives evaluation feedback, against loopback stubs with hosted configuration disabled. The direct Azure OpenAI client, the Microsoft Agent Framework workflow, the Role runner and their bridges are retired with their last callers, and the architecture, glossary and affected ADRs are updated. Turns are bounded by deadline and turn limit, and acceptance exercises missing and malformed structured output, failed calls, interrupted streams, cancellation and Check caps zero and one. This is one feature because the loop and the failure accounting share a harness and run in sequence.</p>
       <p>The first release has one experimenter conversation per iteration, built-in file tools, deterministic Checks and adapter evaluation. A planner, critic, lesson writer or model-based scrubber is added only for a job the evidence demonstrates, and each addition updates <a href="../docs/architecture.md">the architecture</a> and the glossary.</p>
       <p>The feature ends with a value spike that is a decision point and not an acceptance gate. Before any model call, a known allowed edit is shown to change the score, the baseline is established and cases the agent does not see are set aside. One separately authorized local run on a nonconfidential task then gives the agent a goal and diagnostic feedback with the repair action withheld, and records whether the change beat the baseline on the unseen cases, what the agent tried, and the time and model calls it used. The invoice extractor's executable reads neither of its declared surfaces, so an allowed edit cannot change its score and it serves only the offline integration. The cheapest task that meets the conditions is chosen in feature planning. A success is evidence for autonomous editing on that task only. A failure is examined for whether the agent received useful feedback, chose a plausible edit and had it evaluated correctly. One run settles neither a success rate nor the hosted use case.</p>
+      <p>The loop is the interface the first consumer ports to, so the feature ends by publishing the local adapter contract: execution, evaluation, Checks and the run's outcome, with one endpoint. Three seams stay open so the hosted feature extends the contract instead of replacing it. Endpoint choice is per conversation and made in one place, so a second tier is a configuration and not a rewrite. What a conversation receives as feedback passes through one point where an approved-facts release rule can later sit, and the loop forwards no free-text evaluator prose it could not later restrict. Every model call passes one audit hook that records role or conversation, endpoint and outcome, and no content.</p>
+      <p>The loop also must not deepen the assumptions that block <a href="#f-run-control">concurrent runs and run control</a>. Cancellation is honoured within a turn, not only at iteration boundaries, and the CLI turns SIGINT and SIGTERM into that cancellation with the caller's branch restored. New code does not add reliance on the shared checkout's HEAD or on cleanup that assumes one run per repository.</p>
       <p>Triage of the five <code>test_isolation</code> failures belongs to separate maintenance. They fail only when Git's initial branch is <code>master</code>, and the feature should not use <code>make check</code> as a regression signal until it is done.</p>
       <aside>
         <p class="requires"><a href="#f-record">Git-recorded experiments</a>; the delivered research features.</p>
         <p class="awaits"><a href="#d-conversation">Conversation shape</a>, <a href="#d-history">History access</a>, <a href="#d-hook-denial">Hook denial</a>, <a href="#d-halt-abandon">Halt versus abandon</a>, <a href="#d-surface">Surface enforcement</a></p>
         <p class="links"><a href="sdk-integration/plan.html">Integration plan, loop and failure slices</a> — planning input</p>
+      </aside>
+    </li>
+
+    <li class="slice" id="s-consumer" data-state="proposed" data-tentative>
+      <h3>Move the first consumer adapter</h3>
+      <p>comfy-opt runs on the new adapter interface in single-tier mode, on nonconfidential inputs: standalone evaluation and a baseline-to-repair optimize chain on an imported target, against a real ComfyUI under the engineer's authorization. comfy-opt's own roadmap plans this as its port feature and makes the change in its repository under separate authorization. This repository publishes the contract and does not edit that checkout. The port replaces comfy-opt's imports of the Role runner, <code>typed_call</code>, <code>clo.llm</code> and <code>Endpoint</code>, keeps its trust partition, sidecar and reference substitution, and keeps its endpoint choice in one place. What comfy-opt needs from the contract and cannot get is reported back here as a contract gap, not worked around in the adapter.</p>
+      <aside>
+        <p class="requires"><a href="#f-sdk-loop">SDK-native experiment loop</a> and its published local adapter contract. Not the hosted feature (<a href="#d-hosted-need">settled</a>).</p>
+      </aside>
+    </li>
+
+    <li class="slice" id="f-run-control" data-state="proposed" data-tentative>
+      <h3>Concurrent runs and run control</h3>
+      <p>An engineer, or a studio such as Trellis acting for one, runs several explorations of the same plugin at once and can cancel, pause and resume any of them without disturbing the others. Each run works only in its own worktrees and branches and never switches the shared checkout's HEAD. Cleanup at run start removes only that run's orphans. Run ids are unique when two runs start in the same second. Cancellation through the CLI or a signal ends the current turn, discards the in-flight attempt under the <a href="#d-restart">restart</a> rule and leaves every completed experiment recorded. Pause stops at the next safe point, and resume continues from the last completed experiment without re-running the baseline, reading the baseline measurement that Git-recorded experiments puts in Git. Each run stays a sequential single-branch loop; the isolation is between runs.</p>
+      <p>Verified on <code>main</code> at <code>00e62be</code> (2026-12-16): <code>create_branch</code> checks out the run branch in the caller's repository, <code>cleanup_orphaned_worktrees</code> removes every worktree whose name lacks the starting run's id, run ids have one-second resolution, and the run loop checks <code>cancel_event</code> only between iterations with no CLI signal handling. Whether resume re-runs the baseline after Git-recorded experiments lands is to be checked then.</p>
+      <aside>
+        <p class="requires"><a href="#f-sdk-loop">SDK-native experiment loop</a>, which carries in-turn cancellation and avoids deepening the shared-HEAD and single-run assumptions. Independent of the consumer port.</p>
+        <p class="awaits">Trellis's control feature is the first consumer of pause and resume; its exact needs are confirmed with Trellis's roadmap when this feature is planned.</p>
       </aside>
     </li>
 
@@ -63,14 +84,6 @@
       </aside>
     </li>
 
-    <li class="slice" id="s-consumer" data-state="proposed" data-tentative>
-      <h3>Move the first consumer adapter</h3>
-      <p>A real plugin with local evaluation of confidential inputs runs on the new adapter interface, with standalone evaluation and a baseline-to-repair optimize chain on an imported target. The change is made in the sibling repository under separate authorization. This repository publishes the contract and does not edit that checkout.</p>
-      <aside>
-        <p class="requires"><a href="#f-sdk-loop">SDK-native experiment loop</a>, and <a href="#f-hosted">Hosted endpoint release boundary</a> only if the consumer needs hosted reasoning</p>
-        <p class="awaits">The consumer owner's acceptance of local-only operation. The consumer's existing design calls for frontier planning and proposing, so hosted reasoning may be essential to it, in which case the port waits for the hosted feature while the local release proceeds.</p>
-      </aside>
-    </li>
 
     <li class="decision" id="d-conversation">
       <h3>How are conversations shaped within an iteration?</h3>
@@ -176,7 +189,7 @@
     <ol>
       <li class="decision" id="d-hosted-need">
         <h3>Is hosted reasoning required for the first useful comfy-opt deployment?</h3>
-        <p class="findings"><strong>Settled:</strong> hosted support is deferred for the first release. The local optimizer ships first, and mixed-trust execution stays on the route for the consumer that needs it. Committing to the consumer and committing to mixed-trust execution are separate decisions. If hosted reasoning is essential to comfy-opt, that gates the comfy-opt port and not the local release. Reopens when a consumer owner states that hosted reasoning is required.</p>
+        <p class="findings"><strong>Settled</strong> by the engineer, 2026-12-16: no. The first useful demo uses no confidential inputs, so comfy-opt ports onto the local release in single-tier mode and does not wait for the hosted feature. comfy-opt's mixed-trust operation (frontier reasoning with local evaluation of confidential inputs) lands later with the <a href="#f-hosted">hosted endpoint release boundary</a>, and plans on both sides keep that path open. Reopens if a consumer needs hosted reasoning on confidential inputs before then.</p>
         <aside><p class="affects"><a href="#f-hosted">Hosted endpoint release boundary</a>, <a href="#s-consumer">Move the first consumer adapter</a></p></aside>
       </li>
       <li class="decision" id="d-failed-edits">
