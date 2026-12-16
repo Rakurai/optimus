@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import os
 import shutil
 import tempfile
 from collections.abc import Generator
@@ -31,7 +32,6 @@ __all__ = [
     "add_and_commit",
     "branch_exists",
     "checkout_branch",
-    "checkout_paths",
     "cleanup_orphaned_worktrees",
     "commit_abandoned",
     "commit_baseline",
@@ -146,22 +146,66 @@ def snapshot_surface(worktree: Path, surface: list[SurfaceEntry], *, parent: str
         raise _wrap_git_error(exc) from exc
 
 
-def _commit_files(repo: git.Repo, commit: str, rel: str) -> dict[str, bytes]:
-    """Return the blobs of ``commit`` at or under ``rel``, keyed by repo-relative path."""
+_SYMLINK_MODE = 0o120000
+_EXEC_BITS = 0o111
+
+
+def _commit_files(repo: git.Repo, commit: str, rel: str) -> dict[str, tuple[bytes, int]]:
+    """Return ``(data, mode)`` of the blobs of ``commit`` at or under ``rel``."""
     tree = repo.commit(commit).tree
     try:
         node = tree if rel in ("", ".") else tree[rel]
     except KeyError:
         return {}
     if isinstance(node, git.Blob):
-        return {rel: node.data_stream.read()}
+        return {rel: (node.data_stream.read(), node.mode)}
     if not isinstance(node, git.Tree):
         return {}
     return {
-        str(item.path): item.data_stream.read()
+        str(item.path): (item.data_stream.read(), item.mode)
         for item in node.traverse()
         if isinstance(item, git.Blob)
     }
+
+
+def _clear_conflicts(root: Path, path: str, rel: str) -> None:
+    """Remove what blocks writing ``path``: a file in place of a parent directory, or a directory
+    in place of the file. Only paths at or under the surface path ``rel`` are removed."""
+    target = root / path
+    parent = target.parent
+    surface_root = root / rel
+    for blocker in [*reversed(parent.parents), parent]:
+        inside = blocker == surface_root or surface_root in blocker.parents
+        if inside and (blocker.is_symlink() or blocker.is_file()):
+            blocker.unlink()
+    if target.is_dir() and not target.is_symlink():
+        shutil.rmtree(target)
+
+
+def _write_blob(target: Path, data: bytes, mode: int) -> bool:
+    """Make ``target`` hold ``data`` with ``mode``. Returns whether anything changed."""
+    if mode == _SYMLINK_MODE:
+        link = data.decode()
+        if target.is_symlink() and os.readlink(target) == link:
+            return False
+        if target.is_symlink() or target.exists():
+            target.unlink()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(link, target)
+        return True
+    executable = bool(mode & _EXEC_BITS)
+    if target.is_symlink():
+        target.unlink()
+    elif (
+        target.is_file()
+        and target.read_bytes() == data
+        and bool(target.stat().st_mode & _EXEC_BITS) == executable
+    ):
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    target.chmod(0o755 if executable else 0o644)
+    return True
 
 
 def install_surface(
@@ -182,25 +226,27 @@ def install_surface(
         for entry in surface:
             rel = entry.path.rstrip("/")
             wanted = _commit_files(repo, commit, rel)
-            for path, data in wanted.items():
-                target = root / path
-                if target.is_file() and target.read_bytes() == data:
-                    continue
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(data)
-                written.add(path)
+            for path, (data, mode) in wanted.items():
+                _clear_conflicts(root, path, rel)
+                if _write_blob(root / path, data, mode):
+                    written.add(path)
             present = str(
-                repo.git.ls_files("-z", "--cached", "--others", "--exclude-standard", "--", rel)
+                repo.git.ls_files(
+                    "-z", "--cached", "--others", "--exclude-standard", "--", f":(literal){rel}"
+                )
             )
             for path in filter(None, present.split("\0")):
                 target = root / path
-                if path not in wanted and target.is_file():
+                if path not in wanted and (target.is_file() or target.is_symlink()):
                     target.unlink()
                     deleted.add(path)
-    except (git.GitCommandError, git.BadName, ValueError) as exc:
-        if isinstance(exc, git.GitCommandError):
-            raise _wrap_git_error(exc) from exc
-        raise GitError(f"Cannot install surface from {commit}: {exc}") from exc
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    except (git.BadName, ValueError, OSError) as exc:
+        raise GitError(
+            f"Cannot install surface from {commit}: {exc}. "
+            f"Already written: {sorted(written)}; already deleted: {sorted(deleted)}"
+        ) from exc
     return sorted(written), sorted(deleted)
 
 
@@ -519,14 +565,6 @@ def add_and_commit(message: str, *, cwd: Path, paths: list[str] | None = None) -
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
     return repo.head.commit.hexsha
-
-
-def checkout_paths(ref: str, paths: list[str], *, cwd: Path) -> None:
-    repo = _repo(cwd)
-    try:
-        repo.git.checkout(ref, "--", *paths)
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
 
 
 def list_branches(pattern: str, *, cwd: Path) -> list[str]:
