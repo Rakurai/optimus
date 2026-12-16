@@ -9,15 +9,17 @@ At assignment start, apply published and local-only entries in `docs/agents/over
 ## Commands
 
 ```bash
-uv sync --dev                                # install (editable)
-make check                                   # lint + typecheck + test (single validation command)
+make setup                                   # install (editable) and enable the pre-commit hook
+make check-fast                              # lint + typecheck (pre-commit hook, every PR)
+make check-full                              # offline tests (PRs into main)
+make check                                   # both
 uv run pytest                                # tests only (no LLM calls)
 uv run pytest -m smoke                       # real LLM calls, not run in CI; needs explicit authorization
 uv run ruff check src/ tests/ examples/      # lint only
 uv run clo --help                            # CLI entry point
 ```
 
-Python 3.12+, Ruff lint/format with line length 100, `mypy --strict`. Use `uv run`; do not use `pip`.
+Python 3.12+, Ruff lint with line length 100 (no `ruff format`), `mypy --strict`. Use `uv run`; do not use `pip`.
 
 ## Document owners
 

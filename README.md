@@ -116,6 +116,7 @@ All commands support `--output json`. Exit 0 = success with bare typed JSON on s
 
 ```bash
 uv sync --dev                                    # install in editable mode
+make setup                                       # install and enable the pre-commit hook
 make check                                       # lint + types + tests
 uv run pytest                                    # run tests (no LLM calls)
 uv run ruff check src/ tests/ examples/          # lint
