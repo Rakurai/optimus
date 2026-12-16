@@ -19,6 +19,7 @@ from clo.cli.app import app
 from clo.core.git_ops import add_and_commit
 from tests.git_record_support import (
     BASELINE_SCORE,
+    SEVEN_STEPS_SCORE,
     Plugin,
     both,
     delete,
@@ -220,6 +221,22 @@ class TestNothingImprovedLeavesTheTreeByteIdentical:
         assert result.exit_code == 0, result.output
         assert "exp-001" in result.output
         assert NOTHING_IMPROVED not in result.output
+
+
+class TestReadCommandsFindRemoteTrackingRuns:
+    """R1: discovery is shared, so ``clo show`` works on a fresh clone too."""
+
+    def test_show_reads_the_latest_run_from_a_fresh_clone(self, tmp_path: Path) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
+        run_optimization(plugin, "run-show", {"exp-001": [steps(7)]})
+        clone = fresh_clone(plugin, tmp_path / "scratch")
+
+        shown = runner.invoke(
+            app, ["show", "exp-001", "--plugin-dir", str(clone), "--output", "json"]
+        )
+
+        assert shown.exit_code == 0, shown.output
+        assert json.loads(shown.output)["primary_after"] == SEVEN_STEPS_SCORE
 
 
 class TestBranchWithoutBaselineRecord:
