@@ -1,6 +1,6 @@
 # Spike A findings: who builds the hosted feedback, and where does a confidential value travel?
 
-Working material for feature `trust-failure`; it approves nothing. `plans/trust-failure/spec.md` governs scope, and `d-endpoint`, `d-transcripts`, `d-egress` and `d-lesson` stay undecided until the lead decides them. Issue: Rakurai/optimus #7.
+Working material for feature `trust-failure`; it approves nothing. The retired feature specification (`plans/trust-failure/spec.md` at `0e71e1b`) governed scope, and `d-endpoint`, `d-transcripts`, `d-egress` and `d-lesson` stay undecided until the lead decides them. Issue: Rakurai/optimus #7. The harness and traces named below were retired with the planning directory and are recoverable from `plans/trust-failure/spike-results/` at commit `0e71e1b`. Spike B's findings are in `trust-failure-failure-findings.md`.
 
 ## Method
 

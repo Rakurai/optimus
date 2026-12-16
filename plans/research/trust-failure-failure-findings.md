@@ -1,6 +1,6 @@
 # Spike B findings: SDK failures and experiment outcomes
 
-Working material for feature `trust-failure`; it approves nothing. `plans/trust-failure/spec.md` governs scope, and `d-halt-abandon`, `d-hook-denial` and `d-egress` stay undecided until the lead decides them. Issue: Rakurai/optimus #8. Spike A's findings are in `findings.md`.
+Working material for feature `trust-failure`; it approves nothing. The retired feature specification (`plans/trust-failure/spec.md` at `0e71e1b`) governed scope, and `d-halt-abandon`, `d-hook-denial` and `d-egress` stay undecided until the lead decides them. Issue: Rakurai/optimus #8. Spike A's findings are in `trust-failure-confidentiality-findings.md`, where "item 8" below is found. The harness and traces named below were retired with the planning directory and are recoverable from `plans/trust-failure/spike-results/` at commit `0e71e1b`; the earlier conversation spikes' material is recoverable from merge commit `51e29d8`.
 
 ## Method
 
@@ -83,7 +83,7 @@ The Check loop of `core/role_loop.py` was mirrored: `cap` is the number of retri
 
 - A cap of 0 allowed one attempt and abandoned on its first rejection. A cap of N allowed N + 1 attempts.
 - The model's behavior did not matter at cap 0, since its first attempt was the same.
-- Hook denial counts: `d-hook-denial` rests on the permissions spike's counts (issue #4, `plans/conversation/spike-results/findings-permissions.md`); they were not repeated.
+- Hook denial counts: `d-hook-denial` rests on the permissions spike's counts (issue #4; `plans/conversation/spike-results/findings-permissions.md` on `main` today, `plans/research/conversation-permissions-findings.md` once PR #6 merges); they were not repeated.
 
 ## The whole workload with network access besides the gateway removed
 
@@ -100,7 +100,7 @@ The workload: plan edit rejected by Check and restored, corrected edit, platform
 
 - All six runs ended with the same tree: steps 28, cfg 5.5, one experiment commit.
 - The one cost seen was a delay of about 5 s in the first turn when the proxy held connections silent with the traffic flags off. With the flags on, the held connection cost nothing measurable.
-- Which requests to other hosts carry what payload, when they succeed, is in `findings.md` (item 8). It is not repeated here.
+- Which requests to other hosts carry what payload, when they succeed, is in `trust-failure-confidentiality-findings.md` (item 8). It is not repeated here.
 - The runs show the workload does not depend on a reply from any host but the gateway, for connections refused or held at the proxy. They do not show it under an operating-system firewall, and a CLI that bypassed the proxy variable was not tested.
 
 ## Which options the evidence rules out, and which it leaves open
@@ -115,7 +115,7 @@ The workload: plan edit rejected by Check and restored, corrected edit, platform
 - Leaves open: whether a denial counts as a Check rejection.
 
 `d-egress`
-- Rules out: nothing further to what `findings.md` ruled out.
+- Rules out: nothing further to what spike A's findings ruled out.
 - Established: the workload completed with refused, dropped, held-silent and absent non-gateway connections at the proxy, with a delay of about 5 s in one flags-off case.
 - Leaves open: allowing only the gateway at the network, which this showed workable only at the proxy layer; accepting the traffic; seeding the cache. Behavior under an operating-system firewall, or a CLI that ignores the proxy variable, was not measured.
 

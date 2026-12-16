@@ -21,31 +21,30 @@
 
 <section class="outcome" id="outcome">
   <h2>Feature outcome</h2>
-  <p class="goal">Written, reproducible findings that say where a confidential value can travel and who builds what a hosted conversation receives, and how each SDK failure kind maps to an experiment outcome. Specification: <code>plans/trust-failure/spec.md</code>.</p>
+  <p class="goal">Written, reproducible findings that say where a confidential value can travel and who builds what a hosted conversation receives, and how each SDK failure kind maps to an experiment outcome. The specification and harness were retired at completion and are recoverable from commit <code>0e71e1b</code>.</p>
 </section>
 
 <section class="route" id="route">
   <h2>Route</h2>
   <ol>
-    <li class="slice" id="k-confidentiality" data-state="proposed" data-next data-kind="spike">
+    <li class="slice" id="k-confidentiality" data-state="delivered" data-kind="spike">
       <h3>Spike: trace confidential data through success and failure</h3>
       <p>Put a unique synthetic value in the local sidecar and script a successful evaluation, a repair direction containing it, a lesson written from it, a malformed result and a transform failure. Record who built the hosted text in each case and inspect both stub endpoints, Git, history tools, audit records and transcripts.</p>
-      <p class="why">It supplies the trust-boundary evidence the design choice needs, on the harness the conversation research built.</p>
+      <p class="why">Delivered: issue #7, findings in <code>plans/research/trust-failure-confidentiality-findings.md</code>.</p>
       <aside>
         <p class="informs"><code>d-endpoint</code>, <code>d-transcripts</code>, <code>d-egress</code>, <code>d-lesson</code></p>
       </aside>
     </li>
-    <li class="slice" id="k-failure" data-state="proposed" data-tentative data-kind="spike">
+    <li class="slice" id="k-failure" data-state="delivered" data-kind="spike">
       <h3>Spike: connect SDK failures to experiment outcomes</h3>
       <p>Drive a scripted gateway through each failure kind, run the workload with egress limited to the gateway, and record the outcome at Check retry caps 0 and 1.</p>
-      <p class="why">Its egress-limited run is the only evidence for <code>d-egress</code>, so the feature is not complete until it has run.</p>
+      <p class="why">Delivered: issue #8, findings in <code>plans/research/trust-failure-failure-findings.md</code>.</p>
       <aside>
-        <p class="requires"><a href="#k-confidentiality">Confidentiality trace</a> — its findings may change the harness.</p>
         <p class="informs"><code>d-halt-abandon</code>, <code>d-hook-denial</code>, <code>d-egress</code></p>
       </aside>
     </li>
   </ol>
-  <p>No implementation slice is planned. The lead settles the decisions above in project planning once findings arrive.</p>
+  <p>No implementation slice was planned. The lead settles the decisions above in project planning.</p>
 </section>
 
 </main>
