@@ -15,82 +15,73 @@
   <h1>Optimus</h1>
   <dl>
     <div><dt>Reconciled</dt><dd><time datetime="2026-12-15">15 Dec 2026</time></dd></div>
-    <div><dt>Revision</dt><dd>main @ 15428e4</dd></div>
+    <div><dt>Revision</dt><dd>main @ 714b648</dd></div>
   </dl>
 </header>
 
 <section class="outcome" id="outcome">
   <h2>Project outcome</h2>
   <p class="goal">An engineer gives Optimus a plugin, a measurable goal and the files it may change. Optimus runs experiments through the Claude Agent SDK as its only agent runtime, and leaves a Git history from which the engineer can see what was actually evaluated, recover the best change, and resume after the session is gone.</p>
-  <p>The route question is how an SDK-native Optimus should work. Research features answer it. Their findings decide the implementation features, which are not yet planned. All findings so far come from scripted stubs and synthetic evaluators. None measures a real model.</p>
+  <p>The route question is how an SDK-native Optimus should work. Research features answered it, and the implementation is planned as three features in sequence, with the first consumer adapter after them. Most findings come from scripted stubs and synthetic evaluators. The one live evidence is a single run of each of two models on a small scripted workload.</p>
 </section>
 
 <section class="route" id="route">
   <h2>Route toward the outcome</h2>
   <ol>
-    <li class="slice" id="k-runtime-evidence" data-state="proposed" data-next data-kind="spike">
-      <h3>Research: structured output bounds and the working gateway</h3>
-      <p>Bounds the cost of a structured-output turn offline, then measures whether the intended local and hosted models do the real work. Every finding so far rests on a scripted stub, so the second spike is the first evidence about models.</p>
-      <p class="why">A model that never called the structured-output tool made the pinned CLI send 2,331 requests in 21 seconds with no bound observed, so the bound is learned offline before any live run. The two spikes run in sequence on one harness.</p>
-      <details>
-        <summary>Spike: bound the structured-output loop</summary>
-        <p><strong>Question.</strong> What bounds a turn that must return a typed result, and does a turn whose edit already leaves a diff need structured output at all?</p>
-        <p><strong>Decision it can change.</strong> Which Role turns use structured output and which are read from the tree or the tool results, the request and budget ceilings, and what a bounded failure maps to.</p>
-        <p><strong>Observation that settles it.</strong> Script three cases: a valid result, a model that omits the structured-output tool, and malformed output after a permitted edit. Put a hard request ceiling on the stub itself. Try the smallest SDK controls that could bound each case, such as a turn limit and a budget limit. Record the request count, the terminal result, the final worktree and whether the CLI child exits.</p>
-      </details>
-      <details>
-        <summary>Spike: measure the working gateway</summary>
-        <p><strong>Question.</strong> Starting from one ongoing conversation for work that shares an endpoint and a confidentiality boundary, can the intended model retain a standing constraint, use approved evaluation feedback to repair the actual file, and write a useful lesson from the evidence it received?</p>
-        <p><strong>Decision it can change.</strong> Whether one conversation stays open per iteration, conversation length and compaction tolerance, the lost-work cost behind restart, whether a planner recovers from an inherited regression, and the vision-plus-schema design if the analyst is in scope.</p>
-        <p><strong>Observation that settles it.</strong> Record SDK and bundled CLI versions, gateway build, endpoint aliases and context limits. Give the model a standing constraint, then approved feedback built under the release rule chosen in <a href="#d-endpoint">the endpoint decision</a>. Inspect the edit for the constraint and the repair, and the lesson for what it drew from the evidence it saw. Compare a fresh, seeded conversation if the first loses the constraint or accumulates enough context to matter. Measure first-pass and eventual success, retries, cold start, memory, tokens and elapsed time on the sequential workload, with two simultaneous clients where a design keeps one conversation open during another call. Distinguish an observed working combination from vendor support, and identify distribution and deployment terms before shipping.</p>
-      </details>
+    <li class="slice" id="f-record" data-state="proposed" data-next>
+      <h3>Git-recorded experiments</h3>
+      <p>An engineer recovers the exact measured change of any experiment from a fresh clone, and <code>clo apply</code> installs an experiment only when it strictly improves on the baseline. Git records the tree the platform evaluated, the baseline measurement and the measured parent, including a carried regression, a zero score, an addition and a deletion. Interruption restores the caller's branch, and history created before the change stays inspectable with an explicit diagnostic where strict improvement cannot be established. The settled rules are in <a href="#d-commit-shape">commit shape</a>, <a href="#d-next-tree">inherited tree</a>, <a href="#d-best">what counts as best</a> and <a href="#d-restart">restart</a>. This feature does not touch the agent layer, so it is useful on the current loop and does not wait on the SDK decisions.</p>
       <aside>
-        <p class="requires"><a href="#k-trust-failure">Confidentiality and failure behavior</a> and <a href="#k-conversation">Conversations, edits and permissions</a> — reuse their stub gateway, egress trap and real-CLI harness.</p>
-        <p class="awaits"><a href="#d-endpoint">The release rule for what a hosted conversation may be told</a>, and your authorization for each live run, naming the endpoint and the observation it should establish. The offline spike needs neither.</p>
-        <p class="informs"><a href="#d-conversation">Conversation shape</a>, <a href="#d-halt-abandon">Halt versus abandon</a> and <a href="#s-design">Choose the SDK-native design</a></p>
+        <p class="requires"><a href="#k-git-truth">Research: Git records the tree that was evaluated</a> — delivered.</p>
+        <p class="awaits"><a href="#d-current-fix">Repair current implementation</a>, <a href="#d-failed-edits">Failed edit retention</a></p>
+        <p class="links"><a href="sdk-integration/plan.html">Integration plan, record slice</a> — planning input, not the feature plan</p>
       </aside>
     </li>
 
-    <li class="slice" id="s-design" data-state="proposed" data-tentative>
-      <h3>Choose the SDK-native design</h3>
-      <p>The team agrees where conversations begin and end, what crosses each trust boundary, what Optimus and its adapters maintain, and which current ADRs are superseded.</p>
+    <li class="slice" id="f-sdk-loop" data-state="proposed">
+      <h3>SDK-native experiment loop</h3>
+      <p>An engineer runs <code>clo optimize</code> on the invoice plugin and the loop runs on the Claude Agent SDK, with every exit bounded and accounted for. One conversation per iteration edits the candidate, answers Check objections and receives evaluation feedback, against loopback stubs with hosted configuration disabled. The direct Azure OpenAI client, the Microsoft Agent Framework workflow, the Role runner and their bridges are retired with their last callers, and the architecture, glossary and affected ADRs are updated. Turns are bounded by deadline and turn limit, and acceptance exercises missing and malformed structured output, failed calls, interrupted streams, cancellation and Check caps zero and one. This is one feature because the loop and the failure accounting share a harness and run in sequence.</p>
+      <p>Triage of the five <code>test_isolation</code> failures belongs to separate maintenance. They fail only when Git's initial branch is <code>master</code>, and the feature should not use <code>make check</code> as a regression signal until it is done.</p>
       <aside>
-        <p class="requires"><a href="#k-git-truth">Git records the tree that was evaluated</a> and <a href="#k-conversation">Conversations, edits and permissions</a> — both delivered — and <a href="#k-trust-failure">Confidentiality and failure behavior</a> — all delivered.</p>
-        <p class="awaits"><a href="#d-conversation">Conversation shape</a>, <a href="#d-surface">Surface enforcement</a>, <a href="#d-endpoint">Release rule and endpoint</a>, <a href="#d-hosted-reach">Hosted conversation reach</a></p>
-        <p class="informs"><a href="#k-runtime-evidence">Structured output bounds and the working gateway</a> measures the model-dependent part of the conversation choice, if one conversation stays open.</p>
+        <p class="requires"><a href="#f-record">Git-recorded experiments</a>; the delivered research features.</p>
+        <p class="awaits"><a href="#d-conversation">Conversation shape</a>, <a href="#d-history">History access</a>, <a href="#d-hook-denial">Hook denial</a>, <a href="#d-halt-abandon">Halt versus abandon</a>, <a href="#d-surface">Surface enforcement</a></p>
+        <p class="links"><a href="sdk-integration/plan.html">Integration plan, loop and failure slices</a> — planning input</p>
       </aside>
     </li>
 
-    <li class="slice" id="s-loop" data-state="proposed" data-tentative>
-      <h3>Run the experiment loop on the SDK</h3>
-      <p>An engineer runs <code>clo optimize</code> and gets recoverable, resumable experiments from SDK conversations. Acceptance includes two checks: the tree recorded for an experiment equals the input captured at the moment of evaluation, and from a fresh clone <code>clo apply</code> finds the experiment branch and restores the selected surface, including deletions.</p>
+    <li class="slice" id="f-hosted" data-state="proposed">
+      <h3>Hosted endpoint release boundary</h3>
+      <p>An engineer uses a hosted model with a local evaluator, and only approved facts leave the local boundary. The hosted requests, durable lessons, history and audit carry only approved evidence. Release failure halts before publication, hosted conversations cannot reach local evidence or resume local transcripts, and the intended deployment enforces gateway-only egress and a forwarded-request ceiling for metered use, each demonstrated and not assumed. A separately authorized live spike observes whether a hosted model can repair a file from approved evidence when the exact action is withheld. The feature ends by publishing the adapter contract for execution, release and audit. Hosted configuration stays disabled until its controls pass.</p>
+      <p>Inherited-regression recovery, long and compacted conversations and the cost of work lost on restart are not scheduled. Each becomes a targeted, separately authorized live run if a result would change a settled or recommended decision, and until then claims stay scoped to short conversations.</p>
       <aside>
-        <p class="requires"><a href="#s-design">Choose the SDK-native design</a></p>
+        <p class="requires"><a href="#f-sdk-loop">SDK-native experiment loop</a></p>
+        <p class="awaits"><a href="#d-endpoint">Release of local evidence</a>, <a href="#d-lesson">Lesson authorship</a>, <a href="#d-hosted-reach">Hosted conversation reach</a>, <a href="#d-transcripts">Transcript lifetime</a>, <a href="#d-egress">Network egress</a>, and a deployment owner for filesystem, process and egress enforcement</p>
+        <p class="links"><a href="sdk-integration/plan.html">Integration plan, trust and live slices</a> — planning input</p>
       </aside>
     </li>
 
     <li class="slice" id="s-consumer" data-state="proposed" data-tentative>
       <h3>Move the first consumer adapter</h3>
-      <p>A real plugin with local evaluation of confidential inputs runs on the new adapter interface. This needs changes in the sibling repository.</p>
+      <p>A real plugin with local evaluation of confidential inputs runs on the new adapter interface, with standalone evaluation and a baseline-to-repair optimize chain on an imported target. The change is made in the sibling repository under separate authorization. This repository publishes the contract and does not edit that checkout.</p>
       <aside>
-        <p class="requires"><a href="#s-loop">Run the experiment loop on the SDK</a></p>
+        <p class="requires"><a href="#f-hosted">Hosted endpoint release boundary</a></p>
       </aside>
     </li>
 
     <li class="decision" id="d-conversation">
       <h3>How are conversations shaped within an iteration?</h3>
-      <p>A conversation has one gateway address, so a stage on a different endpoint is a different conversation by construction. Within one endpoint the evidence supports neither option as better for a model.</p>
+      <p>A conversation has one gateway address, so a stage on a different endpoint is a different conversation by construction. Within one endpoint, one open conversation across four short turns (about 6,000 prompt tokens) held a standing constraint, repaired the actual file from approved feedback and wrote a lesson, for each of two models in a single run. No fresh seeded conversation was run, because neither conversation lost the constraint, so the evidence is silent on that option. Length, compaction and an inherited regression were not tested.</p>
       <ul class="options">
         <li><strong>One conversation per iteration</strong> Follow-up turns carry feedback and run evidence. <span class="then">Optimus assembles no repair history, and the committed lesson reflects the whole iteration. Context grows, and compaction behavior is unmeasured.</span></li>
         <li><strong>Fresh conversation per turn, seeded by Optimus</strong> <span class="then">Each request is smaller and its content is exactly what Optimus chose. Optimus must keep a ledger of standing evidence. In the trace a lean seed dropped a standing constraint, though that result follows from the stub's scripted habits.</span></li>
       </ul>
-      <aside><p class="affects"><a href="#s-design">Choose the SDK-native design</a></p><p class="informs"><a href="#k-runtime-evidence">Structured output bounds and the working gateway</a></p><p class="links"><a href="conversation/spike-results/findings.md">Conversation findings</a></p></aside>
+      <aside><p class="affects"><a href="#f-sdk-loop">SDK-native experiment loop</a>, <a href="#f-hosted">Hosted endpoint release boundary</a></p><p class="links"><a href="conversation/spike-results/findings.md">Conversation findings</a> · <a href="research/runtime-evidence-gateway-findings.md">Gateway findings</a></p></aside>
     </li>
 
     <li class="decision" id="d-lesson">
       <h3>Who writes the committed lesson, and from what?</h3>
-      <p>One long conversation and fresh seeded conversations commit different lessons for the same experiment, and a lesson drawn from evidence a hosted model should not see would put it in Git.</p>
-      <aside><p class="affects"><a href="#d-conversation">Conversation shape</a>, <a href="#d-endpoint">Release rule</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a> — a lesson committed as written carried the value when its author had seen it.</p></aside>
+      <p>One long conversation and fresh seeded conversations commit different lessons for the same experiment, and a lesson drawn from evidence a hosted model should not see would put it in Git. In the live trial a hosted lesson written from approved facts carried none of the withheld material, and a local lesson written from full evidence repeated the evaluator's phrases.</p>
+      <aside><p class="affects"><a href="#d-conversation">Conversation shape</a>, <a href="#d-endpoint">Release rule</a>, <a href="#f-hosted">Hosted endpoint release boundary</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a> — a lesson committed as written carried the value when its author had seen it.</p></aside>
     </li>
 
     <li class="decision" id="d-hook-denial">
@@ -100,7 +91,7 @@
         <li><strong>Counts</strong> <span class="then">The cap bounds every rejection. A single denial can exhaust a zero cap.</span></li>
         <li><strong>Does not count</strong> <span class="then">A denial is in-turn feedback. Needs a separate bound on denials per turn so a model cannot loop on them.</span></li>
       </ul>
-      <aside><p class="affects"><a href="#d-surface">Surface enforcement</a></p><p class="links"><a href="research/trust-failure-failure-findings.md">Failure findings</a> — a cap of 0 gave one attempt and an abandon, a cap of N gave N + 1 attempts.</p></aside>
+      <aside><p class="affects"><a href="#d-surface">Surface enforcement</a>, <a href="#f-sdk-loop">SDK-native experiment loop</a></p><p class="links"><a href="research/trust-failure-failure-findings.md">Failure findings</a> — a cap of 0 gave one attempt and an abandon, a cap of N gave N + 1 attempts.</p></aside>
     </li>
 
     <li class="decision" id="d-surface">
@@ -111,7 +102,7 @@
         <li><strong>Hook on every tool call</strong> <span class="then">Gives the model the denial text and the corrected path. Fails open unless a failing hook is treated as a denial elsewhere.</span></li>
         <li><strong>Narrow tool exposure</strong> <span class="then">Removes capabilities the surface does not need. Does not by itself stop reads of protected files.</span></li>
       </ul>
-      <aside><p class="affects"><a href="#s-design">Choose the SDK-native design</a></p><p class="links"><a href="conversation/spike-results/findings-permissions.md">Permissions findings</a></p></aside>
+      <aside><p class="affects"><a href="#f-sdk-loop">SDK-native experiment loop</a>, <a href="#f-hosted">Hosted endpoint release boundary</a></p><p class="links"><a href="conversation/spike-results/findings-permissions.md">Permissions findings</a></p></aside>
     </li>
 
     <li class="decision" id="d-history">
@@ -121,7 +112,7 @@
         <li><strong>Read-only history tools</strong> In-process tools over Git. <span class="then">Gives control over what each experiment returns. Optimus maintains the tools.</span></li>
         <li><strong>A searchable projection of history</strong> A directory the agent can search with built-in tools. <span class="then">Less code to own. The projection must contain nothing a hosted model should not see.</span></li>
       </ul>
-      <aside><p class="affects"><a href="#s-design">Choose the SDK-native design</a></p></aside>
+      <aside><p class="affects"><a href="#f-sdk-loop">SDK-native experiment loop</a>, <a href="#f-hosted">Hosted endpoint release boundary</a></p></aside>
     </li>
 
     <li class="decision" id="d-failed-edits">
@@ -131,19 +122,19 @@
         <li><strong>Not retained</strong> Only evaluated experiments are in Git. <span class="then">Cleanest history. An abandoned iteration shows only its reason.</span></li>
         <li><strong>Retained on a ref outside the experiment branch</strong> <span class="then">An engineer can inspect why an iteration failed. The ref needs a lifetime and cleanup rule.</span></li>
       </ul>
-      <aside><p class="affects"><a href="#d-transcripts">Transcript lifetime</a></p></aside>
+      <aside><p class="affects"><a href="#d-transcripts">Transcript lifetime</a>, <a href="#f-record">Git-recorded experiments</a></p></aside>
     </li>
 
     <li class="decision" id="d-endpoint">
       <h3>What may a hosted conversation be told about local evidence?</h3>
-      <p><strong>Starting answer for the first live trial, not a decision:</strong> approved facts define what may leave the local boundary, and a transform or analyst is only one way to produce them. The smallest useful contract is a public surface identifier, an approved metric or comparison, and a repair action with validated parameters, such as "set sampler <code>cfg</code> to <code>5.5</code>" when the field and value are both approved. The trial shows whether that feedback is enough to make the correct edit. If it is not, the trial shows what information was missing before another model call or a prose-scrubbing system is considered.</p>
+      <p><strong>Starting answer used in the first live trial, still not a decision:</strong> approved facts define what may leave the local boundary, and a transform or analyst is only one way to produce them. The smallest useful contract is a public surface identifier, an approved metric or comparison, and a repair action with validated parameters, such as "set sampler <code>cfg</code> to <code>5.5</code>" when the field and value are both approved. In the trial a hosted model given only those facts repaired the file and wrote a lesson without the withheld evidence, though it was handed the exact repair action, so the run shows it applied one, not that it could find one. A local model given the full evidence repeated the evaluator's phrases in its lesson. The release rule was approved for that trial only.</p>
       <p>A conversation has one fixed endpoint, and the evidence it needs decides which endpoint may host it. When evaluation runs locally, something must build the feedback a hosted conversation receives. Forwarding evaluator or analyst text unchanged put a confidential value on the hosted endpoint in every case run, an exact-value scan missed an altered spelling, and a failed transform halted before forwarding. The same rule has to cover lessons, history, malformed-output envelopes and error details. A partial value appeared in an audit detail even where the transform halted correctly. No real model's scrubbing was measured.</p>
       <ul class="options">
         <li><strong>Approved facts only</strong> The local evaluator or adapter produces feedback from a small set of approved facts, such as a surface identifier, a metric or an allowed repair action. <span class="then">The release rule is checkable and auditable. The live run must show the feedback is useful enough to repair from.</span></li>
         <li><strong>Free text rewritten by a transform</strong> A model or rule rewrites the evaluator's prose before forwarding. <span class="then">Carries more detail. Its safety rests on scrubbing quality that is unmeasured, and a transform failure must halt before forwarding.</span></li>
         <li><strong>A trusted local analyst writes the feedback</strong> <span class="then">Handles evidence no fixed fact anticipates. The analyst's output needs its own check, and an exact-value scan alone is not enough.</span></li>
       </ul>
-      <aside><p class="affects"><a href="#k-runtime-evidence">Structured output bounds and the working gateway</a>, <a href="#s-design">Choose the SDK-native design</a></p><p class="informs"><a href="#d-lesson">Lesson authorship</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a></p></aside>
+      <aside><p class="affects"><a href="#f-hosted">Hosted endpoint release boundary</a></p><p class="informs"><a href="#d-lesson">Lesson authorship</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a></p></aside>
     </li>
 
     <li class="decision" id="d-hosted-reach">
@@ -154,7 +145,7 @@
         <li><strong>A shell confined by the operating system</strong> A separate account, sandbox or container. <span class="then">Protects against paths the rules miss. It is a deployment control outside Optimus.</span></li>
         <li><strong>Keep confidential data off the machine the hosted conversation runs on</strong> <span class="then">Strongest. It changes where local evaluation runs.</span></li>
       </ul>
-      <aside><p class="affects"><a href="#d-surface">Surface enforcement</a>, <a href="#d-transcripts">Transcript lifetime</a>, <a href="#s-design">Choose the SDK-native design</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a></p></aside>
+      <aside><p class="affects"><a href="#d-surface">Surface enforcement</a>, <a href="#d-transcripts">Transcript lifetime</a>, <a href="#f-hosted">Hosted endpoint release boundary</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a></p></aside>
     </li>
 
     <li class="decision" id="d-transcripts">
@@ -164,7 +155,7 @@
         <li><strong>Ephemeral</strong> Delete transcripts after the iteration. <span class="then">Least exposure. Debugging relies on a separate audit record.</span></li>
         <li><strong>Retained for a defined period</strong> <span class="then">Helps debugging and review. Needs a storage location outside Git and a confidentiality review.</span></li>
       </ul>
-      <aside><p class="affects"><a href="#d-hosted-reach">Hosted conversation reach</a>, <a href="#s-design">Choose the SDK-native design</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a></p></aside>
+      <aside><p class="affects"><a href="#d-hosted-reach">Hosted conversation reach</a>, <a href="#f-hosted">Hosted endpoint release boundary</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a></p></aside>
     </li>
 
     <li class="decision" id="d-egress">
@@ -175,13 +166,13 @@
         <li><strong>Accept it with the traffic flags on</strong> <span class="then">One request without a key or the scanned identifiers, on one version and one configuration. Optimus would depend on the flags staying effective.</span></li>
         <li><strong>Seed the CLI's cache</strong> <span class="then">Suppresses the call while the seed is fresh. It expires hourly and relies on undocumented behavior, which would make a CLI cache part of Optimus.</span></li>
       </ul>
-      <aside><p class="affects"><a href="#s-design">Choose the SDK-native design</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a> · <a href="research/trust-failure-failure-findings.md">Failure findings</a></p></aside>
+      <aside><p class="affects"><a href="#f-sdk-loop">SDK-native experiment loop</a>, <a href="#f-hosted">Hosted endpoint release boundary</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a> · <a href="research/trust-failure-failure-findings.md">Failure findings</a></p></aside>
     </li>
 
     <li class="decision" id="d-halt-abandon">
       <h3>Which SDK failures halt the chain and which abandon the iteration?</h3>
-      <p>Today transient infrastructure failure and unrecoverable planner output halt the chain without using an abandoned slot. The SDK adds failure kinds with no current mapping. Every failed API call returned <code>subtype: success</code> with <code>is_error: true</code>, and interrupted turns and exhausted streams returned <code>error_during_execution</code> with <code>is_error: false</code>, so neither field alone separates completion from failure. The error field named only authentication failure, and the status was in the text. The CLI retried ten times before returning, which takes 10 seconds to about four minutes, and a retry added by Optimus multiplies that. The Optimus-side outcome was read from source, not executed.</p>
-      <aside><p class="affects"><a href="#s-design">Choose the SDK-native design</a></p><p class="informs"><a href="#k-runtime-evidence">Structured output bounds and the working gateway</a></p><p class="links"><a href="research/trust-failure-failure-findings.md">Failure findings</a></p></aside>
+      <p>Today transient infrastructure failure and unrecoverable planner output halt the chain without using an abandoned slot. The SDK adds failure kinds with no current mapping. Every failed API call returned <code>subtype: success</code> with <code>is_error: true</code>, and interrupted turns and exhausted streams returned <code>error_during_execution</code> with <code>is_error: false</code>, so neither field alone separates completion from failure. The error field named only authentication failure, and the status was in the text. The CLI retried ten times before returning, which takes 10 seconds to about four minutes, and a retry added by Optimus multiplies that. The Optimus-side outcome was read from source, not executed. With a model that never calls the structured-output tool the CLI had no bound of its own (5,731 requests in 126 seconds against the stub, and a refused request did not end it), while a turn limit of 2 and a budget at the stub's reported usage did. Malformed output ended itself after five failed calls with <code>error_max_structured_output_retries</code>, the only limit ending with <code>is_error: true</code>. The turn and budget limits read <code>is_error: false</code>, and <code>subtype</code> plus the tree separated every ending. Neither live model reproduced the runaway, and the gateway reported no cost, only tokens.</p>
+      <aside><p class="affects"><a href="#f-sdk-loop">SDK-native experiment loop</a></p><p class="links"><a href="research/trust-failure-failure-findings.md">Failure findings</a> · <a href="research/runtime-evidence-findings.md">Structured-output findings</a></p></aside>
     </li>
 
     <li class="decision" id="d-current-fix">
@@ -191,7 +182,7 @@
         <li><strong>Carry it into the redesign only</strong> The 7-versus-20 case becomes a regression test for the new design. <span class="then">No work on code that is being replaced. The defect remains until the redesign ships.</span></li>
         <li><strong>Repair the current code first</strong> <span class="then">A smaller, earlier change that protects users of the pinned revision. It spends effort on a path the redesign replaces.</span></li>
       </ul>
-      <aside><p class="links"><a href="research/findings.md">Git-truth findings</a></p></aside>
+      <aside><p class="affects"><a href="#f-record">Git-recorded experiments</a></p><p class="links"><a href="research/findings.md">Git-truth findings</a></p></aside>
     </li>
   </ol>
 
@@ -205,16 +196,16 @@
       </li>
       <li class="decision" id="d-next-tree">
         <h3>Which tree does the next experiment start from?</h3>
-        <p class="findings"><strong>Settled, provisional:</strong> the most recent tree that produced a comparable result. A comparable regression is carried forward and its actual score is the next experiment's <code>primary_before</code>. A revise or abandoned marker leaves the starting surface and its score intact. One live example can show whether the model recovers from that regression, and a search strategy chosen on performance would need broader evidence. <a href="#k-runtime-evidence">Structured output bounds and the working gateway</a> observes recovery.</p>
+        <p class="findings"><strong>Settled, provisional:</strong> the most recent tree that produced a comparable result. A comparable regression is carried forward and its actual score is the next experiment's <code>primary_before</code>. A revise or abandoned marker leaves the starting surface and its score intact. One live example can show whether the model recovers from that regression, and a search strategy chosen on performance would need broader evidence. recovery from a carried regression is still unobserved.</p>
       </li>
       <li class="decision" id="d-best">
         <h3>What counts as best, and what does <code>clo apply</code> do when nothing beats the baseline?</h3>
-        <p class="findings"><strong>Settled:</strong> the baseline is a candidate. <code>clo apply</code> installs an experiment only on a strict improvement under the configured objective. When the baseline wins or ties it reports that no experiment improved on the baseline and leaves the engineer's working tree untouched. The original baseline measurement is recorded in Git, so restart and selection use the same evidence. The fresh-clone branch discovery and deletion faults are acceptance checks on <a href="#s-loop">the loop slice</a>.</p>
+        <p class="findings"><strong>Settled:</strong> the baseline is a candidate. <code>clo apply</code> installs an experiment only on a strict improvement under the configured objective. When the baseline wins or ties it reports that no experiment improved on the baseline and leaves the engineer's working tree untouched. The original baseline measurement is recorded in Git, so restart and selection use the same evidence. The fresh-clone branch discovery and deletion faults are acceptance checks on <a href="#f-record">Git-recorded experiments</a>.</p>
         <aside><p class="links"><a href="research/findings.md">Apply findings</a></p></aside>
       </li>
       <li class="decision" id="d-restart">
         <h3>What happens to an interrupted iteration on restart?</h3>
-        <p class="findings"><strong>Settled:</strong> restart from the last completed experiment. The in-flight attempt is discarded, every completed result is kept, and the next attempt begins in a fresh conversation, so transcripts are not part of recovery. Recovering a pending patch stays available if a measured cost of lost work justifies it, and <a href="#k-runtime-evidence">the working gateway</a> measures that cost.</p>
+        <p class="findings"><strong>Settled:</strong> restart from the last completed experiment. The in-flight attempt is discarded, every completed result is kept, and the next attempt begins in a fresh conversation, so transcripts are not part of recovery. Recovering a pending patch stays available if a measured cost of lost work justifies it, and the cost of lost work is still unmeasured.</p>
       </li>
     </ol>
   </details>
@@ -247,6 +238,14 @@
         <aside>
           <p class="informs"><a href="#d-endpoint">Release rule</a>, <a href="#d-hosted-reach">Hosted conversation reach</a>, <a href="#d-transcripts">Transcript lifetime</a>, <a href="#d-egress">Network egress</a>, <a href="#d-lesson">Lesson authorship</a>, <a href="#d-halt-abandon">Halt versus abandon</a>, <a href="#d-hook-denial">Hook denial</a>, <a href="#k-runtime-evidence">Structured output bounds and the working gateway</a></p>
           <p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a> · <a href="research/trust-failure-failure-findings.md">Failure findings</a> · <a href="https://github.com/Rakurai/optimus/pull/9">PR #9</a> merged</p>
+        </aside>
+      </li>
+      <li class="slice" id="k-runtime-evidence" data-state="delivered" data-kind="spike">
+        <h3>Research: structured output bounds and the working gateway</h3>
+        <p class="findings">Against a scripted stub, a model that never called the structured-output tool got no bound from the CLI (5,731 requests in 126 seconds, and a refused request did not end it). A turn limit of 2 and a budget at the stub's reported usage ended it, and a limit of 5 and the CLI's retries variable did not. Malformed output ended itself after five failed calls with <code>is_error: true</code>, the only limit ending that set it. <code>subtype</code> plus the tree separated every ending, and <code>is_error</code> and the error field did not. In one live run each, <code>sonnet</code> and <code>qwen3.8-27b</code> through LiteLLM kept a standing constraint across four turns in one conversation, repaired <code>cfg</code> in the actual file from approved feedback, and returned a conforming structured result every turn. Neither reproduced the runaway. A hosted model given only approved facts wrote a lesson without the withheld evidence, and the local model's lesson repeated the evaluator's phrases. Both were handed the exact repair action. <code>qwen3.8-27b</code> took 422 seconds against 39, and LiteLLM reported tokens but no cost. Evidence is one sample per model on a small scripted workload of about 6,000 prompt tokens. The fresh seeded conversation was not run, and length, compaction, an inherited regression and an unaided repair were not tested.</p>
+        <aside>
+          <p class="informs"><a href="#d-conversation">Conversation shape</a>, <a href="#d-endpoint">Release rule</a>, <a href="#d-lesson">Lesson authorship</a>, <a href="#d-halt-abandon">Halt versus abandon</a></p>
+          <p class="links"><a href="research/runtime-evidence-report.md">Report</a> · <a href="research/runtime-evidence-findings.md">Structured-output findings</a> · <a href="research/runtime-evidence-gateway-findings.md">Gateway findings</a> · <a href="https://github.com/Rakurai/optimus/pull/12">PR #12</a> merged</p>
         </aside>
       </li>
     </ol>
