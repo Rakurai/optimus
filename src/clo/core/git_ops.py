@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import shutil
+import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from clo.core.experiment_history import (
 )
 from clo.core.metrics_envelope import write as write_metrics_envelope
 from clo.models.experiment import ExperimentRecord
+from clo.models.manifest import SurfaceEntry
 
 # Commit schema version stamped on every CLO commit. Readers branch on it
 # when fields are added; absence means a pre-versioning commit.
@@ -33,7 +35,9 @@ __all__ = [
     "cleanup_orphaned_worktrees",
     "commit_abandoned",
     "commit_experiment",
+    "commit_tree_to_branch",
     "create_branch",
+    "create_branch_ref",
     "create_worktree",
     "current_branch",
     "experiment_branch_name",
@@ -47,6 +51,7 @@ __all__ = [
     "init_repo",
     "list_branches",
     "remove_worktree",
+    "snapshot_surface",
     "worktree_context",
 ]
 
@@ -91,6 +96,62 @@ def create_branch(branch: str, *, cwd: Path) -> None:
         repo.create_head(branch).checkout()
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
+
+
+def snapshot_surface(worktree: Path, surface: list[SurfaceEntry], *, parent: str) -> str:
+    """Return the sha of a tree holding ``parent``'s tree with the surface re-read from disk.
+
+    Works in a temporary index so the worktree's own index is untouched. Only
+    declared surface paths change: each is removed from the seeded index and
+    added back from the worktree when it still exists, so edits, additions and
+    deletions all follow. Unrelated files and run output never enter the tree.
+    """
+    repo = _repo(worktree)
+    root = Path(repo.working_tree_dir or worktree)
+    try:
+        with (
+            tempfile.TemporaryDirectory(prefix="clo-index-") as tmp,
+            repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
+        ):
+            repo.git.read_tree(parent)
+            for entry in surface:
+                rel = entry.path.rstrip("/")
+                repo.git.rm("-r", "--cached", "--ignore-unmatch", "-q", "--", rel)
+                if (root / rel).exists():
+                    repo.git.add("-A", "-f", "--", rel)
+            return str(repo.git.write_tree()).strip()
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+
+
+def create_branch_ref(branch: str, *, at: str, cwd: Path) -> None:
+    """Create ``branch`` at commit ``at`` without checking it out.
+
+    Fails if the branch already exists.
+    """
+    repo = _repo(cwd)
+    try:
+        repo.git.update_ref(f"refs/heads/{branch}", at, "0" * 40)
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+
+
+def commit_tree_to_branch(
+    *, tree: str, message: str, branch: str, parent: str, cwd: Path
+) -> str:
+    """Commit ``tree`` on ``branch`` as a child of ``parent`` and advance the branch.
+
+    The ref moves with a compare-and-swap against ``parent``, so the call fails
+    with ``GitError`` when the branch has moved since ``parent`` was read. HEAD,
+    the index and the working tree of the checkout are never touched.
+    """
+    repo = _repo(cwd)
+    try:
+        sha = str(repo.git.commit_tree(tree, "-p", parent, "-m", message)).strip()
+        repo.git.update_ref(f"refs/heads/{branch}", sha, parent)
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    return sha
 
 
 def checkout_branch(branch: str, *, cwd: Path) -> None:
