@@ -104,10 +104,11 @@ def git(*args: str, cwd: Path) -> str:
     return done.stdout.rstrip("\n")
 
 
-def policy_yaml(max_iterations: int) -> str:
+def policy_yaml(max_iterations: int, max_abandoned: int | None = None) -> str:
+    abandoned = f"  max_abandoned_iterations: {max_abandoned}\n" if max_abandoned else ""
     return (
         "objective:\n  primary_metric: score\n  direction: maximize\n"
-        f"stop_conditions:\n  max_iterations: {max_iterations}\n"
+        f"stop_conditions:\n  max_iterations: {max_iterations}\n{abandoned}"
     )
 
 
@@ -124,7 +125,9 @@ class Plugin:
         return sum(1 for line in lines if Path(line).resolve() == self.repo.resolve())
 
 
-def seed_plugin(tmp_path: Path, max_iterations: int = 2) -> Plugin:
+def seed_plugin(
+    tmp_path: Path, max_iterations: int = 2, max_abandoned: int | None = None
+) -> Plugin:
     repo = tmp_path / "plugin-repo"
     repo.mkdir(parents=True)
     init_repo(repo)
@@ -137,7 +140,7 @@ def seed_plugin(tmp_path: Path, max_iterations: int = 2) -> Plugin:
     (repo / "plugin" / "run.py").write_text("print('plugin')\n")
     (repo / "clo").mkdir()
     (repo / "clo" / "manifest.json").write_text(json.dumps(MANIFEST, indent=2))
-    (repo / "clo" / "policy.yaml").write_text(policy_yaml(max_iterations))
+    (repo / "clo" / "policy.yaml").write_text(policy_yaml(max_iterations, max_abandoned))
     (repo / "clo" / "runner.py").write_text(RUNNER)
     counter = tmp_path / "evaluator-calls.log"
     (repo / "clo" / "evaluator.py").write_text(EVALUATOR_TEMPLATE.format(counter=str(counter)))

@@ -141,7 +141,7 @@ class TestCheckStageSeesAddedFiles:
     def test_candidate_whose_added_file_violates_check_is_abandoned_not_recorded(
         self, tmp_path: Path, added: Edit
     ) -> None:
-        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
+        plugin = seed_plugin(tmp_path / "p", max_iterations=1, max_abandoned=1)
         script: Script = {"exp-001": [both(steps(7), added)]}
         result = run_optimization(plugin, "run-check", script)
         branch = experiment_branch("run-check")
