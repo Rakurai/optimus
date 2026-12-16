@@ -27,10 +27,10 @@
 <section class="route" id="route">
   <h2>Route</h2>
   <ol>
-    <li class="slice" id="k-runtime-evidence-bound" data-state="next" data-kind="spike">
+    <li class="slice" id="k-runtime-evidence-bound" data-state="delivered" data-kind="spike">
       <h3>Spike: bound the structured-output loop</h3>
       <p>Script a valid result, a model that omits the structured-output tool, and malformed output after a permitted edit, with a hard request ceiling on the stub. Try a turn limit and a budget limit. Record request count, <code>subtype</code>, <code>is_error</code>, the <code>error</code> field, the final worktree and whether the CLI child exits.</p>
-      <p class="why">The pinned CLI made 2,331 requests in 21 seconds with no bound observed when the harness stopped it. The bound is learned offline before any live run.</p>
+      <p class="why">Delivered: issue #10, PR #11. Findings in <code>plans/research/runtime-evidence-findings.md</code>.</p>
       <aside>
         <p class="informs">Which Role turns use structured output and which are read from the tree or tool results</p>
         <p class="informs">Request and budget ceilings, and what a bounded failure maps to (<code>d-halt-abandon</code>)</p>
@@ -46,7 +46,7 @@
       </aside>
     </li>
   </ol>
-  <p>No implementation slice is planned. The lead settles the decisions above in project planning once findings arrive.</p>
+  <p>The live spike is deferred past this feature PR. No implementation slice is planned. The lead settles the decisions above in project planning once findings arrive.</p>
 </section>
 
 </main>

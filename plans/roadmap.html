@@ -29,15 +29,9 @@
   <h2>Route toward the outcome</h2>
   <ol>
     <li class="slice" id="k-runtime-evidence" data-state="proposed" data-next data-kind="spike">
-      <h3>Research: structured output bounds and the working gateway</h3>
-      <p>Bounds the cost of a structured-output turn offline, then measures whether the intended local and hosted models do the real work. Every finding so far rests on a scripted stub, so the second spike is the first evidence about models.</p>
-      <p class="why">A model that never called the structured-output tool made the pinned CLI send 2,331 requests in 21 seconds with no bound observed, so the bound is learned offline before any live run. The two spikes run in sequence on one harness.</p>
-      <details>
-        <summary>Spike: bound the structured-output loop</summary>
-        <p><strong>Question.</strong> What bounds a turn that must return a typed result, and does a turn whose edit already leaves a diff need structured output at all?</p>
-        <p><strong>Decision it can change.</strong> Which Role turns use structured output and which are read from the tree or the tool results, the request and budget ceilings, and what a bounded failure maps to.</p>
-        <p><strong>Observation that settles it.</strong> Script three cases: a valid result, a model that omits the structured-output tool, and malformed output after a permitted edit. Put a hard request ceiling on the stub itself. Try the smallest SDK controls that could bound each case, such as a turn limit and a budget limit. Record the request count, the terminal result, the final worktree and whether the CLI child exits.</p>
-      </details>
+      <h3>Research: measure the working gateway</h3>
+      <p>Measures whether the intended local and hosted models do the real work. Every finding so far rests on a scripted stub, so this spike is the first evidence about models. The offline spike that bounded the structured-output loop is delivered and listed under completed work.</p>
+      <p class="why">The release rule and your authorization for each live run are not yet given, so this entry is deferred past the feature that delivered the offline spike.</p>
       <details>
         <summary>Spike: measure the working gateway</summary>
         <p><strong>Question.</strong> Starting from one ongoing conversation for work that shares an endpoint and a confidentiality boundary, can the intended model retain a standing constraint, use approved evaluation feedback to repair the actual file, and write a useful lesson from the evidence it received?</p>
@@ -46,7 +40,7 @@
       </details>
       <aside>
         <p class="requires"><a href="#k-trust-failure">Confidentiality and failure behavior</a> and <a href="#k-conversation">Conversations, edits and permissions</a> — reuse their stub gateway, egress trap and real-CLI harness.</p>
-        <p class="awaits"><a href="#d-endpoint">The release rule for what a hosted conversation may be told</a>, and your authorization for each live run, naming the endpoint and the observation it should establish. The offline spike needs neither.</p>
+        <p class="awaits"><a href="#d-endpoint">The release rule for what a hosted conversation may be told</a>, and your authorization for each live run, naming the endpoint and the observation it should establish.</p>
         <p class="informs"><a href="#d-conversation">Conversation shape</a>, <a href="#d-halt-abandon">Halt versus abandon</a> and <a href="#s-design">Choose the SDK-native design</a></p>
       </aside>
     </li>
@@ -57,7 +51,7 @@
       <aside>
         <p class="requires"><a href="#k-git-truth">Git records the tree that was evaluated</a> and <a href="#k-conversation">Conversations, edits and permissions</a> — both delivered — and <a href="#k-trust-failure">Confidentiality and failure behavior</a> — all delivered.</p>
         <p class="awaits"><a href="#d-conversation">Conversation shape</a>, <a href="#d-surface">Surface enforcement</a>, <a href="#d-endpoint">Release rule and endpoint</a>, <a href="#d-hosted-reach">Hosted conversation reach</a></p>
-        <p class="informs"><a href="#k-runtime-evidence">Structured output bounds and the working gateway</a> measures the model-dependent part of the conversation choice, if one conversation stays open.</p>
+        <p class="informs"><a href="#k-runtime-evidence">Measure the working gateway</a> measures the model-dependent part of the conversation choice, if one conversation stays open.</p>
       </aside>
     </li>
 
@@ -84,7 +78,7 @@
         <li><strong>One conversation per iteration</strong> Follow-up turns carry feedback and run evidence. <span class="then">Optimus assembles no repair history, and the committed lesson reflects the whole iteration. Context grows, and compaction behavior is unmeasured.</span></li>
         <li><strong>Fresh conversation per turn, seeded by Optimus</strong> <span class="then">Each request is smaller and its content is exactly what Optimus chose. Optimus must keep a ledger of standing evidence. In the trace a lean seed dropped a standing constraint, though that result follows from the stub's scripted habits.</span></li>
       </ul>
-      <aside><p class="affects"><a href="#s-design">Choose the SDK-native design</a></p><p class="informs"><a href="#k-runtime-evidence">Structured output bounds and the working gateway</a></p><p class="links"><a href="conversation/spike-results/findings.md">Conversation findings</a></p></aside>
+      <aside><p class="affects"><a href="#s-design">Choose the SDK-native design</a></p><p class="informs"><a href="#k-runtime-evidence">Measure the working gateway</a></p><p class="links"><a href="conversation/spike-results/findings.md">Conversation findings</a></p></aside>
     </li>
 
     <li class="decision" id="d-lesson">
@@ -143,7 +137,7 @@
         <li><strong>Free text rewritten by a transform</strong> A model or rule rewrites the evaluator's prose before forwarding. <span class="then">Carries more detail. Its safety rests on scrubbing quality that is unmeasured, and a transform failure must halt before forwarding.</span></li>
         <li><strong>A trusted local analyst writes the feedback</strong> <span class="then">Handles evidence no fixed fact anticipates. The analyst's output needs its own check, and an exact-value scan alone is not enough.</span></li>
       </ul>
-      <aside><p class="affects"><a href="#k-runtime-evidence">Structured output bounds and the working gateway</a>, <a href="#s-design">Choose the SDK-native design</a></p><p class="informs"><a href="#d-lesson">Lesson authorship</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a></p></aside>
+      <aside><p class="affects"><a href="#k-runtime-evidence">Measure the working gateway</a>, <a href="#s-design">Choose the SDK-native design</a></p><p class="informs"><a href="#d-lesson">Lesson authorship</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a></p></aside>
     </li>
 
     <li class="decision" id="d-hosted-reach">
@@ -181,7 +175,7 @@
     <li class="decision" id="d-halt-abandon">
       <h3>Which SDK failures halt the chain and which abandon the iteration?</h3>
       <p>Today transient infrastructure failure and unrecoverable planner output halt the chain without using an abandoned slot. The SDK adds failure kinds with no current mapping. Every failed API call returned <code>subtype: success</code> with <code>is_error: true</code>, and interrupted turns and exhausted streams returned <code>error_during_execution</code> with <code>is_error: false</code>, so neither field alone separates completion from failure. The error field named only authentication failure, and the status was in the text. The CLI retried ten times before returning, which takes 10 seconds to about four minutes, and a retry added by Optimus multiplies that. The Optimus-side outcome was read from source, not executed.</p>
-      <aside><p class="affects"><a href="#s-design">Choose the SDK-native design</a></p><p class="informs"><a href="#k-runtime-evidence">Structured output bounds and the working gateway</a></p><p class="links"><a href="research/trust-failure-failure-findings.md">Failure findings</a></p></aside>
+      <aside><p class="affects"><a href="#s-design">Choose the SDK-native design</a></p><p class="informs"><a href="#k-runtime-evidence">Measure the working gateway</a></p><p class="links"><a href="research/trust-failure-failure-findings.md">Failure findings</a> · <a href="research/runtime-evidence-findings.md">Structured-output findings</a></p></aside>
     </li>
 
     <li class="decision" id="d-current-fix">
@@ -205,7 +199,7 @@
       </li>
       <li class="decision" id="d-next-tree">
         <h3>Which tree does the next experiment start from?</h3>
-        <p class="findings"><strong>Settled, provisional:</strong> the most recent tree that produced a comparable result. A comparable regression is carried forward and its actual score is the next experiment's <code>primary_before</code>. A revise or abandoned marker leaves the starting surface and its score intact. One live example can show whether the model recovers from that regression, and a search strategy chosen on performance would need broader evidence. <a href="#k-runtime-evidence">Structured output bounds and the working gateway</a> observes recovery.</p>
+        <p class="findings"><strong>Settled, provisional:</strong> the most recent tree that produced a comparable result. A comparable regression is carried forward and its actual score is the next experiment's <code>primary_before</code>. A revise or abandoned marker leaves the starting surface and its score intact. One live example can show whether the model recovers from that regression, and a search strategy chosen on performance would need broader evidence. <a href="#k-runtime-evidence">Measure the working gateway</a> observes recovery.</p>
       </li>
       <li class="decision" id="d-best">
         <h3>What counts as best, and what does <code>clo apply</code> do when nothing beats the baseline?</h3>
@@ -245,8 +239,16 @@
         <h3>Research: confidentiality and failure behavior</h3>
         <p class="findings">Against scripted gateways and models, a synthetic confidential value reached the hosted endpoint in every case where evaluator or analyst text was forwarded unchanged. An exact-value scan missed an altered spelling, and a failed transform halted before forwarding. A lesson committed as written carried the value when its author had seen it. A hosted conversation's shell read a gitignored sidecar by path and another conversation's process environment. A shared config directory let a resumed conversation send a local transcript to the hosted endpoint, and separate directories stopped it on CLI 2.1.71. With the traffic flags off, requests addressed to <code>api.anthropic.com</code> carried the gateway key, captured by a trap that never contacted upstream. Every failed API call returned <code>subtype: success</code> with <code>is_error: true</code>, interrupted turns and exhausted streams returned <code>is_error: false</code>, and the CLI retried ten times internally. A model that never called the structured-output tool made the CLI send 2,331 requests in 21 seconds with no bound observed. The whole workload completed with other hosts refused, dropped, held or absent at the proxy. Evidence is scripted stubs on one CLI version and one machine. No real model, operating-system firewall or Optimus run loop was involved.</p>
         <aside>
-          <p class="informs"><a href="#d-endpoint">Release rule</a>, <a href="#d-hosted-reach">Hosted conversation reach</a>, <a href="#d-transcripts">Transcript lifetime</a>, <a href="#d-egress">Network egress</a>, <a href="#d-lesson">Lesson authorship</a>, <a href="#d-halt-abandon">Halt versus abandon</a>, <a href="#d-hook-denial">Hook denial</a>, <a href="#k-runtime-evidence">Structured output bounds and the working gateway</a></p>
+          <p class="informs"><a href="#d-endpoint">Release rule</a>, <a href="#d-hosted-reach">Hosted conversation reach</a>, <a href="#d-transcripts">Transcript lifetime</a>, <a href="#d-egress">Network egress</a>, <a href="#d-lesson">Lesson authorship</a>, <a href="#d-halt-abandon">Halt versus abandon</a>, <a href="#d-hook-denial">Hook denial</a>, <a href="#k-runtime-evidence">Measure the working gateway</a></p>
           <p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a> · <a href="research/trust-failure-failure-findings.md">Failure findings</a> · <a href="https://github.com/Rakurai/optimus/pull/9">PR #9</a> merged</p>
+        </aside>
+      </li>
+      <li class="slice" id="k-runtime-evidence-bound" data-state="delivered" data-kind="spike">
+        <h3>Research: bound the structured-output loop</h3>
+        <p class="findings">Against a scripted stub and the pinned CLI 2.1.71, a model that never called the structured-output tool got no bound from the CLI: the stub served 3,000 requests in 34.2 seconds, refused the rest with HTTP 400, and the CLI kept retrying to 5,731 requests over 126.4 seconds with no result. A turn limit of 2 and a budget at stub-reported usage each ended that case, while a turn limit of 5 and the CLI's structured-output retry variable did not. Malformed output ended itself after 5 failed structured-output calls with <code>error_max_structured_output_retries</code> and <code>is_error: true</code>, the only limit ending with that value; turn and budget limits and interrupted turns read <code>is_error: false</code>. The assistant <code>error</code> field stayed empty for every limit ending. Evidence is a scripted stub on one CLI version and one machine, no real model and no Optimus run loop. The Role-turn and current-mapping tables are in the findings.</p>
+        <aside>
+          <p class="informs"><a href="#d-halt-abandon">Halt versus abandon</a>, <a href="#s-design">Choose the SDK-native design</a></p>
+          <p class="links"><a href="research/runtime-evidence-findings.md">Findings and report</a> · <a href="https://github.com/Rakurai/optimus/pull/11">PR #11</a> merged</p>
         </aside>
       </li>
     </ol>
