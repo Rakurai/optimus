@@ -358,6 +358,7 @@ def _build_success_eval_output(
         proposer_result=eval_msg.proposer_result,
         evaluation_result=eval_msg.evaluation_result,
         plan=eval_msg.plan,
+        surface_tree=eval_msg.surface_tree,
     )
 
 
