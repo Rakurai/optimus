@@ -519,6 +519,9 @@ def commit_abandoned(
     run_id: str,
     experiment_id: str,
     envelope: AbandonedEnvelope,
+    measured_parent: str | None = None,
+    primary_metric: str = "",
+    primary_before: float | None = None,
     output_subpath: str = "",
     branch: str,
     cwd: Path,
@@ -529,7 +532,9 @@ def commit_abandoned(
     by ``abandon_envelope.write``; the ``CLO-Outcome: abandoned`` and
     ``CLO-Abandoned: <reason>`` trailers survive for cheap routing.
     ``CLO-Output-Dir`` (when set) lets forensic tooling locate iteration
-    artifacts after the worktree is torn down.
+    artifacts after the worktree is torn down. ``CLO-Measured-Parent``,
+    ``CLO-Primary-Metric`` and ``CLO-Primary-Before`` record the measured
+    parent. The caller passes the released envelope.
     """
     reason = envelope.reason
     subject = f"clo-abandoned: {experiment_id} ({reason})"
@@ -543,6 +548,12 @@ def commit_abandoned(
         f"CLO-Abandoned: {reason}",
         f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
+    if measured_parent:
+        trailer_lines.append(f"CLO-Measured-Parent: {measured_parent}")
+    if primary_metric:
+        trailer_lines.append(f"CLO-Primary-Metric: {primary_metric}")
+        before = "N/A" if primary_before is None else str(primary_before)
+        trailer_lines.append(f"CLO-Primary-Before: {before}")
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
     message = f"{subject}\n\n{body}\n\n" + "\n".join(trailer_lines)

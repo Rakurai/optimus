@@ -10,11 +10,11 @@ from pydantic import BaseModel
 from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
-from clo.core.abandon_envelope import AbandonedEnvelope
+from clo.core.abandon_envelope import AbandonedEnvelope, abandon_stage, release_envelope
 from clo.core.experiment_history import (
     derive_baseline,
     derive_best_experiment,
-    derive_measured_parent_score,
+    derive_measured_parent,
     derive_stall_count,
 )
 from clo.core.git_ops import (
@@ -120,6 +120,7 @@ def build_record(
     primary_metric: str,
     primary_before: float | None,
     baseline_metrics: dict[str, float],
+    measured_parent: str | None = None,
 ) -> ExperimentRecord:
     """Construct an :class:`ExperimentRecord` from a workflow terminal (ADR-0010).
 
@@ -133,7 +134,7 @@ def build_record(
     plan = terminal.plan
 
     if isinstance(terminal, AbandonSignal):
-        envelope = terminal.envelope
+        envelope = release_envelope(terminal.envelope)
         return ExperimentRecord(
             run_id=run_id,
             experiment_id=experiment_id,
@@ -142,6 +143,10 @@ def build_record(
             change_description="",
             abandon_reason=envelope.reason,
             abandon_envelope=envelope,
+            abandon_stage=abandon_stage(envelope.reason),
+            measured_parent=measured_parent,
+            primary_metric=primary_metric,
+            primary_before=primary_before,
         )
 
     proposer = terminal.proposer_result
@@ -505,7 +510,9 @@ async def _optimize_async(
 
         output_subpath = f"{run_id}/{exp_id}"
 
-        primary_before = derive_measured_parent_score(history, baseline)
+        parent = derive_measured_parent(history, baseline)
+        measured_parent = parent[0] if parent is not None else None
+        primary_before = parent[1] if parent is not None else None
 
         try:
             record = build_record(
@@ -515,6 +522,7 @@ async def _optimize_async(
                 primary_metric=primary_metric,
                 primary_before=primary_before,
                 baseline_metrics=baseline_eval.aggregate_metrics,
+                measured_parent=measured_parent,
             )
         except (TypeError, ValueError) as exc:
             stop_reason = str(exc)
@@ -526,12 +534,17 @@ async def _optimize_async(
             # The envelope is the single source of truth for the reason — its
             # discriminator drives the CLO-Abandoned trailer and the progress
             # log, so workflow and run-loop can never drift on the spelling.
-            envelope = terminal.envelope
-            abandon_reason = envelope.reason
+            released = record.abandon_envelope
+            if released is None:
+                raise ValueError("Abandoned record carried no envelope")
+            abandon_reason = released.reason
             sha = commit_abandoned(
                 run_id=run_id,
                 experiment_id=exp_id,
-                envelope=envelope,
+                envelope=released,
+                measured_parent=measured_parent,
+                primary_metric=primary_metric,
+                primary_before=primary_before,
                 output_subpath=output_subpath,
                 branch=branch,
                 cwd=repo_path,
