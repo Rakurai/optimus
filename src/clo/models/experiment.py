@@ -39,6 +39,16 @@ class ExperimentRecord(BaseModel):
     schema_version: int | None = None
 
 
+class BaselineRecord(BaseModel):
+    """The measured baseline recorded by a run branch's first commit."""
+
+    run_id: str
+    primary_metric: str = ""
+    primary_score: float | None = None
+    metrics: dict[str, float] = Field(default_factory=dict)
+    commit_sha: str = ""
+
+
 class RunStatus(StrEnum):
     running = "running"
     completed = "completed"

@@ -8,7 +8,7 @@ from typing import Literal
 from clo.core.abandon_envelope import AbandonEnvelopeDecodeError
 from clo.core.abandon_envelope import read as read_abandon_envelope
 from clo.core.metrics_envelope import read as read_metrics_envelope
-from clo.models.experiment import ExperimentRecord
+from clo.models.experiment import BaselineRecord, ExperimentRecord
 from clo.models.policy import Policy
 
 
@@ -141,10 +141,50 @@ def _parse_int(value: str | None) -> int | None:
         return None
 
 
+def _is_baseline(message: str) -> bool:
+    return any(line.startswith("CLO-Baseline:") for line in message.splitlines()[1:])
+
+
+def derive_baseline(raw_commits: list[RawCommit]) -> BaselineRecord | None:
+    """Read the ``CLO-Baseline: measured`` commit, or None when the branch has none."""
+    for commit in raw_commits:
+        if not _is_baseline(commit.message):
+            continue
+        trailers: dict[str, str] = {}
+        for line in commit.message.splitlines()[1:]:
+            match = _TRAILER_RE.match(line)
+            if match:
+                trailers[match.group(1)] = match.group(2)
+        if trailers.get("CLO-Baseline") != "measured":
+            continue
+        envelope = read_metrics_envelope(commit.message)
+        return BaselineRecord(
+            run_id=trailers.get("CLO-Run", ""),
+            primary_metric=trailers.get("CLO-Primary-Metric", ""),
+            primary_score=_parse_float(trailers.get("CLO-Primary-After", "")),
+            metrics=envelope[1] if envelope is not None else {},
+            commit_sha=commit.sha,
+        )
+    return None
+
+
+def derive_measured_parent_score(
+    history: list[ExperimentRecord], baseline: BaselineRecord | None
+) -> float | None:
+    """Score of the measured parent: the latest success, else the baseline.
+
+    ``0.0`` is a score and is returned as is; ``None`` means no score is known.
+    """
+    for exp in reversed(history):
+        if exp.outcome == "success":
+            return exp.primary_after
+    return baseline.primary_score if baseline is not None else None
+
+
 def derive_experiment_log(raw_commits: list[RawCommit]) -> list[ExperimentRecord]:
     records: list[ExperimentRecord] = []
     for commit in raw_commits:
-        if "CLO-Run:" not in commit.message:
+        if "CLO-Run:" not in commit.message or _is_baseline(commit.message):
             continue
         record = parse_commit_message(commit.message, sha=commit.sha)
         if record is not None:
