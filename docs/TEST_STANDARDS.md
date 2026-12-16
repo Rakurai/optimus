@@ -1,6 +1,6 @@
 # Test standards
 
-These standards govern what to test, at which boundary, and how much evidence a change needs. `make check` runs everything routine. `uv run pytest -m smoke` makes real LLM calls and needs the engineer's explicit authorization each time because it has cost and external dependencies. Report which checks ran and which evidence was unavailable.
+These standards govern what to test, at which boundary, and how much evidence a change needs. `make check` runs everything routine; the primer's validation policy (`docs/agents/workflow.md`) selects which checks a task, a slice and a feature PR need. `uv run pytest -m smoke` makes real LLM calls and needs the engineer's explicit authorization each time because it has cost and external dependencies. Report which checks ran and which evidence was unavailable.
 
 ## What a test must protect
 
@@ -8,7 +8,7 @@ Judge a new or retained test by the invariant it protects, the consequence of fa
 
 State expected results independently of the implementation. A round trip can hide symmetrical mistakes, and a test of a Pydantic-derived relation only proves the library derived it. Assert observable outcomes: terminal types, commit trailers, exit codes, `CLIError` output, written files. Keep values central to the claim visible at the assertion.
 
-When a test and the code disagree, diagnose across code, expectation and environment. Do not skip, quarantine or loosen a failing test. When an expectation was wrong, say why and how the requirement stays protected.
+When a test and the code disagree, diagnose across code, expectation and environment. Do not skip, quarantine or loosen a failing test. When an expectation was wrong, say why and how the requirement stays protected. A worker who disputes a designer's behavioral expectation preserves the failing test and takes the plugin's disputed-expectation route instead of editing it. Workers may add regression coverage and repair fixtures within their scope.
 
 ## Boundary and substitution
 

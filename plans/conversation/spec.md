@@ -1,5 +1,7 @@
 # Conversations, edits and permissions: feature specification
 
+_Historical: this research feature's completion PR (#6) was closed as superseded on 2026-12-16, and its findings were carried into `plans/roadmap.html`. Not current rules; the current workflow is in `docs/agents/workflow.md` and `AGENTS.md`._
+
 Feature kind: research. The feature delivers findings, not product behavior. No `story.md` is kept; the project roadmap entry `k-conversation` in `plans/roadmap.html` is the source, taken from `main` at `24ecf9d` on 2026-12-15 and approved by the lead in feature planning the same day. Background: `docs/research/claude-agent-sdk-overhaul.md` (untracked in the primary checkout at the time of writing; the research handoff of 2026-12-15).
 
 ## Branch and context

@@ -28,7 +28,7 @@ Python 3.12+, Ruff lint/format with line length 100, `mypy --strict`. Use `uv ru
 - `docs/stories/<slug>/story.md` owns a feature's outcome, behavior and acceptance criteria. This project keeps stories in the repository.
 - `plans/roadmap.html` owns project outcomes, the feature sequence, and cross-feature route decisions.
 - `plans/<feature>/spec.md` owns the feature's approved implementation requirements and changes to established behavior.
-- `plans/<feature>/plan.html` owns the feature's route through slices and spikes. Tentative later work is planning context.
+- `plans/<feature>/plan.md` (or `plan.html` for a feature that already has one) owns the feature's route through slices and spikes. Tentative later work is planning context.
 - `plans/<feature>/notes.md` and `spike-results/` hold unresolved reasoning and supporting evidence.
 - `docs/FUTURE.md` lists deferred capabilities and is input to roadmap planning, not an approved commitment.
 - `docs/discussions/` holds working material for the planned meta-layer. It is not canonical and approves nothing.
@@ -49,7 +49,7 @@ Put temporary documents in the checkout's gitignored `.scratch/<scope>/<purpose>
 
 The session that settles a durable decision updates its owner. Approved intent may lead code on development branches; actual implementation and verification establish progress. Completed work merged into the default branch supports its documentation claims.
 
-Feature completion preserves only still-relevant durable meaning, archives the HTML plan beside the story in `docs/stories/<slug>/`, and removes that feature's spent planning directory. Slice completion retains it. Keep one home per fact and use Git history for obsolete material.
+Feature completion preserves only still-relevant durable meaning, retains the plan (`plan.md` or `plan.html`) beside the story in `docs/stories/<slug>/`, and removes that feature's spent planning directory. Slice completion retains it. Keep one home per fact and use Git history for obsolete material.
 
 Outcomes and tests provide evidence, not authority to redefine requirements. The repository primer records branch, tracker and validation choices. The implementor supplies workers with their assignment and applicable workflow guidance.
 
@@ -59,8 +59,13 @@ When a capability change alters which coding or testing conventions apply, use `
 
 Ordinary bounded maintenance may proceed under project standards and existing authorization. For active slice work, publish only what your assignment authorizes:
 
+- The project planner publishes agreed planning edits through a PR into `main`, never by pushing to `main`, and merges it under the primer's planning PR delegation.
 - A designer publishes the in-scope task breakdown.
 - An implementor pushes the slice branch and opens the slice PR into the feature branch.
 - A worker pushes its task branch only when the assignment says so.
 
-Merge requires the lead's authorization.
+A slice PR merges into its feature branch under the lead's authorization or the primer's slice merge policy. A feature PR merges into `main` under the lead's authorization or the primer's feature PR delegation to the project planner.
+
+## Sibling repositories
+
+optimus publishes the adapter contract its consumers build on. Do not edit a consumer's checkout. A contract gap a consumer reports arrives as an issue filed by the cross-repository coordinator.
