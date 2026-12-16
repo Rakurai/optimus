@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import shutil
 from pathlib import Path
 
 import git
@@ -22,6 +24,7 @@ from clo.core.git_ops import (
     get_experiment_log,
     get_head_sha,
     get_raw_experiment_commits,
+    install_surface,
     snapshot_surface,
 )
 from clo.core.experiment_history import derive_baseline
@@ -429,3 +432,151 @@ class TestCommitTreeToBranch:
     def repo_with_run(self, git_repo: Path) -> Path:
         create_branch_ref("run-branch", at=get_head_sha(cwd=git_repo), cwd=git_repo)
         return git_repo
+
+
+class TestInstallSurface:
+    @staticmethod
+    def _winning_commit(repo: Path) -> str:
+        (repo / "surfaces").mkdir()
+        (repo / "surfaces" / "a.yaml").write_text("a: new\n")
+        (repo / "surfaces" / "added.yaml").write_text("added: 1\n")
+        (repo / "surfaces" / "same.yaml").write_text("same: 1\n")
+        (repo / "single.md").write_text("single new\n")
+        return add_and_commit("winner", cwd=repo)
+
+    @staticmethod
+    def _entries() -> list[SurfaceEntry]:
+        return [
+            SurfaceEntry(id="dir", kind="config", path="surfaces/", directory=True),
+            SurfaceEntry(id="one", kind="prompt", path="single.md"),
+        ]
+
+    def _stale_tree(self, repo: Path) -> str:
+        sha = self._winning_commit(repo)
+        (repo / "surfaces" / "a.yaml").write_text("a: old\n")
+        (repo / "surfaces" / "added.yaml").unlink()
+        (repo / "surfaces" / "gone.yaml").write_text("gone: 1\n")
+        (repo / "single.md").write_text("single old\n")
+        return sha
+
+    def test_files_are_written_and_reported_and_unchanged_files_are_skipped(
+        self, git_repo: Path
+    ) -> None:
+        sha = self._stale_tree(git_repo)
+        written, _ = install_surface(sha, self._entries(), cwd=git_repo)
+        assert written == ["single.md", "surfaces/a.yaml", "surfaces/added.yaml"]
+        assert (git_repo / "surfaces" / "a.yaml").read_text() == "a: new\n"
+        assert (git_repo / "surfaces" / "added.yaml").read_text() == "added: 1\n"
+        assert (git_repo / "single.md").read_text() == "single new\n"
+
+    def test_files_under_the_surface_absent_from_the_commit_are_deleted(
+        self, git_repo: Path
+    ) -> None:
+        sha = self._stale_tree(git_repo)
+        _, deleted = install_surface(sha, self._entries(), cwd=git_repo)
+        assert deleted == ["surfaces/gone.yaml"]
+        assert not (git_repo / "surfaces" / "gone.yaml").exists()
+
+    def test_an_ignored_file_under_the_surface_is_kept(self, git_repo: Path) -> None:
+        (git_repo / ".gitignore").write_text("*.cache\n")
+        sha = self._stale_tree(git_repo)
+        (git_repo / "surfaces" / "scratch.cache").write_text("keep\n")
+        _, deleted = install_surface(sha, self._entries(), cwd=git_repo)
+        assert deleted == ["surfaces/gone.yaml"]
+        assert (git_repo / "surfaces" / "scratch.cache").read_text() == "keep\n"
+
+    def test_files_outside_the_surface_are_untouched(self, git_repo: Path) -> None:
+        sha = self._stale_tree(git_repo)
+        (git_repo / "README.md").write_text("engineer edit\n")
+        (git_repo / "NOTES.txt").write_text("scratch\n")
+        (git_repo / "clo" / "traces").mkdir(parents=True)
+        (git_repo / "clo" / "traces" / "t.json").write_text("{}")
+        install_surface(sha, self._entries(), cwd=git_repo)
+        assert (git_repo / "README.md").read_text() == "engineer edit\n"
+        assert (git_repo / "NOTES.txt").read_text() == "scratch\n"
+        assert (git_repo / "clo" / "traces" / "t.json").read_text() == "{}"
+
+    def test_a_second_install_changes_nothing(self, git_repo: Path) -> None:
+        sha = self._stale_tree(git_repo)
+        install_surface(sha, self._entries(), cwd=git_repo)
+        assert install_surface(sha, self._entries(), cwd=git_repo) == ([], [])
+
+    def test_a_surface_path_missing_from_the_commit_is_emptied(self, git_repo: Path) -> None:
+        sha = get_head_sha(cwd=git_repo)
+        (git_repo / "surfaces").mkdir()
+        (git_repo / "surfaces" / "x.yaml").write_text("x\n")
+        written, deleted = install_surface(sha, self._entries()[:1], cwd=git_repo)
+        assert (written, deleted) == ([], ["surfaces/x.yaml"])
+
+    def test_an_unknown_commit_raises_git_error(self, git_repo: Path) -> None:
+        with pytest.raises(GitError):
+            install_surface("0" * 40, self._entries(), cwd=git_repo)
+
+    def test_a_file_where_the_commit_has_a_directory_is_replaced(self, git_repo: Path) -> None:
+        (git_repo / "surfaces" / "sub").mkdir(parents=True)
+        (git_repo / "surfaces" / "sub" / "deep.yaml").write_text("deep: 1\n")
+        sha = add_and_commit("nested", cwd=git_repo)
+        shutil.rmtree(git_repo / "surfaces" / "sub")
+        (git_repo / "surfaces" / "sub").write_text("in the way\n")
+        written, _ = install_surface(sha, self._entries()[:1], cwd=git_repo)
+        assert written == ["surfaces/sub/deep.yaml"]
+        assert (git_repo / "surfaces" / "sub" / "deep.yaml").read_text() == "deep: 1\n"
+
+    def test_a_directory_where_the_commit_has_a_file_is_replaced(self, git_repo: Path) -> None:
+        (git_repo / "surfaces").mkdir()
+        (git_repo / "surfaces" / "a.yaml").write_text("a: 1\n")
+        sha = add_and_commit("file", cwd=git_repo)
+        (git_repo / "surfaces" / "a.yaml").unlink()
+        (git_repo / "surfaces" / "a.yaml").mkdir()
+        (git_repo / "surfaces" / "a.yaml" / "stray.txt").write_text("stray\n")
+        written, _ = install_surface(sha, self._entries()[:1], cwd=git_repo)
+        assert written == ["surfaces/a.yaml"]
+        assert (git_repo / "surfaces" / "a.yaml").read_text() == "a: 1\n"
+
+    def test_the_executable_bit_follows_the_commit(self, git_repo: Path) -> None:
+        (git_repo / "surfaces").mkdir()
+        script = git_repo / "surfaces" / "run.sh"
+        script.write_text("#!/bin/sh\n")
+        script.chmod(0o755)
+        sha = add_and_commit("script", cwd=git_repo)
+        script.chmod(0o644)
+        written, _ = install_surface(sha, self._entries()[:1], cwd=git_repo)
+        assert written == ["surfaces/run.sh"]
+        assert script.stat().st_mode & 0o111
+
+    def test_a_symlink_in_the_commit_is_installed_as_a_symlink(self, git_repo: Path) -> None:
+        (git_repo / "surfaces").mkdir()
+        (git_repo / "surfaces" / "real.yaml").write_text("real: 1\n")
+        os.symlink("real.yaml", git_repo / "surfaces" / "link.yaml")
+        sha = add_and_commit("link", cwd=git_repo)
+        (git_repo / "surfaces" / "link.yaml").unlink()
+        install_surface(sha, self._entries()[:1], cwd=git_repo)
+        assert (git_repo / "surfaces" / "link.yaml").is_symlink()
+        assert os.readlink(git_repo / "surfaces" / "link.yaml") == "real.yaml"
+
+    def test_a_working_tree_symlink_is_replaced_and_its_target_is_not_written(
+        self, git_repo: Path, tmp_path: Path
+    ) -> None:
+        (git_repo / "surfaces").mkdir()
+        (git_repo / "surfaces" / "a.yaml").write_text("a: 1\n")
+        sha = add_and_commit("file", cwd=git_repo)
+        outside = tmp_path / "outside.txt"
+        outside.write_text("OUTSIDE")
+        (git_repo / "surfaces" / "a.yaml").unlink()
+        os.symlink(outside, git_repo / "surfaces" / "a.yaml")
+        install_surface(sha, self._entries()[:1], cwd=git_repo)
+        assert outside.read_text() == "OUTSIDE"
+        assert not (git_repo / "surfaces" / "a.yaml").is_symlink()
+        assert (git_repo / "surfaces" / "a.yaml").read_text() == "a: 1\n"
+
+    def test_a_surface_path_with_glob_characters_matches_only_itself(
+        self, git_repo: Path
+    ) -> None:
+        (git_repo / "a*").mkdir()
+        (git_repo / "a*" / "x.yaml").write_text("x: 1\n")
+        sha = add_and_commit("glob", cwd=git_repo)
+        (git_repo / "ab").mkdir()
+        (git_repo / "ab" / "y.yaml").write_text("keep\n")
+        entries = [SurfaceEntry(id="g", kind="config", path="a*/", directory=True)]
+        install_surface(sha, entries, cwd=git_repo)
+        assert (git_repo / "ab" / "y.yaml").read_text() == "keep\n"

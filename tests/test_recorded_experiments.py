@@ -28,6 +28,7 @@ from tests.git_record_support import (
     experiment_branch,
     file_at,
     git,
+    legacy_branch,
     rescore_from_fresh_clone,
     run_optimization,
     seed_plugin,
@@ -315,27 +316,9 @@ class TestOnlyTheDeclaredSurfaceIsStaged:
         assert "clo/traces" not in objects
 
 
-def _legacy_branch(plugin: Plugin, run_id: str, primary_after: str) -> str:
-    """A branch shaped like one written before baseline recording: no ``CLO-Baseline`` commit."""
-    branch = experiment_branch(run_id)
-    git("checkout", "--quiet", "-b", branch, cwd=plugin.repo)
-    trailers = [
-        f"CLO-Run: {run_id}",
-        "CLO-Experiment: exp-001",
-        "CLO-Outcome: success",
-        "CLO-Primary-Metric: score",
-        "CLO-Primary-Before: 0.55",
-        f"CLO-Primary-After: {primary_after}",
-    ]
-    message = "clo-exp: legacy\n\nHypothesis:\nold\n\n" + "\n".join(trailers)
-    git("commit", "--quiet", "--allow-empty", "-m", message, cwd=plugin.repo)
-    git("checkout", "--quiet", "main", cwd=plugin.repo)
-    return branch
-
-
 class TestZeroIsAScore:
     def test_search_displays_a_zero_primary_after_as_a_score(self, plugin: Plugin) -> None:
-        branch = _legacy_branch(plugin, "run-zero-display", "0.0")
+        branch = legacy_branch(plugin, "run-zero-display", "0.0")
 
         assert search_experiments(branch, str(plugin.repo)).startswith(
             "[exp-001] SUCCESS | score=0.0"
@@ -346,7 +329,7 @@ class TestBranchWithoutBaselineRecord:
     def test_continuing_it_aborts_without_adding_commits_and_history_stays_readable(
         self, plugin: Plugin
     ) -> None:
-        branch = _legacy_branch(plugin, "run-legacy", "0.6")
+        branch = legacy_branch(plugin, "run-legacy", "0.6")
         before = branch_commits(plugin, branch)
 
         script: Script = {"exp-001": [steps(7)], "exp-002": [steps(7)]}

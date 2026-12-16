@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import os
 import shutil
 import tempfile
 from collections.abc import Generator
@@ -31,7 +32,6 @@ __all__ = [
     "add_and_commit",
     "branch_exists",
     "checkout_branch",
-    "checkout_paths",
     "cleanup_orphaned_worktrees",
     "commit_abandoned",
     "commit_baseline",
@@ -51,7 +51,9 @@ __all__ = [
     "get_head_sha",
     "get_raw_experiment_commits",
     "init_repo",
+    "install_surface",
     "list_branches",
+    "list_remote_tracking_branches",
     "remove_worktree",
     "snapshot_surface",
     "worktree_context",
@@ -142,6 +144,110 @@ def snapshot_surface(worktree: Path, surface: list[SurfaceEntry], *, parent: str
             return str(repo.git.write_tree()).strip()
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
+
+
+_SYMLINK_MODE = 0o120000
+_EXEC_BITS = 0o111
+
+
+def _commit_files(repo: git.Repo, commit: str, rel: str) -> dict[str, tuple[bytes, int]]:
+    """Return ``(data, mode)`` of the blobs of ``commit`` at or under ``rel``."""
+    tree = repo.commit(commit).tree
+    try:
+        node = tree if rel in ("", ".") else tree[rel]
+    except KeyError:
+        return {}
+    if isinstance(node, git.Blob):
+        return {rel: (node.data_stream.read(), node.mode)}
+    if not isinstance(node, git.Tree):
+        return {}
+    return {
+        str(item.path): (item.data_stream.read(), item.mode)
+        for item in node.traverse()
+        if isinstance(item, git.Blob)
+    }
+
+
+def _clear_conflicts(root: Path, path: str, rel: str) -> None:
+    """Remove what blocks writing ``path``: a file in place of a parent directory, or a directory
+    in place of the file. Only paths at or under the surface path ``rel`` are removed."""
+    target = root / path
+    parent = target.parent
+    surface_root = root / rel
+    for blocker in [*reversed(parent.parents), parent]:
+        inside = blocker == surface_root or surface_root in blocker.parents
+        if inside and (blocker.is_symlink() or blocker.is_file()):
+            blocker.unlink()
+    if target.is_dir() and not target.is_symlink():
+        shutil.rmtree(target)
+
+
+def _write_blob(target: Path, data: bytes, mode: int) -> bool:
+    """Make ``target`` hold ``data`` with ``mode``. Returns whether anything changed."""
+    if mode == _SYMLINK_MODE:
+        link = data.decode()
+        if target.is_symlink() and os.readlink(target) == link:
+            return False
+        if target.is_symlink() or target.exists():
+            target.unlink()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(link, target)
+        return True
+    executable = bool(mode & _EXEC_BITS)
+    if target.is_symlink():
+        target.unlink()
+    elif (
+        target.is_file()
+        and target.read_bytes() == data
+        and bool(target.stat().st_mode & _EXEC_BITS) == executable
+    ):
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    target.chmod(0o755 if executable else 0o644)
+    return True
+
+
+def install_surface(
+    commit: str, surface: list[SurfaceEntry], *, cwd: Path
+) -> tuple[list[str], list[str]]:
+    """Make each declared surface path equal to ``commit``'s tree in the working tree.
+
+    Files from the commit are written when missing or different. Files under a
+    surface path that the commit lacks are deleted, unless Git ignores them.
+    Nothing outside the surface paths is read or written. Returns the written
+    and deleted repo-relative paths, each sorted.
+    """
+    repo = _repo(cwd)
+    root = Path(repo.working_tree_dir or cwd)
+    written: set[str] = set()
+    deleted: set[str] = set()
+    try:
+        for entry in surface:
+            rel = entry.path.rstrip("/")
+            wanted = _commit_files(repo, commit, rel)
+            for path, (data, mode) in wanted.items():
+                _clear_conflicts(root, path, rel)
+                if _write_blob(root / path, data, mode):
+                    written.add(path)
+            present = str(
+                repo.git.ls_files(
+                    "-z", "--cached", "--others", "--exclude-standard", "--", f":(literal){rel}"
+                )
+            )
+            for path in filter(None, present.split("\0")):
+                target = root / path
+                if path not in wanted and (target.is_file() or target.is_symlink()):
+                    target.unlink()
+                    deleted.add(path)
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    except (git.BadName, ValueError, OSError) as exc:
+        raise GitError(
+            f"Cannot install surface from {commit}: {exc}. "
+            f"Already written: {sorted(written)}; already deleted: {sorted(deleted)}"
+        ) from exc
+    return sorted(written), sorted(deleted)
 
 
 def create_branch_ref(branch: str, *, at: str, cwd: Path) -> None:
@@ -461,17 +567,24 @@ def add_and_commit(message: str, *, cwd: Path, paths: list[str] | None = None) -
     return repo.head.commit.hexsha
 
 
-def checkout_paths(ref: str, paths: list[str], *, cwd: Path) -> None:
-    repo = _repo(cwd)
-    try:
-        repo.git.checkout(ref, "--", *paths)
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-
-
 def list_branches(pattern: str, *, cwd: Path) -> list[str]:
     repo = _repo(cwd)
     return sorted(h.name for h in repo.heads if fnmatch.fnmatch(h.name, pattern))
+
+
+def list_remote_tracking_branches(pattern: str, *, cwd: Path) -> list[tuple[str, str]]:
+    """Return ``(remote, branch)`` for each ``refs/remotes/<remote>/<branch>`` matching ``pattern``.
+
+    The pattern matches the branch name without the remote prefix. The symbolic
+    ``<remote>/HEAD`` ref is skipped.
+    """
+    repo = _repo(cwd)
+    found: list[tuple[str, str]] = []
+    for remote in repo.remotes:
+        for ref in remote.refs:
+            if ref.remote_head != "HEAD" and fnmatch.fnmatch(ref.remote_head, pattern):
+                found.append((remote.name, ref.remote_head))
+    return sorted(found)
 
 
 # ---------------------------------------------------------------------------

@@ -226,6 +226,46 @@ def derive_best_experiment(
     return best
 
 
+@dataclass(frozen=True)
+class NoImprovement:
+    """No experiment strictly beat the baseline, so nothing is applied.
+
+    ``best`` and ``best_score`` describe the best comparable success when one
+    exists, and are ``None`` when there is none.
+    """
+
+    baseline_score: float
+    best: ExperimentRecord | None
+    best_score: float | None
+
+
+def derive_apply_target(
+    history: list[ExperimentRecord],
+    baseline: BaselineRecord | None,
+    policy: Policy,
+) -> ExperimentRecord | NoImprovement | None:
+    """Select the experiment ``clo apply`` installs, with the baseline as a candidate.
+
+    Returns ``None`` when the branch has no baseline record (or its score is
+    unknown), so the caller can refuse. Otherwise returns the best comparable
+    success only when strictly better than the baseline score under the
+    objective direction, with no ``improvement_epsilon``; a tie or regression
+    returns ``NoImprovement``. ``0.0`` is a score.
+    """
+    if baseline is None or baseline.primary_score is None:
+        return None
+    best = derive_best_experiment(history, policy)
+    best_score = best.primary_after if best is not None else None
+    direction = policy.objective.direction.value
+    if best is not None and best_score is not None and _is_better(
+        best_score, baseline.primary_score, direction
+    ):
+        return best
+    return NoImprovement(
+        baseline_score=baseline.primary_score, best=best, best_score=best_score
+    )
+
+
 def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> int:
     """Count consecutive non-improving committed iterations.
 

@@ -296,3 +296,38 @@ def file_at(plugin: Plugin, rev: str, rel: str) -> str:
 def experiment_branch(run_id: str) -> str:
     return f"clo/experiments/{run_id}"
 
+
+
+def fresh_clone(plugin: Plugin, scratch: Path) -> Path:
+    """A real ``file://`` clone: its only experiment refs are remote-tracking ones."""
+    scratch.mkdir(parents=True, exist_ok=True)
+    clone = scratch / "fresh-clone"
+    git("clone", "--quiet", f"file://{plugin.repo}", str(clone), cwd=scratch)
+    return clone
+
+
+def working_tree_bytes(root: Path) -> dict[str, bytes]:
+    """Every file under ``root`` outside ``.git``, by relative path."""
+    return {
+        str(p.relative_to(root)): p.read_bytes()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and ".git" not in p.relative_to(root).parts
+    }
+
+
+def legacy_branch(plugin: Plugin, run_id: str, primary_after: str) -> str:
+    """A branch shaped like one written before baseline recording: no ``CLO-Baseline`` commit."""
+    branch = experiment_branch(run_id)
+    git("checkout", "--quiet", "-b", branch, cwd=plugin.repo)
+    trailers = [
+        f"CLO-Run: {run_id}",
+        "CLO-Experiment: exp-001",
+        "CLO-Outcome: success",
+        "CLO-Primary-Metric: score",
+        "CLO-Primary-Before: 0.55",
+        f"CLO-Primary-After: {primary_after}",
+    ]
+    message = "clo-exp: legacy\n\nHypothesis:\nold\n\n" + "\n".join(trailers)
+    git("commit", "--quiet", "--allow-empty", "-m", message, cwd=plugin.repo)
+    git("checkout", "--quiet", "main", cwd=plugin.repo)
+    return branch

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 from pathlib import Path
 
 import typer
@@ -14,7 +13,13 @@ from clo.cli.app import (
     output_error,
     output_result,
 )
-from clo.core.git_ops import GitError, checkout_paths, get_experiment_log
+from clo.core.experiment_history import (
+    NoImprovement,
+    derive_apply_target,
+    derive_baseline,
+    derive_experiment_log,
+)
+from clo.core.git_ops import GitError, get_raw_experiment_commits, install_surface
 from clo.core.plugin_context import (
     NoBranchesError,
     PluginContext,
@@ -28,7 +33,7 @@ def apply_cmd(
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Apply best experiment's changes to working tree."""
+    """Install the best experiment's surface if it strictly beats the baseline."""
     base = Path(get_plugin_dir(plugin_dir))
 
     try:
@@ -37,32 +42,48 @@ def apply_cmd(
         output_error(e.code, e.message, output)
         return
 
-    experiments = get_experiment_log(branch, cwd=base)
-
     try:
-        loaded_ctx = PluginContext.load(base)
-    except PluginError:
-        from clo.models.policy import Policy
+        ctx = PluginContext.load(base)
+    except PluginError as e:
+        output_error(e.code, e.message, output)
+        return
+    assert ctx.policy is not None
+    policy = ctx.policy
 
-        policy = Policy(objective={"primary_metric": "accuracy"})
-    else:
-        assert loaded_ctx.policy is not None
-        policy = loaded_ctx.policy
-
-    from clo.core.experiment_history import derive_best_experiment
-
-    best = derive_best_experiment(experiments, policy)
-    if not best:
-        output_error("NO_BEST", "No passing experiments found.", output)
+    raw = get_raw_experiment_commits(branch, cwd=base)
+    baseline = derive_baseline(raw)
+    target = derive_apply_target(derive_experiment_log(raw), baseline, policy)
+    if target is None or baseline is None:
+        output_error(
+            "NO_BASELINE_RECORD",
+            f"Branch {branch} has no recorded baseline, so strict improvement "
+            "over the baseline cannot be established.",
+            output,
+        )
         return
 
-    exclude_paths = ["clo/traces/"]
+    metric = policy.objective.primary_metric
+
+    if isinstance(target, NoImprovement):
+        if output == OutputFormat.json:
+            output_result(
+                {
+                    "applied": False,
+                    "reason": "no_improvement",
+                    "branch": branch,
+                    "primary_metric": metric,
+                    "baseline_score": target.baseline_score,
+                    "best_experiment": target.best.experiment_id if target.best else None,
+                    "best_score": target.best_score,
+                },
+                output,
+            )
+        else:
+            typer.echo(f"No experiment improved on the baseline ({target.baseline_score}).")
+        return
 
     try:
-        checkout_paths(best.commit_sha, ["."], cwd=base)
-        for exclude in exclude_paths:
-            with contextlib.suppress(GitError):
-                checkout_paths("HEAD", [exclude], cwd=base)
+        written, deleted = install_surface(target.commit_sha, ctx.manifest.surface, cwd=base)
     except GitError as e:
         output_error("APPLY_FAILED", f"Failed to apply: {e}", output)
         return
@@ -71,11 +92,19 @@ def apply_cmd(
         output_result(
             {
                 "applied": True,
-                "experiment": best.experiment_id,
-                "commit": best.commit_sha,
+                "experiment": target.experiment_id,
+                "commit": target.commit_sha,
                 "branch": branch,
+                "primary_metric": metric,
+                "baseline_score": baseline.primary_score,
+                "primary_after": target.primary_after,
+                "written": written,
+                "deleted": deleted,
             },
             output,
         )
     else:
-        typer.echo(f"Applied {best.experiment_id} from {branch}")
+        typer.echo(
+            f"Applied {target.experiment_id} from {branch}: "
+            f"{baseline.primary_score} -> {target.primary_after}"
+        )

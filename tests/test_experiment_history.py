@@ -7,7 +7,9 @@ import git
 import pytest
 
 from clo.core.experiment_history import (
+    NoImprovement,
     RawCommit,
+    derive_apply_target,
     derive_baseline,
     derive_best_experiment,
     derive_experiment_log,
@@ -565,3 +567,82 @@ class TestSearchDisplaysZeroAsAScore:
         lines = search_experiments("b", ".").splitlines()
         assert lines[0].startswith("[exp-001] SUCCESS | f1=0.0")
         assert lines[1].startswith("[exp-002] REVISE | N/A")
+
+
+def _baseline(score: float | None) -> BaselineRecord:
+    return BaselineRecord(
+        run_id="run-test", primary_metric="f1", primary_score=score, metrics={}, commit_sha="b0"
+    )
+
+
+class TestDeriveApplyTarget:
+    def test_the_best_success_wins_when_strictly_better_than_the_baseline(self) -> None:
+        history = [_make_record("exp-001", "success", 0.6), _make_record("exp-002", "success", 0.8)]
+        target = derive_apply_target(history, _baseline(0.5), _make_policy())
+        assert isinstance(target, ExperimentRecord)
+        assert target.experiment_id == "exp-002"
+
+    def test_minimize_picks_the_lowest_score(self) -> None:
+        history = [_make_record("exp-001", "success", 0.4), _make_record("exp-002", "success", 0.2)]
+        target = derive_apply_target(history, _baseline(0.5), _make_policy("minimize"))
+        assert isinstance(target, ExperimentRecord)
+        assert target.experiment_id == "exp-002"
+
+    def test_a_tie_with_the_baseline_is_no_improvement(self) -> None:
+        history = [_make_record("exp-001", "success", 0.5)]
+        target = derive_apply_target(history, _baseline(0.5), _make_policy())
+        assert isinstance(target, NoImprovement)
+        assert target.baseline_score == 0.5
+        assert target.best_score == 0.5
+        assert target.best is not None
+        assert target.best.experiment_id == "exp-001"
+
+    def test_a_lone_regression_is_no_improvement(self) -> None:
+        history = [_make_record("exp-001", "success", 0.3)]
+        target = derive_apply_target(history, _baseline(0.5), _make_policy())
+        assert isinstance(target, NoImprovement)
+        assert target.best_score == 0.3
+
+    def test_a_lone_regression_under_minimize_is_no_improvement(self) -> None:
+        history = [_make_record("exp-001", "success", 0.9)]
+        target = derive_apply_target(history, _baseline(0.5), _make_policy("minimize"))
+        assert isinstance(target, NoImprovement)
+
+    def test_no_comparable_success_carries_no_best(self) -> None:
+        history = [_make_record("exp-001", "revise", 0.9), _make_record("exp-002", "abandoned", None)]
+        target = derive_apply_target(history, _baseline(0.5), _make_policy())
+        assert isinstance(target, NoImprovement)
+        assert target.best is None
+        assert target.best_score is None
+
+    def test_zero_is_a_baseline_score(self) -> None:
+        history = [_make_record("exp-001", "success", 0.1)]
+        target = derive_apply_target(history, _baseline(0.0), _make_policy())
+        assert isinstance(target, ExperimentRecord)
+
+    def test_zero_is_an_experiment_score_under_minimize(self) -> None:
+        history = [_make_record("exp-001", "success", 0.0)]
+        target = derive_apply_target(history, _baseline(0.5), _make_policy("minimize"))
+        assert isinstance(target, ExperimentRecord)
+
+    def test_a_zero_baseline_ties_a_zero_experiment(self) -> None:
+        history = [_make_record("exp-001", "success", 0.0)]
+        target = derive_apply_target(history, _baseline(0.0), _make_policy())
+        assert isinstance(target, NoImprovement)
+        assert target.best_score == 0.0
+
+    def test_improvement_epsilon_does_not_apply(self) -> None:
+        policy = Policy(
+            objective={"primary_metric": "f1", "direction": "maximize"},
+            stop_conditions={"improvement_epsilon": 0.5},
+        )
+        history = [_make_record("exp-001", "success", 0.51)]
+        assert isinstance(derive_apply_target(history, _baseline(0.5), policy), ExperimentRecord)
+
+    def test_a_missing_baseline_is_distinguishable(self) -> None:
+        history = [_make_record("exp-001", "success", 0.9)]
+        assert derive_apply_target(history, None, _make_policy()) is None
+
+    def test_an_unscored_baseline_is_distinguishable(self) -> None:
+        history = [_make_record("exp-001", "success", 0.9)]
+        assert derive_apply_target(history, _baseline(None), _make_policy()) is None
