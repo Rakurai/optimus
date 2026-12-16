@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from clo.models.abandon_envelope import AbandonedEnvelope
+from clo.models.abandon_envelope import AbandonedEnvelope, AbandonStage
 
 
 class CommitTrailers(BaseModel):
@@ -35,6 +35,8 @@ class ExperimentRecord(BaseModel):
     repair_attempts: int = 0
     abandon_reason: str = ""
     abandon_envelope: AbandonedEnvelope | None = None
+    abandon_stage: AbandonStage | None = None
+    measured_parent: str | None = None
     output_subpath: str = ""
     schema_version: int | None = None
 

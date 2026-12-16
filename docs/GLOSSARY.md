@@ -46,6 +46,8 @@ The driving wrapper's contract is uniform: `T | AbandonSignal`. Workflow-externa
 
 Both exit with code 2 and a structured stderr payload; the discriminated union lets the CLI emit different operator messages. Halt is distinct from **abandon** (the iteration is recorded as `CLO-Outcome: abandoned`, the chain continues, the slot counts against `max_abandoned_iterations`).
 
+**Interrupt.** The engineer stops a running `clo optimize` (Ctrl-C). It is neither a halt nor an abandon: no `RunResult` is produced, nothing is committed for the attempt, and the slot is not consumed. The attempt's worktree and output are discarded and a restart with the same run id continues from the last completed experiment.
+
 **Role runner.** The seam (per ADR-0006) that owns "given an instructions string, dynamic prompt, skill set, and response shape, produce a parsed pydantic value." Today's `DefaultRoleRunner` wraps `agent_framework.Agent`. A runner owns schema retry; the framework owns Check retry. Runners have no cost-reporting obligation — cost concerns live runner-side / adapter-side, not in the framework (see issue #37).
 
 **Instructions vs dynamic prompt.** Two strings cross the role-runner seam. **Instructions** is the role's base prompt plus adapter addendum, pre-merged framework-side. **Dynamic prompt** is per-iteration content (resolved `ContextProvider` output) plus the trigger, pre-merged framework-side. Runners translate the split idiomatically — `agent_framework.Agent` takes `instructions=` at construction and dynamic prompt as the trigger; an Ollama runner maps to `messages[system]` + `messages[user]`; a Claude CLI runner maps to `--system-prompt` + the prompt body.
@@ -63,6 +65,10 @@ Both exit with code 2 and a structured stderr payload; the discriminated union l
 **Baseline record.** The first commit on a run branch, carrying `CLO-Baseline: measured`, the baseline's primary score and its metrics block. It is not an experiment and is never a candidate for best among experiments. A run branch without one is legacy.
 
 **Marker commit.** The empty commit for a revise or abandoned iteration. It has its parent's tree, so the starting surface and score are unchanged.
+
+**Abandon stage.** Where an abandoned iteration stopped: `plan`, `propose`, `check` (the Check stage), `evaluate_success`, `evaluate_failure` or `repair`. It is determined by the abandon reason, so it is derived, not stored.
+
+**Released diagnostic.** What an abandoned marker records and the CLI shows: the experiment, the abandon stage, the reason, the measured parent (commit and score) and counts. It holds no rejected edit, objection text, model output or diagnosis. The payload that exists in memory during the iteration is reduced to it before it reaches a commit, an `ExperimentRecord` or CLI output.
 
 ## Skills
 

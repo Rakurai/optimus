@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -174,6 +175,11 @@ def delete(rel: str) -> Edit:
     return edit
 
 
+def interrupt(_wt: Path) -> None:
+    """Stand in for the engineer pressing Ctrl-C while a Role or the evaluation is running."""
+    raise KeyboardInterrupt
+
+
 def both(*edits: Edit) -> Edit:
     def edit(wt: Path) -> None:
         for each in edits:
@@ -187,12 +193,23 @@ Script = dict[str, list[Edit]]
 experiment and repeats the last edit when the Check stage sends it back for more attempts."""
 
 
-def _client(response_value: BaseModel, on_call: Callable[[], None] | None = None) -> MagicMock:
+def _client(
+    response_value: BaseModel,
+    on_call: Callable[[], None] | None = None,
+    raw_text: str | None = None,
+) -> MagicMock:
+    """A mocked chat client. With ``raw_text`` the Role answers unparseable text, which burns its
+    schema retry budget and abandons the iteration with that text as the raw output."""
+
     async def run(*_a: object, **_k: object) -> MagicMock:
         if on_call is not None:
             on_call()
         response = MagicMock()
-        response.value = response_value
+        if raw_text is None:
+            response.value = response_value
+        else:
+            response.value = None
+            response.text = raw_text
         return response
 
     agent = MagicMock()
@@ -202,14 +219,24 @@ def _client(response_value: BaseModel, on_call: Callable[[], None] | None = None
     return client
 
 
-def run_optimization(
+@contextmanager
+def scripted_roles(
     plugin: Plugin,
-    run_id: str,
     script: Script,
     *,
     after_evaluation: Edit | None = None,
-) -> RunResult:
-    """Run the real loop with scripted proposer edits and canned Role answers."""
+    malformed: dict[str, str] | None = None,
+    failure_analysis: FailureAnalysis | None = None,
+) -> Iterator[None]:
+    """Answer every Role from a script at the shared ``get_openai_client`` seam.
+
+    Use it around any entry point that runs the real loop: :func:`run_optimization` or the
+    ``clo optimize`` command.
+
+    ``malformed`` maps a Role name (for example ``"success-evaluator"``) to unparseable text that
+    Role answers instead of its canned value. ``after_evaluation`` and the proposer edits may
+    raise (for example :func:`interrupt`) to stop the run at that point.
+    """
     repo = plugin.repo
     calls: dict[str, int] = {}
 
@@ -230,20 +257,30 @@ def run_optimization(
         if after_evaluation is not None:
             after_evaluation(active_worktree())
 
+    raw = malformed or {}
     clients = {
         "experiment-planner": _client(
-            ExperimentPlan(hypothesis="scripted hypothesis", target_surfaces=["surfaces"])
+            ExperimentPlan(hypothesis="scripted hypothesis", target_surfaces=["surfaces"]),
+            raw_text=raw.get("experiment-planner"),
         ),
-        "patch-proposer": _client(ProposerResult(rationale="scripted rationale"), proposer_edit),
+        "patch-proposer": _client(
+            ProposerResult(rationale="scripted rationale"),
+            proposer_edit,
+            raw_text=raw.get("patch-proposer"),
+        ),
         "success-evaluator": _client(
-            SuccessAnalysis(lesson="scripted lesson", success_summary="s"), success_hook
+            SuccessAnalysis(lesson="scripted lesson", success_summary="s"),
+            success_hook,
+            raw_text=raw.get("success-evaluator"),
         ),
         "failure-evaluator": _client(
-            FailureAnalysis(
+            failure_analysis
+            or FailureAnalysis(
                 diagnosis="scripted diagnosis",
                 repair_target="revise",
                 revise_direction="try something else",
-            )
+            ),
+            raw_text=raw.get("failure-evaluator"),
         ),
     }
 
@@ -257,9 +294,30 @@ def run_optimization(
         client.as_agent = as_agent
         return client
 
-    ctx = PluginContext.load(repo)
-    config = RunConfig(plugin_ctx=ctx, adapter=CLISubprocessAdapter(), run_id=run_id)
     with patch("clo.role_runner.get_openai_client", side_effect=get_client):
+        yield
+
+
+def run_optimization(
+    plugin: Plugin,
+    run_id: str,
+    script: Script,
+    *,
+    after_evaluation: Edit | None = None,
+    malformed: dict[str, str] | None = None,
+    failure_analysis: FailureAnalysis | None = None,
+) -> RunResult:
+    """Run the real loop with scripted proposer edits and canned Role answers (see
+    :func:`scripted_roles` for the arguments)."""
+    ctx = PluginContext.load(plugin.repo)
+    config = RunConfig(plugin_ctx=ctx, adapter=CLISubprocessAdapter(), run_id=run_id)
+    with scripted_roles(
+        plugin,
+        script,
+        after_evaluation=after_evaluation,
+        malformed=malformed,
+        failure_analysis=failure_analysis,
+    ):
         return optimize(config)
 
 
@@ -331,3 +389,81 @@ def legacy_branch(plugin: Plugin, run_id: str, primary_after: str) -> str:
     git("commit", "--quiet", "--allow-empty", "-m", message, cwd=plugin.repo)
     git("checkout", "--quiet", "main", cwd=plugin.repo)
     return branch
+
+
+def commit_message(plugin: Plugin, rev: str) -> str:
+    return git("log", "-1", "--format=%B", rev, cwd=plugin.repo)
+
+
+def worktree_paths(plugin: Plugin) -> list[Path]:
+    """Every worktree Git knows for the plugin repository, the primary checkout included."""
+    lines = git("worktree", "list", "--porcelain", cwd=plugin.repo).splitlines()
+    return [Path(ln.removeprefix("worktree ")) for ln in lines if ln.startswith("worktree ")]
+
+
+_FRAMEWORK_DIRS = ("clo/output", "clo/traces", ".clo-worktrees")
+
+
+@dataclass
+class CallerState:
+    """What the engineer sees in their own checkout, apart from framework-owned run output.
+
+    ``clo/output``, ``clo/traces`` and ``.clo-worktrees`` are left out: the baseline measurement
+    legitimately writes into the first two, and the tests assert on all three separately. Run
+    branches (``clo/experiments/*``) are left out of the refs: the run creates its own.
+    """
+
+    branch: str
+    head: str
+    refs: str
+    status: str
+    files: dict[str, bytes]
+
+
+def caller_state(plugin: Plugin) -> CallerState:
+    files = {
+        rel: data
+        for rel, data in working_tree_bytes(plugin.repo).items()
+        if not rel.startswith(tuple(f"{d}/" for d in _FRAMEWORK_DIRS))
+    }
+    status = "\n".join(
+        ln
+        for ln in git("status", "--porcelain", "--untracked-files=all", cwd=plugin.repo).splitlines()
+        if not any(ln[3:].startswith(d) for d in _FRAMEWORK_DIRS)
+    )
+    return CallerState(
+        branch=git("symbolic-ref", "--short", "HEAD", cwd=plugin.repo),
+        head=git("rev-parse", "HEAD", cwd=plugin.repo),
+        refs="\n".join(
+            ln
+            for ln in git(
+                "for-each-ref", "--format=%(refname) %(objectname)", cwd=plugin.repo
+            ).splitlines()
+            if not ln.startswith("refs/heads/clo/experiments/")
+        ),
+        status=status,
+        files=files,
+    )
+
+
+def work_on_own_branch(plugin: Plugin, branch: str) -> None:
+    """Put the engineer on their own branch with an uncommitted edit and an untracked note."""
+    git("checkout", "--quiet", "-b", branch, cwd=plugin.repo)
+    steps(18)(plugin.repo)
+    (plugin.repo / "NOTES.txt").write_text("engineer's scratch notes\n")
+
+
+def leave_killed_attempt(plugin: Plugin, run_id: str, experiment_id: str) -> None:
+    """Leave what a killed process leaves for an attempt: a registered worktree and run output.
+
+    The worktree is created on the run branch's tip, named as the run loop names it, and holds an
+    uncommitted edit; the output directory holds a partial result.
+    """
+    branch = experiment_branch(run_id)
+    worktree = plugin.repo / ".clo-worktrees" / f"wt-{run_id}-{experiment_id}"
+    worktree.parent.mkdir(exist_ok=True)
+    git("worktree", "add", "--detach", str(worktree), branch, cwd=plugin.repo)
+    steps(3)(worktree)
+    output = plugin.repo / "clo" / "output" / run_id / experiment_id
+    output.mkdir(parents=True)
+    (output / "result.bin").write_bytes(b"partial")
