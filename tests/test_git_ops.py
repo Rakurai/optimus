@@ -9,6 +9,7 @@ from clo.core.git_ops import (
     GitError,
     add_and_commit,
     branch_exists,
+    commit_baseline,
     commit_experiment,
     commit_tree_to_branch,
     create_branch,
@@ -20,10 +21,14 @@ from clo.core.git_ops import (
     get_diff_stat,
     get_experiment_log,
     get_head_sha,
+    get_raw_experiment_commits,
     snapshot_surface,
 )
+from clo.core.experiment_history import derive_baseline
 from clo.core.metrics_envelope import read as read_metrics_envelope
 from clo.models.manifest import SurfaceEntry
+
+BRANCH = "clo/experiments/run-test"
 
 
 class TestBranchOps:
@@ -64,10 +69,8 @@ class TestDiff:
 
 class TestCommitExperiment:
     def test_success_experiment(self, git_repo: Path) -> None:
-        branch = experiment_branch_name("run-20260511-143022")
-        create_branch(branch, cwd=git_repo)
+        create_branch(BRANCH, cwd=git_repo)
 
-        (git_repo / "prompt.md").write_text("improved prompt")
         sha = commit_experiment(
             run_id="run-20260511-143022",
             experiment_id="exp-001",
@@ -80,6 +83,7 @@ class TestCommitExperiment:
             metrics_before={"field_f1": 0.812, "latency_p95_ms": 4200.0},
             metrics_after={"field_f1": 0.846, "latency_p95_ms": 4350.0},
             lesson="Table structure instructions help recall.",
+            branch=BRANCH,
             cwd=git_repo,
         )
         assert len(sha) == 40
@@ -95,6 +99,7 @@ class TestCommitExperiment:
         assert "Preserve table row order" in message
 
     def test_revise_experiment(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
         commit_experiment(
             run_id="run-20260511-143022",
             experiment_id="exp-003",
@@ -104,6 +109,7 @@ class TestCommitExperiment:
             primary_metric="field_f1",
             primary_before=0.846,
             primary_after=None,
+            branch=BRANCH,
             cwd=git_repo,
         )
         message = git.Repo(git_repo).head.commit.message
@@ -111,6 +117,7 @@ class TestCommitExperiment:
         assert "CLO-Primary-After: N/A" in message
 
     def test_writes_metrics_block_and_schema_trailer(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
         commit_experiment(
             run_id="run-20260511-143022",
             experiment_id="exp-001",
@@ -122,6 +129,7 @@ class TestCommitExperiment:
             primary_after=0.846,
             metrics_before={"field_f1": 0.812, "latency_p95_ms": 4200.0},
             metrics_after={"field_f1": 0.846, "latency_p95_ms": 4350.0},
+            branch=BRANCH,
             cwd=git_repo,
         )
         message = str(git.Repo(git_repo).head.commit.message)
@@ -132,7 +140,7 @@ class TestCommitExperiment:
         assert after == {"field_f1": 0.846, "latency_p95_ms": 4350.0}
 
     def test_revise_with_metrics(self, git_repo: Path) -> None:
-        (git_repo / "config.json").write_text('{"temp": 0.5}')
+        create_branch(BRANCH, cwd=git_repo)
         commit_experiment(
             run_id="run-20260511-143022",
             experiment_id="exp-002",
@@ -144,16 +152,91 @@ class TestCommitExperiment:
             primary_after=0.840,
             metrics_before={"field_f1": 0.846},
             metrics_after={"field_f1": 0.840},
+            branch=BRANCH,
             cwd=git_repo,
         )
         message = git.Repo(git_repo).head.commit.message
         assert "CLO-Outcome: revise" in message
 
 
+class TestCommitContents:
+    def test_worktree_edits_are_not_swept_into_a_commit(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        (git_repo / "stray.txt").write_text("unrelated")
+        tip_tree = git.Repo(git_repo).head.commit.tree.hexsha
+
+        commit_experiment(
+            run_id="run-test",
+            experiment_id="exp-001",
+            outcome="revise",
+            hypothesis="h",
+            change_description="c",
+            primary_metric="f1",
+            primary_before=0.5,
+            primary_after=None,
+            branch=BRANCH,
+            cwd=git_repo,
+        )
+
+        commit = git.Repo(git_repo).head.commit
+        assert commit.tree.hexsha == tip_tree
+        assert "stray.txt" not in [b.path for b in commit.tree.traverse()]
+
+    def test_success_commits_exactly_the_given_tree(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        (git_repo / "surface.txt").write_text("evaluated")
+        tree = snapshot_surface(
+            git_repo, [SurfaceEntry(id="s", kind="prompt", path="surface.txt")], parent="HEAD"
+        )
+
+        sha = commit_experiment(
+            run_id="run-test",
+            experiment_id="exp-001",
+            outcome="success",
+            hypothesis="h",
+            change_description="c",
+            primary_metric="f1",
+            primary_before=0.5,
+            primary_after=0.6,
+            branch=BRANCH,
+            tree=tree,
+            cwd=git_repo,
+        )
+
+        assert git.Repo(git_repo).commit(sha).tree.hexsha == tree
+
+
+class TestCommitBaseline:
+    def test_creates_the_branch_without_checking_it_out(self, git_repo: Path) -> None:
+        start = get_head_sha(cwd=git_repo)
+        initial = current_branch(cwd=git_repo)
+        (git_repo / "policy.yaml").write_text("objective: {}\n")
+
+        sha = commit_baseline(
+            run_id="run-test",
+            primary_metric="f1",
+            metrics={"f1": 0.0},
+            start=start,
+            policy_path=git_repo / "policy.yaml",
+            branch=BRANCH,
+            cwd=git_repo,
+        )
+
+        repo = git.Repo(git_repo)
+        assert current_branch(cwd=git_repo) == initial
+        assert repo.heads[BRANCH].commit.hexsha == sha
+        assert repo.commit(sha).parents[0].hexsha == start
+        assert "policy.yaml" in [b.path for b in repo.commit(sha).tree.traverse()]
+        baseline = derive_baseline(get_raw_experiment_commits(BRANCH, cwd=git_repo))
+        assert baseline is not None
+        assert baseline.primary_score == 0.0
+        assert baseline.metrics == {"f1": 0.0}
+
+
 class TestExperimentLog:
     def test_get_experiment_log(self, git_repo: Path) -> None:
-        branch = experiment_branch_name("run-test")
-        create_branch(branch, cwd=git_repo)
+        create_branch(BRANCH, cwd=git_repo)
+        branch = BRANCH
 
         commit_experiment(
             run_id="run-test",
@@ -166,6 +249,7 @@ class TestExperimentLog:
             primary_after=0.7,
             metrics_before={"accuracy": 0.5},
             metrics_after={"accuracy": 0.7},
+            branch=BRANCH,
             cwd=git_repo,
         )
         commit_experiment(
@@ -179,6 +263,7 @@ class TestExperimentLog:
             primary_after=0.65,
             metrics_before={"accuracy": 0.7},
             metrics_after={"accuracy": 0.65},
+            branch=BRANCH,
             cwd=git_repo,
         )
 

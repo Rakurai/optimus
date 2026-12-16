@@ -18,11 +18,14 @@ from clo.core.experiment_history import (
 from clo.core.git_ops import (
     commit_abandoned,
     commit_experiment,
+    create_branch,
     get_head_sha,
 )
 from clo.models.experiment import BaselineRecord, ExperimentRecord
 from clo.models.policy import Policy
 from clo.skills.history_explorer import search_experiments
+
+BRANCH = "clo/experiments/run-test"
 
 
 def _make_record(
@@ -52,6 +55,7 @@ def _make_policy(direction: str = "maximize") -> Policy:
 
 class TestParseCommitMessage:
     def test_roundtrip_success(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
         commit_experiment(
             run_id="run-20260511-143022",
             experiment_id="exp-001",
@@ -64,6 +68,7 @@ class TestParseCommitMessage:
             metrics_before={"field_f1": 0.812},
             metrics_after={"field_f1": 0.846},
             lesson="Column anchoring improves recall.",
+            branch=BRANCH,
             cwd=git_repo,
         )
         sha = get_head_sha(cwd=git_repo)
@@ -85,6 +90,7 @@ class TestParseCommitMessage:
         assert record.commit_sha == sha
 
     def test_roundtrips_full_metric_vector(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
         commit_experiment(
             run_id="run-1",
             experiment_id="exp-001",
@@ -96,6 +102,7 @@ class TestParseCommitMessage:
             primary_after=0.846,
             metrics_before={"field_f1": 0.812, "latency_p95_ms": 4200.0},
             metrics_after={"field_f1": 0.846, "latency_p95_ms": 4350.0},
+            branch=BRANCH,
             cwd=git_repo,
         )
         message = git.Repo(git_repo).head.commit.message
@@ -126,6 +133,7 @@ class TestParseCommitMessage:
         assert record.schema_version is None
 
     def test_roundtrip_revise(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
         commit_experiment(
             run_id="run-20260511-143022",
             experiment_id="exp-003",
@@ -135,6 +143,7 @@ class TestParseCommitMessage:
             primary_metric="field_f1",
             primary_before=0.846,
             primary_after=None,
+            branch=BRANCH,
             cwd=git_repo,
         )
         message = git.Repo(git_repo).head.commit.message
@@ -145,6 +154,7 @@ class TestParseCommitMessage:
         assert record.primary_after is None
 
     def test_roundtrip_abandoned(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
         from clo.core.abandon_envelope import RepairBurnoutPayload
         from clo.models.agents import FailureAnalysis
 
@@ -160,6 +170,7 @@ class TestParseCommitMessage:
                 repair_attempts=3,
             ),
             output_subpath="run-1/exp-007",
+            branch=BRANCH,
             cwd=git_repo,
         )
         message = git.Repo(git_repo).head.commit.message
@@ -173,6 +184,7 @@ class TestParseCommitMessage:
         assert record.abandon_envelope.repair_attempts == 3
 
     def test_output_dir_trailer_on_success(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
         commit_experiment(
             run_id="run-2",
             experiment_id="exp-001",
@@ -183,6 +195,7 @@ class TestParseCommitMessage:
             primary_before=0.5,
             primary_after=0.6,
             output_subpath="run-2/exp-001",
+            branch=BRANCH,
             cwd=git_repo,
         )
         message = git.Repo(git_repo).head.commit.message
