@@ -11,7 +11,9 @@ import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import git
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.llm import TransientCallError
@@ -23,12 +25,14 @@ from clo.messages import (
     ProposerOutput,
     RouterOutput,
     RunOutput,
+    SuccessEvalOutput,
     store_iteration_context,
 )
 from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
-from clo.models.agents import ExperimentPlan, ProposerResult
+from clo.core.git_ops import add_and_commit, get_head_sha
+from clo.models.agents import ExperimentPlan, ProposerResult, SuccessAnalysis
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput
-from clo.models.manifest import Manifest
+from clo.models.manifest import Manifest, SurfaceEntry
 from clo.models.policy import Policy
 from clo.agents.prompts import build_failure_evaluator_prompt
 from clo.workflow.executors import (
@@ -36,6 +40,7 @@ from clo.workflow.executors import (
     patch_proposer_executor,
     result_router_executor,
     runner_executor,
+    success_evaluator_executor,
 )
 from clo.workflow.workflow import build_iteration_workflow
 
@@ -328,6 +333,107 @@ class TestEvaluationExecutor:
         assert isinstance(result, EvalOutput)
         assert result.evaluation_result.aggregate_metrics["accuracy"] == 0.9
         assert result.proposer_result is proposer_result
+
+
+def _edit_add_delete_worktree(repo: Path) -> tuple[str, list[SurfaceEntry]]:
+    """Seed ``plugin/`` with a.md and b.md, then edit a, delete b and add c."""
+    (repo / "plugin").mkdir()
+    (repo / "plugin" / "a.md").write_text("a\n")
+    (repo / "plugin" / "b.md").write_text("b\n")
+    add_and_commit("surface", cwd=repo)
+    baseline = get_head_sha(cwd=repo)
+    (repo / "plugin" / "a.md").write_text("edited\n")
+    (repo / "plugin" / "b.md").unlink()
+    (repo / "plugin" / "c.md").write_text("new\n")
+    (repo / "stray.txt").write_text("not surface\n")
+    return baseline, [SurfaceEntry(id="p", kind="prompt", path="plugin", directory=True)]
+
+
+def _independent_tree(repo: Path, baseline: str) -> str:
+    """Build the expected tree with a scratch index, without ``snapshot_surface``."""
+    scratch = repo / ".git" / "expected-index"
+    g = git.Repo(repo).git
+    with g.custom_environment(GIT_INDEX_FILE=str(scratch)):
+        g.read_tree(baseline)
+        g.rm("-r", "--cached", "-q", "--", "plugin")
+        g.add("-A", "--", "plugin")
+        return str(g.write_tree()).strip()
+
+
+def _ctx_with_baseline(
+    repo: Path, git_manifest: Manifest, baseline_ref: str, adapter: object
+) -> MockContext:
+    ctx = MockContext()
+    msg = IterationInput(
+        repo_path=repo,
+        worktree_path=repo,
+        manifest=git_manifest,
+        policy=_make_policy(),
+        adapter=adapter,
+        output_dir=repo / "output",
+        baseline_ref=baseline_ref,
+    )
+    store_iteration_context(ctx, msg)  # type: ignore[arg-type]
+    return ctx
+
+
+class TestEvaluatedSnapshot:
+    def test_evaluation_emits_tree_of_edit_addition_and_deletion(self, git_repo: Path) -> None:
+        baseline, surface = _edit_add_delete_worktree(git_repo)
+        manifest = _make_manifest().model_copy(update={"surface": surface})
+        adapter = MagicMock(spec=CLISubprocessAdapter)
+        adapter.evaluate.return_value = EvaluationResult(aggregate_metrics={"accuracy": 0.9})
+        ctx = _ctx_with_baseline(git_repo, manifest, baseline, adapter)
+        msg = RouterOutput(
+            runner_output=RunnerOutput(exit_code=0),
+            proposer_result=ProposerResult(rationale="x"),
+            comparable=True,
+        )
+
+        asyncio.run(evaluation_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        result: EvalOutput = ctx.messages[0]
+        assert result.surface_tree == _independent_tree(git_repo, baseline)
+        listing = git.Repo(git_repo).git.ls_tree("-r", "--name-only", result.surface_tree)
+        files = set(listing.splitlines())
+        assert files == {"README.md", "plugin/a.md", "plugin/c.md"}
+
+    def test_evaluation_without_baseline_ref_emits_none(self, tmp_path: Path) -> None:
+        adapter = MagicMock(spec=CLISubprocessAdapter)
+        adapter.evaluate.return_value = EvaluationResult(aggregate_metrics={"accuracy": 0.9})
+        ctx = _make_ctx_with_adapter(tmp_path, adapter)
+        msg = RouterOutput(runner_output=RunnerOutput(exit_code=0), comparable=True)
+
+        asyncio.run(evaluation_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        assert ctx.messages[0].surface_tree is None
+
+    def test_success_evaluator_carries_tree_to_terminal(self, tmp_path: Path) -> None:
+        adapter = MagicMock(spec=CLISubprocessAdapter)
+        adapter.context_provider.return_value = None
+        adapter.post_process.side_effect = lambda _role, _ctx, emit: emit
+        ctx = _make_ctx_with_adapter(tmp_path, adapter)
+        msg = EvalOutput(surface_tree="a" * 40)
+        analysis = SuccessAnalysis(lesson="l", success_summary="s")
+
+        with patch("clo.workflow.executors.drive_role", AsyncMock(return_value=analysis)):
+            asyncio.run(success_evaluator_executor._original_func(msg, ctx))  # type: ignore[attr-defined]
+
+        terminal = ctx.outputs[0]
+        assert isinstance(terminal, SuccessEvalOutput)
+        assert terminal.surface_tree == "a" * 40
+
+    def test_absent_tree_stays_none_on_terminal(self, tmp_path: Path) -> None:
+        adapter = MagicMock(spec=CLISubprocessAdapter)
+        adapter.context_provider.return_value = None
+        adapter.post_process.side_effect = lambda _role, _ctx, emit: emit
+        ctx = _make_ctx_with_adapter(tmp_path, adapter)
+        analysis = SuccessAnalysis(lesson="l", success_summary="s")
+
+        with patch("clo.workflow.executors.drive_role", AsyncMock(return_value=analysis)):
+            asyncio.run(success_evaluator_executor._original_func(EvalOutput(), ctx))  # type: ignore[attr-defined]
+
+        assert ctx.outputs[0].surface_tree is None
 
 
 class _CriticFlakyAdapter(CLISubprocessAdapter):
