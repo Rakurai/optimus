@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -400,11 +400,21 @@ def _commit_on_branch(
     return commit_tree_to_branch(tree=tree, message=message, branch=branch, parent=tip, cwd=cwd)
 
 
+def _constraint_trailers(constraints: Mapping[str, str] | None, evidence_ref: str | None) -> list[str]:
+    """One ``CLO-Constraint`` trailer per constraint, then ``CLO-Evidence`` when there is one."""
+    lines = [f"CLO-Constraint: {name}={status}" for name, status in (constraints or {}).items()]
+    if evidence_ref is not None:
+        lines.append(f"CLO-Evidence: {evidence_ref}")
+    return lines
+
+
 def commit_baseline(
     *,
     run_id: str,
     primary_metric: str,
     metrics: dict[str, float],
+    constraints: Mapping[str, str] | None = None,
+    evidence_ref: str | None = None,
     start: str,
     policy_path: Path | None,
     branch: str,
@@ -422,6 +432,7 @@ def commit_baseline(
             "CLO-Baseline: measured",
             f"CLO-Primary-Metric: {primary_metric}",
             f"CLO-Primary-After: {score if score is not None else 'N/A'}",
+            *_constraint_trailers(constraints, evidence_ref),
             f"CLO-Schema: {CLO_SCHEMA_VERSION}",
         ]
     )
@@ -457,6 +468,8 @@ def commit_experiment(
     primary_after: float | None,
     metrics_before: dict[str, float] | None = None,
     metrics_after: dict[str, float] | None = None,
+    constraints: Mapping[str, str] | None = None,
+    evidence_ref: str | None = None,
     lesson: str = "",
     output_subpath: str = "",
     branch: str,
@@ -498,6 +511,7 @@ def commit_experiment(
         f"CLO-Primary-Metric: {primary_metric}",
         f"CLO-Primary-Before: {primary_before_str}",
         f"CLO-Primary-After: {primary_after_str}",
+        *_constraint_trailers(constraints, evidence_ref),
         f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
     if output_subpath:
@@ -625,12 +639,12 @@ def get_experiment_log(branch: str, *, cwd: Path) -> list[ExperimentRecord]:
 # ---------------------------------------------------------------------------
 
 
-def create_worktree(repo_path: Path, branch: str, worktree_name: str) -> Path:
+def create_worktree(repo_path: Path, start: str, worktree_name: str) -> Path:
     worktree_dir = repo_path / ".clo-worktrees" / worktree_name
     worktree_dir.parent.mkdir(parents=True, exist_ok=True)
     repo = _repo(repo_path)
     try:
-        repo.git.worktree("add", "--detach", str(worktree_dir), branch)
+        repo.git.worktree("add", "--detach", str(worktree_dir), start)
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
     return worktree_dir
@@ -682,8 +696,8 @@ def discard_run_worktrees(repo_path: Path, run_id: str) -> list[Path]:
 
 
 @contextmanager
-def worktree_context(repo_path: Path, branch: str, name: str) -> Generator[Path]:
-    worktree_path = create_worktree(repo_path, branch, name)
+def worktree_context(repo_path: Path, start: str, name: str) -> Generator[Path]:
+    worktree_path = create_worktree(repo_path, start, name)
     try:
         yield worktree_path
     finally:

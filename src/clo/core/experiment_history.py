@@ -12,6 +12,7 @@ from clo.core.abandon_envelope import (
 )
 from clo.core.abandon_envelope import read as read_abandon_envelope
 from clo.core.metrics_envelope import read as read_metrics_envelope
+from clo.models.evaluation import ConstraintStatus
 from clo.models.experiment import BaselineRecord, ExperimentRecord
 from clo.models.policy import Policy
 
@@ -27,6 +28,27 @@ _SECTION_RE = re.compile(r"^(Hypothesis|Change|Result|Lesson):\s*$")
 _METRIC_LINE_RE = re.compile(r"^([\w_]+):\s*([\d.]+(?:e[+-]?\d+)?)\s*→\s*([\d.]+(?:e[+-]?\d+)?)$")
 
 _VALID_OUTCOMES: frozenset[str] = frozenset({"success", "revise", "abandoned"})
+_CONSTRAINT_STATUSES: frozenset[str] = frozenset({"passed", "failed", "unverified"})
+_CONSTRAINT_PREFIX = "CLO-Constraint:"
+
+
+def read_constraints(message: str) -> dict[str, ConstraintStatus]:
+    """Read every ``CLO-Constraint: <name>=<status>`` trailer of a commit message.
+
+    A message without the trailer has no constraints. A status outside the closed set reads as
+    ``unverified`` so a damaged trailer can never make a result look feasible; a trailer without
+    ``=`` carries no name and is ignored.
+    """
+    constraints: dict[str, ConstraintStatus] = {}
+    for line in message.splitlines()[1:]:
+        if not line.startswith(_CONSTRAINT_PREFIX):
+            continue
+        name, separator, status = line.removeprefix(_CONSTRAINT_PREFIX).strip().partition("=")
+        name, status = name.strip(), status.strip()
+        if not separator or not name:
+            continue
+        constraints[name] = status if status in _CONSTRAINT_STATUSES else "unverified"  # type: ignore[assignment]
+    return constraints
 
 
 def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | None:
@@ -120,6 +142,8 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         measured_parent=trailers.get("CLO-Measured-Parent"),
         output_subpath=output_subpath,
         schema_version=schema_version,
+        constraints=read_constraints(message),
+        evidence_ref=trailers.get("CLO-Evidence"),
     )
 
 
@@ -172,6 +196,8 @@ def derive_baseline(raw_commits: list[RawCommit]) -> BaselineRecord | None:
             primary_score=_parse_float(trailers.get("CLO-Primary-After", "")),
             metrics=envelope[1] if envelope is not None else {},
             commit_sha=commit.sha,
+            constraints=read_constraints(commit.message),
+            evidence_ref=trailers.get("CLO-Evidence"),
         )
     return None
 
@@ -179,12 +205,13 @@ def derive_baseline(raw_commits: list[RawCommit]) -> BaselineRecord | None:
 def derive_measured_parent(
     history: list[ExperimentRecord], baseline: BaselineRecord | None
 ) -> tuple[str, float | None] | None:
-    """Commit and score of the measured parent: the latest success, else the baseline.
+    """Commit and score of the measured parent: the latest feasible success, else the baseline.
 
-    ``None`` means no parent is known. ``0.0`` is a score and is returned as is.
+    An infeasible result is not carried forward as the starting tree. ``None`` means no parent is
+    known. ``0.0`` is a score and is returned as is.
     """
     for exp in reversed(history):
-        if exp.outcome == "success":
+        if exp.outcome == "success" and exp.feasible:
             return exp.commit_sha, exp.primary_after
     if baseline is None:
         return None
@@ -216,7 +243,10 @@ def derive_best_experiment(
     *,
     exclude: Callable[[ExperimentRecord], bool] = lambda _: False,
 ) -> ExperimentRecord | None:
-    """Derive the best success experiment from history at read time.
+    """Derive the best feasible success experiment from history at read time.
+
+    Constraints decide eligibility before score: an experiment with any constraint not ``passed``
+    is never a candidate, whatever its score.
 
     ``exclude`` is a retraction-predicate seam (PRD #50 F3): candidates for
     which it returns ``True`` are filtered out before selection. The default
@@ -231,7 +261,7 @@ def derive_best_experiment(
     best_value: float | None = None
 
     for exp in experiments:
-        if exp.outcome != "success":
+        if exp.outcome != "success" or not exp.feasible:
             continue
         if exp.primary_after is None:
             continue
@@ -248,13 +278,14 @@ def derive_best_experiment(
 class NoImprovement:
     """No experiment strictly beat the baseline, so nothing is applied.
 
-    ``best`` and ``best_score`` describe the best comparable success when one
-    exists, and are ``None`` when there is none.
+    ``best`` and ``best_score`` describe the best feasible comparable success when one
+    exists, and are ``None`` when there is none. ``detail`` names why nothing was applied.
     """
 
     baseline_score: float
     best: ExperimentRecord | None
     best_score: float | None
+    detail: str = ""
 
 
 def derive_apply_target(
@@ -265,29 +296,40 @@ def derive_apply_target(
     """Select the experiment ``clo apply`` installs, with the baseline as a candidate.
 
     Returns ``None`` when the branch has no baseline record (or its score is
-    unknown), so the caller can refuse. Otherwise returns the best comparable
-    success only when strictly better than the baseline score under the
-    objective direction, with no ``improvement_epsilon``; a tie or regression
-    returns ``NoImprovement``. ``0.0`` is a score.
+    unknown), so the caller can refuse. Otherwise returns the best feasible
+    comparable success when the baseline is infeasible, or when it is strictly
+    better than the baseline score under the objective direction, with no
+    ``improvement_epsilon``; a tie or regression returns ``NoImprovement``. ``0.0``
+    is a score.
     """
     if baseline is None or baseline.primary_score is None:
         return None
     best = derive_best_experiment(history, policy)
     best_score = best.primary_after if best is not None else None
     direction = policy.objective.direction.value
-    if best is not None and best_score is not None and _is_better(
-        best_score, baseline.primary_score, direction
+    if best is not None and best_score is not None and (
+        not baseline.feasible or _is_better(best_score, baseline.primary_score, direction)
     ):
         return best
+    infeasible = [e.experiment_id for e in history if e.outcome == "success" and not e.feasible]
+    if infeasible:
+        detail = (
+            "No feasible experiment improved on the baseline; infeasible experiments "
+            f"(a constraint not passed) are not installed: {', '.join(infeasible)}."
+        )
+    else:
+        detail = "No experiment improved on the baseline."
+    if not baseline.feasible:
+        detail += " The baseline is infeasible and no feasible experiment exists."
     return NoImprovement(
-        baseline_score=baseline.primary_score, best=best, best_score=best_score
+        baseline_score=baseline.primary_score, best=best, best_score=best_score, detail=detail
     )
 
 
 def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> int:
     """Count consecutive non-improving committed iterations.
 
-    Revises count as stalls; abandons are invisible to the stall counter.
+    An infeasible result never improves, so it counts as a stall. Revises count as stalls; abandons are invisible to the stall counter.
     When ``policy.stop_conditions.improvement_epsilon`` is set, an iteration
     only resets the stall if it beats the running best by at least that
     delta — a metric crawl below epsilon reads as a plateau (issue #54).
@@ -301,7 +343,7 @@ def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> i
     for exp in experiments:
         if exp.outcome == "abandoned":
             continue
-        if exp.outcome != "success" or exp.primary_after is None:
+        if exp.outcome != "success" or exp.primary_after is None or not exp.feasible:
             stall += 1
             continue
         if best_value is None or _is_better(exp.primary_after, best_value, direction, epsilon):

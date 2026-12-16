@@ -100,6 +100,7 @@ def target_reached(policy: Policy, best_experiment: ExperimentRecord | None) -> 
     return (
         sc.target_score is not None
         and best_experiment is not None
+        and best_experiment.feasible
         and best_experiment.primary_after is not None
         and reached_target(
             best_experiment.primary_after,

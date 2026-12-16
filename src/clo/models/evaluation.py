@@ -1,8 +1,23 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+
+ConstraintStatus = Literal["passed", "failed", "unverified"]
+"""A required constraint's verdict. Only ``passed`` satisfies it."""
+
+ConstraintName = Annotated[str, StringConstraints(pattern=r"^[\w.\-]+$")]
+"""A constraint name: a non-empty identifier with no whitespace or ``=``."""
+
+EvidenceRef = Annotated[str, StringConstraints(pattern=r"^\S(?:[^\r\n]*\S)?$")]
+"""An opaque reference to evidence: one non-empty line with no surrounding whitespace."""
+
+
+def is_feasible(constraints: dict[str, ConstraintStatus]) -> bool:
+    """True when every constraint passed; a result with no constraints is feasible."""
+    return all(status == "passed" for status in constraints.values())
 
 
 class ValidationError(BaseModel):
@@ -30,11 +45,18 @@ class FieldScore(BaseModel):
 
 class EvaluationResult(BaseModel):
     aggregate_metrics: dict[str, float]
+    constraints: dict[ConstraintName, ConstraintStatus] = Field(default_factory=dict)
+    evidence_ref: EvidenceRef | None = None
     evaluator_version: str | None = None
     details: dict[str, object] | None = None
     # details convention — evaluators may populate:
     #   "per_case":  list[CaseResult]  — per-document/test-case breakdown
     #   "per_field": list[FieldScore]  — per-field precision/recall/F1
+
+    @property
+    def feasible(self) -> bool:
+        """True when every required constraint passed (see :func:`is_feasible`)."""
+        return is_feasible(self.constraints)
 
 
 class RunnerOutput(BaseModel):
