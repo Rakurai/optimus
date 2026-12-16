@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from clo.core.git_ops import list_branches
+from clo.core.git_ops import list_branches, list_remote_tracking_branches
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 
@@ -107,14 +107,35 @@ def _load_policy(path: Path) -> Policy:
         raise InvalidPolicyError(path, str(e)) from e
 
 
+_EXPERIMENT_PATTERN = "clo/experiments/*"
+
+
 def find_experiment_branches(cwd: Path) -> list[str]:
-    """Return all clo/experiments/* branches, sorted."""
-    return list_branches("clo/experiments/*", cwd=cwd)
+    """Return all local clo/experiments/* branches, sorted."""
+    return list_branches(_EXPERIMENT_PATTERN, cwd=cwd)
+
+
+def _remote_rank(remote: str) -> tuple[int, str]:
+    return (0 if remote == "origin" else 1, remote)
 
 
 def find_latest_experiment_branch(cwd: Path) -> str:
-    """Return the most recent experiment branch. Raises NoBranches if none found."""
-    branches = find_experiment_branches(cwd)
-    if not branches:
+    """Return the ref of the most recent run branch, local or remote-tracking.
+
+    The latest run has the greatest run id. A local head wins over a remote-tracking ref
+    of the same run id; among remotes ``origin`` comes first, then alphabetical. A
+    remote-tracking result is returned as ``<remote>/clo/experiments/<run-id>``, which
+    ``get_experiment_log`` can read. Raises NoBranches if none found.
+    """
+    prefix = "clo/experiments/"
+    candidates: dict[str, tuple[tuple[int, int, str], str]] = {}
+    for branch in find_experiment_branches(cwd):
+        candidates[branch.removeprefix(prefix)] = ((0, 0, ""), branch)
+    for remote, branch in list_remote_tracking_branches(_EXPERIMENT_PATTERN, cwd=cwd):
+        run_id = branch.removeprefix(prefix)
+        rank = (1, *_remote_rank(remote))
+        if run_id not in candidates or rank < candidates[run_id][0]:
+            candidates[run_id] = (rank, f"{remote}/{branch}")
+    if not candidates:
         raise NoBranchesError()
-    return branches[-1]
+    return candidates[max(candidates)][1]
