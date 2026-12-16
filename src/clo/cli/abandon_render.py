@@ -23,8 +23,11 @@ def format_detail(record: ExperimentRecord) -> str:
         counts = envelope.objection_counts
         by_severity = ", ".join(f"{counts[s]} {s}" for s in _SEVERITIES if counts.get(s))
         total = sum(counts.values())
+        attempts = f"{envelope.proposer_attempts} proposer attempt(s)"
+        if total == 0:
+            return attempts
         objections = f"{total} objection(s)" + (f" ({by_severity})" if by_severity else "")
-        return f"{envelope.proposer_attempts} proposer attempt(s), {objections}"
+        return f"{attempts}, {objections}"
     if isinstance(envelope, RepairBurnoutPayload):
         return f"{envelope.repair_attempts} repair attempt(s)"
     if isinstance(envelope, RoleMalformedPayload):

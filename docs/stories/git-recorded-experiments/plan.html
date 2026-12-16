@@ -4,10 +4,10 @@
 <link rel="stylesheet" href="roadmap-assets/roadmap.css"><script src="roadmap-assets/roadmap.js" defer></script></head>
 <body><main class="roadmap" data-scale="feature">
 <header class="snapshot"><p class="project">Slice plan</p><h1>Git-recorded experiments</h1>
-<dl><div><dt>Reconciled</dt><dd><time datetime="2026-12-16">16 Dec 2026</time></dd></div><div><dt>Branch</dt><dd>feature/git-recorded-experiments/main @ e2af53d</dd></div></dl></header>
+<dl><div><dt>Reconciled</dt><dd><time datetime="2026-12-16">16 Dec 2026</time></dd></div><div><dt>Branch</dt><dd>feature/git-recorded-experiments/main @ c497344</dd></div></dl></header>
 
 <section class="outcome"><h2>Outcome</h2>
-<p class="goal">An engineer recovers the exact measured change of any experiment from a fresh clone, and <code>clo apply</code> installs an experiment only when it strictly improves on the baseline. <a href="../../docs/stories/git-recorded-experiments/story.md">Story</a> · <a href="spec.md">Spec</a></p></section>
+<p class="goal">An engineer recovers the exact measured change of any experiment from a fresh clone, and <code>clo apply</code> installs an experiment only when it strictly improves on the baseline. <a href="story.md">Story</a>. The specification was retired at completion and is in Git history.</p></section>
 
 <section class="route"><h2>Route</h2><ol>
 <li class="slice" id="m-isolation" data-state="delivered" data-kind="maintenance"><h3>Prerequisite: fix the <code>test_isolation</code> fixture</h3>
@@ -26,7 +26,7 @@
 <p>Selection counts the baseline as a candidate. A strict improvement installs including additions and deletions, a best score of 0.0 is a score, and a baseline win or tie, or a lone regression, reports that nothing improved and leaves the tree byte-identical. Works with no local experiment branch. On a branch with no baseline record, it refuses with a diagnostic and leaves the tree untouched, while <code>clo show</code> and search stay readable.</p>
 <aside><p class="requires"><a href="#s-record">Slice 1</a></p><p class="links"><a href="https://github.com/Rakurai/optimus/issues/22">Issue #22</a> · <a href="https://github.com/Rakurai/optimus/pull/27">PR #27</a> merged at e2af53d. Discovery also reads remote-tracking refs, and the install reproduces modes and symlinks and never writes through a working-tree symlink.</p></aside></li>
 
-<li class="slice" id="s-abandon" data-state="proposed" data-next><h3>3. Abandonment diagnostic and interruption</h3>
-<p>The abandoned marker records which experiment stopped, at what stage, why, and which measured parent remains in effect, with none of the rejected edit. An interrupt leaves the caller's branch and tree as they were, discards the attempt, and restart continues from the last completed experiment. Slice 1 already stopped the run from switching branches, so the interrupt work is mostly verifying and cleaning up.</p>
-<aside><p class="requires"><a href="#s-record">Slice 1</a></p><p class="links"><a href="https://github.com/Rakurai/optimus/issues/28">Issue #28</a></p></aside></li>
+<li class="slice" id="s-abandon" data-state="delivered"><h3>3. Abandonment diagnostic and interruption</h3>
+<p>The abandoned marker records which experiment stopped, at what stage, why, and which measured parent remains in effect, with none of the rejected edit. An interrupt leaves the caller's branch and tree as they were, discards the attempt, and restart continues from the last completed experiment. Slice 1 already stopped the run from switching branches, so the interrupt work was mostly verifying and cleaning up.</p>
+<aside><p class="requires"><a href="#s-record">Slice 1</a></p><p class="links"><a href="https://github.com/Rakurai/optimus/issues/28">Issue #28</a> · <a href="https://github.com/Rakurai/optimus/pull/35">PR #35</a> merged at c497344. The marker's stage is derived from its reason. The measured parent is recorded in trailers. The released envelope keeps counts only. An interrupted <code>clo optimize</code> exits 130 and names the run to continue.</p></aside></li>
 </ol></section></main></body></html>

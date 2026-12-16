@@ -93,7 +93,7 @@ clo optimize          # run the optimization loop
 
 ```bash
 clo status            # see best experiment and metrics
-clo apply             # cherry-pick best experiment's changes to your working tree
+clo apply             # install the best experiment's surface, only if it strictly beats the baseline
 ```
 
 ## CLI reference
@@ -105,7 +105,7 @@ clo apply             # cherry-pick best experiment's changes to your working tr
 | `clo scaffold-check` | Static plugin-scaffold check: manifest, surface, evaluator, secrets |
 | `clo evaluate` | Run evaluator against current plugin state |
 | `clo optimize` | Run the optimization loop |
-| `clo apply` | Apply best experiment's changes to working tree |
+| `clo apply` | Install the best experiment's surface into the working tree when it strictly improves on the baseline; otherwise report that nothing improved and change nothing. Refuses a run branch that has no baseline record |
 | `clo status` | Current run state, best metrics, experiment count |
 | `clo history` | List all experiments on a run's branch |
 | `clo show` | Full details + diff for one experiment |

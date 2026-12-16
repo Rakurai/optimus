@@ -433,9 +433,9 @@ Inline citations above point at these ADRs in `docs/adr/`. Quick map for triage:
 ```mermaid
 flowchart TD
     Start([clo optimize]) --> LoadConfig[Load manifest + policy + secrets]
-    LoadConfig --> CreateBranch["Create experiment branch\nclo/experiments/{run-id}"]
-    CreateBranch --> Baseline["Run baseline evaluation\nadapter.run() + adapter.evaluate()"]
-    Baseline --> CheckStop{Stop condition met?}
+    LoadConfig --> Baseline["Run baseline evaluation\nadapter.run() + adapter.evaluate()"]
+    Baseline --> RecordBaseline["Record the baseline as the first commit\non clo/experiments/{run-id}"]
+    RecordBaseline --> CheckStop{Stop condition met?}
 
     CheckStop -->|No| CreateWT["Create git worktree\n.clo-worktrees/{exp-id}"]
     CreateWT --> BuildInput["Build IterationInput\n(history, best metrics, prior_terminal)"]
@@ -494,13 +494,13 @@ gitGraph
     commit id: "exp-003: revise (hypothesis wrong)"
     commit id: "exp-004: abandoned (proposer_check_burnout)"
     commit id: "exp-005: field_f1 0.846→0.839 success"
-    checkout main
-    merge clo/experiments/run-20260511-143022 id: "clo apply (exp-002 changes)" type: HIGHLIGHT
 ```
+
+`clo apply` does not merge the branch. It installs exp-002's surface into the engineer's working tree, for the engineer to review and commit.
 
 **Experiment record.** Each completed experiment is one commit whose tree is the starting tree with the declared surface replaced by the snapshot the adapter evaluated, additions and deletions included. Commits are created by plumbing on the run branch ref (ADR-0012); the primary checkout is never switched to the run branch and nothing is staged outside `manifest.surface`, so run output (`clo/output`), traces and unrelated files cannot enter the record. `evaluation_executor` takes the snapshot right after `adapter.evaluate`; the run loop snapshots the worktree again before committing and aborts the run if the two differ.
 
-**Baseline record.** The first commit on the run branch carries the baseline measurement (`CLO-Baseline: measured`, the primary score and the full metrics block). It is not an experiment: `derive_experiment_log` skips it. A restart reads it instead of measuring again. A run branch without it predates this record and cannot be continued.
+**Baseline record.** The first commit on the run branch carries the baseline measurement (`CLO-Baseline: measured`, the primary score and the full metrics block). It is not an experiment: `derive_experiment_log` skips it. A restart reads it instead of measuring again. A run branch without it predates this record and cannot be continued. Known limitation: the baseline is measured in the primary checkout but recorded at its `HEAD`, so uncommitted edits to the surface at the start of a run are measured and not recorded. Start a run from a clean surface.
 
 **Reading a run branch.** `find_latest_experiment_branch` considers local `clo/experiments/*` heads and remote-tracking `refs/remotes/<remote>/clo/experiments/*` refs, so a fresh clone with no local branch works. The latest run is the greatest run id (ids embed a timestamp). A local head wins over a remote-tracking ref of the same run id; among remotes `origin` comes first, then alphabetical. `show` and the search commands share this discovery.
 
@@ -523,7 +523,7 @@ Each experiment candidate runs in an isolated git worktree:
 ```
 repo/
 ├── .clo-worktrees/
-│   └── exp-001/          ← isolated copy of experiment branch
+│   └── wt-<run-id>-exp-001/  ← isolated copy, detached at the branch tip
 │       ├── plugin/       ← agent writes changes here
 │       └── clo/
 │           └── traces/   ← evaluator dumps traces
