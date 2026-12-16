@@ -142,3 +142,60 @@ class TestBranchDiscovery:
 
         with pytest.raises(NoBranchesError):
             find_latest_experiment_branch(tmp_path)
+
+
+def _repo_with_remotes(tmp_path: Path, remotes: list[str]) -> git.Repo:
+    init_repo(tmp_path)
+    (tmp_path / "f.txt").write_text("x")
+    add_and_commit("init", cwd=tmp_path)
+    repo = git.Repo(tmp_path)
+    for name in remotes:
+        repo.create_remote(name, f"https://example.invalid/{name}.git")
+    return repo
+
+
+def _track(repo: git.Repo, remote: str, run_id: str) -> None:
+    repo.git.update_ref(f"refs/remotes/{remote}/clo/experiments/{run_id}", "HEAD")
+
+
+class TestRemoteTrackingDiscovery:
+    def test_remote_only_run_is_found(self, tmp_path: Path) -> None:
+        repo = _repo_with_remotes(tmp_path, ["origin"])
+        _track(repo, "origin", "run-001")
+
+        assert find_latest_experiment_branch(tmp_path) == "origin/clo/experiments/run-001"
+
+    def test_greatest_run_id_wins_across_local_and_remote(self, tmp_path: Path) -> None:
+        repo = _repo_with_remotes(tmp_path, ["origin"])
+        repo.create_head("clo/experiments/run-001")
+        _track(repo, "origin", "run-002")
+
+        assert find_latest_experiment_branch(tmp_path) == "origin/clo/experiments/run-002"
+
+    def test_local_head_beats_remote_of_same_run_id(self, tmp_path: Path) -> None:
+        repo = _repo_with_remotes(tmp_path, ["origin"])
+        repo.create_head("clo/experiments/run-001")
+        _track(repo, "origin", "run-001")
+
+        assert find_latest_experiment_branch(tmp_path) == "clo/experiments/run-001"
+
+    def test_origin_beats_other_remotes_for_same_run_id(self, tmp_path: Path) -> None:
+        repo = _repo_with_remotes(tmp_path, ["alpha", "origin"])
+        _track(repo, "alpha", "run-001")
+        _track(repo, "origin", "run-001")
+
+        assert find_latest_experiment_branch(tmp_path) == "origin/clo/experiments/run-001"
+
+    def test_other_remotes_are_alphabetical(self, tmp_path: Path) -> None:
+        repo = _repo_with_remotes(tmp_path, ["zeta", "beta"])
+        _track(repo, "zeta", "run-001")
+        _track(repo, "beta", "run-001")
+
+        assert find_latest_experiment_branch(tmp_path) == "beta/clo/experiments/run-001"
+
+    def test_unrelated_remote_branches_are_ignored(self, tmp_path: Path) -> None:
+        repo = _repo_with_remotes(tmp_path, ["origin"])
+        repo.git.update_ref("refs/remotes/origin/main", "HEAD")
+
+        with pytest.raises(NoBranchesError):
+            find_latest_experiment_branch(tmp_path)

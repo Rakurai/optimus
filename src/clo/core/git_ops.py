@@ -52,6 +52,7 @@ __all__ = [
     "get_raw_experiment_commits",
     "init_repo",
     "list_branches",
+    "list_remote_tracking_branches",
     "remove_worktree",
     "snapshot_surface",
     "worktree_context",
@@ -472,6 +473,21 @@ def checkout_paths(ref: str, paths: list[str], *, cwd: Path) -> None:
 def list_branches(pattern: str, *, cwd: Path) -> list[str]:
     repo = _repo(cwd)
     return sorted(h.name for h in repo.heads if fnmatch.fnmatch(h.name, pattern))
+
+
+def list_remote_tracking_branches(pattern: str, *, cwd: Path) -> list[tuple[str, str]]:
+    """Return ``(remote, branch)`` for each ``refs/remotes/<remote>/<branch>`` matching ``pattern``.
+
+    The pattern matches the branch name without the remote prefix. The symbolic
+    ``<remote>/HEAD`` ref is skipped.
+    """
+    repo = _repo(cwd)
+    found: list[tuple[str, str]] = []
+    for remote in repo.remotes:
+        for ref in remote.refs:
+            if ref.remote_head != "HEAD" and fnmatch.fnmatch(ref.remote_head, pattern):
+                found.append((remote.name, ref.remote_head))
+    return sorted(found)
 
 
 # ---------------------------------------------------------------------------
