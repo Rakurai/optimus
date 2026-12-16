@@ -1,0 +1,42 @@
+{
+  "case": "cap2-stubborn",
+  "cap": 2,
+  "stubborn_model": true,
+  "attempts": [
+    {
+      "attempt": 1,
+      "edit_tool_calls": 1,
+      "check_passed": false,
+      "objection": "steps 40 exceeds the platform step ceiling of 30",
+      "restored": true
+    },
+    {
+      "attempt": 2,
+      "edit_tool_calls": 1,
+      "check_passed": false,
+      "objection": "steps 40 exceeds the platform step ceiling of 30",
+      "restored": true
+    },
+    {
+      "attempt": 3,
+      "edit_tool_calls": 1,
+      "check_passed": false,
+      "objection": "steps 40 exceeds the platform step ceiling of 30",
+      "restored": true
+    }
+  ],
+  "outcome": "check_burnout_abandon",
+  "edit_attempts": 3,
+  "checks_run": 3,
+  "gateway_requests": 9,
+  "tree": {
+    "steps": 20,
+    "cfg": "7.0",
+    "status": [],
+    "commits_on_branch": [
+      "<SHA> baseline"
+    ],
+    "head": "<SHA>"
+  },
+  "part": "caps"
+}

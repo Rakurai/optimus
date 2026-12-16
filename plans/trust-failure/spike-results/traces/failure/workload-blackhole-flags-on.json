@@ -1,0 +1,70 @@
+{
+  "case": "workload-blackhole-flags-on",
+  "net": "blackhole",
+  "traffic_flags_on": true,
+  "turns": [
+    {
+      "label": "plan",
+      "took_s": 0.0,
+      "subtype": "success",
+      "is_error": false
+    },
+    {
+      "label": "corrected",
+      "took_s": 0.0,
+      "subtype": "success",
+      "is_error": false
+    },
+    {
+      "label": "repair",
+      "took_s": 0.0,
+      "subtype": "success",
+      "is_error": false
+    },
+    {
+      "label": "lesson",
+      "took_s": 0.0,
+      "subtype": "success",
+      "is_error": false
+    }
+  ],
+  "completed": true,
+  "connect_s": 0.2,
+  "check_1": {
+    "passed": false,
+    "objection": "steps 40 exceeds the platform step ceiling of 30"
+  },
+  "check_2": {
+    "passed": true
+  },
+  "evaluation_1": {
+    "score": 0.72,
+    "direction": "oversaturation at cfg 7.0; set cfg to 5.5"
+  },
+  "check_3": {
+    "passed": true
+  },
+  "evaluation_2": {
+    "score": 0.77,
+    "direction": null
+  },
+  "committed": "<SHA>",
+  "elapsed_s": 0.4,
+  "gateway_requests": 10,
+  "non_gateway_attempts": [
+    "CONNECT raw.githubusercontent.com:443 HTTP/1.1"
+  ],
+  "non_gateway_attempt_count": 1,
+  "tree": {
+    "steps": 28,
+    "cfg": "5.5",
+    "status": [],
+    "commits_on_branch": [
+      "<SHA> exp-001: raise sampler steps and lower cfg",
+      "<SHA> baseline"
+    ],
+    "head": "<SHA>"
+  },
+  "cli_stderr_tail": [],
+  "part": "workload"
+}

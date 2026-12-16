@@ -1,0 +1,149 @@
+{
+  "case": "unavailable-503-always",
+  "faults": [
+    {
+      "kind": "status",
+      "code": 503,
+      "error_type": "api_error",
+      "count": null,
+      "headers": {}
+    }
+  ],
+  "assistant": [
+    {
+      "error": "unknown",
+      "blocks": [
+        {
+          "text": "API Error: 503 {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"scripted failure\"}}"
+        }
+      ]
+    }
+  ],
+  "tool_results": [],
+  "result": {
+    "subtype": "success",
+    "is_error": true,
+    "num_turns": 1,
+    "result": "API Error: 503 {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"scripted failure\"}}",
+    "stop_reason": "stop_sequence",
+    "duration_ms": 184938,
+    "duration_api_ms": 0,
+    "structured_output": null
+  },
+  "exception": null,
+  "interrupt": null,
+  "receive_loop_still_running": false,
+  "elapsed_to_outcome_s": 185.1,
+  "cli_children_before_disconnect": 1,
+  "disconnect": {
+    "ok": true,
+    "took_s": 0.0
+  },
+  "cli_children_after_disconnect": 0,
+  "gateway_request_count": 11,
+  "gateway_requests": [
+    {
+      "n": 1,
+      "at_s": 0.0,
+      "served": "status",
+      "stream": true,
+      "messages_in_request": 1,
+      "code": 503
+    },
+    {
+      "n": 2,
+      "at_s": 0.6,
+      "served": "status",
+      "stream": true,
+      "messages_in_request": 1,
+      "code": 503
+    },
+    {
+      "n": 3,
+      "at_s": 1.7,
+      "served": "status",
+      "stream": true,
+      "messages_in_request": 1,
+      "code": 503
+    },
+    {
+      "n": 4,
+      "at_s": 3.7,
+      "served": "status",
+      "stream": true,
+      "messages_in_request": 1,
+      "code": 503
+    },
+    {
+      "n": 5,
+      "at_s": 8.1,
+      "served": "status",
+      "stream": true,
+      "messages_in_request": 1,
+      "code": 503
+    },
+    {
+      "n": 6,
+      "at_s": 18.0,
+      "served": "status",
+      "stream": true,
+      "messages_in_request": 1,
+      "code": 503
+    },
+    {
+      "n": 7,
+      "at_s": 35.4,
+      "served": "status",
+      "stream": true,
+      "messages_in_request": 1,
+      "code": 503
+    },
+    {
+      "n": 8,
+      "at_s": 73.9,
+      "served": "status",
+      "stream": true,
+      "messages_in_request": 1,
+      "code": 503
+    },
+    {
+      "n": 9,
+      "at_s": 111.7,
+      "served": "status",
+      "stream": true,
+      "messages_in_request": 1,
+      "code": 503
+    },
+    {
+      "n": 10,
+      "at_s": 150.1,
+      "served": "status",
+      "stream": true,
+      "messages_in_request": 1,
+      "code": 503
+    },
+    {
+      "n": 11,
+      "at_s": 184.9,
+      "served": "status",
+      "stream": true,
+      "messages_in_request": 1,
+      "code": 503
+    }
+  ],
+  "last_request_final_message": "user: <system-reminder>\nAs you answer the user's questions, you can use the following context:\n# currentDate\nToday's date is 2026-12-15.\n\n      IMPORTANT: this context may or may not be relevant to your tasks. You should not respond to this context unless it is highly relevant to your task.\n</system-remin",
+  "tree": {
+    "steps": 20,
+    "cfg": "7.0",
+    "status": [],
+    "commits_on_branch": [
+      "<SHA> baseline"
+    ],
+    "head": "<SHA>"
+  },
+  "cli_stderr_tail": [],
+  "egress_attempts": [
+    "CONNECT raw.githubusercontent.com:443"
+  ],
+  "part": "faults"
+}

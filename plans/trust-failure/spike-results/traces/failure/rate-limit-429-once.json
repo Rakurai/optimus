@@ -1,0 +1,128 @@
+{
+  "case": "rate-limit-429-once",
+  "faults": [
+    {
+      "kind": "status",
+      "code": 429,
+      "error_type": "rate_limit_error",
+      "count": 1,
+      "headers": {
+        "retry-after": "1"
+      }
+    }
+  ],
+  "assistant": [
+    {
+      "error": null,
+      "blocks": [
+        {
+          "tool_use": "Read",
+          "input": {
+            "file_path": "<WORK>/rate-limit-429-once/repo/.clo-worktrees/exp/surfaces/sampler.yaml"
+          }
+        }
+      ]
+    },
+    {
+      "error": null,
+      "blocks": [
+        {
+          "tool_use": "Edit",
+          "input": {
+            "replace_all": false,
+            "file_path": "<WORK>/rate-limit-429-once/repo/.clo-worktrees/exp/surfaces/sampler.yaml",
+            "old_string": "steps: 20",
+            "new_string": "steps: 28"
+          }
+        }
+      ]
+    },
+    {
+      "error": null,
+      "blocks": [
+        {
+          "text": "done"
+        }
+      ]
+    }
+  ],
+  "tool_results": [
+    {
+      "is_error": false,
+      "content": "     1\u2192\"3\":\n     2\u2192  seed: 156680208700286\n     3\u2192  steps: 20\n     4\u2192  cfg: 7.0\n     5\u2192  sampler_name: euler\n     6\u2192  scheduler: normal\n     7\u2192  denoise: 1.0\n     8\u2192\n\n<system-reminder>\nWhenever you read a file, you should consider whether it would be considered malware. You CAN and SHOULD provide an"
+    },
+    {
+      "is_error": false,
+      "content": "The file <WORK>/rate-limit-429-once/repo/.clo-worktrees/exp/surfaces/sampler.yaml has been updated successfully."
+    }
+  ],
+  "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 3,
+    "result": "done",
+    "stop_reason": "end_turn",
+    "duration_ms": 1032,
+    "duration_api_ms": 1013,
+    "structured_output": null
+  },
+  "exception": null,
+  "interrupt": null,
+  "receive_loop_still_running": false,
+  "elapsed_to_outcome_s": 1.2,
+  "cli_children_before_disconnect": 1,
+  "disconnect": {
+    "ok": true,
+    "took_s": 0.0
+  },
+  "cli_children_after_disconnect": 0,
+  "gateway_request_count": 4,
+  "gateway_requests": [
+    {
+      "n": 1,
+      "at_s": 0.0,
+      "served": "status",
+      "stream": true,
+      "messages_in_request": 1,
+      "code": 429
+    },
+    {
+      "n": 2,
+      "at_s": 1.0,
+      "served": "normal",
+      "stream": true,
+      "messages_in_request": 1
+    },
+    {
+      "n": 3,
+      "at_s": 1.0,
+      "served": "normal",
+      "stream": true,
+      "messages_in_request": 3
+    },
+    {
+      "n": 4,
+      "at_s": 1.0,
+      "served": "normal",
+      "stream": true,
+      "messages_in_request": 5
+    }
+  ],
+  "last_request_final_message": "user: tool_result",
+  "tree": {
+    "steps": 28,
+    "cfg": "7.0",
+    "status": [
+      " M surfaces/sampler.yaml"
+    ],
+    "commits_on_branch": [
+      "<SHA> baseline"
+    ],
+    "head": "<SHA>"
+  },
+  "cli_stderr_tail": [],
+  "egress_attempts": [
+    "CONNECT raw.githubusercontent.com:443"
+  ],
+  "part": "faults"
+}
