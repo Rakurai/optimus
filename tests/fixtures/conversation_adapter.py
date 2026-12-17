@@ -6,8 +6,8 @@ reads (``check`` and ``prompt_fragment``). Each hook, and the evaluation result'
 
 :class:`ContractOnlyAdapter` implements only the methods the published adapter contract lists
 (``scaffold_check``, ``run``, ``has_comparable_output``, ``describe_runner_output``,
-``evaluate``, ``check``, ``prompt_fragment``) and none of the Role-era hooks. A loop that asks it
-for ``context_provider``, ``role_runner``, ``post_process`` or ``proposer_*`` fails.
+``evaluate``, ``check``, ``prompt_fragment``) and nothing else. A loop that asks it for any
+other hook fails.
 """
 
 from __future__ import annotations

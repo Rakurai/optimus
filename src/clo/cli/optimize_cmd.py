@@ -94,33 +94,21 @@ def optimize_cmd(
             typer.echo(message, err=True)
         raise typer.Exit(code=130) from None
     if result.halt is not None:
-        # The chain halted on an infrastructure or Role-level failure
-        # (PRD #17 Slice 1 / ADR-0009). Exit 2 so orchestration layers
-        # (cron, CI, runbooks) can distinguish halt-the-chain conditions
+        # The chain halted on an infrastructure or conversation-level failure. Exit 2 so
+        # orchestration layers (cron, CI, runbooks) can distinguish halt-the-chain conditions
         # from model-output quality failures (which would surface as
         # ``max_abandoned_iterations reached``). Dispatch on the typed
         # ``halt`` field — no string matching on ``stop_reason``.
         from clo.core.run_loop import ConversationHalt as _ConversationHaltSignal
-        from clo.core.run_loop import ObserverHalt as _ObserverHaltSignal
-        from clo.core.run_loop import RoleHalt as _RoleHaltSignal
 
         halt = result.halt
         details: dict[str, object] | None = None
-        if isinstance(halt, _RoleHaltSignal):
-            code = "role_halt"
-            message = (
-                f"Role {halt.role!r} could not produce valid structured output "
-                f"({halt.envelope.reason})"
-            )
-        elif isinstance(halt, _ConversationHaltSignal):
+        if isinstance(halt, _ConversationHaltSignal):
             code = "conversation_halt"
             message = f"{halt.message} (halt kind: {halt.halt_kind})"
             details = {"halt_kind": halt.halt_kind}
-        elif isinstance(halt, _ObserverHaltSignal):
-            code = "observer_halt"
-            message = halt.message
         else:
-            code = "transient_halt"
+            code = "observer_halt"
             message = halt.message
         if output == OutputFormat.json:
             from clo.models.cli import CLIError

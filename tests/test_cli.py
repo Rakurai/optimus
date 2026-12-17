@@ -124,15 +124,14 @@ class TestCLIAdapterRouting:
         assert data["aggregate_metrics"].get("routed_via_registry") == 1.0
 
 
-class TestOptimizeTransientHalt:
-    def test_exits_2_on_transient_halt(self, work_dir: Path) -> None:
-        """When ``optimize`` returns ``status=aborted`` with a transient_halt
-        stop_reason, the CLI exits with code 2 and emits structured stderr
-        (PRD #17 Slice 1).
+class TestOptimizeObserverHalt:
+    def test_exits_2_on_observer_halt(self, work_dir: Path) -> None:
+        """When ``optimize`` returns ``status=aborted`` with an observer halt, the CLI exits
+        with code 2 and emits structured stderr naming ``observer_halt``.
         """
         from unittest.mock import patch
 
-        from clo.core.run_loop import RunResult, TransientHalt
+        from clo.core.run_loop import ObserverHalt, RunResult
         from clo.models.experiment import RunStatus
 
         # Need a real plugin layout so PluginContext.load succeeds before
@@ -142,8 +141,8 @@ class TestOptimizeTransientHalt:
         halted = RunResult(
             run_id="run-halt-cli",
             status=RunStatus.aborted,
-            stop_reason="connection refused",
-            halt=TransientHalt(message="connection refused"),
+            stop_reason="observer failed",
+            halt=ObserverHalt(message="observer failed"),
         )
 
         # CliRunner mixes stderr into stdout by default. Build a fresh
@@ -162,7 +161,7 @@ class TestOptimizeTransientHalt:
             )
 
         assert result.exit_code == 2
-        assert "transient_halt" in result.stderr
+        assert "observer_halt" in result.stderr
         err = json.loads(result.stderr.strip())
-        assert err["code"] == "transient_halt"
-        assert "connection refused" in err["message"]
+        assert err["code"] == "observer_halt"
+        assert "observer failed" in err["message"]

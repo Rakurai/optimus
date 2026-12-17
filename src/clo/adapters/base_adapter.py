@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import abc
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
@@ -29,14 +28,6 @@ from clo.models.conversation import CheckContext
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
-if TYPE_CHECKING:
-    from agent_framework import ContextProvider
-
-    from clo.messages import IterationContext, RoleMessage
-    from clo.models.agents import ExperimentPlan
-    from clo.role_runner import RoleRunner
-
-
 RUNNER_STREAM_TRACE_LIMIT = 500
 
 
@@ -44,7 +35,7 @@ def format_runner_stream(stream: str | None, *, limit: int = RUNNER_STREAM_TRACE
     """Render a captured stdout/stderr stream for an agent prompt.
 
     Distinguishes uncaptured (``None`` → ``(not captured)``) from
-    captured-empty (``""`` → ``(empty)``) so the failure_evaluator can tell
+    captured-empty (``""`` → ``(empty)``) so a reader can tell
     silence from missing evidence — see :class:`RunnerOutput` docstring.
 
     Adapters that override :meth:`BasePlatformAdapter.describe_runner_output`
@@ -68,12 +59,6 @@ class BasePlatformAdapter(abc.ABC):
     platform_config_schema: type[BaseModel] | None = None
     platform_policy_schema: type[BaseModel] | None = None
 
-    def __init__(self) -> None:
-        # Lazy per-Role cache populated on first ``role_runner(role)`` call.
-        # "Once per chain" is "once per adapter instance" since ``run_loop``
-        # holds one adapter per run (ADR-0006).
-        self._runner_cache: dict[AgentRole, RoleRunner] = {}
-
     # --- advisory hooks: concrete no-op defaults ---------------------------
 
     def prompt_fragment(self, _role: AgentRole | None = None) -> str:
@@ -83,69 +68,14 @@ class BasePlatformAdapter(abc.ABC):
         """No platform-specific objections by default."""
         return []
 
-    def context_provider(
-        self, _role: AgentRole, _ctx: IterationContext, _msg: RoleMessage
-    ) -> ContextProvider | None:
-        return None
-
-    def proposer_precheck(
-        self, _diff_text: str, _ctx: IterationContext
-    ) -> list[ProposerCheckObjection]:
-        """No platform-specific mechanical rules by default.
-
-        The framework-floor surface + syntax checks (in
-        ``core/proposer_precheck``) run unconditionally before this hook,
-        regardless of what subclasses do here.
-        """
-        return []
-
-    def proposer_check(
-        self,
-        _diff_text: str,
-        _ctx: IterationContext,
-        _plan: ExperimentPlan,
-        _prior_failed_attempts: int,
-    ) -> str | None:
-        """No platform-specific deeper-concern rules by default.
-
-        Adapters that want an adversarial critic LLM, a domain rubric, or a
-        platform contract check override this and return advisory feedback
-        prose — or ``None`` to let the proposer's Check stage hand off to
-        the runner.
-        """
-        return None
-
-    def post_process(
-        self, _role: AgentRole, _ctx: IterationContext, agent_output: BaseModel
-    ) -> BaseModel:
-        return agent_output
-
-    def role_runner(self, role: AgentRole) -> RoleRunner:
-        """Return a :class:`DefaultRoleRunner` (lazily cached per Role).
-
-        Every Role — including ``experiment_planner`` — gets a plain
-        :class:`DefaultRoleRunner`. The planner's research context arrives
-        exclusively through tools/skills and the inline ``prior_terminal``
-        rendering in its dynamic prompt (ADR-0008). Subclasses that need
-        durable cross-iteration state override this hook and do their own
-        work before delegating to the inner runner.
-        """
-        from clo.role_runner import DefaultRoleRunner
-
-        if role not in self._runner_cache:
-            # Use the kebab-case role identifier as the agent display name —
-            # it's what observability tooling and ADR-0003 test mocks key on.
-            self._runner_cache[role] = DefaultRoleRunner(agent_name=role.replace("_", "-"))
-        return self._runner_cache[role]
-
     def describe_runner_output(self, output: RunnerOutput) -> str:
-        """Render stdout/stderr + an artifacts summary for the failure prompt.
+        """Render stdout/stderr + an artifacts summary for the failure description.
 
         The platform-agnostic default. Adapters whose ``RunnerOutput`` carries
         meaningful platform-specific fields (e.g.
         :class:`~clo.adapters.cli_subprocess.CLISubprocessAdapter` and
         ``exit_code``) override this to surface those fields. The resulting
-        string is interpolated into the failure-evaluator user prompt under
+        string is interpolated into the conversation's failure feedback under
         the ``Runner output:`` heading.
         """
         artifacts_summary = (
@@ -173,9 +103,8 @@ class BasePlatformAdapter(abc.ABC):
     def has_comparable_output(self, output: RunnerOutput) -> bool:
         """Decide whether this run produced output the evaluator can score.
 
-        The router branches on this: ``True`` routes to the success path
-        (plugin evaluator + success_evaluator agent); ``False`` routes to
-        the failure path (failure_evaluator agent → repair or revise).
+        The run loop branches on this: ``True`` scores the output with
+        ``evaluate``; ``False`` takes the failure path.
         Platform-specific — what counts as "comparable output" depends on
         what the platform actually emits.
         """
