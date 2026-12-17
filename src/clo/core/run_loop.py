@@ -13,7 +13,7 @@ from pydantic import Field as PydField
 from clo.adapters.base import PlatformAdapter
 from clo.core.abandon_envelope import AbandonedEnvelope, abandon_stage, release_envelope
 from clo.core.audit import AuditLog
-from clo.core.conversation import TurnFailed
+from clo.core.conversation import HaltKind, TurnFailed
 from clo.core.endpoint import Endpoint, choose_endpoint
 from clo.core.experiment_history import (
     derive_baseline,
@@ -121,11 +121,11 @@ class ConversationHalt(BaseModel):
     """Typed signal that an experimenter turn ended without a structured reply.
 
     Attached to :attr:`RunResult.halt`. A halt does not consume an abandoned-iteration slot.
-    ``halt_kind`` is ``"unclassified"`` until the conversation's endings are classified.
+    ``halt_kind`` names the classified ending.
     """
 
     kind: Literal["conversation"] = "conversation"
-    halt_kind: Literal["unclassified"] = "unclassified"
+    halt_kind: HaltKind
     subtype: str
     is_error: bool
     message: str
@@ -667,6 +667,7 @@ async def _optimize_async(
                 subtype=turn_failure.subtype,
                 is_error=turn_failure.is_error,
                 message=str(turn_failure),
+                halt_kind=turn_failure.halt_kind or "unclassified",
             )
         progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=str(abort_message)))
         return RunResult(

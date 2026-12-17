@@ -28,12 +28,17 @@ from clo.core.release import (
     EvaluationFeedback,
     OpeningFeedback,
     PriorExperiment,
+    Released,
     RepairFeedback,
     SurfaceItem,
     release,
 )
 from clo.messages import AbandonSignal, IterationInput, IterationTerminal, SuccessEvalOutput
-from clo.models.abandon_envelope import ProposerCheckObjection
+from clo.models.abandon_envelope import (
+    ProposerCheckObjection,
+    RoleMalformedPayload,
+    RoleMalformedReason,
+)
 from clo.models.agents import ExperimentPlan, FailureAnalysis, ProposerResult, SuccessAnalysis
 from clo.models.conversation import CheckContext, TurnReply
 from clo.models.evaluation import ConstraintStatus, ExecutionConfig
@@ -45,12 +50,35 @@ class AgentStop:
     """The conversation chose to stop: no further change is worth trying."""
 
 
+class _Malformed(Exception):  # noqa: N818 - internal control flow
+    """The turn ended without a usable reply; the iteration abandons."""
+
+    def __init__(self, reason: RoleMalformedReason, detail: str) -> None:
+        super().__init__(detail)
+        self.reason: RoleMalformedReason = reason
+        self.detail = detail
+
+
+async def _send(
+    conversation: Conversation,
+    feedback: Released,
+    reason: RoleMalformedReason = "proposer_malformed",
+) -> TurnReply:
+    """Send a turn; a missing or malformed reply becomes :class:`_Malformed`, a halt propagates."""
+    try:
+        return await conversation.send(feedback)
+    except TurnFailed as exc:
+        if exc.halt_kind is None:
+            raise _Malformed(reason, str(exc)) from exc
+        raise
+
+
 def _proposal(reply: TurnReply) -> str | None:
     """The hypothesis of a proposing reply, or ``None`` when the conversation chose to stop."""
     if reply.stop:
         return None
     if not reply.hypothesis.strip():
-        raise TurnFailed("structured_output_invalid", False)
+        raise _Malformed("proposer_malformed", "the reply has an empty hypothesis")
     return reply.hypothesis
 
 
@@ -144,9 +172,14 @@ async def run_conversation_iteration(
         experiment_id=inp.experiment_id,
         surface=resolve_effective_surface(inp.manifest, inp.policy),
     ) as conversation:
-        return await _drive(
-            conversation, inp, adapter, stop.proposer_check_retry_cap, stop.repair_attempts_cap
-        )
+        try:
+            return await _drive(
+                conversation, inp, adapter, stop.proposer_check_retry_cap, stop.repair_attempts_cap
+            )
+        except _Malformed as exc:
+            return AbandonSignal(
+                envelope=RoleMalformedPayload(reason=exc.reason, last_raw_output=exc.detail)
+            )
 
 
 async def _drive(
@@ -156,7 +189,7 @@ async def _drive(
     check_cap: int,
     repair_cap: int,
 ) -> IterationTerminal | AgentStop:
-    reply = await conversation.send(release(_opening(inp, adapter)))
+    reply = await _send(conversation, release(_opening(inp, adapter)))
     attempt = 0
     repairs = 0
     while True:
@@ -172,7 +205,7 @@ async def _drive(
             if checks >= check_cap:
                 return _check_burnout(objections, checks + 1)
             checks += 1
-            reply = await conversation.send(release(CheckFeedback(objections=objections)))
+            reply = await _send(conversation, release(CheckFeedback(objections=objections)))
             hypothesis = _proposal(reply)
             if hypothesis is None:
                 return AgentStop()
@@ -195,21 +228,23 @@ async def _drive(
             )
         repairs += 1
         failure = adapter.describe_runner_output(output)
-        reply = await conversation.send(release(RepairFeedback(runner_failure=failure)))
+        reply = await _send(conversation, release(RepairFeedback(runner_failure=failure)))
 
     result = adapter.evaluate(output, inp.worktree_path, inp.manifest)
     tree = snapshot_surface(inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref)
-    lesson_reply = await conversation.send(
+    lesson_reply = await _send(
+        conversation,
         release(
             EvaluationFeedback(
                 metrics=result.aggregate_metrics,
                 constraints=dict(result.constraints),
                 evidence_ref=result.evidence_ref,
             )
-        )
+        ),
+        "lesson_malformed",
     )
     if not lesson_reply.lesson.strip():
-        raise TurnFailed("structured_output_invalid", False)
+        raise _Malformed("lesson_malformed", "the reply has an empty lesson")
     return SuccessEvalOutput(
         success_analysis=SuccessAnalysis(lesson=lesson_reply.lesson, success_summary=""),
         proposer_result=ProposerResult(rationale=""),
