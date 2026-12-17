@@ -61,3 +61,29 @@ def test_the_credential_is_not_in_the_repr() -> None:
     endpoint = choose_endpoint("experimenter", OptimizerConfig(), {"ANTHROPIC_API_KEY": KEY})
 
     assert KEY not in repr(endpoint)
+
+
+INHERITED_HAZARDS = (
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_SMALL_FAST_MODEL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "ANTHROPIC_BEDROCK_BASE_URL",
+    "AWS_BEARER_TOKEN_BEDROCK",
+)
+
+
+def test_inherited_variables_that_could_redirect_or_reauthenticate_the_cli_do_not_survive(
+    tmp_path: Path,
+) -> None:
+    """The SDK merges the endpoint's variables over the caller's environment, so the effective
+    environment of the CLI is the merge; each hazard must be neutral in it."""
+    inherited = {name: "inherited-value" for name in INHERITED_HAZARDS}
+    endpoint = choose_endpoint("experimenter", OptimizerConfig(), {"ANTHROPIC_API_KEY": KEY})
+
+    effective = {**inherited, **endpoint.environment(tmp_path)}
+
+    assert {name: effective.get(name, "") for name in INHERITED_HAZARDS} == dict.fromkeys(
+        INHERITED_HAZARDS, ""
+    )
+    assert effective["ANTHROPIC_API_KEY"] == KEY

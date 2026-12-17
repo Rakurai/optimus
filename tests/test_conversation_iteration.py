@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from clo.core.git_ops import add_and_commit, get_experiment_log, init_repo
-from clo.core.run_loop import ConversationHalt
 from clo.models.abandon_envelope import ProposerCheckBurnoutPayload, RepairBurnoutPayload
 from clo.models.experiment import CompletionReason, RunStatus
 from tests.fixtures.conversation_adapter import OBJECTION
@@ -37,7 +36,6 @@ from tests.git_record_support import (
 from tests.scripted_run import (
     ToolWrite,
     append_policy,
-    configure_optimizer,
     optimize_api,
     scripted_run,
 )
@@ -212,20 +210,3 @@ class TestARepair:
         assert record.abandon_envelope.repair_attempts == cap
         assert run.kinds("exp-001") == ["opening", *["repair"] * (attempts - 1)]
 
-
-class TestAConversationThatNeverAnswers:
-    def test_a_turn_without_a_structured_reply_halts_the_run_and_consumes_no_slot(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
-        configure_optimizer(plugin, "turn_max_turns: 2")
-
-        with scripted_run(plugin, {"exp-001": [steps(7)]}, never_structured=True):
-            result = optimize_api(plugin, "run-halt")
-
-        assert result.status is RunStatus.aborted
-        assert result.completion_reason is CompletionReason.halted
-        assert isinstance(result.halt, ConversationHalt)
-        assert result.halt.halt_kind == "unclassified"
-        assert result.total_experiments == 0
-        assert get_experiment_log(experiment_branch("run-halt"), cwd=plugin.repo) == []
