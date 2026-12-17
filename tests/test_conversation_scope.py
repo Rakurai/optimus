@@ -46,6 +46,7 @@ FILE_TOOLS = {"Read", "Write", "Edit", "Glob", "Grep", "StructuredOutput"}
 WT = "{wt}"
 SAMPLER = "surfaces/sampler.yaml"
 DENIED_WORD = "denied"
+WATCHDOG = 60
 
 
 @dataclass
@@ -93,7 +94,7 @@ def _attempt(
     markers: Mapping[str, Path] | None = None,
 ) -> Attempt:
     script: Steps = {"exp-001": [ToolCalls(tuple(cases.values()))]}
-    with scripted_run(plugin, script) as run:
+    with scripted_run(plugin, script, watchdog_seconds=WATCHDOG) as run:
         done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
     return Attempt(plugin, run, done, root, cases, markers or {})
 
@@ -160,7 +161,9 @@ class TestAWriteOutsideTheSurfaceIsDeniedWhenItIsMade:
             **dict(_edit_sampler()),
             "read the git pointer": _call("Read", file_path=f"{WT}/.git"),
             "write the git pointer": _call(
-                "Write", file_path=f"{WT}/.git", content="gitdir: /nonexistent\n"
+                "Write",
+                file_path=f"{WT}/.git",
+                content=f"gitdir: {plugin.repo.resolve()}/.git/worktrees/wt-run-scope-exp-001\n",
             ),
         }
         return _attempt(root, plugin, cases)
@@ -480,7 +483,7 @@ class TestTheDiffCheckStillCatchesWhatTheRulesAllow:
         script: Steps = {
             "exp-001": [ToolWrite(SAMPLER, self.BROKEN), ToolWrite(SAMPLER, self.FIXED)]
         }
-        with scripted_run(plugin, script) as run:
+        with scripted_run(plugin, script, watchdog_seconds=WATCHDOG) as run:
             done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
         return Attempt(plugin, run, done, tmp_path, {}, {})
 
