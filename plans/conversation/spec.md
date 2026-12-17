@@ -7,7 +7,7 @@ Feature kind: research. The feature delivers findings, not product behavior. No 
 ## Branch and context
 
 - Feature branch: `feature/conversation/main`, from `main` at `24ecf9d`. Worktree: `.claude/worktrees/feature-conversation`, created by the workflow.
-- Planning directory: `plans/conversation/`. Slice plan: `plans/conversation/plan.html`. At feature completion the plan is archived to `docs/stories/conversation/` and the planning directory removed.
+- Planning directory: `plans/conversation/`. Slice plan: `plans/conversation/plan.html`. The superseded proposal and evidence remain here for reproduction.
 - Findings and the harness live in `plans/conversation/spike-results/`. Nothing is written under `src/` or `tests/`, and Optimus `pyproject.toml` and lockfile are untouched. The sibling `../comfy-opt` checkout at `cfe3c8d` is read, never edited.
 
 ## Questions

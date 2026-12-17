@@ -1,19 +1,19 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SDK-native experiment loop · Integration plan</title>
+<title>Historical SDK integration proposal</title>
 <link rel="stylesheet" href="../roadmap-assets/roadmap.css"><script src="../roadmap-assets/roadmap.js" defer></script></head>
 <body><main class="roadmap" data-scale="feature">
-<p><em>Planning input written before the 2026-12-16 workflow revision. Validation now follows the primer's validation policy in <code>docs/agents/workflow.md</code>, and the red <code>main</code> CI below was resolved when Git-recorded experiments fixed the <code>test_isolation</code> failures.</em></p>
-<header class="snapshot"><p class="project">Proposed integration plan</p><h1>The SDK-native experiment loop</h1>
-<p>Design review draft against main at 714b648 (PR #12). The lead can approve the integration sequence and decide each open policy separately. Only the experiment-record rules listed in product intent are settled within this plan.</p></header>
+<p><em>Historical design draft. The <a href="../../docs/stories/sdk-native-loop/plan.md">accepted loop plan</a> supersedes the local design below. Hosted experiments remain proposals in the <a href="../roadmap.html#s-hosted">project roadmap</a>.</em></p>
+<header class="snapshot"><p class="project">Historical proposal</p><h1>The SDK-native experiment loop</h1>
+<p>This draft records the alternatives considered at 714b648.</p></header>
 
 <section class="outcome"><h2>Outcome and proposed design</h2>
 <p class="goal">An engineer runs <code>clo optimize</code>, can see how an agent responded to evaluation feedback, and can recover the exact measured change after the session ends.</p>
 <p>Build the replacement on one integration branch. Start with one native SDK conversation for work that shares an endpoint and a trust boundary. Give it the goal, effective surface, measured parent and approved history. Keep the client open while the application checks the edit and the adapter evaluates the candidate. Return releasable evidence as a follow-up turn. Optimus owns the checks, measurement, stop conditions and durable record. Use the diff to identify changes and ask for typed output where software consumes a decision. Keep measured results distinct from projections and model inferences. <a href="../../docs/intent.md">Product intent</a> · <a href="../research/runtime-evidence-gateway-findings.md">Live evidence and limits</a></p>
 <p>Use the invoice plugin as the first integrated caller. The sibling <code>../comfy-opt</code> checkout is read-only evidence throughout this feature. Its implementation, dependency re-pin and standalone and optimization acceptance runs belong to a separately authorized consumer change.</p></section>
 
-<section><h2>Decisions for the lead</h2>
-<p>Each row is open. The last column identifies the work that needs an answer. The design options below can be approved, revised or deferred individually.</p>
+<section><h2>Decisions considered before delivery</h2>
+<p>Each row was open when drafted. The last column identifies the work that needs an answer. </p>
 <table><thead><tr><th scope="col">Roadmap decision</th><th scope="col">Proposed starting answer</th><th scope="col">Needed for</th></tr></thead><tbody>
 <tr><td><a href="../roadmap.html#d-current-fix">Repair current implementation</a></td><td>Deliver the Git correction on the integration branch. A separate main-branch repair needs its own priority decision.</td><td>Record</td></tr>
 <tr><td><a href="../roadmap.html#d-failed-edits">Failed edit retention</a></td><td>Keep the public reason on the abandoned marker and discard the failed candidate at teardown.</td><td>Record</td></tr>
@@ -35,7 +35,7 @@
 <p>For the agent and test-convention changes, reassess affected guidance with <code>poc:standards-compilation</code> when available. Otherwise give the engineer the affected coding and testing standards and evidence. Standards corrections need engineer authorization.</p></section>
 
 <section class="route"><h2>Route and acceptance</h2><ol>
-<li class="slice" id="record" data-state="proposed" data-next><h3>1. Recover the measured experiment from Git</h3>
+<li class="slice" id="s-record" data-state="proposed" data-next><h3 id="record">1. Recover the measured experiment from Git</h3>
 <p>Persist the initial baseline. Snapshot the authorized surface at evaluation and verify the recorded surface against it, including runner-side changes during execution. Use the most recent comparable result as the measured parent under the provisional starting-tree policy.</p>
 <ul><li>The 20-to-7 case restores 7 from the experiment commit. The observer receives that commit after it becomes durable.</li>
 <li>A fresh clone finds the experiment and applies its strictly improving surface, including an addition and a deletion. A tie or baseline win preserves local edits.</li>
@@ -44,21 +44,21 @@
 <li>Older history remains inspectable. Where strict improvement cannot be established from a legacy record, report that explicitly.</li></ul>
 <p>Update the Git and history portions of the architecture. Review ADRs 0002 and 0007 for continued applicability. <a href="../research/findings.md">Git findings</a></p></li>
 
-<li class="slice" id="loop" data-state="proposed"><h3>2. Run an invoice iteration through the SDK, offline</h3>
+<li class="slice" id="s-loop" data-state="proposed"><h3 id="loop">2. Run an invoice iteration through the SDK, offline</h3>
 <p>Replace the graph at the normal CLI entry point on the feature branch. Pin the research SDK/CLI pair initially. Wire adapter resolution, scoped file tools, evaluation, evidence and Git into a native client lifetime. The loop and failure slices run the CLI against loopback stubs with synthetic credentials, isolated configuration and external traffic denied. Hosted endpoint configuration stays disabled until the deployment passes the trust slice.</p>
 <ul><li>A scripted invoice iteration edits the file, receives a Check objection, corrects it, and applies scripted evaluation feedback. Inspect the resulting file and commit.</li>
 <li>A stop decision ends the iteration before a subsequent edit or platform call.</li>
 <li>The CLI reports its declared machine-readable outcome. The checked candidate and recorded hypothesis and lesson belong to the same attempt.</li></ul>
 <p>This slice removes the MAF workflow/executors, Role runner and superseded prompt/tool bridges with their last runtime callers. Update the architecture’s orchestration and adapter sections, the glossary entries for Role, Role runner and Check stage, and the layer checks. Review ADRs 0001, 0003–0006, 0008 and 0011 against the approved implementation.</p></li>
 
-<li class="slice" id="failure" data-state="proposed"><h3>3. Bound turn execution and account for exits, offline</h3>
+<li class="slice" id="s-failure" data-state="proposed"><h3 id="failure">3. Bound turn execution and account for exits, offline</h3>
 <ul><li>Script missing and malformed structured output after a permitted edit. A deadline ends the turn, disconnects the child, and leaves the candidate and experiment record in the approved terminal state.</li>
 <li>Exercise failed API calls, interrupted streams and user cancellation. Assert exit status, slot consumption, observer delivery, branch restoration and child cleanup.</li>
 <li>At Check caps zero and one, assert exact edit and Check counts. Classify SDK endings using the actual result and application cancellation state.</li>
 <li>At the stub, count forwarded requests independently and stop forwarding at the ceiling. Verify client termination separately when the gateway refuses requests.</li></ul>
 <p>Update architecture and glossary halt/abandon semantics and review ADRs 0009–0010. A stub ceiling proves the fixture. Choosing and proving its deployment equivalent is part of the trust slice. <a href="../research/runtime-evidence-findings.md">Bounds evidence</a></p></li>
 
-<li class="slice" id="trust" data-state="proposed"><h3>4. Prove the release boundary in the intended deployment</h3>
+<li class="slice" id="s-trust" data-state="proposed"><h3 id="trust">4. Prove the release boundary in the intended deployment</h3>
 <p>Start with two stubs. Have the deployment owner select a mechanism for the hosted filesystem/process view and egress controls. An isolated process with only approved files mounted is one candidate. Identify who can enforce a ceiling on forwarded requests for a metered endpoint. Both mechanisms remain open until demonstrated. Use synthetic data and inspect the observed requests in this slice.</p>
 <ul><li>The permitted edit succeeds and the hosted process cannot access the private fixture, local process credentials or local transcript. Repeat on denial, hook failure and attempted session resume.</li>
 <li>Trace success, repair, malformed output and release failure. The hosted requests, durable lesson, history and audit carry only approved evidence. Release failure halts before publication.</li>
@@ -66,11 +66,11 @@
 <li>For metered use, name the enforcing component and demonstrate the upstream forwarded-request count stops at the chosen limit. Keep hosted activation pending until its controls pass.</li></ul>
 <p>Update the architecture’s trust and adapter responsibilities and record the chosen deployment boundary in an ADR. <a href="../research/trust-failure-confidentiality-findings.md">Trust evidence</a></p></li>
 
-<li class="slice" id="live" data-state="proposed" data-kind="spike"><h3>5. Observe a repair without supplying the answer</h3>
+<li class="slice" id="k-live" data-state="proposed" data-kind="spike"><h3 id="live">5. Observe a repair without supplying the answer</h3>
 <p>After the loop, failure and trust slices, request separate authorization for each live run, naming the endpoint, bounds and observation. Start with the intended hosted profile and a synthetic task. Supply a standing constraint and approved comparative evidence; withhold the exact repair action. Record the edit, constraint adherence, measured result, lesson sources, request count and elapsed time. Report an unsuccessful repair as a finding. It can change the release contract, available tools or conversation shape.</p>
 <p>One short run establishes one observation. If inherited-regression recovery would change the starting-tree policy, propose a separate live case that starts from a scored regression. If long context, compaction or restart cost would change the release decision, seek authorization for a targeted run that reaches compaction or interrupts and repeats work. Until then, scope claims to short conversations and keep restart-at-last-completed as settled. <a href="../research/runtime-evidence-gateway-findings.md">Prior live workload</a></p></li>
 
-<li class="slice" id="cutover" data-state="proposed"><h3>6. Cut over packaging and publish the consumer contract</h3>
+<li class="slice" id="s-cutover" data-state="proposed"><h3 id="cutover">6. Cut over packaging and publish the consumer contract</h3>
 <ul><li>Remove retired direct Azure/OpenAI client plumbing and direct MAF package declarations, regenerate the lockfile and verify installation and CLI startup from a clean environment.</li>
 <li>Run the invoice flow end to end and pass <code>make check</code> against the triaged baseline. Document endpoint configuration, CLI results and approved operational limits.</li>
 <li>Publish the adapter contract for execution, release and audit. Hand the separate comfy-opt port its acceptance workload: standalone evaluation and a baseline-to-repair optimize chain on an imported target.</li></ul>
