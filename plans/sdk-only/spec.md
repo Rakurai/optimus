@@ -33,7 +33,7 @@ Bind baseline and candidate to the exact inputs entering execution. Compare meas
 
 Keep run and experiment identity across repairs. Give each actual execution a distinct attempt identity and isolated outputs, including retries after failures. Preserve earlier artifacts and link the final result to the exact attempt within the stable `clo/output/<run>/<experiment>` evidence directory. Keep the baseline under its own run directory entry. A rejected Check consumes no platform execution. A clone can retain the reference without the media.
 
-Optimization requires comparable output and a finite numeric configured primary metric, including for the baseline. Zero is valid. Missing, malformed, nonfinite and failed evaluations have explicit, distinguishable reasons. No empty success, fabricated score or measured record may follow. Preserve available safe evidence. The following dispositions are proposed for review.
+Optimization requires comparable output and a finite numeric configured primary metric, including for the baseline. Zero is valid. Missing, malformed, nonfinite and failed evaluations have explicit, distinguishable reasons. No empty success, fabricated score or measured record may follow. Preserve available safe evidence. Use these dispositions.
 
 | Case | Bounded behavior |
 | --- | --- |
@@ -74,4 +74,4 @@ Update intent, architecture, glossary, adapter instructions, CLI help, examples,
 
 For each retained abstraction, setting, test and guard affected by this change, identify a current requirement or caller, the observable regression it catches, and whether a simpler direct SDK implementation would pass. Remove unsupported machinery across the full path, including renamed equivalents. Prefer observable behavior to call counts in source, annotations or mocked stage transitions. Preserve mandated ownership, release and import guards while independently testing released content.
 
-The [producer release and later integration checks](plan.md#6-verify-the-installed-release) are separate. Require an independently verified Optimus release before resuming the consumer port. Report real consumer evidence separately. Do not claim interoperability from the reference platform alone.
+The [producer release and later integration checks](plan.md#6-verify-the-installed-release) are separate. Allow parallel consumer development on the exact [reviewed adapter revision](plan.md#freeze-the-adapter-interface-for-parallel-development) after installed verification. Require an independently verified Optimus release before merging that port. Report real consumer evidence separately. Do not claim interoperability from the reference platform alone.
