@@ -19,11 +19,14 @@ from clo.core.experiment_history import (
     derive_stall_count,
 )
 from clo.core.git_ops import (
+    DirtySurfaceError,
+    baseline_worktree_name,
     branch_exists,
     cleanup_orphaned_worktrees,
     commit_abandoned,
     commit_baseline,
     commit_experiment,
+    dirty_surface_paths,
     discard_run_worktrees,
     experiment_branch_name,
     generate_run_id,
@@ -31,7 +34,9 @@ from clo.core.git_ops import (
     get_experiment_log,
     get_head_sha,
     get_raw_experiment_commits,
+    resolve_commit,
     snapshot_surface,
+    starting_tree_commit,
     worktree_context,
 )
 from clo.core.goal_evaluator import GoalEvaluator, MetricTrajectoryEvaluator, target_reached
@@ -225,6 +230,12 @@ class RunConfig:
     # ``CLO-Forked-From`` trailer). v1 ignores it and always branches from
     # HEAD.
     parent_ref: str | None = None
+    # Revision whose surface the new run starts from; ``None`` means ``HEAD``. Applies to a
+    # new run only.
+    from_rev: str | None = None
+    # Policy file the run's criteria came from, when not ``clo/policy.yaml``. Its bytes are
+    # snapshotted into the baseline commit. Applies to a new run only.
+    policy_path: Path | None = None
 
 
 def _fire_iteration_observers(
@@ -299,15 +310,29 @@ def _resolve_baseline(
             evidence_ref=recorded.evidence_ref,
         )
 
-    exec_config = ExecutionConfig(
-        policy_path=config.plugin_ctx.paths.policy,
-        trace_dir=config.plugin_ctx.paths.trace_dir,
-        output_dir=repo_path / "clo" / "output" / run_id / "baseline",
-        env=plugin_env,
-    )
     adapter = config.adapter
-    runner_output = adapter.run(repo_path, manifest, exec_config)
-    baseline_eval = adapter.evaluate(runner_output, repo_path, manifest)
+    discard_run_worktrees(repo_path, run_id)
+    head = get_head_sha(cwd=repo_path)
+    from_sha = resolve_commit(config.from_rev or "HEAD", cwd=repo_path)
+    if from_sha is None:
+        raise ValueError(f"Revision {config.from_rev!r} names no commit")
+    start, _ = starting_tree_commit(manifest.surface, rev=from_sha, parent=head, cwd=repo_path)
+    with worktree_context(repo_path, start, baseline_worktree_name(run_id)) as worktree:
+        worktree_policy = worktree / "clo" / "policy.yaml"
+        if config.policy_path is not None:
+            exec_policy = config.policy_path
+        elif worktree_policy.exists():
+            exec_policy = worktree_policy
+        else:
+            exec_policy = config.plugin_ctx.paths.policy
+        exec_config = ExecutionConfig(
+            policy_path=exec_policy,
+            trace_dir=worktree / "clo" / "traces",
+            output_dir=repo_path / "clo" / "output" / run_id / "baseline",
+            env=plugin_env,
+        )
+        runner_output = adapter.run(worktree, manifest, exec_config)
+        baseline_eval = adapter.evaluate(runner_output, worktree, manifest)
     progress.emit(
         ProgressEvent(
             run_id=run_id,
@@ -327,8 +352,11 @@ def _resolve_baseline(
         metrics=baseline_eval.aggregate_metrics,
         constraints=baseline_eval.constraints,
         evidence_ref=baseline_eval.evidence_ref,
-        start=get_head_sha(cwd=repo_path),
-        policy_path=config.plugin_ctx.paths.policy,
+        start=start,
+        parent=head,
+        from_sha=from_sha,
+        policy_path=config.policy_path or config.plugin_ctx.paths.policy,
+        policy_snapshot_as="clo/policy.yaml",
         branch=branch,
         cwd=repo_path,
     )
@@ -359,6 +387,10 @@ async def _optimize_async(
         raise ValueError("RunConfig requires a PluginContext with policy loaded")
     repo_path = config.plugin_ctx.paths.root
     adapter = config.adapter
+
+    dirty = dirty_surface_paths(manifest.surface, cwd=repo_path)
+    if dirty:
+        raise DirtySurfaceError(dirty)
 
     progress = ProgressEmitter(json_mode=config.json_output)
 
