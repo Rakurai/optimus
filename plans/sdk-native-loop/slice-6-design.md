@@ -81,15 +81,15 @@ Red baseline in the worktree: 4 of 4 layer tests, 4 of 4 new contract tests, 2 o
 
 ## Task order
 
-1. **Remove the workflow graph, agents, skills and Role loop** (R2, R3 part): delete `workflow/`, `agents/`, `skills/`, `core/role_loop.py`, `core/role_spec.py`, `models/role_spec.py`, the ten unused prompts and the retired tests that import them (`test_workflow_*`, `test_role_loop`, `test_role_spec`, `test_role_halt`, `test_role_schema_retry`, `test_agents`, `test_skills`, `test_iteration_context_passthrough`, `test_repair_loopback_message_edge`, the `search_experiments` parts). Leaves `role_runner.py` and `llm.py` as unused modules so `make check` stays green.
-2. **Remove the Role runner and `llm`, narrow the adapter contract and the shared types** (R1, R2, R3 rest; blocked by 1): delete `role_runner.py`, `llm.py`, `test_llm`, `test_typed_call`, `test_agent_factory_endpoint`; remove the five hooks; prune `messages.py`, `models/agents.py`, `run_loop.py` and `optimize_cmd.py`; drop the legacy guard from `scripted_run.py`. Turns the layer, import-guard and contract tests green.
-3. **Packaging** (R4; blocked by 2): remove the four dependencies and the mypy overrides, relock, check a clean `uv sync` and `clo --help` on 3.12 and, in its own fresh checkout under `.scratch/`, 3.13. Turns `test_packaging.py` green.
-4. **Architecture** (R5; blocked by 2): rewrite `docs/architecture.md`.
-5. **Glossary** (R5; blocked by 2): update Role, Role runner, Check stage, halt, abandon, and the Skills and Role-execution sections.
-6. **ADRs** (R6; blocked by 4): supersede or keep each, and the new ADR.
-7. **README** (R7; blocked by 4): drop the old stack, link the contract.
+1. [#80](https://github.com/Rakurai/optimus/issues/80) **Remove the workflow graph, agents, skills and Role loop** (R2, R3 part): delete `workflow/`, `agents/`, `skills/`, `core/role_loop.py`, `core/role_spec.py`, `models/role_spec.py`, the ten unused prompts and the retired tests that import them (`test_workflow_*`, `test_role_loop`, `test_role_spec`, `test_role_halt`, `test_role_schema_retry`, `test_agents`, `test_skills`, `test_iteration_context_passthrough`, `test_repair_loopback_message_edge`, the `search_experiments` parts). Leaves `role_runner.py` and `llm.py` as unused modules so `make check` stays green.
+2. [#81](https://github.com/Rakurai/optimus/issues/81) **Remove the Role runner and `llm`, narrow the adapter contract and the shared types** (R1, R2, R3 rest; blocked by #80): delete `role_runner.py`, `llm.py`, `test_llm`, `test_typed_call`, `test_agent_factory_endpoint`; remove the five hooks; prune `messages.py`, `models/agents.py`, `run_loop.py` and `optimize_cmd.py`; drop the legacy guard from `scripted_run.py`. Turns the layer, import-guard and contract tests green.
+3. [#82](https://github.com/Rakurai/optimus/issues/82) **Packaging** (R4; blocked by #81): remove the four dependencies and the mypy overrides, relock, check a clean `uv sync` and `clo --help` on 3.12 and, in its own fresh checkout under `.scratch/`, 3.13. Turns `test_packaging.py` green.
+4. [#83](https://github.com/Rakurai/optimus/issues/83) **Architecture** (R5; blocked by #81): rewrite `docs/architecture.md`.
+5. [#84](https://github.com/Rakurai/optimus/issues/84) **Glossary** (R5; blocked by #81): update Role, Role runner, Check stage, halt, abandon, and the Skills and Role-execution sections.
+6. [#85](https://github.com/Rakurai/optimus/issues/85) **ADRs** (R6; blocked by #83): supersede or keep each, and the new ADR.
+7. [#86](https://github.com/Rakurai/optimus/issues/86) **README** (R7; blocked by #83): drop the old stack, link the contract.
 
-Tasks 1 to 3 each run the full `make check` once at the end (about 12 minutes, foreground, nothing else running); tasks 4 to 7 run `make check-fast`. Workers: stay inside your own child's scope; never run a second interpreter inside the worktree during `make check`; report any test over 60 s.
+#80 to #82 each run the full `make check` once at the end (about 12 minutes, foreground, nothing else running); #83 to #86 run `make check-fast`. Workers: stay inside your own child's scope; never run a second interpreter inside the worktree during `make check`; report any test over 60 s.
 
 ## ADR dispositions (proposed, for task 6)
 

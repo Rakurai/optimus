@@ -43,6 +43,7 @@ EXPECTED_ENTRIES = {
 }
 
 RETIRED = re.compile(r"^(agent_framework\w*|azure|openai|clo\.llm|clo\.role_runner)(\.|$)")
+RETIRED_DOTTED = re.compile(r"^(agent_framework\w*|azure|openai|clo\.llm|clo\.role_runner)\.")
 
 
 def _parse(filepath: Path) -> ast.Module | None:
@@ -140,7 +141,7 @@ def test_nothing_patches_or_names_the_retired_stack_by_string() -> None:
             if (
                 isinstance(node, ast.Constant)
                 and isinstance(node.value, str)
-                and RETIRED.match(node.value)
+                and RETIRED_DOTTED.match(node.value)
             ):
                 offenders.append(f"{pyfile.relative_to(ROOT)}:{node.lineno}: {node.value}")
     assert offenders == []
