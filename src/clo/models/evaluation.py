@@ -90,14 +90,24 @@ class RunnerOutput(BaseModel):
 
 
 class ExecutionConfig(BaseModel):
-    """Per-iteration execution configuration handed to ``adapter.run``.
+    """Per-execution configuration handed to ``adapter.run``.
+
+    Identity is supplied, never inferred from paths. ``project_dir`` is the original project
+    even though the platform runs in a candidate worktree (the ``plugin_dir`` argument). In an
+    optimization run ``run_id``, ``experiment_id`` (``baseline`` for the baseline measurement),
+    ``attempt_id`` and ``experiment_dir`` are set: the run and experiment keep their identity
+    across corrections and repairs, and each actual execution has its own ``attempt_id``. A
+    standalone evaluation leaves all four and ``output_dir`` unset.
 
     Path semantics:
 
-    - ``output_dir`` is **plugin-rooted and chain-stable** across iterations
-      (e.g. ``<plugin>/clo/output/<run-id>/<iter-id>/``). Adapters write
-      heavy artifacts and any retained-across-iterations content here.
-      Survives worktree teardown.
+    - ``experiment_dir`` is **project-rooted and stable** for the experiment
+      (``<project>/clo/output/<run-id>/<experiment-id>/``) and survives worktree teardown.
+    - ``output_dir`` is the location Optimus assigned to this execution, below
+      ``experiment_dir`` (the baseline's is ``experiment_dir`` itself). It does not exist
+      when handed over: the adapter claims it exclusively and MUST refuse, never overwrite, a
+      location that is already taken. It is independent of ``EvaluationResult.evidence_ref``.
+    - ``policy_path`` is a copy of the selected policy made for this execution alone.
     - ``trace_dir`` is **worktree-scoped and intentionally ephemeral**
       (lives inside ``.clo-worktrees/<iter-id>/``). It is torn down with
       the worktree at iteration end. This is a feature: raw, pre-scrubber
@@ -109,8 +119,13 @@ class ExecutionConfig(BaseModel):
     durable commit envelope.
     """
 
+    project_dir: Path
     policy_path: Path
     trace_dir: Path
+    run_id: str | None = None
+    experiment_id: str | None = None
+    attempt_id: str | None = None
+    experiment_dir: Path | None = None
     output_dir: Path | None = None
     timeout_seconds: int | None = None
     env: dict[str, str] = Field(default_factory=dict)

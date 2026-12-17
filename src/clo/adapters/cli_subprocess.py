@@ -20,6 +20,10 @@ from clo.adapters.base_adapter import BasePlatformAdapter, format_runner_stream
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
+CLAIM_MARKER = ".clo-claimed"
+"""Created exclusively in an output location to claim it; a second claim is refused. A wrapping
+adapter may have created the directory already, so the directory itself is not the claim."""
+
 
 class CLISubprocessAdapter(BasePlatformAdapter):
     """Two-script plugin contract: ``clo/runner.py`` + ``clo/evaluator.py``."""
@@ -115,6 +119,12 @@ class CLISubprocessAdapter(BasePlatformAdapter):
         output_dir = config.output_dir
         if output_dir is not None:
             output_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                (output_dir / CLAIM_MARKER).touch(exist_ok=False)
+            except FileExistsError:
+                return RunnerOutput(
+                    exit_code=1, stderr="output location already claimed; nothing was run"
+                )
 
         cmd = [
             "python",

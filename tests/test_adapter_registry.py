@@ -163,6 +163,7 @@ class TestCLISubprocessAdapter:
         policy_path.write_text("objective:\n  primary_metric: accuracy\n")
 
         config = ExecutionConfig(
+            project_dir=tmp_path,
             policy_path=policy_path,
             trace_dir=clo_dir / "traces",
         )

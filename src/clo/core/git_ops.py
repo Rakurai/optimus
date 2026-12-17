@@ -181,6 +181,23 @@ def snapshot_surface(worktree: Path, surface: list[SurfaceEntry], *, parent: str
         raise _wrap_git_error(exc) from exc
 
 
+class MeasuredInputsChanged(Exception):  # noqa: N818 - an integrity halt, not a generic error
+    """A declared surface file changed after the measured inputs were captured."""
+
+
+def verify_measured_surface(
+    worktree: Path, surface: list[SurfaceEntry], *, parent: str, measured: str, when: str
+) -> None:
+    """Raise :class:`MeasuredInputsChanged` unless the surface still equals the ``measured`` tree.
+
+    Edits, additions and deletions all count; the operator's checkout is never touched.
+    """
+    if snapshot_surface(worktree, surface, parent=parent) != measured:
+        raise MeasuredInputsChanged(
+            f"Integrity halt: the measured surface changed {when}, so nothing was recorded for it"
+        )
+
+
 def resolve_commit(rev: str, *, cwd: Path) -> str | None:
     """Return the full sha of the commit ``rev`` names, or ``None`` when it names no commit."""
     if not rev or rev.startswith("-"):

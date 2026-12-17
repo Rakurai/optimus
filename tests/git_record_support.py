@@ -231,6 +231,7 @@ def rescore_from_fresh_clone(plugin: Plugin, sha: str, scratch: Path) -> float |
     adapter = CLISubprocessAdapter()
     manifest = PluginContext.load(clone).manifest
     config = ExecutionConfig(
+        project_dir=clone,
         policy_path=clone / "clo" / "policy.yaml",
         trace_dir=scratch / "rescore-traces",
         output_dir=scratch / "rescore-output",

@@ -36,6 +36,7 @@ def evaluate(
         output_error("ADAPTER_LOAD_FAILED", str(e), output)
         return
     config = ExecutionConfig(
+        project_dir=base,
         policy_path=ctx.paths.policy,
         trace_dir=ctx.paths.trace_dir,
     )

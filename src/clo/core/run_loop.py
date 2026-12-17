@@ -24,6 +24,7 @@ from clo.core.experiment_history import (
 )
 from clo.core.git_ops import (
     DirtySurfaceError,
+    MeasuredInputsChanged,
     baseline_worktree_name,
     branch_exists,
     cleanup_orphaned_worktrees,
@@ -41,6 +42,7 @@ from clo.core.git_ops import (
     resolve_commit,
     snapshot_surface,
     starting_tree_commit,
+    verify_measured_surface,
     worktree_context,
 )
 from clo.core.goal_evaluator import GoalEvaluator, MetricTrajectoryEvaluator, target_reached
@@ -66,6 +68,7 @@ from clo.models.experiment import (
     RunState,
     RunStatus,
 )
+from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 
 
@@ -255,6 +258,14 @@ def optimize(
     )
 
 
+def _verify_baseline(
+    worktree: Path, manifest: Manifest, start: str, measured: str, when: str
+) -> None:
+    verify_measured_surface(
+        worktree, manifest.surface, parent=start, measured=measured, when=when
+    )
+
+
 def _resolve_baseline(
     config: RunConfig,
     run_id: str,
@@ -303,18 +314,36 @@ def _resolve_baseline(
     if from_sha is None:
         raise ValueError(f"Revision {config.from_rev!r} names no commit")
     start, _ = starting_tree_commit(manifest.surface, rev=from_sha, parent=head, cwd=repo_path)
+    baseline_dir = repo_path / "clo" / "output" / run_id / "baseline"
+    shutil.rmtree(baseline_dir, ignore_errors=True)
     with tempfile.TemporaryDirectory(prefix="clo-policy-") as snapshot_dir:
         snapshot = Path(snapshot_dir) / "policy.yaml"
         snapshot.write_bytes(policy_bytes)
         with worktree_context(repo_path, start, baseline_worktree_name(run_id)) as worktree:
             exec_config = ExecutionConfig(
+                project_dir=repo_path,
+                run_id=run_id,
+                experiment_id="baseline",
+                attempt_id="attempt-1",
+                experiment_dir=baseline_dir,
+                output_dir=baseline_dir,
                 policy_path=snapshot,
                 trace_dir=worktree / "clo" / "traces",
-                output_dir=repo_path / "clo" / "output" / run_id / "baseline",
                 env=plugin_env,
             )
-            runner_output = adapter.run(worktree, manifest, exec_config)
-            baseline_eval = adapter.evaluate(runner_output, worktree, manifest)
+            measured = snapshot_surface(worktree, manifest.surface, parent=start)
+            try:
+                runner_output = adapter.run(worktree, manifest, exec_config)
+                _verify_baseline(worktree, manifest, start, measured, "during the runner")
+                baseline_eval = adapter.evaluate(runner_output, worktree, manifest)
+                _verify_baseline(worktree, manifest, start, measured, "during evaluation")
+            except MeasuredInputsChanged as exc:
+                return RunResult(
+                    run_id=run_id,
+                    status=RunStatus.aborted,
+                    stop_reason=f"{exc} (baseline)",
+                    completion_reason=CompletionReason.halted,
+                )
         progress.emit(
             ProgressEvent(
                 run_id=run_id,
@@ -470,7 +499,7 @@ async def _optimize_async(
                     run_id=run_id,
                     experiment_id=exp_id,
                     baseline_ref=baseline_ref,
-                    output_dir=output_base / run_id / exp_id,
+                    experiment_dir=output_base / run_id / exp_id,
                     prior_terminal=prior_terminal,
                 )
 
@@ -510,11 +539,17 @@ async def _optimize_async(
             turn_failure = exc
             abort_message = str(exc)
             break
+        except MeasuredInputsChanged as exc:
+            shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
+            abort_message = f"{exc} ({exp_id})"
+            break
 
         # The next iteration's opening turn is told how this one ended.
         prior_terminal = terminal
 
         output_subpath = f"{run_id}/{exp_id}"
+        if isinstance(terminal, SuccessEvalOutput) and terminal.attempt_id is not None:
+            output_subpath = f"{output_subpath}/{terminal.attempt_id}"
 
         measured_parent = parent[0] if parent is not None else None
         primary_before = parent[1] if parent is not None else None

@@ -186,7 +186,9 @@ class TestARestartAfterAnInterruptContinuesFromTheLastCompletedExperiment:
         assert file_at(plugin, records[1].commit_sha, "surfaces/sampler.yaml") == "steps: 5"
         assert [p.resolve() for p in worktree_paths(plugin)] == [plugin.repo.resolve()]
         output = plugin.repo / "clo" / "output" / "run-int" / "exp-002"
-        assert (output / "result.bin").read_bytes() != b"partial"
+        assert not (output / "result.bin").exists()
+        written = [p.read_bytes() for p in output.rglob("result.bin")]
+        assert written != [] and b"partial" not in written
 
 
 class TestTheCommandReportsAnInterruptAndTheRunStaysContinuable:
