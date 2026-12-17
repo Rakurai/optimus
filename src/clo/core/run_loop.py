@@ -293,8 +293,10 @@ def _resolve_baseline(
         )
 
     adapter = config.adapter
-    source_policy = config.policy_path or config.plugin_ctx.paths.policy
-    policy_bytes = source_policy.read_bytes()
+    policy_bytes = config.plugin_ctx.policy_bytes
+    if policy_bytes is None:
+        # A context built without load(): no earlier read to stay consistent with.
+        policy_bytes = (config.policy_path or config.plugin_ctx.paths.policy).read_bytes()
     discard_run_worktrees(repo_path, run_id)
     head = get_head_sha(cwd=repo_path)
     from_sha = resolve_commit(config.from_rev or "HEAD", cwd=repo_path)
@@ -326,22 +328,24 @@ def _resolve_baseline(
                 status=RunStatus.aborted,
                 stop_reason="Baseline evaluation returned no metrics",
             )
-        # The runner may have rewritten its own copy; record the bytes it was given.
-        snapshot.write_bytes(policy_bytes)
-        commit_baseline(
-            run_id=run_id,
-            primary_metric=primary_metric,
-            metrics=baseline_eval.aggregate_metrics,
-            constraints=baseline_eval.constraints,
-            evidence_ref=baseline_eval.evidence_ref,
-            start=start,
-            parent=head,
-            from_sha=from_sha,
-            policy_path=snapshot,
-            policy_snapshot_as="clo/policy.yaml",
-            branch=branch,
-            cwd=repo_path,
-        )
+        # The runner's copy is never touched again; record from a fresh path outside it.
+        with tempfile.TemporaryDirectory(prefix="clo-policy-record-") as record_dir:
+            record = Path(record_dir) / "policy.yaml"
+            record.write_bytes(policy_bytes)
+            commit_baseline(
+                run_id=run_id,
+                primary_metric=primary_metric,
+                metrics=baseline_eval.aggregate_metrics,
+                constraints=baseline_eval.constraints,
+                evidence_ref=baseline_eval.evidence_ref,
+                start=start,
+                parent=head,
+                from_sha=from_sha,
+                policy_path=record,
+                policy_snapshot_as="clo/policy.yaml",
+                branch=branch,
+                cwd=repo_path,
+            )
     return derive_baseline(get_raw_experiment_commits(branch, cwd=repo_path)), baseline_eval
 
 
