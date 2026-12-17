@@ -57,8 +57,14 @@ class StubGateway:
     """A local Messages-protocol server. ``respond(body, headers)`` returns the reply's content
     blocks and its ``stop_reason``."""
 
-    def __init__(self, respond: Respond, fault: Fault | None = None) -> None:
+    def __init__(
+        self,
+        respond: Respond,
+        fault: Fault | None = None,
+        on_error: Callable[[], None] | None = None,
+    ) -> None:
         self._respond = respond
+        self._on_error = on_error
         self._fault = fault
         self._main_requests = 0
         self._released = threading.Event()
@@ -167,6 +173,8 @@ class StubGateway:
             blocks, stop_reason = self._respond(body, headers)
         except Exception as exc:
             self.errors.append(f"{type(exc).__name__}: {exc}")
+            if self._on_error is not None:
+                self._on_error()
             data = json.dumps(
                 {"type": "error", "error": {"type": "invalid_request_error", "message": str(exc)}}
             ).encode()

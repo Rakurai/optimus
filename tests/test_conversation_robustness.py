@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from claude_agent_sdk import ClaudeSDKClient
+from claude_agent_sdk import AssistantMessage, ClaudeSDKClient, ResultMessage
 
 from clo.core.audit import AuditLog
 from clo.core.conversation import Conversation, TurnFailed
@@ -66,3 +66,74 @@ def test_an_audit_failure_cannot_replace_a_failed_turn(tmp_path: Path) -> None:
         _send(conversation)
 
     assert caught.value.subtype == "error_during_execution"
+
+
+class _Replies:
+    """A client whose turn yields the given SDK messages."""
+
+    def __init__(self, *messages: object) -> None:
+        self._messages = messages
+
+    async def query(self, _text: str) -> None:
+        return None
+
+    async def receive_response(self):  # type: ignore[no-untyped-def]
+        for message in self._messages:
+            yield message
+
+
+def _result(subtype: str, *, is_error: bool, structured: object = None) -> ResultMessage:
+    return ResultMessage(subtype, 1, 1, is_error, 1, "session", structured_output=structured)
+
+
+def _failed(error: str | None, *messages: object) -> TurnFailed:
+    tail = [AssistantMessage([], "model", error=error)] if error else []  # type: ignore[arg-type]
+    conversation = Conversation(
+        cast(ClaudeSDKClient, _Replies(*tail, *messages)),
+        audit=AuditLog(Path("."), "unused"),
+        experiment_id="exp-001",
+        endpoint_name="default",
+        deadline_seconds=30,
+    )
+    turn = release(OpeningFeedback(primary_metric="score", direction="maximize"))
+    with pytest.raises(TurnFailed) as caught:
+        asyncio.run(conversation.send(turn))
+    return caught.value
+
+
+CLASSIFIED = [
+    ("api_failure", "unknown", _result("success", is_error=True), "api_error"),
+    (
+        "authentication",
+        "authentication_failed",
+        _result("success", is_error=True),
+        "authentication_failed",
+    ),
+    (
+        "interrupted_stream",
+        None,
+        _result("error_during_execution", is_error=False),
+        "interrupted_stream",
+    ),
+    ("unknown_subtype", None, _result("error_something_new", is_error=False), "unclassified"),
+    ("turn_limit", None, _result("error_max_turns", is_error=False), None),
+    ("no_structured_output", None, _result("success", is_error=False), None),
+    ("invalid_structured_output", None, _result("success", is_error=False, structured=5), None),
+]
+
+
+@pytest.mark.parametrize(
+    ("error", "result", "halt_kind"),
+    [c[1:] for c in CLASSIFIED],
+    ids=[c[0] for c in CLASSIFIED],
+)
+def test_a_turn_is_classified_from_its_result_and_the_assistant_error_never_from_subtype_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: str | None, result: object,
+    halt_kind: str | None,
+) -> None:
+    """R3. ``halt_kind`` is ``None`` for a missing or malformed reply, which the loop abandons."""
+    monkeypatch.chdir(tmp_path)
+
+    failure = _failed(error, result)
+
+    assert failure.halt_kind == halt_kind

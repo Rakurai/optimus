@@ -50,9 +50,7 @@ WATCHDOG = 60
 PATIENCE = 20
 """Seconds an ending that needs no retry or deadline may take."""
 
-CLOSED_STREAM = Fault(kind="cut")
 FAILED_CALL = Fault(kind="status", status=400)
-REFUSED_LOGIN = Fault(kind="status", status=401, retry_after=1)
 STALLED_CALL = Fault(kind="stall", seconds=120)
 
 
@@ -156,14 +154,20 @@ ABANDONS = [
     Scenario("empty_lesson", "lesson_malformed", lessons=("",)),
 ]
 
+DEADLINE = ("turn_deadline_seconds: 2",)
 HALTS = [
-    Scenario("failed_api_call", "api_error", fault=FAILED_CALL),
-    Scenario("refused_credential", "authentication_failed", fault=REFUSED_LOGIN),
-    Scenario("interrupted_stream", "interrupted_stream", fault=CLOSED_STREAM),
+    Scenario(
+        "failing_gateway",
+        "deadline_exceeded",
+        optimizer=DEADLINE,
+        fault=FAILED_CALL,
+        watchdog=30,
+        patience=15,
+    ),
     Scenario(
         "stalled_call",
         "deadline_exceeded",
-        optimizer=("turn_deadline_seconds: 2",),
+        optimizer=DEADLINE,
         fault=STALLED_CALL,
         watchdog=30,
         patience=15,
@@ -209,8 +213,10 @@ class TestAMissingOrMalformedReplyAbandonsTheIteration:
 
 
 class TestAnEndingThatIsAHaltStopsTheRunAndConsumesNoSlot:
-    """R1, R2 rows 1 and 4, R3, R4: a failed API call, a refused credential, an interrupted stream
-    and an exceeded deadline each halt with their own kind and record nothing."""
+    """R1, R2 row 1, R4: with a structured-output schema the CLI re-prompts after a failed call
+    (a 400 answers thousands of requests in seconds; a 401 retries and then goes on) and never
+    returns the failure, so only the deadline ends such a turn. The classification of the failure
+    results themselves is covered at the SDK boundary in ``test_conversation_robustness.py``."""
 
     @pytest.fixture(scope="class", params=HALTS, ids=lambda s: s.name)
     def ending(self, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Ending:
@@ -325,9 +331,8 @@ class TestTheCommandMapsAHalt:
         self, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
     ) -> tuple[str, Result]:
         plugin = seed_plugin(tmp_path_factory.mktemp("cli") / "p", max_iterations=1)
-        with scripted_run(
-            plugin, {"exp-001": [steps(7)]}, fault=FAILED_CALL, watchdog_seconds=WATCHDOG
-        ):
+        configure_optimizer(plugin, *DEADLINE)
+        with scripted_run(plugin, {"exp-001": [steps(7)]}, fault=FAILED_CALL, watchdog_seconds=30):
             result = optimize_cli(plugin, "--run-id", RUN, "--output", request.param)
         return request.param, result
 
@@ -339,7 +344,7 @@ class TestTheCommandMapsAHalt:
 
         if output == "text":
             assert "conversation_halt" in result.stderr
-            assert "api_error" in result.stderr
+            assert "deadline_exceeded" in result.stderr
             return
         errors = [
             json.loads(line)
@@ -347,22 +352,23 @@ class TestTheCommandMapsAHalt:
             if line.startswith("{") and '"code"' in line
         ]
         assert [e["code"] for e in errors] == ["conversation_halt"]
-        assert errors[0]["details"] == {"halt_kind": "api_error"}
+        assert errors[0]["details"] == {"halt_kind": "deadline_exceeded"}
 
 
 class TestAnUnscriptedExperimentFailsFast:
     """R8: the cap-0 abandon test of ``test_conversation_scope.py`` scripts only ``exp-001`` while
     the policy allows five abandons, so the loop starts ``exp-002``, the stub's script raised, the
-    connection dropped and the CLI retried for about three minutes. The stub now answers a script
-    error with a 400, which ends the run at once and shows in ``gateway.errors``."""
+    connection dropped and the CLI retried for about three minutes before the run halted. A script
+    error now interrupts the run at once (the CLI would otherwise re-prompt a failing call
+    without end) and shows in ``gateway.errors``."""
 
-    def test_the_run_halts_at_once_and_the_script_error_is_visible(self, tmp_path: Path) -> None:
+    def test_a_script_error_ends_the_run_at_once_and_is_visible(self, tmp_path: Path) -> None:
         plugin = seed_plugin(tmp_path / "p", max_iterations=2)
         started = time.monotonic()
 
         with scripted_run(plugin, {"exp-001": [steps(7)]}, watchdog_seconds=WATCHDOG) as run:
-            result = optimize_api(plugin, RUN)
+            with pytest.raises(KeyboardInterrupt):
+                optimize_api(plugin, RUN)
 
         assert time.monotonic() - started < PATIENCE
-        assert isinstance(result.halt, ConversationHalt)
-        assert run.gateway.errors == ["KeyError: 'exp-002'"]
+        assert set(run.gateway.errors) == {"KeyError: 'exp-002'"}

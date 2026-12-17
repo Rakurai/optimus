@@ -415,7 +415,7 @@ def scripted_run(
         never_structured,
         plain_text,
     )
-    gateway = StubGateway(model.respond, fault)
+    gateway = StubGateway(model.respond, fault, _thread.interrupt_main)
     trap = EgressTrap()
     gateway.start()
     trap.start()
@@ -476,9 +476,15 @@ def append_policy(plugin: Plugin, text: str) -> None:
 def child_pids() -> set[str]:
     """Process ids of this process's direct children (the SDK starts its CLI as one)."""
     done = subprocess.run(
-        ["pgrep", "-P", str(os.getpid())], capture_output=True, text=True, check=False
+        ["ps", "-eo", "pid=,ppid=,command="], capture_output=True, text=True, check=False
     )
-    return set(done.stdout.split())
+    found: set[str] = set()
+    for line in done.stdout.splitlines():
+        pid, _, rest = line.strip().partition(" ")
+        parent, _, command = rest.strip().partition(" ")
+        if parent == str(os.getpid()) and "_bundled/claude" in command:
+            found.add(pid)
+    return found
 
 
 def optimize_api(
