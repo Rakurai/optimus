@@ -15,10 +15,8 @@ from pathlib import Path
 
 import pytest
 from click.testing import Result
-from typer.testing import CliRunner
 
 import clo
-from clo.cli.app import app
 from clo.core.git_ops import add_and_commit, get_experiment_log
 from clo.models.experiment import RunStatus
 from tests.git_record_support import (
@@ -35,12 +33,12 @@ from tests.git_record_support import (
     leave_killed_attempt,
     policy_yaml,
     run_optimization,
-    scripted_roles,
     seed_plugin,
     steps,
     work_on_own_branch,
     worktree_paths,
 )
+from tests.scripted_run import optimize_cli, scripted_run
 
 FIVE_STEPS_SCORE = 0.925
 
@@ -195,11 +193,9 @@ class TestTheCommandReportsAnInterruptAndTheRunStaysContinuable:
     """R3, R4 at the ``clo optimize`` entry point. Exit 130 is the interrupt status; exit 2 stays
     reserved for halts."""
 
-    runner = CliRunner(mix_stderr=False)
-
     def _optimize(self, plugin: Plugin, *extra: str) -> Result:
-        with scripted_roles(plugin, {"exp-001": [interrupt]}):
-            return self.runner.invoke(app, ["optimize", "--plugin-dir", str(plugin.repo), *extra])
+        with scripted_run(plugin, {"exp-001": [interrupt]}):
+            return optimize_cli(plugin, *extra)
 
     def test_text_output_names_the_run_and_how_to_continue_it(self, tmp_path: Path) -> None:
         plugin = seed_plugin(tmp_path / "p", max_iterations=1)

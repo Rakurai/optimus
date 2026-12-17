@@ -75,11 +75,14 @@ def apply_cmd(
                     "baseline_score": target.baseline_score,
                     "best_experiment": target.best.experiment_id if target.best else None,
                     "best_score": target.best_score,
+                    "detail": target.detail,
                 },
                 output,
             )
         else:
             typer.echo(f"No experiment improved on the baseline ({target.baseline_score}).")
+            if "infeasible" in target.detail:
+                typer.echo(target.detail)
         return
 
     try:

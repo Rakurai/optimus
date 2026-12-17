@@ -2,8 +2,7 @@
 
 ## Status
 
-Accepted (revised — supersedes the original "memory is planner-internal
-state" framing).
+Superseded by ADR-0013. There is no planner and no memory: the conversation learns of prior experiments only from the released projection in its opening turn, and the framework keeps no cross-iteration side-channel (`docs/architecture.md`, The Iteration and Non-Goals).
 
 ## Context
 

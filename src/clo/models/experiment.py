@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from clo.models.abandon_envelope import AbandonedEnvelope, AbandonStage
+from clo.models.evaluation import ConstraintStatus, is_feasible
 
 
 class CommitTrailers(BaseModel):
@@ -39,6 +40,13 @@ class ExperimentRecord(BaseModel):
     measured_parent: str | None = None
     output_subpath: str = ""
     schema_version: int | None = None
+    constraints: dict[str, ConstraintStatus] = Field(default_factory=dict)
+    evidence_ref: str | None = None
+
+    @property
+    def feasible(self) -> bool:
+        """True when every recorded constraint passed; no constraints is feasible."""
+        return is_feasible(self.constraints)
 
 
 class BaselineRecord(BaseModel):
@@ -49,6 +57,13 @@ class BaselineRecord(BaseModel):
     primary_score: float | None = None
     metrics: dict[str, float] = Field(default_factory=dict)
     commit_sha: str = ""
+    constraints: dict[str, ConstraintStatus] = Field(default_factory=dict)
+    evidence_ref: str | None = None
+
+    @property
+    def feasible(self) -> bool:
+        """True when every recorded constraint passed; no constraints is feasible."""
+        return is_feasible(self.constraints)
 
 
 class RunStatus(StrEnum):
@@ -72,8 +87,8 @@ class CompletionReason(StrEnum):
                                (stall/plateau or ``target_score`` reached).
         budget_exhausted     — a budget cap was hit (``max_iterations`` or
                                ``max_abandoned_iterations``).
-        halted               — the chain stopped on an error/burnout
-                               (transient, Role halt, observer failure).
+        halted               — the chain stopped on a halt (a conversation
+                               halt or an observer failure).
         abandoned_externally — a caller set ``RunConfig.cancel_event``.
 
     Reserved (defined, not populated in v1):

@@ -26,22 +26,11 @@ class ExperimentPlan(BaseModel):
     stop_reason: str | None = None
 
 
-class CommitEnvelope(BaseModel):
-    outcome: Literal["success", "revise"]
-    primary_metric: str
-    primary_after: float | None
-    aggregate_metrics: dict[str, float] = Field(default_factory=dict)
-    success_summary: str | None = None  # populated when outcome == "success"
-    failure_diagnosis: str | None = None  # populated when outcome == "revise"
-
-
 class ProposerResult(BaseModel):
-    """Free-text rationale emitted by the patch_proposer agent.
+    """Free-text rationale of a proposal.
 
-    Per ADR-0007, the proposer edits the iteration worktree directly via
-    skills; the diff is the source of truth for *what* changed, the rationale
-    for *why*. Consumed by the success/failure evaluators and the commit
-    envelope; the proposer-critic does not consume it (it reads the diff).
+    Per ADR-0007, the conversation edits the iteration worktree directly; the
+    diff is the source of truth for *what* changed, the rationale for *why*.
     """
 
     rationale: str = ""

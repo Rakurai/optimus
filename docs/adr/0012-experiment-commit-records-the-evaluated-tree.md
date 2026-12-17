@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amends ADR-0007 on the Check-stage diff input. ADR-0002 still holds: `git_ops` owns Git plumbing and `experiment_history` owns pure derivation.
+Accepted. Amends ADR-0007 on the Check-stage diff input. ADR-0002 still holds: `git_ops` owns Git plumbing and `experiment_history` owns pure derivation. The decision holds; the snapshot is now taken in the iteration right after `adapter.evaluate` and carried on `SuccessEvalOutput`, not by the retired `evaluation_executor` (ADR-0013).
 
 ## Context
 

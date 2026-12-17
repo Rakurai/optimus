@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections import defaultdict
 from pathlib import Path
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from clo.adapters.cli_subprocess import CLISubprocessAdapter
 import git
+from clo.adapters.cli_subprocess import CLISubprocessAdapter
+from clo.adapters.registry import load_adapter
 
 from clo.core.git_ops import (
     add_and_commit,
@@ -25,11 +25,12 @@ from clo.core.git_ops import (
     init_repo,
 )
 from clo.core.plugin_context import PluginContext
-from clo.core.run_loop import RunConfig, derive_run_state, optimize
-from clo.models.agents import ExperimentPlan, ProposerResult, SuccessAnalysis
+from clo.core.run_loop import RunConfig, RunResult, derive_run_state, optimize
 from clo.models.experiment import RunStatus
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
+from tests.git_record_support import Edit, Plugin
+from tests.scripted_run import scripted_run
 
 
 EXAMPLES_DIR = Path(__file__).parent.parent / "examples" / "invoice-extractor"
@@ -50,62 +51,21 @@ def _setup_plugin_repo(tmp_path: Path) -> Path:
     return repo
 
 
-def _mock_agent_for(value: object) -> MagicMock:
-    """Build a mock OpenAIChatCompletionClient whose .as_agent().run() returns value."""
-    response = MagicMock()
-    response.value = value
-
-    agent = MagicMock()
-    agent.run = AsyncMock(return_value=response)
-
-    client = MagicMock()
-    client.as_agent.return_value = agent
-    return client
+def _unchanged(_worktree: Path) -> None:
+    """The scripted proposer leaves the surface as it found it, as the canned patcher did."""
 
 
-def _patch_agents():
-    """Context manager patching get_openai_client in the agent factory."""
-    success_eval = _mock_agent_for(
-        SuccessAnalysis(
-            lesson="Adding extraction directives improved field_f1.",
-            success_summary="field_f1 improved after adding extraction directives.",
-        )
+def _run(repo: Path, ctx: PluginContext, run_id: str) -> RunResult:
+    """``optimize`` on the scripted conversation, whose proposer changes nothing."""
+    config = RunConfig(
+        plugin_ctx=ctx,
+        adapter=load_adapter(ctx.manifest, ctx.policy),
+        run_id=run_id,
     )
-    planner = _mock_agent_for(
-        ExperimentPlan(
-            hypothesis="Improve prompt instructions",
-            target_surfaces=["prompt.main"],
-            change_strategy="Add extraction directives",
-            expected_impact="field_f1 +0.02",
-        )
-    )
-    patcher = _mock_agent_for(
-        ProposerResult(
-            rationale="Added extraction directives",
-        )
-    )
-
-    # CLISubprocessAdapter.proposer_check returns None — no critic LLM is
-    # invoked from the proposer Role's Check stage in the default flow
-    # (PRD #16 Slice 4). Adapters that want a critic spawn one themselves.
-    agent_map = {
-        "success-evaluator": success_eval,
-        "experiment-planner": planner,
-        "patch-proposer": patcher,
-    }
-
-    def side_effect(deployment: str, endpoint: object = None) -> MagicMock:
-        client = MagicMock()
-
-        def as_agent(**kwargs: Any) -> Any:
-            name = kwargs.get("name", "")
-            real_client = agent_map.get(name, planner)
-            return real_client.as_agent(**kwargs)
-
-        client.as_agent = as_agent
-        return client
-
-    return (patch("clo.role_runner.get_openai_client", side_effect=side_effect),)
+    plugin = Plugin(repo=repo, evaluator_calls=repo.parent / "evaluator-calls.log")
+    steps: dict[str, list[Edit]] = defaultdict(lambda: [_unchanged])
+    with scripted_run(plugin, steps):
+        return optimize(config)
 
 
 class TestGoldenPath:
@@ -116,14 +76,7 @@ class TestGoldenPath:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 3
 
-        (p1,) = _patch_agents()
-        with p1:
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="e2e-golden-001",
-            )
-            result = optimize(config)
+        result = _run(repo, ctx, "e2e-golden-001")
 
         assert result.status == RunStatus.completed
         assert result.run_id == "e2e-golden-001"
@@ -138,14 +91,7 @@ class TestGoldenPath:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 2
 
-        (p1,) = _patch_agents()
-        with p1:
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="e2e-history-001",
-            )
-            optimize(config)
+        _run(repo, ctx, "e2e-history-001")
 
         branch = "clo/experiments/e2e-history-001"
         records = get_experiment_log(branch, cwd=repo)
@@ -161,14 +107,7 @@ class TestGoldenPath:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 3
 
-        (p1,) = _patch_agents()
-        with p1:
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="e2e-state-001",
-            )
-            optimize(config)
+        _run(repo, ctx, "e2e-state-001")
 
         branch = "clo/experiments/e2e-state-001"
         state = derive_run_state(branch, ctx.policy, cwd=repo)
@@ -178,23 +117,15 @@ class TestGoldenPath:
         assert state.branch == branch
 
     def test_planner_state_stays_in_git(self, tmp_path: Path) -> None:
-        """ADR-0008: the planner receives the prior iteration's outcome inline
-        in its dynamic prompt and reads lineage through ``history_explorer``.
-        The framework writes no side-channel state directory — a multi-iteration
-        run leaves only the experiment commits.
+        """The conversation learns of prior experiments only from the released
+        projection in its opening turn. The framework writes no side-channel
+        state directory — a multi-iteration run leaves only the experiment commits.
         """
         repo = _setup_plugin_repo(tmp_path)
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 2
 
-        (p1,) = _patch_agents()
-        with p1:
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="e2e-planner-state-001",
-            )
-            optimize(config)
+        _run(repo, ctx, "e2e-planner-state-001")
 
         from clo.core.git_ops import checkout_branch
 
@@ -210,14 +141,7 @@ class TestStopConditions:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 2
 
-        (p1,) = _patch_agents()
-        with p1:
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="e2e-stop-iter",
-            )
-            result = optimize(config)
+        result = _run(repo, ctx, "e2e-stop-iter")
 
         assert result.total_experiments == 2
         assert "max_iterations" in result.stop_reason
@@ -228,14 +152,7 @@ class TestStopConditions:
         ctx.policy.stop_conditions.max_iterations = 50
         ctx.policy.stop_conditions.no_improvement_after = 2
 
-        (p1,) = _patch_agents()
-        with p1:
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="e2e-stop-stall",
-            )
-            result = optimize(config)
+        result = _run(repo, ctx, "e2e-stop-stall")
 
         assert result.status == RunStatus.completed
         assert "no_improvement_after" in result.stop_reason
@@ -251,12 +168,7 @@ class TestBaselineFailure:
         (repo / "clo" / "evaluator.py").write_text("import sys; sys.exit(1)\n")
         add_and_commit("break evaluator", cwd=repo)
 
-        config = RunConfig(
-            plugin_ctx=ctx,
-            adapter=CLISubprocessAdapter(),
-            run_id="e2e-abort-001",
-        )
-        result = optimize(config)
+        result = _run(repo, ctx, "e2e-abort-001")
 
         assert result.status == RunStatus.aborted
         assert "Baseline evaluation" in result.stop_reason
@@ -270,14 +182,7 @@ class TestOutputDirSurvival:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 2
 
-        (p1,) = _patch_agents()
-        with p1:
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="e2e-output-001",
-            )
-            optimize(config)
+        _run(repo, ctx, "e2e-output-001")
 
         # Worktrees torn down after each iteration
         worktrees_dir = repo / ".clo-worktrees"
