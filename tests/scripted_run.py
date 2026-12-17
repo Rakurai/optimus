@@ -37,8 +37,11 @@ from unittest.mock import patch
 from click.testing import Result
 from typer.testing import CliRunner
 
+from clo.adapters.registry import load_adapter
 from clo.cli.app import app
 from clo.core.git_ops import add_and_commit
+from clo.core.plugin_context import PluginContext
+from clo.core.run_loop import RunConfig, RunResult, optimize
 from tests.git_record_support import Edit, Plugin
 from tests.stub_gateway import Block, Body, EgressTrap, StubGateway
 
@@ -360,3 +363,16 @@ def append_policy(plugin: Plugin, text: str) -> None:
     policy = plugin.repo / "clo" / "policy.yaml"
     policy.write_text(policy.read_text() + text)
     add_and_commit("adjust policy", cwd=plugin.repo)
+
+
+def optimize_api(plugin: Plugin, run_id: str) -> RunResult:
+    """``optimize`` through the Python API on the conversation loop, inside a surrounding
+    :func:`scripted_run`."""
+    ctx = PluginContext.load(plugin.repo)
+    config = RunConfig(
+        plugin_ctx=ctx,
+        adapter=load_adapter(ctx.manifest, ctx.policy),
+        run_id=run_id,
+        iteration="conversation",
+    )
+    return optimize(config)

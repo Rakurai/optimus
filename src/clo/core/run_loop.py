@@ -12,6 +12,9 @@ from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
 from clo.core.abandon_envelope import AbandonedEnvelope, abandon_stage, release_envelope
+from clo.core.audit import AuditLog
+from clo.core.conversation import TurnFailed
+from clo.core.endpoint import Endpoint, choose_endpoint
 from clo.core.experiment_history import (
     derive_baseline,
     derive_best_experiment,
@@ -40,6 +43,7 @@ from clo.core.git_ops import (
     worktree_context,
 )
 from clo.core.goal_evaluator import GoalEvaluator, MetricTrajectoryEvaluator, target_reached
+from clo.core.iteration import AgentStop, run_conversation_iteration
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.role_spec import RoleHalt as _RoleHaltExc
@@ -116,7 +120,23 @@ class ObserverHalt(BaseModel):
     message: str
 
 
-HaltSignal = Annotated[TransientHalt | RoleHalt | ObserverHalt, PydField(discriminator="kind")]
+class ConversationHalt(BaseModel):
+    """Typed signal that an experimenter turn ended without a structured reply.
+
+    Attached to :attr:`RunResult.halt`. A halt does not consume an abandoned-iteration slot.
+    ``halt_kind`` is ``"unclassified"`` until the conversation's endings are classified.
+    """
+
+    kind: Literal["conversation"] = "conversation"
+    halt_kind: Literal["unclassified"] = "unclassified"
+    subtype: str
+    is_error: bool
+    message: str
+
+
+HaltSignal = Annotated[
+    TransientHalt | RoleHalt | ObserverHalt | ConversationHalt, PydField(discriminator="kind")
+]
 
 
 def build_record(
@@ -236,6 +256,9 @@ class RunConfig:
     # Policy file the run's criteria came from, when not ``clo/policy.yaml``. Its bytes are
     # snapshotted into the baseline commit. Applies to a new run only.
     policy_path: Path | None = None
+    # Transitional switch: ``"conversation"`` runs each iteration as one experimenter
+    # conversation (``core/iteration.py``); ``"workflow"`` is the old workflow graph.
+    iteration: Literal["workflow", "conversation"] = "workflow"
 
 
 def _fire_iteration_observers(
@@ -392,6 +415,12 @@ async def _optimize_async(
     if dirty:
         raise DirtySurfaceError(dirty)
 
+    endpoint: Endpoint | None = None
+    audit: AuditLog | None = None
+    if config.iteration == "conversation":
+        endpoint = choose_endpoint("experimenter", policy.optimizer)
+        audit = AuditLog(repo_path, run_id)
+
     progress = ProgressEmitter(json_mode=config.json_output)
 
     try:
@@ -436,6 +465,7 @@ async def _optimize_async(
     observer_halt_msg: str | None = None
     # Set when the run stops on an infrastructure failure the loop cannot recover from.
     abort_message: str | None = None
+    turn_failure: TurnFailed | None = None
     # ADR-0008: the prior iteration's terminal is threaded into the next
     # iteration via ``IterationInput.prior_terminal``. The planner's
     # dynamic-prompt builder renders it inline as a "Previous iteration
@@ -486,7 +516,23 @@ async def _optimize_async(
                     prior_terminal=prior_terminal,
                 )
 
-                terminal = await run_iteration(iteration_input)
+                if endpoint is not None and audit is not None:
+                    conversation_result = await run_conversation_iteration(
+                        iteration_input, endpoint=endpoint, audit=audit
+                    )
+                    if isinstance(conversation_result, AgentStop):
+                        stop_reason = "agent_stop"
+                        completion_reason = CompletionReason.converged
+                        progress.emit(
+                            ProgressEvent(
+                                run_id=run_id, phase="stop", message=f"Stopped: {stop_reason}"
+                            )
+                        )
+                        shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
+                        break
+                    terminal: IterationTerminal | None = conversation_result
+                else:
+                    terminal = await run_iteration(iteration_input)
                 if isinstance(terminal, SuccessEvalOutput):
                     # The evaluated tree must still be the worktree's tree
                     # (ADR-0012): re-snapshot before teardown and compare.
@@ -527,6 +573,13 @@ async def _optimize_async(
                 halt=TransientHalt(message=str(exc)),
                 completion_reason=CompletionReason.halted,
             )
+        except TurnFailed as exc:
+            # An experimenter turn ended without a structured reply: halt without consuming an
+            # abandoned-iteration slot; nothing is recorded for this iteration.
+            shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
+            turn_failure = exc
+            abort_message = str(exc)
+            break
         except _RoleHaltExc as exc:
             # A Role with ``schema_burnout="halt"`` (today: the planner)
             # could not produce parseable structured output across its
@@ -685,6 +738,12 @@ async def _optimize_async(
         if observer_halt_msg is not None:
             abort_message = f"Iteration observer failed: {observer_halt_msg}"
             halt = ObserverHalt(message=observer_halt_msg)
+        elif turn_failure is not None:
+            halt = ConversationHalt(
+                subtype=turn_failure.subtype,
+                is_error=turn_failure.is_error,
+                message=str(turn_failure),
+            )
         progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=str(abort_message)))
         return RunResult(
             run_id=run_id,
