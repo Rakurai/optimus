@@ -66,6 +66,7 @@ _STAGE_BY_REASON: dict[str, AbandonStage] = {
     "proposer_malformed": "propose",
     "proposer_check_burnout": "check",
     "success_evaluator_malformed": "evaluate_success",
+    "lesson_malformed": "evaluate_success",
     "failure_evaluator_malformed": "evaluate_failure",
     "repair_burnout": "repair",
 }

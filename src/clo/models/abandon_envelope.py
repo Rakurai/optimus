@@ -56,6 +56,7 @@ RoleMalformedReason = Literal[
     "success_evaluator_malformed",
     "failure_evaluator_malformed",
     "planner_malformed",
+    "lesson_malformed",
 ]
 
 

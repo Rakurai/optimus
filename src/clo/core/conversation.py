@@ -19,9 +19,15 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from importlib import resources
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
-from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, PermissionMode, ResultMessage
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    PermissionMode,
+    ResultMessage,
+)
 from pydantic import ValidationError
 
 from clo.core.audit import AuditLog, Outcome
@@ -39,14 +45,39 @@ FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
 DONT_ASK = cast("PermissionMode", "dontAsk")
 
 
+HaltKind = Literal[
+    "api_error",
+    "authentication_failed",
+    "deadline_exceeded",
+    "interrupted_stream",
+    "unclassified",
+]
+
+
 class TurnFailed(Exception):  # noqa: N818 - the name is fixed by the design
     """A turn did not end in a valid structured reply. ``subtype`` is the SDK result subtype
-    (or ``structured_output_invalid`` / ``no_result``)."""
+    (or ``structured_output_invalid`` / ``no_result``).
 
-    def __init__(self, subtype: str, is_error: bool) -> None:
+    ``halt_kind`` is ``None`` when the reply is missing or malformed, which the iteration
+    abandons; otherwise it names the ending that halts the run.
+    """
+
+    def __init__(self, subtype: str, is_error: bool, halt_kind: HaltKind | None = None) -> None:
         super().__init__(f"turn ended without a structured reply: {subtype}")
         self.subtype = subtype
         self.is_error = is_error
+        self.halt_kind = halt_kind
+
+
+def _classify(subtype: str, is_error: bool, assistant_error: str | None) -> HaltKind | None:
+    """Classify a turn ending that carries no valid reply, never from ``subtype`` alone."""
+    if is_error:
+        return "authentication_failed" if assistant_error == "authentication_failed" else "api_error"
+    if subtype == "error_during_execution":
+        return "interrupted_stream"
+    if subtype in ("success", "error_max_turns"):
+        return None
+    return "unclassified"
 
 
 class Conversation:
@@ -90,16 +121,20 @@ class Conversation:
 
     async def _exchange(self, turn: Released) -> TurnReply:
         await self._client.query(turn.text)
+        assistant_error: str | None = None
         async for message in self._client.receive_response():
+            if isinstance(message, AssistantMessage) and message.error:
+                assistant_error = str(message.error)
             if not isinstance(message, ResultMessage):
                 continue
             if message.subtype != "success" or message.is_error:
-                raise TurnFailed(message.subtype, message.is_error)
+                kind = _classify(message.subtype, message.is_error, assistant_error)
+                raise TurnFailed(message.subtype, message.is_error, kind)
             try:
                 return TurnReply.model_validate(message.structured_output)
             except ValidationError as exc:
                 raise TurnFailed("structured_output_invalid", False) from exc
-        raise TurnFailed("no_result", True)
+        raise TurnFailed("no_result", True, "unclassified")
 
 
 def _system_prompt() -> str:
