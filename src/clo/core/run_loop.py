@@ -39,6 +39,7 @@ from clo.core.git_ops import (
     get_experiment_log,
     get_head_sha,
     get_raw_experiment_commits,
+    interrupted_attempts,
     resolve_commit,
     snapshot_surface,
     starting_tree_commit,
@@ -272,6 +273,7 @@ def _resolve_baseline(
     branch: str,
     plugin_env: dict[str, str],
     progress: ProgressEmitter,
+    interrupted: set[str],
 ) -> tuple[BaselineRecord | None, EvaluationResult] | RunResult:
     """Read the run branch's baseline record, or measure and record it on a new branch.
 
@@ -315,7 +317,14 @@ def _resolve_baseline(
         raise ValueError(f"Revision {config.from_rev!r} names no commit")
     start, _ = starting_tree_commit(manifest.surface, rev=from_sha, parent=head, cwd=repo_path)
     baseline_dir = repo_path / "clo" / "output" / run_id / "baseline"
-    shutil.rmtree(baseline_dir, ignore_errors=True)
+    if "baseline" in interrupted:
+        shutil.rmtree(baseline_dir, ignore_errors=True)
+    elif baseline_dir.exists():
+        return RunResult(
+            run_id=run_id,
+            status=RunStatus.aborted,
+            stop_reason=_claimed_reason(baseline_dir),
+        )
     with tempfile.TemporaryDirectory(prefix="clo-policy-") as snapshot_dir:
         snapshot = Path(snapshot_dir) / "policy.yaml"
         snapshot.write_bytes(policy_bytes)
@@ -378,13 +387,26 @@ def _resolve_baseline(
     return derive_baseline(get_raw_experiment_commits(branch, cwd=repo_path)), baseline_eval
 
 
-def _discard_uncommitted_output(run_output: Path, history: Sequence[ExperimentRecord]) -> None:
-    """Remove ``exp-*`` output directories of ``run_output`` that no recorded experiment names."""
+def _claimed_reason(location: Path) -> str:
+    return (
+        f"Output location {location} is already claimed by earlier output that this run does "
+        "not own; nothing was run. Move or remove it, or use a new run id."
+    )
+
+
+def _discard_uncommitted_output(
+    run_output: Path, history: Sequence[ExperimentRecord], interrupted: set[str]
+) -> None:
+    """Remove the output of experiments a killed attempt of this run left behind.
+
+    Only an ``exp-*`` directory that no recorded experiment names and whose attempt left its
+    worktree behind (``wt-<run>-<exp>``) is owned by the run; any other claim stays untouched.
+    """
     if not run_output.is_dir():
         return
     recorded = {r.experiment_id for r in history}
     for entry in run_output.glob("exp-*"):
-        if entry.is_dir() and entry.name not in recorded:
+        if entry.is_dir() and entry.name not in recorded and entry.name in interrupted:
             shutil.rmtree(entry, ignore_errors=True)
 
 
@@ -431,7 +453,8 @@ async def _optimize_async(
     )
 
     output_base = repo_path / "clo" / "output"
-    resolved = _resolve_baseline(config, run_id, branch, plugin_env, progress)
+    interrupted = interrupted_attempts(repo_path, run_id)
+    resolved = _resolve_baseline(config, run_id, branch, plugin_env, progress, interrupted)
     if isinstance(resolved, RunResult):
         return resolved
     baseline, baseline_eval = resolved
@@ -440,7 +463,7 @@ async def _optimize_async(
     cleanup_orphaned_worktrees(repo_path, active_run_id=run_id)
 
     history = get_experiment_log(branch, cwd=repo_path)
-    _discard_uncommitted_output(output_base / run_id, history)
+    _discard_uncommitted_output(output_base / run_id, history, interrupted)
     best_experiment = derive_best_experiment(history, policy) if history else None
     experiment_count = sum(1 for r in history if r.outcome != "abandoned")
     abandoned_count = sum(1 for r in history if r.outcome == "abandoned")
@@ -480,6 +503,9 @@ async def _optimize_async(
             break
 
         exp_id = f"exp-{experiment_count + abandoned_count + 1:03d}"
+        if (output_base / run_id / exp_id).exists():
+            abort_message = _claimed_reason(output_base / run_id / exp_id)
+            break
         parent = derive_measured_parent(history, baseline)
         # The iteration starts from the measured parent's tree, so an infeasible result is never
         # carried forward. Before any parent is known it starts from the branch tip.
@@ -526,6 +552,7 @@ async def _optimize_async(
                             f"Infrastructure failure: the surface of {exp_id} changed after it "
                             "was evaluated, so the evaluated tree cannot be recorded"
                         )
+                        shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
                         break
         except (KeyboardInterrupt, asyncio.CancelledError):
             # An interrupt discards the attempt: the worktree is already gone
@@ -567,6 +594,7 @@ async def _optimize_async(
         except (TypeError, ValueError) as exc:
             stop_reason = str(exc)
             completion_reason = CompletionReason.halted
+            shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
             break
 
         if isinstance(terminal, AbandonSignal):

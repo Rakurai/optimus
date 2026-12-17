@@ -55,6 +55,7 @@ __all__ = [
     "get_raw_experiment_commits",
     "init_repo",
     "install_surface",
+    "interrupted_attempts",
     "list_branches",
     "list_remote_tracking_branches",
     "remove_worktree",
@@ -801,6 +802,22 @@ def cleanup_orphaned_worktrees(repo_path: Path, active_run_id: str | None = None
 def baseline_worktree_name(run_id: str) -> str:
     """Name of the worktree a run's baseline is measured in (never contains ``-exp-``)."""
     return f"wt-{run_id}-baseline"
+
+
+def interrupted_attempts(repo_path: Path, run_id: str) -> set[str]:
+    """Attempts of ``run_id`` a killed process left a worktree for: ``baseline`` or ``exp-<n>``.
+
+    A leftover worktree is the evidence that the attempt, and so its output, belongs to the run.
+    """
+    worktrees_dir = repo_path / ".clo-worktrees"
+    if not worktrees_dir.exists():
+        return set()
+    pattern = re.compile(rf"wt-{re.escape(run_id)}-(exp-\d+|baseline)")
+    return {
+        match.group(1)
+        for entry in worktrees_dir.iterdir()
+        if entry.is_dir() and (match := pattern.fullmatch(entry.name))
+    }
 
 
 def discard_run_worktrees(repo_path: Path, run_id: str) -> list[Path]:
