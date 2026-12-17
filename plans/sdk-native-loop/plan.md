@@ -22,6 +22,8 @@ Delivery is a single feature PR, requested by the lead end to end: each slice PR
 8. **[Measure and record one baseline policy snapshot](https://github.com/Rakurai/optimus/issues/92)** · Accepted ([PR #94](https://github.com/Rakurai/optimus/pull/94), 2026-12-17)
    A new run captures the selected working policy at validation. The runner and Git receive separate copies of those bytes, so changing the source during execution cannot change the recorded baseline. Applies to the working default and an explicit policy file.
 
+9. **Classify SDK failures that produce no result** · In correction. The failure table requires an unclassified halt when the conversation ends without a recognized result. A process error during a query escaped the loop and bypassed the CLI outcome. Cover connection and exchange failures and preserve cancellation, cleanup and prior results.
+
 ## Open decisions
 
 - **Which policy does `clo apply` use?** It reads the caller's `clo/policy.yaml`, not the run's snapshot, so a run started with `--policy` and a different objective direction would be applied under the wrong one. A: apply under the run's baseline snapshot (the snapshot exists since slice 2). B: keep today's rule. Recommended: A, as a small change in slice 6 or earlier. Nothing in slices 1–3 depends on the answer.
