@@ -16,6 +16,7 @@ import json
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 Block = dict[str, object]
@@ -32,6 +33,21 @@ class RecordedRequest:
     headers: dict[str, str]
 
 
+@dataclass(frozen=True)
+class Fault:
+    """A failure the gateway injects instead of answering a main agent-loop request (one that
+    carries tools). ``status`` answers with an HTTP error (and ``retry_after`` seconds in the
+    header), ``stall`` holds the request for ``seconds`` without sending a byte, ``cut`` starts
+    the reply and drops the connection mid-text. The fault applies to every such request after
+    the first ``after_requests`` healthy ones."""
+
+    kind: Literal["status", "stall", "cut"]
+    status: int = 400
+    retry_after: int | None = None
+    seconds: float = 120
+    after_requests: int = 0
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -41,10 +57,14 @@ class StubGateway:
     """A local Messages-protocol server. ``respond(body, headers)`` returns the reply's content
     blocks and its ``stop_reason``."""
 
-    def __init__(self, respond: Respond) -> None:
+    def __init__(self, respond: Respond, fault: Fault | None = None) -> None:
         self._respond = respond
+        self._fault = fault
+        self._main_requests = 0
+        self._released = threading.Event()
         self.requests: list[RecordedRequest] = []
         self.unhandled: list[str] = []
+        self.errors: list[str] = []
         self._lock = threading.Lock()
         gateway = self
 
@@ -88,13 +108,74 @@ class StubGateway:
         self._thread.start()
 
     def stop(self) -> None:
+        self._released.set()
         self._server.shutdown()
         self._server.server_close()
+
+    def _inject(
+        self, handler: BaseHTTPRequestHandler, body: Body, headers: dict[str, str]
+    ) -> bool:
+        """Apply the configured fault to this request. ``True`` when the request was consumed."""
+        fault = self._fault
+        if fault is None or not body.get("tools"):
+            return False
+        with self._lock:
+            self._main_requests += 1
+            seen = self._main_requests
+            if seen <= fault.after_requests:
+                return False
+            self.requests.append(RecordedRequest("/v1/messages", body, headers))
+        handler.close_connection = True
+        if fault.kind == "stall":
+            self._released.wait(fault.seconds)
+            return True
+        if fault.kind == "status":
+            data = json.dumps(
+                {"type": "error", "error": {"type": "stub_fault", "message": "stub fault"}}
+            ).encode()
+            handler.send_response(fault.status)
+            handler.send_header("content-type", "application/json")
+            if fault.retry_after is not None:
+                handler.send_header("retry-after", str(fault.retry_after))
+            handler.send_header("content-length", str(len(data)))
+            handler.end_headers()
+            handler.wfile.write(data)
+            return True
+        model = str(body.get("model", "stub-model"))
+        blocks: list[Block] = [{"type": "text", "text": "partial reply that never finishes"}]
+        events = _sse_events("msg_stub_cut", model, blocks, "end_turn")[:4]
+        handler.send_response(200)
+        if body.get("stream"):
+            handler.send_header("content-type", "text/event-stream")
+            handler.end_headers()
+            for event, data_ in events:
+                handler.wfile.write(f"event: {event}\ndata: {json.dumps(data_)}\n\n".encode())
+        else:
+            handler.send_header("content-type", "application/json")
+            handler.send_header("content-length", "100000")
+            handler.end_headers()
+            handler.wfile.write(b'{"id": "msg_stub_cut", "type": "mess')
+        handler.wfile.flush()
+        return True
 
     def _handle_messages(
         self, handler: BaseHTTPRequestHandler, body: Body, headers: dict[str, str]
     ) -> None:
-        blocks, stop_reason = self._respond(body, headers)
+        if self._inject(handler, body, headers):
+            return
+        try:
+            blocks, stop_reason = self._respond(body, headers)
+        except Exception as exc:
+            self.errors.append(f"{type(exc).__name__}: {exc}")
+            data = json.dumps(
+                {"type": "error", "error": {"type": "invalid_request_error", "message": str(exc)}}
+            ).encode()
+            handler.send_response(400)
+            handler.send_header("content-type", "application/json")
+            handler.send_header("content-length", str(len(data)))
+            handler.end_headers()
+            handler.wfile.write(data)
+            return
         with self._lock:
             self.requests.append(RecordedRequest("/v1/messages", body, headers))
             message_id = f"msg_stub_{len(self.requests):04d}"
