@@ -127,11 +127,12 @@ class TestCLISubprocessAdapter:
         adapter = CLISubprocessAdapter()
         assert isinstance(adapter, CLISubprocessAdapter)
         assert hasattr(adapter, "scaffold_check")
-        assert hasattr(adapter, "proposer_precheck")
+        assert hasattr(adapter, "check")
+        assert hasattr(adapter, "prompt_fragment")
         assert not hasattr(adapter, "validate")
         assert not hasattr(adapter, "precheck_diff")
-        # Single role-dispatching context_provider hook (Protocol surface).
-        assert hasattr(adapter, "context_provider")
+        assert not hasattr(adapter, "proposer_precheck")
+        assert not hasattr(adapter, "context_provider")
         assert hasattr(adapter, "run")
         assert hasattr(adapter, "evaluate")
         assert adapter.platform_config_schema is None
@@ -239,18 +240,17 @@ class TestBasePlatformAdapter:
 
     def test_minimal_subclass_picks_up_advisory_defaults(self) -> None:
         adapter = self._make_minimal()()
+        assert adapter.prompt_fragment() == ""
         assert adapter.prompt_fragment("patch_proposer") == ""
-        assert adapter.proposer_precheck("", None) == []  # type: ignore[arg-type]
-        assert adapter.proposer_check("", None, None, 0) is None  # type: ignore[arg-type]
-        assert adapter.context_provider("experiment_planner", None, None) is None  # type: ignore[arg-type]
-        assert adapter.context_provider("patch_proposer", None, None) is None  # type: ignore[arg-type]
-        assert adapter.context_provider("success_evaluator", None, None) is None  # type: ignore[arg-type]
-        assert adapter.context_provider("failure_evaluator", None, None) is None  # type: ignore[arg-type]
-
-    def test_post_process_default_is_identity(self) -> None:
-        adapter = self._make_minimal()()
-        sentinel = RunnerOutput()
-        assert adapter.post_process("patch_proposer", None, sentinel) is sentinel  # type: ignore[arg-type]
+        assert adapter.check("", None) == []  # type: ignore[arg-type]
+        for removed in (
+            "proposer_precheck",
+            "proposer_check",
+            "context_provider",
+            "post_process",
+            "role_runner",
+        ):
+            assert not hasattr(adapter, removed)
 
     def test_cli_subprocess_adapter_is_a_base_platform_adapter(self) -> None:
         assert isinstance(CLISubprocessAdapter(), BasePlatformAdapter)

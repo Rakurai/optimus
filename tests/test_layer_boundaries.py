@@ -1,115 +1,156 @@
-"""Enforce layer dependency boundaries.
+"""Enforce the package layout, the layer dependency boundaries and the retired stack's absence.
 
-Rules (from AGENTS.md):
-- models/     → stdlib + third-party only (no clo.*)
-- core/       → models, workflow (not agents, skills, cli)
-- adapters/   → models only (not agents, skills, workflow, cli)
-- skills/     → models, core (not agents, workflow, cli)
-- agents/     → models, core, skills, llm (not workflow, cli)
-- workflow/   → anything except cli
-- cli/        → anything
+Layers (each may import only the listed ``clo`` packages and modules):
+
+- models/            -> models
+- messages.py        -> models
+- adapters/          -> adapters, models
+- core/              -> core, adapters, models, messages, prompts
+- cli/               -> anything
+
+The Agent Framework, Azure and OpenAI client stack, ``clo.llm`` and ``clo.role_runner`` are
+retired: nothing under ``src/``, ``tests/`` or ``examples/`` may import or patch them.
 """
 
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
-SRC = Path(__file__).parent.parent / "src" / "clo"
+ROOT = Path(__file__).parent.parent
+SRC = ROOT / "src" / "clo"
 
-# layer name → set of clo sub-packages it must NOT import
-FORBIDDEN: dict[str, set[str]] = {
-    "models": {"core", "adapters", "agents", "skills", "workflow", "cli", "llm", "role_runner"},
-    "core": {"agents", "skills", "cli"},
-    "adapters": {"agents", "skills", "workflow", "cli"},
-    "skills": {"agents", "workflow", "cli"},
-    "agents": {"workflow", "cli"},
-    "workflow": {"cli"},
-    # cli may import anything
+ALLOWED: dict[str, set[str]] = {
+    "models": {"models"},
+    "messages": {"models"},
+    "adapters": {"adapters", "models"},
+    "core": {"core", "adapters", "models", "messages", "prompts"},
 }
 
+EXPECTED_ENTRIES = {
+    "__init__.py",
+    "adapters",
+    "cli",
+    "core",
+    "messages.py",
+    "models",
+    "prompts",
+    "py.typed",
+}
 
-def _collect_clo_imports(filepath: Path) -> list[str]:
-    """Return all 'clo.xxx' import targets from a Python file."""
+RETIRED = re.compile(r"^(agent_framework\w*|azure|openai|clo\.llm|clo\.role_runner)(\.|$)")
+
+
+def _parse(filepath: Path) -> ast.Module | None:
     try:
-        tree = ast.parse(filepath.read_text(), filename=str(filepath))
+        return ast.parse(filepath.read_text(), filename=str(filepath))
     except SyntaxError:
-        return []
+        return None
 
-    imports: list[str] = []
+
+def _imported_modules(tree: ast.Module) -> list[str]:
+    """Every module name the file imports, including ``from clo import llm`` as ``clo.llm``."""
+    names: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name.startswith("clo."):
-                    imports.append(alias.name)
-        elif isinstance(node, ast.ImportFrom):
-            if node.module and node.module.startswith("clo."):
-                imports.append(node.module)
-    return imports
+            names.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            names.append(node.module)
+            if node.module == "clo":
+                names.extend(f"clo.{alias.name}" for alias in node.names)
+    return names
+
+
+def _clo_imports(filepath: Path) -> list[str]:
+    tree = _parse(filepath)
+    if tree is None:
+        return []
+    return [name for name in _imported_modules(tree) if name == "clo" or name.startswith("clo.")]
 
 
 def _subpackage(import_path: str) -> str | None:
-    """Extract the clo sub-package from an import like 'clo.core.git_ops' → 'core'."""
     parts = import_path.split(".")
-    if len(parts) < 2:
-        return None
-    return parts[1]
+    return parts[1] if len(parts) >= 2 else None
 
 
-def _collect_violations() -> list[tuple[str, str, str, str]]:
-    """Return list of (layer, file, import, forbidden_target) violations."""
-    violations: list[tuple[str, str, str, str]] = []
+def _layer_files() -> list[tuple[str, Path]]:
+    files: list[tuple[str, Path]] = []
+    for layer in ("models", "adapters", "core"):
+        files.extend((layer, f) for f in (SRC / layer).rglob("*.py"))
+    files.append(("messages", SRC / "messages.py"))
+    return files
 
-    for layer, forbidden in FORBIDDEN.items():
-        layer_dir = SRC / layer
-        if not layer_dir.is_dir():
-            continue
 
-        for pyfile in layer_dir.rglob("*.py"):
-            rel = pyfile.relative_to(SRC)
-            for imp in _collect_clo_imports(pyfile):
-                target = _subpackage(imp)
-                if target and target in forbidden:
-                    violations.append((layer, str(rel), imp, target))
-
-    # Also check top-level peer modules (llm.py, role_runner.py) — same
-    # rules as core: must not import from agents/skills/workflow/cli.
-    for top_level in ("llm", "role_runner"):
-        f = SRC / f"{top_level}.py"
-        if not f.exists():
-            continue
-        for imp in _collect_clo_imports(f):
+def _collect_violations() -> list[tuple[str, str, str]]:
+    """Return (layer, file, import) for every import outside the layer's allowed set."""
+    violations: list[tuple[str, str, str]] = []
+    for layer, pyfile in _layer_files():
+        for imp in _clo_imports(pyfile):
             target = _subpackage(imp)
-            if target and target in {"agents", "skills", "workflow", "cli"}:
-                violations.append((top_level, f"{top_level}.py", imp, target))
-
+            if target and target not in ALLOWED[layer]:
+                violations.append((layer, str(pyfile.relative_to(SRC)), imp))
     return violations
 
 
-@pytest.fixture(scope="module")
-def violations() -> list[tuple[str, str, str, str]]:
-    return _collect_violations()
+def _python_files() -> list[Path]:
+    files: list[Path] = []
+    for tree_root in (SRC, ROOT / "tests", ROOT / "examples"):
+        files.extend(p for p in tree_root.rglob("*.py") if ".venv" not in p.parts)
+    return files
 
 
-def test_no_layer_boundary_violations(violations: list[tuple[str, str, str, str]]) -> None:
+def test_no_layer_boundary_violations() -> None:
+    violations = _collect_violations()
     if not violations:
         return
-    lines = [
-        f"  {layer}/{file}: imports {imp} (forbidden: {target})"
-        for layer, file, imp, target in violations
-    ]
+    lines = [f"  {layer}/{file}: imports {imp}" for layer, file, imp in violations]
     pytest.fail(f"Layer boundary violations ({len(violations)}):\n" + "\n".join(lines))
 
 
+def test_the_package_holds_only_the_loops_layers() -> None:
+    entries = {p.name for p in SRC.iterdir() if p.name != "__pycache__"}
+    assert entries == EXPECTED_ENTRIES
+
+
+def test_nothing_imports_the_retired_stack() -> None:
+    offenders = []
+    for pyfile in _python_files():
+        tree = _parse(pyfile)
+        if tree is None:
+            continue
+        for name in _imported_modules(tree):
+            if RETIRED.match(name):
+                offenders.append(f"{pyfile.relative_to(ROOT)}: imports {name}")
+    assert offenders == []
+
+
+def test_nothing_patches_or_names_the_retired_stack_by_string() -> None:
+    offenders = []
+    for pyfile in _python_files():
+        if pyfile == Path(__file__):
+            continue
+        tree = _parse(pyfile)
+        if tree is None:
+            continue
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and RETIRED.match(node.value)
+            ):
+                offenders.append(f"{pyfile.relative_to(ROOT)}:{node.lineno}: {node.value}")
+    assert offenders == []
+
+
 if __name__ == "__main__":
-    vs = _collect_violations()
-    if vs:
-        print(f"Found {len(vs)} violation(s):")
-        for layer, file, imp, target in vs:
-            print(f"  {layer}/{file}: imports {imp} (forbidden: {target})")
+    found = _collect_violations()
+    if found:
+        print(f"Found {len(found)} violation(s):")
+        for layer, file, imp in found:
+            print(f"  {layer}/{file}: imports {imp}")
         sys.exit(1)
-    else:
-        print("No layer boundary violations found.")
+    print("No layer boundary violations found.")

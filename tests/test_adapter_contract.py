@@ -78,3 +78,61 @@ def test_base_adapter_defaults(sample_manifest_data, tmp_path):
     assert adapter.check("diff", _context(sample_manifest_data, tmp_path)) == []
     assert adapter.prompt_fragment() == ""
     assert adapter.prompt_fragment("patch_proposer") == ""
+
+
+PUBLISHED_METHODS = {
+    "scaffold_check",
+    "run",
+    "has_comparable_output",
+    "describe_runner_output",
+    "evaluate",
+    "check",
+    "prompt_fragment",
+}
+REMOVED_MEMBERS = {
+    "context_provider",
+    "proposer_precheck",
+    "proposer_check",
+    "role_runner",
+    "post_process",
+}
+
+
+def _protocol_members(protocol: type) -> set[str]:
+    members = {name for name in vars(protocol) if not name.startswith("_")}
+    members.update(name for name in getattr(protocol, "__annotations__", {}))
+    return members
+
+
+def test_the_protocol_publishes_exactly_the_contract() -> None:
+    members = _protocol_members(PlatformAdapter)
+    assert members == PUBLISHED_METHODS | {"platform_config_schema", "platform_policy_schema"}
+
+
+def test_the_base_adapter_offers_defaults_for_the_contract_and_nothing_removed() -> None:
+    members = {name for name in dir(BasePlatformAdapter) if not name.startswith("_")}
+    assert PUBLISHED_METHODS <= members
+    assert members & REMOVED_MEMBERS == set()
+    assert not hasattr(_MinimalBase(), "_runner_cache")
+
+
+def test_the_cli_subprocess_adapter_carries_none_of_the_removed_members() -> None:
+    from clo.adapters.cli_subprocess import CLISubprocessAdapter
+
+    members = {name for name in dir(CLISubprocessAdapter) if not name.startswith("_")}
+    assert members & REMOVED_MEMBERS == set()
+
+
+def test_the_registry_resolves_an_adapter_without_the_removed_members(tmp_path: Path) -> None:
+    from clo.adapters.registry import load_adapter
+
+    manifest = Manifest(
+        id="p",
+        name="p",
+        runtime={"type": "cli", "entrypoint": "python run.py"},
+        contracts={"input_schema": "i.json", "output_schema": "o.json"},
+        evaluation={"evaluator": "clo/evaluator.py"},
+        surface=[{"id": "s", "kind": "prompt", "path": "p.md", "description": "d"}],
+    )
+    adapter = load_adapter(manifest, Policy(objective={"primary_metric": "f1"}))
+    assert not any(hasattr(adapter, name) for name in REMOVED_MEMBERS)
