@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Annotated
 
 import typer
 
@@ -16,20 +17,21 @@ from clo.cli.app import (
 )
 from clo.cli.constraint_render import constraints_suffix
 from clo.core.git_ops import get_experiment_log
-from clo.core.plugin_context import NoBranchesError, find_latest_experiment_branch
+from clo.core.plugin_context import PluginError, resolve_run_branch
 
 
 @app.command()
 def history(
     plugin_dir: PluginDirOption = "",
+    run: Annotated[str | None, typer.Option(help="Run id to read (default: latest run)")] = None,
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """List all experiments on the latest run branch."""
+    """List all experiments on the latest run branch, or on the run named by --run."""
     base = Path(get_plugin_dir(plugin_dir))
 
     try:
-        branch = find_latest_experiment_branch(base)
-    except NoBranchesError as e:
+        branch = resolve_run_branch(base, run)
+    except PluginError as e:
         output_error(e.code, e.message, output)
         return
 

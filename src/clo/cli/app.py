@@ -55,4 +55,5 @@ def output_error(code: str, message: str, fmt: OutputFormat) -> None:
         sys.stderr.write(err.model_dump_json() + "\n")
     else:
         sys.stderr.write(f"Error: {message}\n")
+    sys.stderr.flush()
     raise typer.Exit(1)

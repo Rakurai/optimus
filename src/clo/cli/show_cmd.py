@@ -18,21 +18,22 @@ from clo.cli.app import (
 )
 from clo.cli.constraint_render import constraint_lines
 from clo.core.git_ops import GitError, get_commit_diff, get_experiment_log
-from clo.core.plugin_context import NoBranchesError, find_latest_experiment_branch
+from clo.core.plugin_context import PluginError, resolve_run_branch
 
 
 @app.command()
 def show(
     experiment_id: Annotated[str, typer.Argument(help="Experiment ID (e.g., exp-001)")],
     plugin_dir: PluginDirOption = "",
+    run: Annotated[str | None, typer.Option(help="Run id to read (default: latest run)")] = None,
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Show one experiment's full details + diff."""
+    """Show one experiment's full details + diff, from the latest run or the one named by --run."""
     base = Path(get_plugin_dir(plugin_dir))
 
     try:
-        branch = find_latest_experiment_branch(base)
-    except NoBranchesError as e:
+        branch = resolve_run_branch(base, run)
+    except PluginError as e:
         output_error(e.code, e.message, output)
         return
 
