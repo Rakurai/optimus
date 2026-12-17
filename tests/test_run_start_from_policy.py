@@ -22,6 +22,7 @@ from tests.git_record_support import (
     experiment_branch,
     file_at,
     git,
+    policy_yaml,
     seed_plugin,
     steps,
     tree_files,
@@ -47,9 +48,23 @@ def _move_on(plugin: Plugin) -> None:
     commit_all(plugin, "move on")
 
 
+def _blobs_outside_surfaces(plugin: Plugin, rev: str) -> dict[str, str]:
+    """Path to blob id for every non-surface file, so binary files compare without decoding."""
+    entries = git("ls-tree", "-r", rev, cwd=plugin.repo).splitlines()
+    blobs = {}
+    for entry in entries:
+        meta, path = entry.split("\t", 1)
+        if not path.startswith("surfaces/"):
+            blobs[path] = meta
+    return blobs
+
+
 def _with_source(tmp_path: Path, max_iterations: int = 1) -> tuple[Plugin, str]:
-    plugin = seed_plugin(tmp_path / "p", max_iterations=max_iterations)
+    """The source run uses a one-iteration policy; the plugin's own policy then becomes
+    ``max_iterations`` along with the other changes that move HEAD on."""
+    plugin = seed_plugin(tmp_path / "p", max_iterations=1)
     source = source_run(plugin)
+    (plugin.repo / "clo" / "policy.yaml").write_text(policy_yaml(max_iterations))
     _move_on(plugin)
     return plugin, source
 
@@ -74,9 +89,7 @@ class TestFromReplacesOnlyTheSurface:
             "surfaces/sampler.yaml"
         ]
         assert file_at(plugin, baseline, "plugin/run.py") == MOVED_ON_RUN_PY.strip()
-        outside = [f for f in tree_files(plugin, head) if not f.startswith("surfaces/")]
-        for rel in outside:
-            assert file_at(plugin, baseline, rel) == file_at(plugin, head, rel), rel
+        assert _blobs_outside_surfaces(plugin, baseline) == _blobs_outside_surfaces(plugin, head)
 
     def test_the_baseline_is_the_replaced_surfaces_score_not_the_checkouts(
         self, tmp_path: Path
