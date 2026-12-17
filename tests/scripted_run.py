@@ -72,7 +72,31 @@ class ToolWrite:
     text: str
 
 
-Step = Edit | ToolWrite
+@dataclass(frozen=True)
+class ToolCall:
+    """One tool call. ``{wt}`` in an input value stands for the experiment's worktree."""
+
+    name: str
+    input: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class ToolCalls:
+    """A proposing step made of the listed tool calls, one per model request, in order."""
+
+    calls: tuple[ToolCall, ...]
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    """What the conversation received for one scripted call: ``is_error`` and the result text."""
+
+    call: ToolCall
+    is_error: bool
+    text: str
+
+
+Step = Edit | ToolWrite | ToolCalls
 Steps = Mapping[str, list[Step]]
 
 
@@ -97,6 +121,7 @@ class ScriptedModel:
     stop_on: frozenset[str] = frozenset()
     never_structured: bool = False
     turns: list[Turn] = field(default_factory=list)
+    results: dict[tuple[str, int, int], ToolResult] = field(default_factory=dict)
 
     def active_worktree(self) -> Path:
         (worktree,) = [p for p in (self.repo / ".clo-worktrees").iterdir() if p.is_dir()]
@@ -124,7 +149,11 @@ class ScriptedModel:
         if not after and kind == "evaluation" and self.after_evaluation is not None:
             self._run_edit(self.after_evaluation, worktree)
         stopping = kind == "opening" and exp_id in self.stop_on
-        if not after and step is not None and not isinstance(step, ToolWrite) and not stopping:
+        if isinstance(step, ToolCalls):
+            self._record(exp_id, len(marked), step, worktree, after)
+        in_process = step is not None and not isinstance(step, ToolWrite | ToolCalls)
+        if not after and in_process and not stopping:
+            assert step is not None and not isinstance(step, ToolWrite | ToolCalls)
             self._run_edit(step, worktree)
         if self.never_structured:
             keep_working: Block = {
@@ -134,10 +163,13 @@ class ScriptedModel:
                 "input": {"pattern": "*"},
             }
             return [keep_working], "tool_use"
+        call = None
         if isinstance(step, ToolWrite):
             call = _tool_call(step, worktree, after)
-            if call is not None:
-                return call, "tool_use"
+        elif isinstance(step, ToolCalls) and not stopping:
+            call = _scripted_call(step, worktree, after)
+        if call is not None:
+            return call, "tool_use"
         if _answered(after):
             return [{"type": "text", "text": "done"}], "end_turn"
         reply = self._reply(exp_id, kind, proposing)
@@ -148,6 +180,19 @@ class ScriptedModel:
             "input": reply,
         }
         return [block], "tool_use"
+
+    def _record(
+        self, exp_id: str, ordinal: int, step: ToolCalls, worktree: Path, after: list[Message]
+    ) -> None:
+        """Remember what each scripted call of this turn returned, once its result arrives."""
+        outcomes = _tool_results(after)
+        for index, call in enumerate(step.calls):
+            outcome = outcomes.get(_call_id(index))
+            if outcome is not None:
+                is_error, result_text = outcome
+                self.results[(exp_id, ordinal, index)] = ToolResult(
+                    _resolved(call, worktree), is_error, result_text
+                )
 
     def _step(self, exp_id: str, proposing: int) -> Step:
         steps = self.steps[exp_id]
@@ -166,6 +211,51 @@ class ScriptedModel:
             edit(worktree)
         except KeyboardInterrupt:
             _thread.interrupt_main()
+
+
+Message = dict[str, object]
+CALL_PREFIX = "toolu_stub_call_"
+
+
+def _call_id(index: int) -> str:
+    return f"{CALL_PREFIX}{index}"
+
+
+def _resolved(call: ToolCall, worktree: Path) -> ToolCall:
+    return ToolCall(call.name, {k: v.replace("{wt}", str(worktree)) for k, v in call.input.items()})
+
+
+def _tool_results(after: list[Message]) -> dict[str, tuple[bool, str]]:
+    """``tool_use_id -> (is_error, text)`` for every tool result in the messages."""
+    found: dict[str, tuple[bool, str]] = {}
+    for message in after:
+        content = message["content"]
+        if message["role"] != "user" or not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
+                continue
+            body = block.get("content", "")
+            if isinstance(body, list):
+                body = "\n".join(str(b.get("text", "")) for b in body if isinstance(b, dict))
+            found[str(block["tool_use_id"])] = (bool(block.get("is_error")), str(body))
+    return found
+
+
+def _scripted_call(step: ToolCalls, worktree: Path, after: list[Message]) -> list[Block] | None:
+    """The next call of a :class:`ToolCalls` step, or ``None`` once every call has been made."""
+    made = [u for u in _tool_uses(after) if str(u["id"]).startswith(CALL_PREFIX)]
+    if len(made) >= len(step.calls):
+        return None
+    call = _resolved(step.calls[len(made)], worktree)
+    return [
+        {
+            "type": "tool_use",
+            "id": _call_id(len(made)),
+            "name": call.name,
+            "input": dict(call.input),
+        }
+    ]
 
 
 def _messages(body: Body) -> list[dict[str, object]]:
@@ -244,6 +334,12 @@ class ScriptedRun:
     @property
     def turns(self) -> list[Turn]:
         return self.model.turns
+
+    def tool_results(self, exp_id: str, ordinal: int = 1) -> list[ToolResult]:
+        """What the conversation received for each :class:`ToolCalls` call made on the turn with
+        this ordinal (1 is the opening turn), in call order."""
+        found = {k[2]: v for k, v in self.model.results.items() if k[:2] == (exp_id, ordinal)}
+        return [found[i] for i in sorted(found)]
 
     def turns_of(self, exp_id: str) -> list[Turn]:
         return [t for t in self.model.turns if t.experiment_id == exp_id]
