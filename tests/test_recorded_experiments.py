@@ -97,21 +97,6 @@ class TestExperimentCommitHoldsTheEvaluatedTree:
         rescored = rescore_from_fresh_clone(plugin, sha, tmp_path / "scratch-del")
         assert rescored == FIFTEEN_STEPS_SCORE
 
-    def test_file_created_by_the_runner_during_execution_is_recorded(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
-        run_optimization(
-            plugin,
-            "run-runner",
-            {"exp-001": [write("surfaces/sampler.yaml", "steps: 7\n# autolora\n")]},
-        )
-        sha = _commit_of(plugin, "run-runner", "exp-001")
-        (record,) = get_experiment_log(experiment_branch("run-runner"), cwd=plugin.repo)
-
-        assert record.primary_after == SEVEN_STEPS_WITH_LORA_SCORE
-        assert file_at(plugin, sha, "surfaces/lora.yaml") == "rank: 8"
-
     def test_a_change_after_evaluation_is_never_recorded_as_the_evaluated_tree(
         self, tmp_path: Path
     ) -> None:

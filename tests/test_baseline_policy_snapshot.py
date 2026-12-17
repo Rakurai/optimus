@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from clo.core.git_ops import get_experiment_log
+from tests import measured_workload as wl
 from tests.git_record_support import (
     RUNNER,
     Plugin,
@@ -233,3 +234,58 @@ class TestTheSourceChangingDuringTheBaselineChangesNothingRecorded:
 
 def plugin_policy(tmp_path: Path) -> Path:
     return tmp_path / "p" / "plugin-repo" / "clo" / "policy.yaml"
+
+
+class TestEveryCandidateExecutionGetsTheSelectedBytes:
+    """#105 R4. The same snapshot reaches every candidate execution, not only the baseline.
+
+    The first candidate execution of ``exp-001`` rewrites the policy file it was handed and then
+    fails, so the experiment repairs and executes again. Whatever the platform did to the file it
+    was given, the next execution (and the next experiment) must still be handed the bytes the run
+    selected, and the recorded baseline and the experiment commits must still hold them.
+    """
+
+    @pytest.mark.parametrize("kind", ["dirty-default", "explicit"])
+    def test_a_policy_file_rewritten_by_the_platform_does_not_reach_a_later_execution(
+        self, tmp_path: Path, kind: str
+    ) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=COMMITTED_ITERATIONS)
+        workload = wl.install(
+            plugin,
+            tmp_path / "ledger.log",
+            {"runner": {"exp:1": [wl.overwrite_policy(CHANGED_DURING_BASELINE)]}},
+        )
+        (plugin.repo / "clo" / "policy.yaml").write_text(DIRTY_DEFAULT)
+        explicit = tmp_path / "explicit.yaml"
+        explicit.write_text(EXPLICIT)
+        selected, args, experiments = (
+            (EXPLICIT, ["--policy", str(explicit)], ["exp-001"])
+            if kind == "explicit"
+            else (DIRTY_DEFAULT, [], ["exp-001", "exp-002"])
+        )
+        script = {"exp-001": [steps(0), steps(7)], "exp-002": [steps(6)]}
+
+        done = optimize_cli(plugin, script, "--run-id", "run-c", *args)
+
+        assert done.exit_code == 0, done.stderr
+        assert [r["policy"] for r in workload.executions()] == [selected] * (len(experiments) + 1)
+        assert _baseline_policy(plugin, "run-c") == selected
+        records = get_experiment_log(experiment_branch("run-c"), cwd=plugin.repo)
+        assert [r.experiment_id for r in records] == experiments
+        for record in records:
+            assert file_at(plugin, record.commit_sha, "clo/policy.yaml") + "\n" == selected
+        source = explicit if kind == "explicit" else plugin.repo / "clo" / "policy.yaml"
+        assert source.read_text() == selected
+
+    def test_the_approved_edit_in_git_is_the_workload_the_final_execution_read(
+        self, tmp_path: Path
+    ) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
+        workload = wl.install(plugin, tmp_path / "ledger.log")
+
+        done = optimize_cli(plugin, {"exp-001": [steps(0), steps(7)]}, "--run-id", "run-w")
+
+        assert done.exit_code == 0, done.stderr
+        (record,) = get_experiment_log(experiment_branch("run-w"), cwd=plugin.repo)
+        final = workload.executions()[-1]
+        assert final["sampler"] == file_at(plugin, record.commit_sha, "surfaces/sampler.yaml") + "\n"
