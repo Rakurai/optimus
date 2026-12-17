@@ -35,7 +35,9 @@ _Working design record for [issue #57](https://github.com/Rakurai/optimus/issues
 
 ## Task order
 
-1. Foundation: dependency, policy settings, adapter contract. 2. Release seam. (1 and 2 are independent.) 3. Conversation driver with the endpoint and audit seams (after 1 and 2). 4. Conversation iteration and the `RunConfig` switch (after 3). 5. Move the loop-driven tests to the scripted conversation (after 4). 6. Switch `clo optimize` and retire the old-only tests (after 5). 7. Documentation (after 6).
+Task numbers below are the design's; the issues are #58 to #64 in the same order.
+
+1. [#58](https://github.com/Rakurai/optimus/issues/58) Foundation: dependency, policy settings, adapter contract. 2. [#59](https://github.com/Rakurai/optimus/issues/59) Release seam. (1 and 2 are independent.) 3. [#60](https://github.com/Rakurai/optimus/issues/60) Conversation driver with the endpoint and audit seams (after 1 and 2). 4. [#61](https://github.com/Rakurai/optimus/issues/61) Conversation iteration and the `RunConfig` switch (after 3). 5. [#62](https://github.com/Rakurai/optimus/issues/62) Move the loop-driven tests to the scripted conversation (after 4). 6. [#63](https://github.com/Rakurai/optimus/issues/63) Switch `clo optimize` and retire the old-only tests (after 5). 7. [#64](https://github.com/Rakurai/optimus/issues/64) Documentation (after 6).
 
 ## Test migration
 
