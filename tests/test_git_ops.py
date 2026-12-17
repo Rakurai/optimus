@@ -21,6 +21,7 @@ from clo.core.git_ops import (
     generate_run_id,
     get_commit_diff,
     get_diff_stat,
+    get_diff_text,
     get_experiment_log,
     get_head_sha,
     get_raw_experiment_commits,
@@ -61,6 +62,51 @@ class TestDiff:
         baseline = get_head_sha(cwd=git_repo)
         changed = get_diff_stat(cwd=git_repo, baseline=baseline)
         assert changed == []
+
+    @pytest.mark.parametrize("ignored", [False, True])
+    def test_artifacts_never_enter_the_object_database_while_the_diff_is_taken(
+        self, git_repo: Path, ignored: bool
+    ) -> None:
+        import subprocess
+
+        def run(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+            return subprocess.run(
+                ["git", *args], cwd=git_repo, input=stdin, capture_output=True, check=False
+            )
+
+        if ignored:
+            (git_repo / ".gitignore").write_text("clo/traces/\nclo/output/\n")
+            add_and_commit("ignore artifacts", cwd=git_repo)
+        (git_repo / "tracked.txt").write_text("old\n")
+        (git_repo / "doomed.txt").write_text("bye\n")
+        add_and_commit("tracked files", cwd=git_repo)
+        baseline = get_head_sha(cwd=git_repo)
+        artifacts = {
+            "clo/traces/t.json": b"TRACE-BYTES-SENTINEL-7A31\n",
+            "clo/output/o.txt": b"OUTPUT-BYTES-SENTINEL-7A31\n",
+        }
+        blobs = []
+        for rel, data in artifacts.items():
+            (git_repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (git_repo / rel).write_bytes(data)
+            blobs.append(run("hash-object", "--stdin", stdin=data).stdout.decode().strip())
+        (git_repo / "tracked.txt").write_text("new\n")
+        (git_repo / "doomed.txt").unlink()
+        (git_repo / "added.txt").write_text("fresh\n")
+        (git_repo / "[literal].txt").write_text("glob\n")
+        run("add", "added.txt")
+        staged_before = run("diff", "--cached", "--name-only").stdout
+
+        changed = get_diff_stat(cwd=git_repo, baseline=baseline)
+        text = get_diff_text(cwd=git_repo, baseline=baseline)
+
+        assert sorted(changed) == ["[literal].txt", "added.txt", "doomed.txt", "tracked.txt"]
+        assert "SENTINEL" not in text
+        for blob in blobs:
+            assert run("cat-file", "-e", blob).returncode != 0
+        assert run("diff", "--cached", "--name-only").stdout == staged_before
+        for rel, data in artifacts.items():
+            assert (git_repo / rel).read_bytes() == data
 
     def test_get_commit_diff(self, git_repo: Path) -> None:
         (git_repo / "file.txt").write_text("content")

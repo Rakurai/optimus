@@ -394,16 +394,28 @@ def _diff_with_added_files(repo: git.Repo, baseline: str | None, *diff_args: str
     """Diff the working tree against ``baseline`` including untracked, non-ignored files.
 
     The worktree's own index is untouched: the working tree is staged into a
-    temporary index, and framework artifacts under ``clo/traces/`` and
-    ``clo/output/`` are left out.
+    temporary index. Framework artifacts under ``clo/traces/`` and ``clo/output/`` are
+    filtered out of the candidate list before anything is staged, so Git never reads or
+    hashes them: no artifact bytes reach the object database, and the index keeps
+    ``HEAD``'s entries for those paths. The candidates are passed as literal pathspecs in
+    a file, which keeps the command short however many files changed.
     """
+    excludes = [f":(exclude,literal){path}" for path in _ARTIFACT_DIRS]
     with (
         tempfile.TemporaryDirectory() as tmp,
         repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
     ):
         repo.git.read_tree("HEAD")
-        repo.git.add("-A", "--", ".")
-        repo.git.reset("-q", "HEAD", "--", *_ARTIFACT_DIRS)
+        candidates = str(
+            repo.git.ls_files(
+                "-z", "--cached", "--others", "--exclude-standard", "--", ".", *excludes
+            )
+        )
+        paths = sorted({p for p in candidates.split("\0") if p})
+        if paths:
+            pathspecs = Path(tmp) / "pathspecs"
+            pathspecs.write_bytes(b"".join(f":(literal){p}".encode() + b"\0" for p in paths))
+            repo.git.add("-A", f"--pathspec-from-file={pathspecs}", "--pathspec-file-nul")
         return str(repo.git.diff("--cached", *diff_args, baseline or "HEAD"))
 
 

@@ -100,6 +100,29 @@ class TestDiscoveryAndPlatformOwnedSettings:
         assert "endpoint" in str(raised.value)
         assert PRIVATE_VALUE not in str(raised.value)
 
+    def test_a_custom_validator_that_echoes_its_input_cannot_leak_it_into_the_diagnostic(
+        self,
+    ) -> None:
+        manifest = _manifest(
+            f"{MODULE}:EchoingSchemaAdapter", platform_config={"endpoint": PRIVATE_VALUE}
+        )
+
+        with pytest.raises(AdapterLoadError) as raised:
+            load_adapter(manifest)
+
+        assert "platform_config" in str(raised.value)
+        assert "endpoint" in str(raised.value)
+        assert PRIVATE_VALUE not in str(raised.value)
+
+    def test_an_unknown_key_the_user_supplied_is_not_relayed_by_name(self) -> None:
+        policy = _policy(platform_policy={PRIVATE_VALUE: 1})
+
+        with pytest.raises(AdapterLoadError) as raised:
+            load_adapter(_manifest(f"{MODULE}:EchoingSchemaAdapter"), policy)
+
+        assert "platform_policy" in str(raised.value)
+        assert PRIVATE_VALUE not in str(raised.value)
+
 
 class TestIncompatibleHooksAreRefusedBeforeAnyWork:
     """R1: a required-role fragment and an obsolete precheck fail clearly; intentionally empty
@@ -131,6 +154,46 @@ class TestIncompatibleHooksAreRefusedBeforeAnyWork:
         assert "ObsoletePrecheck" in message
         assert "proposer_precheck" in message
         assert "check(" in message
+
+    @pytest.mark.parametrize(
+        ("adapter", "signature"),
+        [
+            ("KeywordOnlyRoleFragment", "prompt_fragment(self)"),
+            ("NonCallableFragment", "prompt_fragment(self)"),
+            ("TooManyCheckArguments", "check(self, diff, context)"),
+            ("TooFewCheckArguments", "check(self, diff, context)"),
+            ("NonCallableCheck", "check(self, diff, context)"),
+        ],
+    )
+    def test_a_hook_the_platform_cannot_call_as_published_is_refused(
+        self, adapter: str, signature: str
+    ) -> None:
+        with pytest.raises(AdapterLoadError) as raised:
+            load_adapter(_manifest(f"{MODULE}:{adapter}"))
+
+        assert adapter in str(raised.value)
+        assert signature in str(raised.value)
+
+    def test_hooks_accepting_the_call_through_variadic_parameters_are_accepted(self) -> None:
+        assert load_adapter(_manifest(f"{MODULE}:VariadicHooks")).prompt_fragment() == GUIDANCE
+
+    def test_discovery_never_calls_a_hook(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[str] = []
+
+        def fragment(self: object) -> str:
+            calls.append("fragment")
+            return ""
+
+        def check(self: object, diff: str, context: object) -> list[object]:
+            calls.append("check")
+            return []
+
+        monkeypatch.setattr(ExecutionOnly, "prompt_fragment", fragment, raising=False)
+        monkeypatch.setattr(ExecutionOnly, "check", check, raising=False)
+
+        load_adapter(_manifest(f"{MODULE}:ExecutionOnly"))
+
+        assert calls == []
 
     def test_hooks_that_are_intentionally_empty_are_accepted(self) -> None:
         adapter = load_adapter(_manifest(f"{MODULE}:IntentionallyEmpty"))

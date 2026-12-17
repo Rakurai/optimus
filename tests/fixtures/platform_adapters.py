@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from clo.adapters.base_adapter import BasePlatformAdapter
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
@@ -134,3 +134,66 @@ class ArtifactWatchAdapter(CLISubprocessAdapter):
         if "clo/traces" in diff or "clo/output" in diff:
             return [CheckObjection(severity="high", message=ARTIFACT_LEAK)]
         return []
+
+
+class KeywordOnlyRoleFragment(ExecutionOnly):
+    """A fragment hook whose required argument is keyword-only."""
+
+    def prompt_fragment(self, *, role: str) -> str:  # type: ignore[override]
+        return f"guidance for {role}"
+
+
+class TooManyCheckArguments(ExecutionOnly):
+    """A Check hook that needs a third argument the platform never passes."""
+
+    def check(self, diff: str, context: CheckContext, role: str) -> list[CheckObjection]:  # type: ignore[override]
+        return []
+
+
+class TooFewCheckArguments(ExecutionOnly):
+    """A Check hook that cannot take the context."""
+
+    def check(self, diff: str) -> list[CheckObjection]:  # type: ignore[override]
+        return []
+
+
+class NonCallableFragment(ExecutionOnly):
+    prompt_fragment = "guidance"  # type: ignore[assignment]
+
+
+class NonCallableCheck(ExecutionOnly):
+    check = None  # type: ignore[assignment]
+
+
+class VariadicHooks(ExecutionOnly):
+    """Hooks that accept the platform's call through variadic parameters."""
+
+    def prompt_fragment(self, *args: object, **kwargs: object) -> str:
+        return GUIDANCE
+
+    def check(self, *args: object, **kwargs: object) -> list[CheckObjection]:
+        return []
+
+
+class EchoingSchema(BaseModel):
+    """Custom validators whose text carries the value they reject."""
+
+    endpoint: str = "local"
+
+    @field_validator("endpoint", mode="before")
+    @classmethod
+    def _echo(cls, value: object) -> object:
+        if value != "local":
+            raise ValueError(f"cannot use {value!r}")
+        return value
+
+
+class StrictSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    endpoint: str = "local"
+
+
+class EchoingSchemaAdapter(ExecutionOnly):
+    platform_config_schema = EchoingSchema
+    platform_policy_schema = StrictSchema
