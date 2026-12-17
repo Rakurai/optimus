@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
-from clo.core.abandon_envelope import AbandonedEnvelope, abandon_stage, release_envelope
+from clo.core.abandon_envelope import abandon_stage, release_envelope
 from clo.core.audit import AuditLog
 from clo.core.conversation import HaltKind, TurnFailed
 from clo.core.endpoint import Endpoint, choose_endpoint
@@ -68,47 +68,15 @@ from clo.models.experiment import (
 from clo.models.policy import Policy
 
 
-class TransientHalt(BaseModel):
-    """Typed signal that the chain stopped on transient-retry exhaustion.
-
-    Attached to ``RunResult.halt`` so the CLI seam can dispatch on type
-    rather than string-matching ``stop_reason`` (PRD #17 user story #11).
-    The ``message`` is the underlying transient-error text, surfaced as
-    structured stderr by ``optimize_cmd``.
-    """
-
-    kind: Literal["transient"] = "transient"
-    message: str
-
-
-class RoleHalt(BaseModel):
-    """Typed signal that a Role's schema burnout halted the chain (ADR-0009).
-
-    Symmetric with :class:`TransientHalt` — attached to
-    :attr:`RunResult.halt` so the CLI dispatches on the discriminated
-    union without string-matching ``stop_reason``. Retired with the Role
-    loop: nothing produces it now, and the next task removes it.
-
-    A halt does **not** consume a ``max_abandoned_iterations`` slot —
-    the budget covers recoverable model-output quality failures only,
-    never a Role with no upstream correction signal.
-    """
-
-    kind: Literal["role"] = "role"
-    role: str
-    envelope: AbandonedEnvelope
-
-
 class ObserverHalt(BaseModel):
     """Typed signal that an :class:`IterationObserver` raised, halting the chain.
 
-    Symmetric with :class:`TransientHalt` and :class:`RoleHalt` — attached
-    to :attr:`RunResult.halt` so the CLI dispatches on the discriminated
+    Attached to :attr:`RunResult.halt` so the CLI dispatches on the discriminated
     union without string-matching ``stop_reason``. The observer seam
     (PRD #50 F1) fires synchronously after each commit; if it raises, the
-    chain cannot proceed (the next planning call would see stale meta-layer
+    chain cannot proceed (the next iteration would see stale meta-layer
     state), so we surface the failure as a halt rather than an abandoned
-    slot. Exits with code 2, same path as a transient halt.
+    slot. Exits with code 2, same path as a conversation halt.
     """
 
     kind: Literal["observer"] = "observer"
@@ -129,9 +97,7 @@ class ConversationHalt(BaseModel):
     message: str
 
 
-HaltSignal = Annotated[
-    TransientHalt | RoleHalt | ObserverHalt | ConversationHalt, PydField(discriminator="kind")
-]
+HaltSignal = Annotated[ObserverHalt | ConversationHalt, PydField(discriminator="kind")]
 
 
 def build_record(
@@ -144,12 +110,12 @@ def build_record(
     baseline_metrics: dict[str, float],
     measured_parent: str | None = None,
 ) -> ExperimentRecord:
-    """Construct an :class:`ExperimentRecord` from a workflow terminal (ADR-0010).
+    """Construct an :class:`ExperimentRecord` from an iteration terminal.
 
     Pure function: no git I/O, no commit. The caller stamps ``commit_sha``
     and ``output_subpath`` after committing. Pattern-matches on the three
     terminal types — :class:`SuccessEvalOutput`,
-    :class:`FailureEvalOutput`, :class:`AbandonSignal` — so the workflow's
+    :class:`FailureEvalOutput`, :class:`AbandonSignal` — so the iteration's
     discriminated-union output contract directly drives record shape
     without an intermediate state-bag handoff.
     """
@@ -455,10 +421,8 @@ async def _optimize_async(
     # Set when the run stops on an infrastructure failure the loop cannot recover from.
     abort_message: str | None = None
     turn_failure: TurnFailed | None = None
-    # ADR-0008: the prior iteration's terminal is threaded into the next
-    # iteration via ``IterationInput.prior_terminal``. The planner's
-    # dynamic-prompt builder renders it inline as a "Previous iteration
-    # outcome" section for orientation.
+    # The prior iteration's terminal is threaded into the next iteration via
+    # ``IterationInput.prior_terminal`` (the observer's ``IterationContext`` carries it).
     prior_terminal: IterationTerminal | None = None
 
     while True:
@@ -569,7 +533,7 @@ async def _optimize_async(
             # Marker commit; abandoned iterations do not consume max_iterations.
             # The envelope is the single source of truth for the reason — its
             # discriminator drives the CLO-Abandoned trailer and the progress
-            # log, so workflow and run-loop can never drift on the spelling.
+            # log, so the marker and the log can never drift on the spelling.
             released = record.abandon_envelope
             if released is None:
                 raise ValueError("Abandoned record carried no envelope")

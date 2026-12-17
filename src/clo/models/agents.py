@@ -26,15 +26,6 @@ class ExperimentPlan(BaseModel):
     stop_reason: str | None = None
 
 
-class CommitEnvelope(BaseModel):
-    outcome: Literal["success", "revise"]
-    primary_metric: str
-    primary_after: float | None
-    aggregate_metrics: dict[str, float] = Field(default_factory=dict)
-    success_summary: str | None = None  # populated when outcome == "success"
-    failure_diagnosis: str | None = None  # populated when outcome == "revise"
-
-
 class ProposerResult(BaseModel):
     """Free-text rationale emitted by the patch_proposer agent.
 
