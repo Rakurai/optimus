@@ -2,36 +2,7 @@
 
 _As of 2026-12-17 · [story](story.md) · [approved specification](https://github.com/Rakurai/optimus/blob/04de3b7d89dc04304ceea2b641f5a039ee7d842a/plans/sdk-native-loop/spec.md) · feature branch `feature/sdk-native-loop/main`_
 
-Delivery is a single feature PR, requested by the lead end to end: each slice PR merges into the feature branch after independent review and green checks, without stopping for the lead (the delivery request relaxes the primer's slice merge policy for this feature). Later slices are tentative and each is published only after its predecessor merges.
-
-## Context
-
-The feature moved `clo optimize` from a workflow graph of single-purpose Roles onto one Claude Agent SDK conversation per iteration, and published optimus's adapter contract. The feature branch started from `main` at `ee12097`. The approved specification, with the lead's one correction pinning Python to 3.12 or 3.13, is linked above and was retired from the planning directory when the feature completed. Its approved behavior and acceptance criteria are in the [story](story.md), and the current design is in `docs/architecture.md`. The research that fed the plan is under `plans/research/` and listed below.
-
-## Decisions taken
-
-The lead approved these in the specification. The rationale for the loop's shape is in ADR-0013.
-
-| Decision | Chosen | Why |
-| --- | --- | --- |
-| Conversation shape | One conversation per iteration, with feedback as follow-up turns | It held a standing constraint and repaired from feedback in the live trial, and no repair history has to be assembled. |
-| History access | A released projection in the opening turn and no history tool | It is the smallest code and it passes the release point. A tool can come later. |
-| Permission denial | In-turn feedback that does not count against the Check cap, bounded by the turn limit | A denial leaves nothing on disk, and a cap of 0 would otherwise burn on one denial. |
-| Surface enforcement | Path-scoped allow and deny rules with no shell, then the diff check, and no reliance on a hook | A hook fails open, and rules held in the research cases. |
-| Halt versus abandon | A table of endings, with nothing classified by `subtype` alone | It follows the failure findings. |
-| Constraint mechanism | Eligibility before score | It honors the lead's approval without optimus interpreting the adapter's checks. |
-| Run-start criteria | `--from <rev>` replaces only the surface, `--policy` gives the objective, and the baseline is measured in the run's worktree | It is generic for any caller and removes the shared-checkout baseline that blocks concurrent runs. |
-| Roles | No planner, evaluators, critic or lesson writer, so the one conversation proposes and writes the lesson | A role is added only for a job the evidence shows. |
-
-## Evidence and links
-
-- [Conversation, edits and permissions report](../../../plans/research/conversation-edits-permissions.md) for the single-conversation and path-scoped-rule results.
-- [Failure findings](../../../plans/research/trust-failure-failure-findings.md) for the halt and abandon table and the cap behavior (a cap of 0 gave one attempt and an abandon, a cap of N gave N + 1).
-- [Confidentiality findings](../../../plans/research/trust-failure-confidentiality-findings.md) for the release rule and the lesson.
-- [Structured-output bound findings](../../../plans/research/runtime-evidence-findings.md), [gateway findings](../../../plans/research/runtime-evidence-gateway-findings.md) and the [feature report](../../../plans/research/runtime-evidence-report.md) for the deadline as the only observable bound.
-- [Git-truth findings](../../../plans/research/findings.md) for the evaluated-tree commit (ADR-0012).
-
-## Slices
+_Archived at delivery. Slice instructions and proposals below describe that feature only. Open questions carry no approval._
 
 1. **[Constraints decide eligibility](https://github.com/Rakurai/optimus/issues/42)** · Accepted ([PR #48](https://github.com/Rakurai/optimus/pull/48))
    The evaluation result carries `constraints` and `evidence_ref`, and every consumer of results honors them: commit trailers, `clo history`/`clo show`, measured parent, stop conditions and `clo apply`. It comes first because the spec publishes the result shape first and it runs on the current loop, so a program can build against it before the loop changes. Covers acceptance criterion 1.
@@ -66,8 +37,6 @@ On 2026-12-17 the lead accepted the documented filename limitation for [slice 4,
 - [Slice #42](https://github.com/Rakurai/optimus/issues/42) treats an infeasible experiment as a stall. It cannot reset the counter or meet the target.
 
 ## Open decisions
-
-These stayed unresolved when the feature was delivered, and this archive decides none of them. The `clo apply` policy source, a continued run's objective, the retained `revise` path and the permission boundary against the manifest surface remain open for the project planner.
 
 - **Which policy does `clo apply` use?** It reads the caller's `clo/policy.yaml`, not the run's snapshot, so a run started with `--policy` and a different objective direction would be applied under the wrong one. A: apply under the run's baseline snapshot (the snapshot exists since slice 2). B: keep today's rule. Recommended: A, as a small change in slice 6 or earlier. Nothing in slices 1–3 depends on the answer.
 

@@ -7,7 +7,7 @@ Voice: imperative, rule-based. Audience: expert coding agent.
 
 **Scope**: Applies to projects that expose HTTP APIs via FastAPI. Does not apply to CLI tools or MCP servers that use non-HTTP protocols. For CLI output contracts, see INTERFACES.md § "Response Contract (CLI Seams)".
 
-References: [PATTERNS.md] (depth, seams, fail-fast), [INTERFACES.md] (contracts), [PYDANTIC.md] (models at seams), [SQLMODEL.md] (persistence).
+References: [PATTERNS.md] (depth, seams, fail-fast), [INTERFACES.md] (contracts), [PYDANTIC.md] (models at seams).
 
 ---
 

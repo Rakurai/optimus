@@ -2,10 +2,7 @@
 
 ## Status
 
-Accepted (supersedes the patch-emission pieces of `docs/revision.PRD.md` —
-six agent roles, `has_comparable_output` router, `CLO-Outcome` trailer,
-abandon markers, `post_process` hook, and the two-script plugin contract
-all stand).
+Accepted for direct worktree edits. The superseded patch proposal and its role assignments were historical design inputs.
 
 Amended by ADR-0012: the Check-stage diff also covers untracked added files.
 
