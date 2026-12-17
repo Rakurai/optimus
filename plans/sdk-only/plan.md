@@ -1,22 +1,20 @@
 # Finish the SDK experiment contract
 
-**17 December 2026 · Proposed** · [Story](../../docs/stories/sdk-only/story.md) · [Agreement](spec.md) · [#99](https://github.com/Rakurai/optimus/issues/99)
+**17 December 2026 · In progress** · [Story](../../docs/stories/sdk-only/story.md) · [Agreement](spec.md) · [#99](https://github.com/Rakurai/optimus/issues/99)
 
-Feature branch `feature/sdk-only/main` starts at merged f7dcb8c. Only the offline comparison is active. No implementation slice or interface decision is authorized. Keep the public changes in one coordinated release. The sections below identify the evidence needed before each decision.
+Feature branch `feature/sdk-only/main` starts at merged f7dcb8c. The public changes ship in one coordinated release.
 
 ## 1. How should the conversation get feedback?
 
-**Spike · In progress · Agreement §1**
+**[Spike #100](https://github.com/Rakurai/optimus/issues/100) · Accepted · Agreement §1**
 
-The current driver directs four kinds of turn. The pinned SDK 0.1.48 exposes generic `@tool` and `create_sdk_mcp_server` facilities. Neither establishes a safe evaluation protocol. Before freezing any interfaces, compare directed feedback with an Optimus-owned in-process tool that the model can request. Exclude plugin-provided servers and hooks. Keep the same permissions and authority in both cases.
-
-Use one small offline workload, the bundled CLI, a scripted gateway and the same realistic adapter. Set numerical bounds on elapsed time including runner time, model requests, platform executions and repairs before running. Enforce the request bound at the gateway. Include an objection followed by correction, a failed execution followed by repair, missing and duplicate requests, a post-evaluation edit, a stop, a failed stream and a timeout.
-
-Compare actual platform calls, model requests, released information, committed tree, lesson attribution, visible stop or failure, and production and test code each approach needs end to end. Record which usage, turns and costs the gateway actually reports. A deadline or optional cost field cannot guarantee a request ceiling. Choose the tool only if it removes overall complexity while preserving every guarantee. Otherwise retain directed feedback. Record the findings, costs and decision with the story. Settle adapter imports, reply structure, optional JSON fields and event subscribers with their owners **after** this comparison. Do not keep both paths.
+Keep [directed feedback](../../docs/stories/sdk-only/story.md#feedback-decision). Preserve distinct failure handling for an interrupted stream and a candidate that changes after measurement. Test repairs with ignored trace files present.
 
 ## 2. Prove what reaches the platform
 
-**Tentative · Depends on 1 · Agreement §§2–3**
+**Proposed next · Depends on 1 · Agreement §§2–3**
+
+Start with role-free discovery, opening guidance and Check before execution. Then verify child environments, attempts and input integrity.
 
 Today independent Check admits files the policy excludes. Adapter configuration can be empty while subprocesses still inherit credentials. Check attempts do not distinguish actual executions, and repairs can reuse the same output path.
 
@@ -56,7 +54,6 @@ Recheck the [workflow](../../docs/agents/workflow.md) and current authorization 
 
 ## Decisions to settle before the affected steps
 
-- **Before 2** agree minimum child runtime entries and the credential collision rule with the adapter owner. Confirm the proposed Check cap unit and what to do with an unchanged candidate. Today an empty diff bypasses platform Check and can still score. Prefer avoiding duplicate execution unless remeasurement is intentional. Keep an unchanged score from a real edit.
 - **Before 3** confirm the bounded optimization failure dispositions in §3. Separate malformed or missing evidence from an older record whose facts are recoverable.
 - **Before 4** decide whether a good reply followed by disconnect can be used. Prefer halting before commit when integrity cannot be established. Make cleanup failure visible without leaking paths.
 - **Before 5** agree one layout with platform authors. Prefer explicit runner and evaluator scripts for the built-in path if this removes the hidden protocol. Preserve the independent command. Trace `secrets.provider`, `secrets.redact_in_logs` and discarded top-level `constraints` through consumers. Refuse ineffective execution settings by name after confirming ownership. Avoid blanket unknown-key rejection.

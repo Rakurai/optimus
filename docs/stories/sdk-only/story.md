@@ -1,6 +1,6 @@
 # Show what the SDK experiment actually measured
 
-**Proposed · [#99](https://github.com/Rakurai/optimus/issues/99)** · [Agreement](../../../plans/sdk-only/spec.md) · [Slice plan](../../../plans/sdk-only/plan.md)
+**In progress · [#99](https://github.com/Rakurai/optimus/issues/99)** · [Agreement](../../../plans/sdk-only/spec.md) · [Slice plan](../../../plans/sdk-only/plan.md)
 
 As an engineer returning to a run in a fresh clone, I want to see the change the agent tried, the revision it started from, both sets of measurements and the evidence it left. I can then choose which result to use, even when the next experiment took a different path.
 
@@ -9,3 +9,7 @@ Suppose A met my constraints. B was measured but missed a constraint. C used A a
 As a platform author, I want one set of instructions for giving a Claude Agent SDK conversation guidance, checking its edits and evaluating a candidate. A rejected edit should cost no platform run. If a run needs repair, I want to trace each attempt to its own outputs and see which attempt supplied the result.
 
 Optimus owns enforcement, evidence and automatic comparisons. An agent can explain its hypothesis or lesson. When something fails, the record must distinguish what happened without inventing an explanation or exposing private diagnostics. Existing histories must remain readable.
+
+## Feedback decision
+
+Keep one Claude Agent SDK conversation. Optimus directs Check, execution, evaluation and feedback. In the [offline comparison](https://github.com/Rakurai/optimus/issues/100), letting the model call a feedback tool saved requests on corrections and repairs. It added timer, cancellation and duplicate-call handling. Both approaches still needed independent checks of the measured files and the reply. A stream can end with SDK success and no usable reply.
