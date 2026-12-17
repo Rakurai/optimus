@@ -25,7 +25,6 @@ from clo.core.git_ops import (
 )
 from clo.models.experiment import BaselineRecord, ExperimentRecord
 from clo.models.policy import Policy
-from clo.skills.history_explorer import search_experiments
 
 BRANCH = "clo/experiments/run-test"
 
@@ -554,19 +553,6 @@ class TestDeriveMeasuredParentScore:
 
     def test_none_without_history_or_baseline(self) -> None:
         assert derive_measured_parent_score([], None) is None
-
-
-class TestSearchDisplaysZeroAsAScore:
-    def test_zero_primary_after_is_shown_and_none_is_not(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        records = [_make_record("exp-001", "success", 0.0), _make_record("exp-002", "revise", None)]
-        monkeypatch.setattr(
-            "clo.skills.history_explorer.get_experiment_log", lambda branch, cwd: records
-        )
-        lines = search_experiments("b", ".").splitlines()
-        assert lines[0].startswith("[exp-001] SUCCESS | f1=0.0")
-        assert lines[1].startswith("[exp-002] REVISE | N/A")
 
 
 def _baseline(score: float | None) -> BaselineRecord:

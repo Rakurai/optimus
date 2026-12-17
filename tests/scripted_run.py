@@ -373,12 +373,6 @@ class ScriptedRun:
         return names
 
 
-def _legacy_runner_reached(*_args: object, **_kwargs: object) -> object:
-    """Fail fast when a run reaches the Role runner's client factory instead of the gateway.
-    Remove with ``clo.role_runner`` when the old stack is retired."""
-    raise AssertionError("the legacy Role runner was reached; the loop must use the conversation")
-
-
 @contextmanager
 def scripted_run(
     plugin: Plugin,
@@ -436,8 +430,7 @@ def scripted_run(
     watchdog = threading.Timer(watchdog_seconds, _thread.interrupt_main)
     watchdog.start()
     try:
-        with patch("clo.role_runner.get_openai_client", side_effect=_legacy_runner_reached):
-            yield ScriptedRun(gateway, trap, model)
+        yield ScriptedRun(gateway, trap, model)
     finally:
         watchdog.cancel()
         for key, value in saved.items():

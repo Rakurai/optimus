@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted in substance: the iteration returns a typed terminal and the run loop builds the record, commits it and fires the observers from it, so deterministic finalization stays out of the conversation. The body's workflow, executors, planner and `RoleHalt` are retired (ADR-0013); the iteration is one conversation and returns `SuccessEvalOutput`, `AbandonSignal` or an agent stop. `FailureEvalOutput` stays in the terminal union for records already in history (`docs/architecture.md`, Core and The Iteration).
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by ADR-0013. There are no skills; the conversation uses built-in file tools and learns of prior experiments only from the released projection in its opening turn (`docs/architecture.md`, The Iteration and Seams).
 
 ## Context
 

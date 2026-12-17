@@ -13,7 +13,6 @@ import pytest
 
 from clo.core.git_ops import get_diff_stat, get_diff_text, get_experiment_log
 from clo.models.experiment import RunStatus
-from clo.skills.history_explorer import search_experiments
 from tests.git_record_support import (
     BASELINE_SCORE,
     FIFTEEN_STEPS_SCORE,
@@ -231,18 +230,13 @@ class TestPrimaryBeforeIsTheMeasuredParentsScore:
         assert (second.primary_before, second.primary_after) == (0.3, 0.4)
         assert file_at(plugin, second.commit_sha, "surfaces/sampler.yaml") == "steps: 30"
 
-    def test_after_a_zero_score_the_next_before_is_zero_and_zero_is_displayed(
-        self, plugin: Plugin
-    ) -> None:
+    def test_after_a_zero_score_the_next_before_is_zero(self, plugin: Plugin) -> None:
         run_optimization(plugin, "run-zero", {"exp-001": [steps(40)], "exp-002": [steps(15)]})
         branch = experiment_branch("run-zero")
         first, second = get_experiment_log(branch, cwd=plugin.repo)
 
         assert first.primary_after == 0.0
         assert second.primary_before == 0.0
-        listing = search_experiments(branch, str(plugin.repo))
-        assert "[exp-001] SUCCESS | score=0.0" in listing
-        assert "N/A" not in listing.splitlines()[0]
 
     def test_revise_marker_leaves_the_starting_surface_and_score_intact(
         self, tmp_path: Path
@@ -319,15 +313,6 @@ class TestOnlyTheDeclaredSurfaceIsStaged:
         objects = git("rev-list", "--objects", "--all", cwd=clone)
         assert "clo/output" not in objects
         assert "clo/traces" not in objects
-
-
-class TestZeroIsAScore:
-    def test_search_displays_a_zero_primary_after_as_a_score(self, plugin: Plugin) -> None:
-        branch = legacy_branch(plugin, "run-zero-display", "0.0")
-
-        assert search_experiments(branch, str(plugin.repo)).startswith(
-            "[exp-001] SUCCESS | score=0.0"
-        )
 
 
 class TestBranchWithoutBaselineRecord:
