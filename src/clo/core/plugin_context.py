@@ -77,6 +77,8 @@ class PluginContext:
     paths: PluginPaths
     manifest: Manifest
     policy: Policy | None
+    policy_bytes: bytes | None = None
+    """The exact bytes ``policy`` was parsed from, read once at load time."""
 
     @classmethod
     def load(cls, base: Path, policy_path: Path | None = None) -> PluginContext:
@@ -86,8 +88,8 @@ class PluginContext:
         """
         paths = PluginPaths.from_root(base)
         manifest = _load_manifest(paths.manifest)
-        policy = _load_policy(policy_path if policy_path is not None else paths.policy)
-        return cls(paths=paths, manifest=manifest, policy=policy)
+        policy, policy_bytes = _load_policy(policy_path if policy_path is not None else paths.policy)
+        return cls(paths=paths, manifest=manifest, policy=policy, policy_bytes=policy_bytes)
 
     @classmethod
     def load_manifest_only(cls, base: Path) -> PluginContext:
@@ -106,11 +108,13 @@ def _load_manifest(path: Path) -> Manifest:
         raise InvalidManifestError(path, str(e)) from e
 
 
-def _load_policy(path: Path) -> Policy:
+def _load_policy(path: Path) -> tuple[Policy, bytes]:
+    """Read ``path`` once; return the parsed policy and the bytes it was parsed from."""
     if not path.exists():
         raise PolicyNotFoundError(path)
+    raw = path.read_bytes()
     try:
-        return Policy.model_validate(yaml.safe_load(path.read_text()))
+        return Policy.model_validate(yaml.safe_load(raw.decode())), raw
     except (yaml.YAMLError, ValueError) as e:
         raise InvalidPolicyError(path, str(e)) from e
 
