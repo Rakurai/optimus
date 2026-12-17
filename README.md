@@ -104,11 +104,11 @@ clo apply             # install the best experiment's surface, only if it strict
 | `clo scaffold` | Generate a **new** complete example plugin (code + `clo/` metadata) from scratch |
 | `clo scaffold-check` | Static plugin-scaffold check: manifest, surface, evaluator, secrets |
 | `clo evaluate` | Run evaluator against current plugin state |
-| `clo optimize` | Run the optimization loop |
+| `clo optimize` | Run the optimization loop. Refuses to start while the surface has uncommitted changes (`DIRTY_SURFACE`). `--run-id <id>` names or continues a run; `--from <rev>` starts a new run from the surface at that revision (default `HEAD`); `--policy <file>` starts a new run under that policy file instead of `clo/policy.yaml`. `--from` and `--policy` on an existing run id fail with `RUN_EXISTS` |
 | `clo apply` | Install the best experiment's surface into the working tree when it strictly improves on the baseline; otherwise report that nothing improved and change nothing. Refuses a run branch that has no baseline record |
 | `clo status` | Current run state, best metrics, experiment count |
-| `clo history` | List all experiments on a run's branch |
-| `clo show` | Full details + diff for one experiment |
+| `clo history` | List all experiments on a run's branch; `--run <id>` selects a run (default: the latest), including one still in progress |
+| `clo show` | Full details + diff for one experiment; `--run <id>` selects the run (default: the latest). An unknown run is `RUN_NOT_FOUND` |
 
 All commands support `--output json`. Exit 0 = success with bare typed JSON on stdout; non-zero exit = `CLIError` JSON on stderr; exit code 2 is reserved for halts. See [docs/architecture.md](docs/architecture.md) for the full contract.
 

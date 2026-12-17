@@ -190,6 +190,16 @@ Thin Typer commands. Each command loads the manifest/policy, delegates to core o
 
 **Abandoned diagnostic output.** `clo show <exp>` on an abandoned marker prints, from the marker alone: `Experiment`, `Outcome: abandoned`, `Stage: <abandon_stage>`, `Reason: <CLO-Abandoned reason>`, `Measured parent: <commit sha> (score <primary_before>)` (the sha is printed in full so it can be passed to Git; `Measured parent: not recorded` for a marker written before the diagnostic), and one `Detail:` line built from counts only (proposer attempts and objections by severity; repair attempts; schema retry count). It prints no objection text, model output, diagnosis or diff, for old markers as well, whose stored content is not read back. With `--output json` the object is the `ExperimentRecord` dump plus `diff`; the added keys are `abandon_stage` and `measured_parent`, `primary_metric` and `primary_before` hold the measured parent's score, and `abandon_envelope` is the released envelope. `clo history` prints `[!] <exp>: abandoned at <stage> (<reason>), measured parent <sha7> (<score>) — <detail>` (`measured parent not recorded` for an old marker); its JSON is a list of the same record dump. The `RunResult` printed by `clo optimize --output json` carries the same released records. Old markers stay readable: a marker without `CLO-Measured-Parent` parses with `measured_parent` `None` (JSON `null`) and its stage derived from its reason, and an envelope field the released form lacks takes its default.
 
+**Run start.** `clo optimize` starts a new run from a committed surface and never from the engineer's uncommitted edits.
+- *Dirty surface.* Before anything else, a start (new or continued) refuses when a declared `manifest.surface` path has uncommitted changes (modified, staged or deleted tracked files, and untracked files Git does not ignore). The refusal is `DIRTY_SURFACE` (exit 1) and its `details` carry `paths`, the sorted repo-relative paths; nothing is measured or committed. Edits outside the surface and ignored files do not count.
+- *`--from <rev>`.* A new run starts from the surface as it is at `<rev>` (default `HEAD`): the starting tree is `HEAD`'s tree with every declared surface path replaced by its state at `<rev>`, files `<rev>` lacks removed and files it adds added. A `<rev>` that names no commit is `INVALID_REV` (exit 1).
+- *`--policy <file>`.* A new run takes its policy from this file instead of `clo/policy.yaml`. The baseline is measured under it, and its bytes are stored as `clo/policy.yaml` in the baseline commit's tree, so every candidate worktree, created from the measured parent, carries the policy the run began with.
+- *`RUN_EXISTS`.* `--from` and `--policy` apply only to a new run. Given with a run id whose experiment branch already exists, the command exits 1 with `RUN_EXISTS` and changes nothing; continue such a run without them.
+- *Baseline measurement.* The baseline is measured in a worktree `.clo-worktrees/wt-<run-id>-baseline` created at the starting tree and removed before the first iteration, so the engineer's checkout is neither read for the surface nor written. A start discards a leftover baseline worktree of its own run id, as it does leftover candidate worktrees. The baseline's output directory is `clo/output/<run-id>/baseline`.
+- *Recorded start.* The baseline commit's parent is `HEAD`; its tree is the starting tree plus the policy snapshot. It carries `CLO-From: <sha>`, the full commit `--from` resolved to (`HEAD` when the flag is absent), beside the baseline trailers.
+
+**Reading a named run.** `clo history` and `clo show` accept `--run <run-id>` and default to the latest run without it. The run is found among local `clo/experiments/*` heads and remote-tracking refs (see Git-Backed Experiment Lineage), so a clone that only tracks a run reads it. An unknown run id is `RUN_NOT_FOUND` (exit 1, message `Run not found: <run-id>`). `clo show --run` looks up the experiment within that run, and `NOT_FOUND` names an experiment the run lacks. A run that is still executing reads whole: each experiment or marker is recorded by one atomic ref update, so a read between iterations lists exactly the completed experiments, each as a complete record, and never a partial one.
+
 **Interrupt.** `clo optimize` exits with status 130 when interrupted (Ctrl-C) and writes `Interrupted: the current iteration was discarded and nothing was recorded for it. Continue with: clo optimize --run-id <run-id>` to stderr; with `--output json` stderr carries a `CLIError` with `code: interrupted` and the same message. The command generates the run id up front when none is given so the message can name it. Exit 2 stays reserved for halts, and an interrupt is neither a halt nor an abandon: `RunResult` is not produced.
 
 | Command file | Subcommand |
@@ -433,8 +443,10 @@ Inline citations above point at these ADRs in `docs/adr/`. Quick map for triage:
 ```mermaid
 flowchart TD
     Start([clo optimize]) --> LoadConfig[Load manifest + policy + secrets]
-    LoadConfig --> Baseline["Run baseline evaluation\nadapter.run() + adapter.evaluate()"]
-    Baseline --> RecordBaseline["Record the baseline as the first commit\non clo/experiments/{run-id}"]
+    LoadConfig --> Dirty{"Surface clean?"}
+    Dirty -->|No| Refuse["DIRTY_SURFACE\nnothing measured"]
+    Dirty -->|Yes| Baseline["Run baseline evaluation in\nwt-{run-id}-baseline at the starting tree\nadapter.run() + adapter.evaluate()"]
+    Baseline --> RecordBaseline["Remove the baseline worktree; record the baseline\nas the first commit on clo/experiments/{run-id}\n(CLO-From + policy snapshot)"]
     RecordBaseline --> CheckStop{Stop condition met?}
 
     CheckStop -->|No| CreateWT["Create git worktree\n.clo-worktrees/{exp-id}"]
@@ -500,9 +512,9 @@ gitGraph
 
 **Experiment record.** Each completed experiment is one commit whose tree is the starting tree with the declared surface replaced by the snapshot the adapter evaluated, additions and deletions included. Commits are created by plumbing on the run branch ref (ADR-0012); the primary checkout is never switched to the run branch and nothing is staged outside `manifest.surface`, so run output (`clo/output`), traces and unrelated files cannot enter the record. `evaluation_executor` takes the snapshot right after `adapter.evaluate`; the run loop snapshots the worktree again before committing and aborts the run if the two differ.
 
-**Baseline record.** The first commit on the run branch carries the baseline measurement (`CLO-Baseline: measured`, the primary score and the full metrics block). It is not an experiment: `derive_experiment_log` skips it. A restart reads it instead of measuring again. A run branch without it predates this record and cannot be continued. Known limitation: the baseline is measured in the primary checkout but recorded at its `HEAD`, so uncommitted edits to the surface at the start of a run are measured and not recorded. Start a run from a clean surface.
+**Baseline record.** The first commit on the run branch carries the baseline measurement (`CLO-Baseline: measured`, the primary score and the full metrics block). It is not an experiment: `derive_experiment_log` skips it. A restart reads it instead of measuring again. A run branch without it predates this record and cannot be continued. The baseline is measured in a worktree at the starting tree (see Run start), so what is measured is what is recorded: uncommitted surface edits are refused rather than measured. The baseline commit also stores `CLO-From` and a snapshot of the run's policy.
 
-**Reading a run branch.** `find_latest_experiment_branch` considers local `clo/experiments/*` heads and remote-tracking `refs/remotes/<remote>/clo/experiments/*` refs, so a fresh clone with no local branch works. The latest run is the greatest run id (ids embed a timestamp). A local head wins over a remote-tracking ref of the same run id; among remotes `origin` comes first, then alphabetical. `show` and the search commands share this discovery.
+**Reading a run branch.** `find_latest_experiment_branch` considers local `clo/experiments/*` heads and remote-tracking `refs/remotes/<remote>/clo/experiments/*` refs, so a fresh clone with no local branch works. The latest run is the greatest run id (ids embed a timestamp). A local head wins over a remote-tracking ref of the same run id; among remotes `origin` comes first, then alphabetical. `history`, `show` and the search commands share this discovery; `history` and `show` can also select a run by id with `--run`.
 
 **`clo apply` selection and install.** The baseline is a candidate: `derive_apply_target(history, baseline, policy)` in `experiment_history` returns the best feasible comparable `success` experiment under the objective's direction only when its primary score is strictly better than the baseline's, with no `improvement_epsilon`; when the baseline is infeasible, any feasible best is returned whatever its score. A score of `0.0` is compared as a score. A missing baseline record is a refusal, decided before the working tree is touched. Installing makes each declared `manifest.surface` path equal to the winning commit's tree: files are written from the commit, and files under the surface path that are absent from it are deleted unless Git ignores them. File contents, the executable bit and symlinks follow the commit; a working-tree symlink is replaced, never written through, and a file or directory that blocks a path inside the surface is replaced. An install that fails part-way raises `APPLY_FAILED` naming the paths already written and deleted. Nothing outside the surface is read or written, so run output, traces and the engineer's other edits stay. The manifest and policy come from the working tree being applied to.
 
@@ -534,7 +546,8 @@ Each experiment candidate runs in an isolated git worktree:
 ```
 repo/
 ├── .clo-worktrees/
-│   └── wt-<run-id>-exp-001/  ← isolated copy, detached at the branch tip
+│   ├── wt-<run-id>-baseline/ ← baseline measurement, removed before the first iteration
+│   └── wt-<run-id>-exp-001/  ← isolated copy, detached at the measured parent
 │       ├── plugin/       ← agent writes changes here
 │       └── clo/
 │           └── traces/   ← evaluator dumps traces
@@ -542,7 +555,9 @@ repo/
 └── clo/                  ← plugin metadata
 ```
 
-**Interrupt and restart.** An interrupt (`KeyboardInterrupt`, or cancellation of the loop) during an iteration commits nothing: the experiment commit and the marker are each a single compare-and-swap `update-ref`, so an attempt is either recorded whole or not at all, and an interrupt landing after the commit leaves a completed experiment. The loop removes the attempt's worktree (as for any exit) and its output directory `clo/output/<run-id>/<exp-id>`, then re-raises. It never switches the caller's branch: no production code calls `checkout_branch` or `create_branch` (they remain in `git_ops` for fixtures), and a test scans for it. A start discards what an attempt that never reached a commit can leave, including after a kill that ran no cleanup: the registered worktrees `.clo-worktrees/wt-<run-id>-exp-*` and the output directories `clo/output/<run-id>/exp-*` that no commit names. `cleanup_orphaned_worktrees` still spares the active run id, so the discard is a separate step for the run's own leavings. The next experiment id and its `primary_before` come from the committed history alone, which is why a restart leaves no gap, duplicate or trace. A halt (transient or Role) is unchanged: it returns a `RunResult` with `halt` set and records nothing, and its uncommitted output is discarded at the next start as well.
+The baseline is measured the same way, in `wt-<run-id>-baseline` rather than in the engineer's checkout; the worktree is removed when the measurement ends, including on failure, before the first iteration begins.
+
+**Interrupt and restart.** An interrupt (`KeyboardInterrupt`, or cancellation of the loop) during an iteration commits nothing: the experiment commit and the marker are each a single compare-and-swap `update-ref`, so an attempt is either recorded whole or not at all, and an interrupt landing after the commit leaves a completed experiment. The loop removes the attempt's worktree (as for any exit) and its output directory `clo/output/<run-id>/<exp-id>`, then re-raises. It never switches the caller's branch: no production code calls `checkout_branch` or `create_branch` (they remain in `git_ops` for fixtures), and a test scans for it. A start discards what an attempt that never reached a commit can leave, including after a kill that ran no cleanup: the registered worktrees `.clo-worktrees/wt-<run-id>-exp-*` and `wt-<run-id>-baseline`, and the output directories `clo/output/<run-id>/exp-*` that no commit names. `cleanup_orphaned_worktrees` still spares the active run id, so the discard is a separate step for the run's own leavings. The next experiment id and its `primary_before` come from the committed history alone, which is why a restart leaves no gap, duplicate or trace. A halt (transient or Role) is unchanged: it returns a `RunResult` with `halt` set and records nothing, and its uncommitted output is discarded at the next start as well.
 
 The Check stage's diff covers the worktree's edits against the iteration's baseline ref, including untracked added files and excluding framework artifacts under `clo/traces/` and `clo/output/`.
 
@@ -582,8 +597,9 @@ adapter). Everything else under `clo/` is an adapter convention.
 unconditionally and passes into `adapter.run()` via `ExecutionConfig` —
 adapters inherit these whether they want to or not:
 
-- `policy_path = <plugin>/clo/policy.yaml` — the policy file location is
-  framework-driven (`workflow/executors.py`), not adapter-derived. Adapters
+- `policy_path = <worktree>/clo/policy.yaml` — the policy file location is
+  framework-driven (`workflow/executors.py`), not adapter-derived; in a run
+  started with `--policy` it holds that file's snapshot. Adapters
   that scaffold their own plugin layout MUST keep `policy.yaml` at this
   path. If a future external adapter wants policy elsewhere, this becomes
   an adapter hook.
@@ -635,7 +651,7 @@ does not act on them — every one is additive with a sensible default (issue
 | Reservation | Kind | v1 behavior | Meta-layer use |
 |---|---|---|---|
 | `RunConfig.intent: str \| None` | field | ignored | selects terminal semantics (maximize vs discover vs verify) |
-| `RunConfig.parent_ref: str \| None` | field | ignored — always branches from HEAD | fork a chain from an arbitrary prior experiment commit |
+| `RunConfig.parent_ref: str \| None` | field | ignored — a run starts from `--from` (default `HEAD`) | fork a chain from an arbitrary prior experiment commit |
 | `derive_best_experiment(..., exclude=)` | parameter | default predicate excludes nothing | retraction filtering backed by `refs/notes/clo-retractions` |
 | `CLO-Forked-From` | commit trailer | not written | records the `parent_ref` a forked chain branched from |
 | `refs/notes/clo-retractions` | git-notes namespace | unused | overlay marking a committed experiment as retracted (orthogonal to `outcome`, never a 4th outcome value) |
