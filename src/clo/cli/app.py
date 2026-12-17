@@ -47,12 +47,14 @@ def output_result(data: object, fmt: OutputFormat) -> None:
         sys.stdout.write(str(data) + "\n")
 
 
-def output_error(code: str, message: str, fmt: OutputFormat) -> None:
+def output_error(
+    code: str, message: str, fmt: OutputFormat, details: dict[str, object] | None = None
+) -> None:
     from clo.models.cli import CLIError
 
     if fmt == OutputFormat.json:
-        err = CLIError(code=code, message=message)
-        sys.stderr.write(err.model_dump_json() + "\n")
+        err = CLIError(code=code, message=message, details=details)
+        typer.echo(err.model_dump_json(), err=True)
     else:
-        sys.stderr.write(f"Error: {message}\n")
+        typer.echo(f"Error: {message}", err=True)
     raise typer.Exit(1)
