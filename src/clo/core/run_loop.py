@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -292,55 +293,55 @@ def _resolve_baseline(
         )
 
     adapter = config.adapter
+    source_policy = config.policy_path or config.plugin_ctx.paths.policy
+    policy_bytes = source_policy.read_bytes()
     discard_run_worktrees(repo_path, run_id)
     head = get_head_sha(cwd=repo_path)
     from_sha = resolve_commit(config.from_rev or "HEAD", cwd=repo_path)
     if from_sha is None:
         raise ValueError(f"Revision {config.from_rev!r} names no commit")
     start, _ = starting_tree_commit(manifest.surface, rev=from_sha, parent=head, cwd=repo_path)
-    with worktree_context(repo_path, start, baseline_worktree_name(run_id)) as worktree:
-        worktree_policy = worktree / "clo" / "policy.yaml"
-        if config.policy_path is not None:
-            exec_policy = config.policy_path
-        elif worktree_policy.exists():
-            exec_policy = worktree_policy
-        else:
-            exec_policy = config.plugin_ctx.paths.policy
-        exec_config = ExecutionConfig(
-            policy_path=exec_policy,
-            trace_dir=worktree / "clo" / "traces",
-            output_dir=repo_path / "clo" / "output" / run_id / "baseline",
-            env=plugin_env,
+    with tempfile.TemporaryDirectory(prefix="clo-policy-") as snapshot_dir:
+        snapshot = Path(snapshot_dir) / "policy.yaml"
+        snapshot.write_bytes(policy_bytes)
+        with worktree_context(repo_path, start, baseline_worktree_name(run_id)) as worktree:
+            exec_config = ExecutionConfig(
+                policy_path=snapshot,
+                trace_dir=worktree / "clo" / "traces",
+                output_dir=repo_path / "clo" / "output" / run_id / "baseline",
+                env=plugin_env,
+            )
+            runner_output = adapter.run(worktree, manifest, exec_config)
+            baseline_eval = adapter.evaluate(runner_output, worktree, manifest)
+        progress.emit(
+            ProgressEvent(
+                run_id=run_id,
+                phase="baseline",
+                message=f"Baseline evaluation: metrics={baseline_eval.aggregate_metrics}",
+            )
         )
-        runner_output = adapter.run(worktree, manifest, exec_config)
-        baseline_eval = adapter.evaluate(runner_output, worktree, manifest)
-    progress.emit(
-        ProgressEvent(
+        if not baseline_eval.aggregate_metrics:
+            return RunResult(
+                run_id=run_id,
+                status=RunStatus.aborted,
+                stop_reason="Baseline evaluation returned no metrics",
+            )
+        # The runner may have rewritten its own copy; record the bytes it was given.
+        snapshot.write_bytes(policy_bytes)
+        commit_baseline(
             run_id=run_id,
-            phase="baseline",
-            message=f"Baseline evaluation: metrics={baseline_eval.aggregate_metrics}",
+            primary_metric=primary_metric,
+            metrics=baseline_eval.aggregate_metrics,
+            constraints=baseline_eval.constraints,
+            evidence_ref=baseline_eval.evidence_ref,
+            start=start,
+            parent=head,
+            from_sha=from_sha,
+            policy_path=snapshot,
+            policy_snapshot_as="clo/policy.yaml",
+            branch=branch,
+            cwd=repo_path,
         )
-    )
-    if not baseline_eval.aggregate_metrics:
-        return RunResult(
-            run_id=run_id,
-            status=RunStatus.aborted,
-            stop_reason="Baseline evaluation returned no metrics",
-        )
-    commit_baseline(
-        run_id=run_id,
-        primary_metric=primary_metric,
-        metrics=baseline_eval.aggregate_metrics,
-        constraints=baseline_eval.constraints,
-        evidence_ref=baseline_eval.evidence_ref,
-        start=start,
-        parent=head,
-        from_sha=from_sha,
-        policy_path=config.policy_path or config.plugin_ctx.paths.policy,
-        policy_snapshot_as="clo/policy.yaml",
-        branch=branch,
-        cwd=repo_path,
-    )
     return derive_baseline(get_raw_experiment_commits(branch, cwd=repo_path)), baseline_eval
 
 
