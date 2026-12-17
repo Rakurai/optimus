@@ -8,49 +8,49 @@ Canonical terms used across `clo` (the Closed-Loop Plugin Optimizer). Use these 
 
 **Opening turn.** The first message of a conversation. It carries the goal, the surface, the measured parent's released result, a released projection of prior experiments and the adapter's `prompt_fragment`. The conversation has no history tool.
 
-**Proposal.** The structured reply that ends the first turn, either a hypothesis or a stop decision. A stop decision ends the iteration before any edit is evaluated and stops the run with `stop_reason: agent_stop`.
+**Proposal.** The structured reply that ends the first turn, either a hypothesis or a stop decision. A stop decision ends the iteration before any edit is evaluated and stops the run.
 
 **Lesson.** The structured reply to the final turn, written after the loop sends the released evaluation result. It is committed with the experiment.
 
 **Release.** The one function every piece of feedback a conversation receives passes through. It decides what the conversation may see. Check objections, the runner failure description, the evaluation result and the history projection all pass it. The adapter's `details` never do.
 
-**Audit.** The one hook every model call passes through. It records run, experiment, conversation role, endpoint name, outcome and duration, never content. The record belongs to the run's output and is never committed.
+**Audit.** The one hook every conversation turn passes through. It appends a content-free record of the turn's identifiers, outcome and duration. The record belongs to the run's output and is never committed.
 
-**Endpoint.** The one function that chooses a conversation's base URL, model, credential source and configuration directory from the conversation's role and the policy's `optimizer` settings.
+**Endpoint.** The one function that chooses a conversation's base URL, model and credential from the conversation's role and the policy's `optimizer` settings.
 
-**Check stage.** The loop's inspection of the candidate diff after each turn that edits the candidate. It runs the framework floor (surface compliance and syntax, non-suppressible) and then the adapter's `check`. It returns acceptance or a list of objections. A rejection goes back through release as a follow-up turn in the same conversation. It is distinct from `clo scaffold-check`, the adapter's static plugin-scaffold check.
+**Check stage.** The loop's inspection of the candidate diff after each turn that edits the candidate. It runs the framework floor, which the adapter cannot suppress, and then the adapter's `check`. It returns acceptance or a list of objections, and a rejection goes back through release as a follow-up turn in the same conversation. It is distinct from `clo scaffold-check`, the adapter's static plugin-scaffold check.
 
-**Check retry.** A follow-up turn that carries the Check stage's objections. It counts against `policy.stop_conditions.proposer_check_retry_cap`, and exhausting the cap abandons the iteration with reason `proposer_check_burnout`. A permission-rule denial of a tool call is in-turn feedback and does not count.
+**Check retry.** A follow-up turn that carries the Check stage's objections. Retries are bounded by `proposer_check_retry_cap`, and a denied tool call is not one.
 
-**Repair turn.** A follow-up turn that carries the adapter's runner-failure description after `adapter.run` produced no comparable output. It counts against `repair_attempts_cap`, and exhausting the cap abandons the iteration with reason `repair_burnout`.
+**Repair turn.** A follow-up turn that carries the adapter's runner-failure description after `adapter.run` produced no comparable output. Repair turns are bounded by `repair_attempts_cap`.
 
 **Turn bound.** The wall-clock deadline (`turn_deadline_seconds`) and the SDK turn limit (`turn_max_turns`) that policy sets for every turn.
 
-**Terminal.** The typed message that ends an iteration. The loop produces `SuccessEvalOutput`, which becomes a recorded experiment, and `AbandonSignal`, which becomes an abandoned marker. `FailureEvalOutput` (outcome `revise`) is reader vocabulary for records already in history, and the loop never produces it. The run loop builds the `ExperimentRecord` and commit from the terminal.
+**Terminal.** The typed message that ends an iteration. `SuccessEvalOutput` becomes a recorded experiment and `AbandonSignal` becomes an abandoned marker. `FailureEvalOutput` (outcome `revise`) is reader vocabulary for records already in history, and the loop never produces it.
 
-**Halt.** A classified ending that stops the run with exit 2 and a structured stderr payload on `RunResult.halt`. Nothing is recorded for the attempt and no abandoned slot is consumed. A raising iteration observer also halts the run (observer halt). A halt is distinct from an abandon and from an interrupt.
+**Halt.** A classified infrastructure ending that stops the run with a structured error and the typed `RunResult.halt`. Nothing is recorded for the attempt. A raising iteration observer also halts the run (observer halt). A halt is distinct from an abandon and from an interrupt.
 
-**Halt kind.** What ended a turn without a valid structured reply when the ending is not a malformed reply. The kinds are `api_error`, `authentication_failed`, `deadline_exceeded`, `interrupted_stream` and `unclassified`. Classification reads the result's `subtype`, `is_error`, the application's own cancel state and the tree, never `subtype` alone.
+**Halt kind.** The name of what ended a turn when the ending is neither a valid reply nor a malformed one. Classification reads the result's `subtype`, `is_error`, the assistant message's error and the application's own cancel state, never `subtype` alone.
 
-**Abandon.** An iteration that cannot produce a comparable experiment by its own caps or replies. It is recorded as `CLO-Outcome: abandoned` with a marker commit, the chain continues and the slot counts against `max_abandoned_iterations`. Infrastructure failure never abandons.
+**Abandon.** An iteration that cannot produce a comparable experiment by its own caps or replies. It is recorded as a marker commit with `CLO-Outcome: abandoned`, and the run continues. Infrastructure failure never abandons.
 
-**Abandon reason.** Why an iteration was abandoned. The loop writes `proposer_malformed`, `lesson_malformed`, `proposer_check_burnout` and `repair_burnout`. Markers in history may also carry `planner_malformed`, `success_evaluator_malformed` or `failure_evaluator_malformed`, which readers still parse.
+**Abandon reason.** Why an iteration was abandoned, written as the `CLO-Abandoned` trailer. Reasons from the earlier workflow-graph loop remain readable.
 
-**Abandon stage.** Where an abandoned iteration stopped. It is derived from the reason and never stored. The loop's reasons give `propose`, `check`, `evaluate_success` (the lesson turn) and `repair`. Readers also derive `plan` and `evaluate_failure` for older markers.
+**Abandon stage.** Where an abandoned iteration stopped. It is derived from the reason and never stored.
 
-**Interrupt.** The engineer stops a running `clo optimize` with Ctrl-C. It is neither a halt nor an abandon. The command exits 130, produces no `RunResult`, records nothing for the attempt and consumes no slot. The attempt's worktree and output are discarded, and a restart with the same run id continues from the last completed experiment.
+**Interrupt.** The engineer stops a running `clo optimize` with Ctrl-C. It is neither a halt nor an abandon. The attempt is discarded and a restart with the same run id continues from the last completed experiment.
 
 ## Experiment record
 
-**Experiment.** One commit on a run branch with outcome `success`, `revise` or `abandoned`. The loop writes `success` and `abandoned`. `revise` is reader vocabulary for earlier records.
+**Experiment.** One commit on a run branch with an outcome of `success`, `revise` or `abandoned`. `revise` is reader vocabulary for earlier records.
 
 **Evaluated tree.** The declared-surface snapshot the adapter scored, taken right after `adapter.evaluate`. A success experiment's commit holds exactly this surface.
 
-**Measured parent.** The most recent feasible `success` experiment, or the baseline when none exists. Its tree is the next iteration's starting tree and its score is the next `primary_before`. A comparable regression and a score of `0.0` are carried forward. An infeasible result is not.
+**Measured parent.** The experiment, or the baseline, whose tree and score the next iteration starts from. It is the most recent feasible `success`, else the baseline.
 
-**Constraint.** A named required condition an adapter reports with an evaluation, with status `passed`, `failed` or `unverified`. The adapter defines what a name means and how it is judged. `clo` carries and honors the status and never interprets the condition. A name is a non-empty token of letters, digits, `_`, `.` and `-`. A constraint is distinct from the deprecated policy `constraints` field and from `SurfaceConstraints`, which restrict what the conversation may edit and say nothing about evaluation results.
+**Constraint.** A named required condition an adapter reports with an evaluation. The adapter defines what a name means and how it is judged, and `clo` carries the status without interpreting the condition. A constraint is distinct from the deprecated policy `constraints` field and from `SurfaceConstraints`, which restrict what the conversation may edit and say nothing about evaluation results.
 
-**Feasible.** A result, experiment or baseline is feasible when every constraint is `passed`, and when it has no constraints. `failed` and `unverified` are both infeasible. Constraints decide eligibility before score. An infeasible experiment is still a completed, comparable experiment committed with its metrics, but it is never a measured parent, a candidate for best or for `clo apply`, or progress toward a stop condition, whatever its score.
+**Feasible.** A result, experiment or baseline is feasible when every constraint it reports passed, or when it reports none. An infeasible experiment is still a completed, comparable experiment, but it is ineligible wherever a score decides something, whatever its score.
 
 **Evidence reference.** `evidence_ref`, an opaque, adapter-owned, single-line pointer to fuller evidence for an evaluation. `clo` records and shows it and never reads behind it.
 
