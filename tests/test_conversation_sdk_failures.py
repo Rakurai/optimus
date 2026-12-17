@@ -481,7 +481,8 @@ class TestAHaltedRunContinuesWithTheSameSlot:
         ending = _play(tmp_path, "query", _process_error, 1)
         assert isinstance(ending.finished().halt, ConversationHalt)
 
-        with scripted_run(ending.plugin, {"exp-001": [steps(7)]}, watchdog_seconds=WATCHDOG):
+        script = {"exp-001": [steps(7)], "exp-002": [steps(5)]}
+        with scripted_run(ending.plugin, script, watchdog_seconds=WATCHDOG):
             result = optimize_api(ending.plugin, RUN)
 
         records = get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo)
