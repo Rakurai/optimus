@@ -25,7 +25,7 @@ See [docs/architecture.md](docs/architecture.md) for diagrams and detailed layer
 - Python 3.12+
 - [uv](https://docs.astral.sh/uv/)
 - Git
-- A model endpoint, either Azure OpenAI (via `AZURE_AI_PROJECT_ENDPOINT` + `az login`) or any OpenAI-compatible server such as a LiteLLM proxy or Ollama (via `OPENAI_BASE_URL` + `OPENAI_API_KEY`; the policy's deployment name is then the model name the server serves). Azure wins when both are set.
+- A model endpoint for `clo optimize`'s experimenter conversation: an Anthropic-compatible API reachable with the credential in the environment variable named by `optimizer.api_key_env` (default `ANTHROPIC_API_KEY`). See [Optimizer settings](#optimizer-settings).
 
 ## Installation
 
@@ -95,6 +95,47 @@ clo optimize          # run the optimization loop
 clo status            # see best experiment and metrics
 clo apply             # install the best experiment's surface, only if it strictly beats the baseline
 ```
+
+## Optimizer settings
+
+`clo optimize` runs each iteration as one conversation with a model, which edits the candidate worktree with file tools. The `optimizer` section of `clo/policy.yaml` selects the endpoint and bounds each turn. Every key is optional:
+
+```yaml
+optimizer:
+  base_url: null              # endpoint URL; falls back to ANTHROPIC_BASE_URL, then the provider default
+  model: null                 # model name; null leaves the choice to the endpoint's default
+  api_key_env: ANTHROPIC_API_KEY
+  config_dir: null            # parent for each conversation's scratch directory; null uses the system temp dir
+  endpoint_name: default      # label written to the audit log
+  hosted: false
+  turn_max_turns: 30
+  turn_deadline_seconds: 900
+```
+
+- **Credential.** Export the variable named by `api_key_env` before running `clo optimize`. If it is unset or empty the command fails with `ENDPOINT_UNCONFIGURED` before any iteration starts. The key reaches only the conversation's child process; it is never written to the audit log or to a commit.
+- **Hosted configuration.** `hosted: true` is not supported in this release; `clo optimize` refuses it with `ENDPOINT_UNSUPPORTED`. Leave it `false`.
+- **Turn bounds.** `turn_max_turns` caps the model's agentic steps within one turn (default 30). `turn_deadline_seconds` (default 900) is validated and recorded with the conversation, but this release does not yet cut a turn off when it elapses. Both must be positive integers.
+- **Scratch configuration.** Each conversation gets a fresh scratch configuration directory (under `config_dir` when set) that is removed when the conversation closes, so nothing from your own Claude configuration leaks in.
+
+### The audit log
+
+Each run appends one JSON line per model call (one conversation turn) to `clo/output/<run-id>/audit.jsonl`:
+
+| Field | Meaning |
+|-------|---------|
+| `run_id` | the run |
+| `experiment_id` | the iteration's experiment |
+| `role` | `experimenter` |
+| `endpoint` | the `endpoint_name` setting |
+| `outcome` | `completed`, `failed` or `cancelled` |
+| `duration_seconds` | wall-clock time of the call |
+
+The log holds identifiers, outcome and timing only, never prompt, response or file content. It lives under `clo/output/`, which is never committed.
+
+### Ending a run from the conversation
+
+- **`agent_stop`.** When the model replies that no further change is worth trying, the run ends cleanly with stop reason `agent_stop`. That iteration records nothing and does not count as abandoned.
+- **A turn without a reply.** If a turn ends without a valid structured reply (the turn limit is hit, the call errors, or the reply is malformed), `clo optimize` halts with exit code 2 and error code `conversation_halt`. Nothing is recorded for that iteration and it does not consume a `max_abandoned_iterations` slot. Continue with `clo optimize --run-id <id>`.
 
 ## CLI reference
 
