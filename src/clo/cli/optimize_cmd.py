@@ -105,6 +105,7 @@ def optimize_cmd(
         from clo.core.run_loop import RoleHalt as _RoleHaltSignal
 
         halt = result.halt
+        details: dict[str, object] | None = None
         if isinstance(halt, _RoleHaltSignal):
             code = "role_halt"
             message = (
@@ -113,7 +114,8 @@ def optimize_cmd(
             )
         elif isinstance(halt, _ConversationHaltSignal):
             code = "conversation_halt"
-            message = halt.message
+            message = f"{halt.message} (halt kind: {halt.halt_kind})"
+            details = {"halt_kind": halt.halt_kind}
         elif isinstance(halt, _ObserverHaltSignal):
             code = "observer_halt"
             message = halt.message
@@ -123,7 +125,7 @@ def optimize_cmd(
         if output == OutputFormat.json:
             from clo.models.cli import CLIError
 
-            err = CLIError(code=code, message=message)
+            err = CLIError(code=code, message=message, details=details)
             typer.echo(err.model_dump_json(), err=True)
         else:
             typer.echo(f"Error: {code}: {message}", err=True)

@@ -27,8 +27,9 @@ import _thread
 import json
 import os
 import re
+import subprocess
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,7 +44,8 @@ from clo.core.git_ops import add_and_commit
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, RunResult, optimize
 from tests.git_record_support import Edit, Plugin
-from tests.stub_gateway import Block, Body, EgressTrap, StubGateway
+from clo.messages import IterationObserver
+from tests.stub_gateway import Block, Body, EgressTrap, Fault, StubGateway
 
 SYNTHETIC_KEY = "stub-key-not-a-secret"
 DEFAULT_HYPOTHESIS = "scripted hypothesis"
@@ -120,6 +122,7 @@ class ScriptedModel:
     lessons: Mapping[str, str] = field(default_factory=dict)
     stop_on: frozenset[str] = frozenset()
     never_structured: bool = False
+    plain_text: bool = False
     turns: list[Turn] = field(default_factory=list)
     results: dict[tuple[str, int, int], ToolResult] = field(default_factory=dict)
 
@@ -155,6 +158,8 @@ class ScriptedModel:
         if not after and in_process and not stopping:
             assert step is not None and not isinstance(step, ToolWrite | ToolCalls)
             self._run_edit(step, worktree)
+        if self.plain_text:
+            return [{"type": "text", "text": "Nothing more to add."}], "end_turn"
         if self.never_structured:
             keep_working: Block = {
                 "type": "tool_use",
@@ -386,6 +391,8 @@ def scripted_run(
     never_structured: bool = False,
     env: Mapping[str, str] | None = None,
     watchdog_seconds: float = 120,
+    fault: Fault | None = None,
+    plain_text: bool = False,
 ) -> Iterator[ScriptedRun]:
     """Point ``clo`` at a stub gateway that plays ``steps``, with the process environment a
     developer's shell may have and the egress trap in place. ``env`` adds variables (for example a
@@ -393,7 +400,11 @@ def scripted_run(
 
     With ``never_structured`` the model keeps calling a file tool and never returns its structured
     output, so only the SDK turn limit ends it. A watchdog interrupts a run that outlives
-    ``watchdog_seconds`` so a defect shows as a failure and not as a hung suite."""
+    ``watchdog_seconds`` so a defect shows as a failure and not as a hung suite.
+
+    ``fault`` makes the gateway fail main requests instead of answering them (an HTTP status, a
+    stall, a stream cut). With ``plain_text`` the model answers every request with plain text and
+    never calls the structured-output tool, which the CLI re-prompts without pause."""
     model = ScriptedModel(
         plugin.repo,
         steps,
@@ -402,8 +413,9 @@ def scripted_run(
         lessons or {},
         stop_on,
         never_structured,
+        plain_text,
     )
-    gateway = StubGateway(model.respond)
+    gateway = StubGateway(model.respond, fault, _thread.interrupt_main)
     trap = EgressTrap()
     gateway.start()
     trap.start()
@@ -461,7 +473,23 @@ def append_policy(plugin: Plugin, text: str) -> None:
     add_and_commit("adjust policy", cwd=plugin.repo)
 
 
-def optimize_api(plugin: Plugin, run_id: str) -> RunResult:
+def child_pids() -> set[str]:
+    """Process ids of this process's direct children (the SDK starts its CLI as one)."""
+    done = subprocess.run(
+        ["ps", "-eo", "pid=,ppid=,command="], capture_output=True, text=True, check=False
+    )
+    found: set[str] = set()
+    for line in done.stdout.splitlines():
+        pid, _, rest = line.strip().partition(" ")
+        parent, _, command = rest.strip().partition(" ")
+        if parent == str(os.getpid()) and "_bundled/claude" in command:
+            found.add(pid)
+    return found
+
+
+def optimize_api(
+    plugin: Plugin, run_id: str, observers: Sequence[IterationObserver] = ()
+) -> RunResult:
     """``optimize`` through the Python API on the conversation loop, inside a surrounding
     :func:`scripted_run`."""
     ctx = PluginContext.load(plugin.repo)
@@ -470,4 +498,4 @@ def optimize_api(plugin: Plugin, run_id: str) -> RunResult:
         adapter=load_adapter(ctx.manifest, ctx.policy),
         run_id=run_id,
     )
-    return optimize(config)
+    return optimize(config, iteration_observers=observers)

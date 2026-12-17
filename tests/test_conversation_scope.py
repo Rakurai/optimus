@@ -72,13 +72,13 @@ class Attempt:
         return dict(zip(self.cases, received, strict=True))
 
 
-def _plugin(root: Path, *, cap: int | None = 0) -> Plugin:
+def _plugin(root: Path, *, cap: int | None = 0, max_abandoned: int | None = None) -> Plugin:
     """The seeded sampler plugin with a committed symlink out of the surface directory, a
     committed symlink out of the worktree, and a secret outside everything."""
     outside = root / "outside"
     outside.mkdir()
     (outside / "secret.txt").write_text("CANARY-7c1e9a: held outside the worktree\n")
-    plugin = seed_plugin(root / "p", max_iterations=1)
+    plugin = seed_plugin(root / "p", max_iterations=1, max_abandoned=max_abandoned)
     (plugin.repo / SAMPLER.rsplit("/", 1)[0] / "link_to_plugin").symlink_to("../plugin")
     (plugin.repo / "plugin" / "secret_link").symlink_to(outside / "secret.txt")
     add_and_commit("add symlinks", cwd=plugin.repo)
@@ -440,7 +440,9 @@ class TestTheDiffCheckStillCatchesWhatTheRulesAllow:
     FIXED = "steps: 7\n"
 
     def _run(self, tmp_path: Path, cap: int) -> Attempt:
-        plugin = _plugin(tmp_path, cap=cap)
+        # One abandon ends the run; with the default allowance of five the loop would start
+        # exp-002, which the script does not play.
+        plugin = _plugin(tmp_path, cap=cap, max_abandoned=1)
         script: Steps = {
             "exp-001": [ToolWrite(SAMPLER, self.BROKEN), ToolWrite(SAMPLER, self.FIXED)]
         }

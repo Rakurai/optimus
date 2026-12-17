@@ -12,16 +12,27 @@ worktree and writes to the surface, so any other tool call is denied inside the 
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import logging
+import os
 import shutil
+import signal
 import tempfile
 import time
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from importlib import resources
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
-from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, PermissionMode, ResultMessage
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    PermissionMode,
+    ResultMessage,
+)
 from pydantic import ValidationError
 
 from clo.core.audit import AuditLog, Outcome
@@ -32,21 +43,62 @@ from clo.models.conversation import TurnReply
 from clo.models.manifest import SurfaceEntry
 from clo.models.policy import OptimizerConfig
 
+log = logging.getLogger(__name__)
+
 ROLE = "experimenter"
+DISCONNECT_GRACE_SECONDS = 5.0
 FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
 # The bundled CLI accepts "dontAsk" and the SDK passes the string through, but the SDK's
 # ``PermissionMode`` type does not list it.
 DONT_ASK = cast("PermissionMode", "dontAsk")
 
 
+HaltKind = Literal[
+    "api_error",
+    "authentication_failed",
+    "deadline_exceeded",
+    "interrupted_stream",
+    "unclassified",
+]
+
+
 class TurnFailed(Exception):  # noqa: N818 - the name is fixed by the design
     """A turn did not end in a valid structured reply. ``subtype`` is the SDK result subtype
-    (or ``structured_output_invalid`` / ``no_result``)."""
+    (or ``structured_output_invalid`` / ``no_result``).
 
-    def __init__(self, subtype: str, is_error: bool) -> None:
+    ``halt_kind`` is ``None`` when the reply is missing or malformed, which the iteration
+    abandons; otherwise it names the ending that halts the run.
+    """
+
+    def __init__(self, subtype: str, is_error: bool, halt_kind: HaltKind | None = None) -> None:
         super().__init__(f"turn ended without a structured reply: {subtype}")
         self.subtype = subtype
         self.is_error = is_error
+        self.halt_kind = halt_kind
+
+
+def _classify(subtype: str, is_error: bool, assistant_error: str | None) -> HaltKind | None:
+    """Classify a turn ending that carries no valid reply, never from ``subtype`` alone."""
+    if is_error:
+        return "authentication_failed" if assistant_error == "authentication_failed" else "api_error"
+    if subtype == "error_during_execution":
+        return "interrupted_stream"
+    if subtype in ("success", "error_max_turns"):
+        return None
+    return "unclassified"
+
+
+def _end_child(client: object) -> None:
+    """Kill the CLI child at once. The SDK's own close sends SIGTERM and then waits without a
+    bound, and a CLI stalled on a model call can outlast that wait by minutes. A client without
+    a subprocess transport (a test double) has nothing to end."""
+    transport = getattr(client, "_transport", None)
+    process = getattr(transport, "_process", None)
+    pid = getattr(process, "pid", None)
+    if not isinstance(pid, int) or getattr(process, "returncode", 0) is not None:
+        return
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.kill(pid, signal.SIGKILL)
 
 
 class Conversation:
@@ -65,7 +117,7 @@ class Conversation:
         self._audit = audit
         self._experiment_id = experiment_id
         self._endpoint_name = endpoint_name
-        self.deadline_seconds = deadline_seconds  # stored; enforced in slice 5
+        self.deadline_seconds = deadline_seconds
 
     async def send(self, turn: Released) -> TurnReply:
         """Send one released turn and return its validated structured reply."""
@@ -73,33 +125,55 @@ class Conversation:
         outcome: Outcome = "cancelled"
         try:
             try:
-                reply = await self._exchange(turn)
+                async with asyncio.timeout(self.deadline_seconds):
+                    reply = await self._exchange(turn)
+            except TimeoutError:
+                outcome = "failed"
+                _end_child(self._client)
+                raise TurnFailed("deadline_exceeded", False, "deadline_exceeded") from None
             except Exception:
                 outcome = "failed"
+                _end_child(self._client)
+                raise
+            except BaseException:
+                _end_child(self._client)
                 raise
             outcome = "completed"
             return reply
         finally:
+            self._append_audit(outcome, time.monotonic() - started, in_flight=outcome != "completed")
+
+    def _append_audit(self, outcome: Outcome, seconds: float, *, in_flight: bool) -> None:
+        """Record the turn. A failed append never replaces the cancellation or failure in flight."""
+        try:
             self._audit.append(
                 experiment_id=self._experiment_id,
                 role=ROLE,
                 endpoint=self._endpoint_name,
                 outcome=outcome,
-                duration_seconds=time.monotonic() - started,
+                duration_seconds=seconds,
             )
+        except Exception:
+            if not in_flight:
+                raise
+            log.exception("the audit log could not record a %s turn", outcome)
 
     async def _exchange(self, turn: Released) -> TurnReply:
         await self._client.query(turn.text)
+        assistant_error: str | None = None
         async for message in self._client.receive_response():
+            if isinstance(message, AssistantMessage) and message.error:
+                assistant_error = str(message.error)
             if not isinstance(message, ResultMessage):
                 continue
             if message.subtype != "success" or message.is_error:
-                raise TurnFailed(message.subtype, message.is_error)
+                kind = _classify(message.subtype, message.is_error, assistant_error)
+                raise TurnFailed(message.subtype, message.is_error, kind)
             try:
                 return TurnReply.model_validate(message.structured_output)
             except ValidationError as exc:
                 raise TurnFailed("structured_output_invalid", False) from exc
-        raise TurnFailed("no_result", True)
+        raise TurnFailed("no_result", True, "unclassified")
 
 
 def _system_prompt() -> str:
@@ -156,6 +230,11 @@ async def open_conversation(
     finally:
         try:
             if client is not None:
-                await client.disconnect()
+                try:
+                    async with asyncio.timeout(DISCONNECT_GRACE_SECONDS):
+                        await client.disconnect()
+                except TimeoutError:
+                    _end_child(client)
+                    log.warning("the CLI did not close within the grace period; killed it")
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
