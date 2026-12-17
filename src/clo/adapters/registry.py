@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 from importlib.metadata import entry_points
 
 from pydantic import BaseModel
@@ -44,13 +45,39 @@ def _load_entry_point(name: str) -> PlatformAdapter:
     return cls()  # type: ignore[no-any-return]
 
 
+def _refuse_incompatible_hooks(adapter: PlatformAdapter) -> None:
+    """Reject, before any work, a hook shaped for the retired role-based contract."""
+    name = type(adapter).__name__
+    fragment = getattr(adapter, "prompt_fragment", None)
+    if callable(fragment):
+        required = [
+            p
+            for p in inspect.signature(fragment).parameters.values()
+            if p.default is p.empty and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+        ]
+        if required:
+            raise AdapterLoadError(
+                f"Adapter '{name}' is incompatible: prompt_fragment must be callable as "
+                "prompt_fragment(self) with no role argument. Remove the extra parameter."
+            )
+    if hasattr(adapter, "proposer_precheck"):
+        raise AdapterLoadError(
+            f"Adapter '{name}' is incompatible: it defines the retired proposer_precheck hook, "
+            "which is never called. Move its logic into check(self, diff, context) and "
+            "remove proposer_precheck."
+        )
+
+
 def _validate_schema(schema: type[BaseModel] | None, data: object | None, label: str) -> None:
     if schema is None or data is None:
         return
     try:
         schema.model_validate(data)
     except PydanticValidationError as e:
-        raise AdapterLoadError(f"Invalid {label}: {e}") from e
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}" for err in e.errors()
+        )
+        raise AdapterLoadError(f"Invalid {label}: {problems}") from None
 
 
 def load_adapter(manifest: Manifest, policy: Policy | None = None) -> PlatformAdapter:
@@ -75,6 +102,7 @@ def load_adapter(manifest: Manifest, policy: Policy | None = None) -> PlatformAd
     else:
         adapter = _load_entry_point(platform)
 
+    _refuse_incompatible_hooks(adapter)
     _validate_schema(
         adapter.platform_config_schema,
         manifest.platform_config,

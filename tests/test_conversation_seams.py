@@ -216,7 +216,7 @@ class TestEveryPieceOfFeedbackPassesTheReleaseFunction:
         todo = both(steps(5), write("surfaces/note.yaml", "# TODO: tune cfg\n"))
         script = {
             "exp-001": [todo, both(delete("surfaces/note.yaml"), steps(0)), steps(7)],
-            "exp-002": [steps(7)],
+            "exp-002": [steps(6)],
         }
 
         with scripted_run(plugin, script) as run:

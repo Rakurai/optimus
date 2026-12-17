@@ -1,8 +1,9 @@
-"""Models for the conversation loop: the structured reply and the adapter Check context."""
+"""Models for the conversation loop: the structured reply and the adapter Check types."""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -22,6 +23,16 @@ class TurnReply(BaseModel):
     hypothesis: str = ""
     stop: bool = False
     lesson: str = ""
+
+
+class CheckObjection(BaseModel):
+    """One objection to a candidate, from the framework or an adapter's ``check``.
+
+    Every severity blocks execution; ``severity`` and ``message`` are the whole value.
+    """
+
+    severity: Literal["high", "medium", "low"]
+    message: str
 
 
 class CheckContext(BaseModel):

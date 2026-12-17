@@ -183,8 +183,8 @@ The experimenter's system prompt and one template per turn kind (`opening`, `che
 | `has_comparable_output(output) -> bool` | Whether the run produced output `evaluate` can score. `True` goes to evaluation; `False` starts a repair turn (or abandons when `repair_attempts_cap` is exhausted). Platform-specific. |
 | `describe_runner_output(output) -> str` | The platform's account of why a run produced no comparable output. The loop releases it verbatim as the failure description in the `repair` turn. |
 | `evaluate(output, plugin_dir, manifest) -> EvaluationResult` | Score a comparable run. The loop commits `aggregate_metrics`, `constraints` and `evidence_ref` and releases the same three to the conversation. `details` is adapter-private: it is not committed, released or printed. |
-| `check(diff, context) -> list[ProposerCheckObjection]` | The adapter's part of the Check stage. Runs after the framework floor passes, on the unified diff of the candidate against the measured parent (additions and deletions included). `[]` passes; every returned objection (`severity` of `high`, `medium` or `low`, and a `message`) goes back to the conversation as a `check` turn and counts against `proposer_check_retry_cap`. `context` is a `CheckContext`: worktree path, manifest, policy, run id, experiment id and the attempt number. |
-| `prompt_fragment(role=None) -> str` | Platform guidance appended to the opening turn. The loop calls it with no argument; the `role` parameter is kept so an override with that signature still type-checks. |
+| `check(diff, context) -> list[CheckObjection]` | The adapter's part of the Check stage. Runs after the framework floor passes (the effective surface and syntax, and a rejection of a candidate unchanged from the measured parent), on the unified diff of the candidate against the measured parent (additions and deletions included). `[]` passes; every returned objection (`severity` of `high`, `medium` or `low`, and a `message`) goes back to the conversation as a `check` turn and counts against `proposer_check_retry_cap`. `context` is a `CheckContext`: worktree path, manifest, policy, run id, experiment id and the attempt number. |
+| `prompt_fragment() -> str` | Platform guidance appended to the opening turn. It takes no role; the registry refuses an adapter whose hook requires an argument, or that still defines the retired `proposer_precheck`, before any work. |
 
 The protocol also declares two optional class attributes, `platform_config_schema` and `platform_policy_schema`, for the adapter's own `manifest.platform_config` and `policy.platform_policy` sections.
 
@@ -229,7 +229,7 @@ Enforced by `tests/test_layer_boundaries.py` — a violation fails CI:
 
 The package holds only these layers. `core/conversation.py` is the only module that imports `claude_agent_sdk`. Nothing imports the retired workflow-graph, Azure or OpenAI client libraries or the retired in-package model-client and runner modules, and no test patches them by name.
 
-Two consequences worth calling out: `adapters/` cannot import `core/`, so the contract types an adapter needs (`CheckContext`, `ProposerCheckObjection`) live in `models/`; and tests substitute at the SDK boundary (a loopback stub gateway, or a fake client) rather than at a function inside the loop.
+Two consequences worth calling out: `adapters/` cannot import `core/`, so the contract types an adapter needs (`CheckContext`, `CheckObjection`) live in `models/`; and tests substitute at the SDK boundary (a loopback stub gateway, or a fake client) rather than at a function inside the loop.
 
 ---
 
@@ -464,7 +464,7 @@ The exits that end or halt a run are in Bounds and Exits. These conditions compl
 
 | Category | Trigger | Behavior |
 |---|---|---|
-| **Check failure** | A framework-floor objection (surface, syntax) or an `adapter.check` objection, within `proposer_check_retry_cap` | Every objection goes back to the conversation as a `check` turn. On burnout: abandoned marker with `CLO-Abandoned: proposer_check_burnout` (stage `check`) and the released `ProposerCheckBurnoutPayload`: attempt and objection counts, no objection text. |
+| **Check failure** | A framework-floor objection (effective surface, syntax, unchanged candidate) or an `adapter.check` objection, within `proposer_check_retry_cap` | Every objection goes back to the conversation as a `check` turn. On burnout: abandoned marker with `CLO-Abandoned: proposer_check_burnout` (stage `check`) and the released `ProposerCheckBurnoutPayload`: attempt and objection counts, no objection text. |
 | **Execution failure** | The adapter reports no comparable output (runner timeout, non-zero exit, anything `has_comparable_output` rejects) | A `repair` turn carries `describe_runner_output` back to the conversation, up to `repair_attempts_cap` times. On burnout: abandoned marker with `CLO-Abandoned: repair_burnout` (stage `repair`) and the released `RepairBurnoutPayload`: `repair_attempts` and the final `repair_target`, no diagnosis. |
 | **Malformed reply** | A missing or invalid structured reply | Abandoned marker with `CLO-Abandoned: proposer_malformed` or `lesson_malformed` and the released `RoleMalformedPayload`: the reason, no raw output. |
 | **Infrastructure failure** | Git error, disk full, evaluated-snapshot mismatch at commit time | Abort run. Last committed experiment is the recovery point. |

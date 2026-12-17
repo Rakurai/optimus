@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.models.abandon_envelope import ProposerCheckObjection
+from clo.models.conversation import CheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
@@ -29,9 +29,9 @@ class ConversationAdapter(CLISubprocessAdapter):
     def prompt_fragment(self) -> str:
         return FRAGMENT
 
-    def check(self, diff: str, _context: object) -> list[ProposerCheckObjection]:
+    def check(self, diff: str, _context: object) -> list[CheckObjection]:
         if "TODO" in diff:
-            return [ProposerCheckObjection(severity="high", message=OBJECTION)]
+            return [CheckObjection(severity="high", message=OBJECTION)]
         return []
 
     def describe_runner_output(self, output: RunnerOutput) -> str:
@@ -68,7 +68,7 @@ class ContractOnlyAdapter:
     ) -> EvaluationResult:
         return self._inner.evaluate(output, plugin_dir, manifest)
 
-    def check(self, diff: str, context: object) -> list[ProposerCheckObjection]:
+    def check(self, diff: str, context: object) -> list[CheckObjection]:
         return []
 
     def prompt_fragment(self) -> str:

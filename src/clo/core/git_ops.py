@@ -387,7 +387,7 @@ def get_head_sha(*, cwd: Path) -> str:
     return repo.head.commit.hexsha
 
 
-_ARTIFACT_EXCLUDES = (":(exclude)clo/traces", ":(exclude)clo/output")
+_ARTIFACT_DIRS = ("clo/traces", "clo/output")
 
 
 def _diff_with_added_files(repo: git.Repo, baseline: str | None, *diff_args: str) -> str:
@@ -402,7 +402,8 @@ def _diff_with_added_files(repo: git.Repo, baseline: str | None, *diff_args: str
         repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
     ):
         repo.git.read_tree("HEAD")
-        repo.git.add("-A", "--", ".", *_ARTIFACT_EXCLUDES)
+        repo.git.add("-A", "--", ".")
+        repo.git.reset("-q", "HEAD", "--", *_ARTIFACT_DIRS)
         return str(repo.git.diff("--cached", *diff_args, baseline or "HEAD"))
 
 

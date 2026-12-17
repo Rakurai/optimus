@@ -14,8 +14,7 @@ from pydantic import BaseModel
 
 from clo.adapters.base_adapter import BasePlatformAdapter
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.models.abandon_envelope import ProposerCheckObjection
-from clo.models.conversation import CheckContext
+from clo.models.conversation import CheckContext, CheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
@@ -60,7 +59,7 @@ class WellFormed(ExecutionOnly):
     def prompt_fragment(self) -> str:
         return GUIDANCE
 
-    def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
+    def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
         return []
 
 
@@ -70,7 +69,7 @@ class IntentionallyEmpty(ExecutionOnly):
     def prompt_fragment(self) -> str:
         return ""
 
-    def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
+    def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
         return []
 
 
@@ -101,37 +100,37 @@ class ConfiguredCheck(CLISubprocessAdapter):
     def prompt_fragment(self) -> str:
         return GUIDANCE
 
-    def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
+    def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
         if "TODO" not in diff:
             return []
         temperature = (context.policy.platform_policy or {}).get("temperature")
         endpoint = (context.manifest.platform_config or {}).get("endpoint")
         message = f"SETTINGS TEMP={temperature} ENDPOINT={endpoint}"
-        return [ProposerCheckObjection(severity="high", message=message)]
+        return [CheckObjection(severity="high", message=message)]
 
 
 class SeveritiesAdapter(CLISubprocessAdapter):
     """Objects to ``TODO`` with three severities and to ``NIT`` with a low one alone."""
 
-    def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
-        found: list[ProposerCheckObjection] = []
+    def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
+        found: list[CheckObjection] = []
         if "TODO" in diff:
             found.extend(
                 [
-                    ProposerCheckObjection(severity="high", message=HIGH),
-                    ProposerCheckObjection(severity="medium", message=MEDIUM),
-                    ProposerCheckObjection(severity="low", message=LOW),
+                    CheckObjection(severity="high", message=HIGH),
+                    CheckObjection(severity="medium", message=MEDIUM),
+                    CheckObjection(severity="low", message=LOW),
                 ]
             )
         elif "NIT" in diff:
-            found.append(ProposerCheckObjection(severity="low", message=LOW))
+            found.append(CheckObjection(severity="low", message=LOW))
         return found
 
 
 class ArtifactWatchAdapter(CLISubprocessAdapter):
     """Objects when the diff it is given carries a trace or output file the framework wrote."""
 
-    def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
+    def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
         if "clo/traces" in diff or "clo/output" in diff:
-            return [ProposerCheckObjection(severity="high", message=ARTIFACT_LEAK)]
+            return [CheckObjection(severity="high", message=ARTIFACT_LEAK)]
         return []

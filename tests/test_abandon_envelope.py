@@ -18,7 +18,7 @@ from clo.core.abandon_envelope import (
     read,
     write,
 )
-from clo.models.abandon_envelope import ProposerCheckObjection
+from clo.models.conversation import CheckObjection
 from clo.models.agents import FailureAnalysis
 
 
@@ -37,8 +37,8 @@ class TestRoundTrip:
     def test_proposer_check_burnout(self) -> None:
         original = ProposerCheckBurnoutPayload(
             objections=[
-                ProposerCheckObjection(severity="high", message="freeze-list violation"),
-                ProposerCheckObjection(severity="medium", message="naming drift"),
+                CheckObjection(severity="high", message="freeze-list violation"),
+                CheckObjection(severity="medium", message="naming drift"),
             ],
             llm_prose="Critic still unhappy after 3 attempts.",
             proposer_attempts=3,

@@ -40,7 +40,7 @@ def optimize_cmd(
         output_error(e.code, e.message, output)
         return
 
-    from clo.adapters.registry import load_adapter
+    from clo.adapters.registry import AdapterLoadError, load_adapter
     from clo.core.git_ops import (
         branch_exists,
         experiment_branch_name,
@@ -64,9 +64,14 @@ def optimize_cmd(
         if from_sha is None:
             output_error("INVALID_REV", f"Revision does not name a commit: {from_rev}", output)
             return
+    try:
+        adapter = load_adapter(ctx.manifest, ctx.policy)
+    except AdapterLoadError as e:
+        output_error("ADAPTER_LOAD_FAILED", str(e), output)
+        return
     config = RunConfig(
         plugin_ctx=ctx,
-        adapter=load_adapter(ctx.manifest, ctx.policy),
+        adapter=adapter,
         run_id=effective_run_id,
         json_output=(output == OutputFormat.json),
         from_rev=from_sha,

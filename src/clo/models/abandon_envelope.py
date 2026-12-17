@@ -12,21 +12,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, TypeAdapter
 
 from clo.models.agents import FailureAnalysis
-
-
-class ProposerCheckObjection(BaseModel):
-    """Objection emitted by an adapter's ``check`` method (and by
-    the framework-floor mechanical pre-check rendered through the same shape).
-
-    Schema is intentionally minimal: ``severity`` + ``message``. Platform
-    adapters render any structured detail (frozen-key violations, freeze-list
-    drift, node renumber) into ``message``. ``high`` severity blocks the
-    proposer; medium/low are recorded but do not stop progression.
-    """
-
-    severity: Literal["high", "medium", "low"]
-    message: str
-
+from clo.models.conversation import CheckObjection
 
 AbandonStage = Literal[
     "plan", "propose", "check", "evaluate_success", "evaluate_failure", "repair"
@@ -37,7 +23,7 @@ class ProposerCheckBurnoutPayload(BaseModel):
     """Proposer Role's Check stage exhausted its retry budget."""
 
     reason: Literal["proposer_check_burnout"] = "proposer_check_burnout"
-    objections: list[ProposerCheckObjection] = Field(default_factory=list)
+    objections: list[CheckObjection] = Field(default_factory=list)
     objection_counts: dict[str, int] = Field(default_factory=dict)
     llm_prose: str = ""
     proposer_attempts: int = 0
