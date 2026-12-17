@@ -75,7 +75,7 @@ These terms described the Microsoft Agent Framework arrangement and no longer na
 
 These terms are reserved for the planned meta-layer (multi-branch exploration, Knowledge Graph, causal evidence model) that will sit above optimus. v1 does not use them; they are documented here so optimus vocabulary does not drift onto them and force a rename when the meta-layer lands (issue #55). Prefer the established optimus term in the left column's "distinct from" note.
 
-- **`memory` / `knowledge`** — the future Knowledge Graph. Optimus has no "memory": the planner's research context arrives through tools/skills and the inline `prior_terminal` rendering (ADR-0008). Do not reintroduce "memory" as an optimus concept.
+- **`memory` / `knowledge`** — the future Knowledge Graph. Optimus has no "memory": the conversation learns of prior experiments only from the released projection in its opening turn, and the framework keeps no cross-iteration side-channel (ADR-0013). Do not reintroduce "memory" as an optimus concept.
 - **`verdict`** — the KG's scientific judgment about a finding. Distinct from optimus **`outcome`** (`success` / `revise` / `abandoned`), which is a per-iteration commit fact, not a judgment.
 - **`observation`** — an immutable finding recorded in the KG. Distinct from optimus's per-iteration `ExperimentRecord`.
 - **`exploration vector` / `hypothesis family` / `research program`** — meta-layer branch concepts spanning multiple optimus runs. Optimus reasons about a single branch (a single `run_id`).
