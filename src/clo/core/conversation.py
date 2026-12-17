@@ -5,7 +5,8 @@ client with the endpoint environment and a fresh scratch configuration directory
 every exit (success, failure, cancellation): the SDK child process ends and the scratch directory
 is removed. The client exposes only the file tools, loads no settings, and runs in ``dontAsk``
 mode with permission rules from :mod:`clo.core.permission_scope`: reads are limited to the
-worktree and writes to the surface, so any other tool call is denied inside the turn. :meth:`Conversation.send` is the only way to send a turn; it accepts only
+worktree and writes to the surface, so any other tool call is denied inside the turn.
+:meth:`Conversation.send` is the only way to send a turn; it accepts only
 :class:`~clo.core.release.Released` and passes the audit hook around every turn.
 """
 
@@ -122,7 +123,8 @@ async def open_conversation(
     ``surface`` is the set of entries the conversation may write. Reads stay inside the worktree.
     An empty surface leaves nothing writable.
     """
-    rules = scope_rules(worktree, surface, find_links(worktree))
+    real_worktree = worktree.resolve()
+    rules = scope_rules(real_worktree, surface, find_links(real_worktree))
     parent = optimizer.config_dir
     if parent is not None:
         parent.mkdir(parents=True, exist_ok=True)
