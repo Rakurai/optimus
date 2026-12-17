@@ -119,11 +119,19 @@ class Plugin:
     evaluator_calls: Path
 
     def baseline_evaluations(self) -> int:
-        """Evaluator runs against the primary checkout (the baseline measurement)."""
+        """Evaluator runs outside an experiment worktree: the baseline measurement, wherever the
+        run puts it."""
+        return sum(1 for d in self.evaluated_dirs() if "-exp-" not in d.name)
+
+    def evaluations_in_primary_checkout(self) -> int:
+        """Evaluator runs against the engineer's own checkout."""
+        return sum(1 for d in self.evaluated_dirs() if d.resolve() == self.repo.resolve())
+
+    def evaluated_dirs(self) -> list[Path]:
+        """Every ``--plugin-dir`` the evaluator was run against, in order."""
         if not self.evaluator_calls.exists():
-            return 0
-        lines = self.evaluator_calls.read_text().splitlines()
-        return sum(1 for line in lines if Path(line).resolve() == self.repo.resolve())
+            return []
+        return [Path(line) for line in self.evaluator_calls.read_text().splitlines()]
 
 
 def seed_plugin(
@@ -447,9 +455,12 @@ def caller_state(plugin: Plugin) -> CallerState:
 
 
 def work_on_own_branch(plugin: Plugin, branch: str) -> None:
-    """Put the engineer on their own branch with an uncommitted edit and an untracked note."""
+    """Put the engineer on their own branch with an uncommitted edit and an untracked note.
+
+    The edit is outside the declared surface: an uncommitted surface edit now stops a run.
+    """
     git("checkout", "--quiet", "-b", branch, cwd=plugin.repo)
-    steps(18)(plugin.repo)
+    (plugin.repo / "plugin" / "run.py").write_text("print('engineer edit')\n")
     (plugin.repo / "NOTES.txt").write_text("engineer's scratch notes\n")
 
 
