@@ -142,6 +142,7 @@ async def run_conversation_iteration(
         optimizer=inp.policy.optimizer,
         audit=audit,
         experiment_id=inp.experiment_id,
+        surface=resolve_effective_surface(inp.manifest, inp.policy),
     ) as conversation:
         return await _drive(
             conversation, inp, adapter, stop.proposer_check_retry_cap, stop.repair_attempts_cap
