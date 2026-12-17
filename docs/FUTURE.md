@@ -20,12 +20,11 @@ v1 uses git worktrees for candidate isolation. For untrusted plugins or strict s
 - Each experiment candidate runs in a Docker container instead of a worktree.
 - Network access, filesystem mounts, and resource limits configurable per policy.
 
-## Coding-agent role runners
+## Other coding-agent endpoints
 
-The `RoleRunner` seam (ADR-0006) ships in `src/clo/role_runner.py`; `DefaultRoleRunner` wraps `agent_framework.Agent` and is the default for every Role. Pending integrations layered on top of the seam:
+Each iteration is one Claude Agent SDK conversation against the single endpoint the policy's `optimizer` settings name (`docs/architecture.md`, The Iteration). Future:
 
-- `ClaudeCLIRoleRunner` — shells out to `claude -p`, declares `claude-code:*` harness aliases as supported, bridges Shape-1 `SkillSpec` callables as harness tools.
-- `OllamaRoleRunner` — local-model runner mapping `instructions` / `dynamic_prompt` to `messages[system]` / `messages[user]`.
+- A local-model endpoint reached through SDK-compatible deployment configuration.
 - Thin adapter wrappers for Codex, VS Code, Cursor.
 - Agent Skills wrapping CLI subcommands for use inside coding agents.
 
@@ -51,12 +50,13 @@ Detect when cached evaluation results may be invalid:
 - Flag experiments whose evaluator or dataset changed since evaluation.
 - Recommend re-evaluation for stale experiments.
 
-## Multi-provider LLM support
+## Multi-provider and hosted endpoints
 
-v1 uses Azure OpenAI exclusively. Future:
+`clo optimize` reads one API-key environment variable and refuses `optimizer.hosted: true`. Future:
 
-- Support for other LLM providers (OpenAI direct, Anthropic, local models).
-- Provider-agnostic client interface in `llm.py`.
+- Bedrock, Vertex and token-authenticated credentials.
+- Hosted configuration: a different release rule and audit sink behind the existing release and audit seams (ADR-0013).
+- Endpoint selection per conversation role.
 
 ## `clo package` command
 
@@ -68,28 +68,27 @@ Packaging a plugin after optimization:
 
 ## Richer experiment history queries
 
-Ideas from the original MCP server design that could enhance skills:
+Ideas from the original MCP server design that could enhance the history the opening turn carries:
 
 - Semantic search over experiment history (embedding-based, not just keyword).
-- Context-budgeted composite queries for planner context assembly.
+- Context-budgeted composite queries for assembling the opening turn's history projection.
 - Successful patterns tracking (beyond lessons and failed directions).
 - Branch-level summaries with metric trajectories and "still promising" assessment.
 
 ## Evaluator utilities
 
-- A `per_field` breakdown convention in `EvaluationResult.details`, alongside the existing per-case breakdown, so the failure evaluator can reason about which fields fail.
+- A `per_field` breakdown convention in `EvaluationResult.details`, alongside the existing per-case breakdown, so the evaluation feedback can say which fields fail.
 - A `clo.eval_utils` module shipping `flatten_json` (dot-notation flattening with array index alignment and case-insensitive matching) and `field_level_f1`, lowering the bar for structured-output evaluators.
 
 ## Lean mode
 
-A policy toggle that stops agents reading surface contents and forces them to work from metrics and the failure diagnosis. Trades generality for a smaller token budget.
+A policy toggle that stops the conversation reading surface contents and forces it to work from metrics and the evaluation feedback. Trades generality for a smaller token budget.
 
 ## Auto-generated skills
 
-Skills are hand-written factories closing over iteration context. Deriving skill definitions from interview transcripts through a knowledge graph is a longer-term direction, related to the coding-agent role runners above.
+The conversation uses only the SDK's built-in file tools. Deriving tool or skill definitions from interview transcripts through a knowledge graph is a longer-term direction, related to the other coding-agent endpoints above.
 
 ## Additional platform adapters
 
-- Microsoft Agent Framework native adapter.
 - Container-based adapter for arbitrary runtimes.
 - Adapters for specific plugin frameworks (node-graph media generators, agent-pipeline frameworks, etc.).

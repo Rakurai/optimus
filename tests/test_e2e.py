@@ -117,10 +117,9 @@ class TestGoldenPath:
         assert state.branch == branch
 
     def test_planner_state_stays_in_git(self, tmp_path: Path) -> None:
-        """ADR-0008: the planner receives the prior iteration's outcome inline
-        in its dynamic prompt and reads lineage through ``history_explorer``.
-        The framework writes no side-channel state directory — a multi-iteration
-        run leaves only the experiment commits.
+        """The conversation learns of prior experiments only from the released
+        projection in its opening turn. The framework writes no side-channel
+        state directory — a multi-iteration run leaves only the experiment commits.
         """
         repo = _setup_plugin_repo(tmp_path)
         ctx = PluginContext.load(repo)

@@ -87,8 +87,8 @@ class CompletionReason(StrEnum):
                                (stall/plateau or ``target_score`` reached).
         budget_exhausted     — a budget cap was hit (``max_iterations`` or
                                ``max_abandoned_iterations``).
-        halted               — the chain stopped on an error/burnout
-                               (transient, Role halt, observer failure).
+        halted               — the chain stopped on a halt (a conversation
+                               halt or an observer failure).
         abandoned_externally — a caller set ``RunConfig.cancel_event``.
 
     Reserved (defined, not populated in v1):

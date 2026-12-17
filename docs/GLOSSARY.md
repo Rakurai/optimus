@@ -69,7 +69,7 @@ These terms described the Microsoft Agent Framework arrangement and no longer na
 - **Skill spec, Harness alias, Optimus-executed and Harness-executed skill, Framework Shape-2 trust posture.** The loop exposes no skills. The conversation uses the SDK's built-in file tools under path-scoped permission rules: read and search inside the worktree, write only inside the surface, no shell, no network tools. The diff check in the Check stage is the second line of enforcement; the per-iteration worktree bounds the blast radius.
 - **Instructions vs dynamic prompt, Chain-start lifecycle, Runner context.** Concepts of the Role runner seam.
 - **Role loop, Role-internal vs workflow-external burnout, Schema retry, Transient halt, Role halt.** The state machine and failure categories of the Role arrangement. The exits are the halt kinds and abandon reasons above.
-- **Planner research context, `prior_terminal`.** Recall now arrives as the released projection of prior experiments in the opening turn. `IterationInput.prior_terminal` has no reader.
+- **Planner research context, `prior_terminal`.** Recall now arrives as the released projection of prior experiments in the opening turn. `IterationInput.prior_terminal` carries the previous iteration's terminal into the observer's `IterationContext` only; the conversation does not read it.
 
 ## Reserved terminology (meta-layer)
 

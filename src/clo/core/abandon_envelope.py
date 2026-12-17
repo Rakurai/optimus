@@ -7,8 +7,8 @@ to live alongside the JSON for cheap routing — the JSON carries the
 structured detail that ``clo show``, ``clo history``, and forensic
 tooling consume programmatically.
 
-Transient-error reasons are explicitly **not** part of this union — those
-halt the chain (issue #17) and never produce abandoned commits.
+Infrastructure failures are explicitly **not** part of this union — those
+halt the chain and never produce abandoned commits.
 
 The pydantic schemas live in :mod:`clo.models.abandon_envelope` so that
 ``ExperimentRecord`` (also a model) can carry the typed payload without

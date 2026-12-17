@@ -616,10 +616,10 @@ async def _optimize_async(
 
     if observer_halt_msg is not None or abort_message is not None:
         # An IterationObserver raised after a commit landed (PRD #50 F1): halt
-        # the chain, since the next planning call cannot proceed with stale
-        # meta-layer state (same exit-code-2 posture as a transient halt). Or
-        # the evaluated surface changed after evaluation (ADR-0012): abort with
-        # nothing recorded for that experiment.
+        # the chain, since the next iteration cannot proceed with stale
+        # meta-layer state (exit code 2, like any halt). Or the evaluated
+        # surface changed after evaluation (ADR-0012): abort with nothing
+        # recorded for that experiment.
         halt: HaltSignal | None = None
         if observer_halt_msg is not None:
             abort_message = f"Iteration observer failed: {observer_halt_msg}"
