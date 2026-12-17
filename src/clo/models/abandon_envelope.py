@@ -15,7 +15,7 @@ from clo.models.agents import FailureAnalysis
 
 
 class ProposerCheckObjection(BaseModel):
-    """Objection emitted by an adapter's ``proposer_precheck`` hook (and by
+    """Objection emitted by an adapter's ``check`` method (and by
     the framework-floor mechanical pre-check rendered through the same shape).
 
     Schema is intentionally minimal: ``severity`` + ``message``. Platform

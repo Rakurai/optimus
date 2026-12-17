@@ -123,6 +123,7 @@ class ScriptedModel:
     stop_on: frozenset[str] = frozenset()
     never_structured: bool = False
     plain_text: bool = False
+    invalid_kinds: frozenset[str] = frozenset()
     turns: list[Turn] = field(default_factory=list)
     results: dict[tuple[str, int, int], ToolResult] = field(default_factory=dict)
 
@@ -168,6 +169,14 @@ class ScriptedModel:
                 "input": {"pattern": "*"},
             }
             return [keep_working], "tool_use"
+        if kind in self.invalid_kinds:
+            invalid: Block = {
+                "type": "tool_use",
+                "id": f"toolu_stub_{len(messages):04d}",
+                "name": "StructuredOutput",
+                "input": {"hypothesis": 5, "lesson": 5, "stop": "never"},
+            }
+            return [invalid], "tool_use"
         call = None
         if isinstance(step, ToolWrite):
             call = _tool_call(step, worktree, after)
@@ -387,6 +396,7 @@ def scripted_run(
     watchdog_seconds: float = 120,
     fault: Fault | None = None,
     plain_text: bool = False,
+    invalid_kinds: frozenset[str] = frozenset(),
 ) -> Iterator[ScriptedRun]:
     """Point ``clo`` at a stub gateway that plays ``steps``, with the process environment a
     developer's shell may have and the egress trap in place. ``env`` adds variables (for example a
@@ -398,7 +408,10 @@ def scripted_run(
 
     ``fault`` makes the gateway fail main requests instead of answering them (an HTTP status, a
     stall, a stream cut). With ``plain_text`` the model answers every request with plain text and
-    never calls the structured-output tool, which the CLI re-prompts without pause."""
+    never calls the structured-output tool, which the CLI re-prompts without pause. With
+    ``invalid_kinds`` the model answers a turn of those kinds with a structured output that fails
+    the schema on every call, until the CLI ends the turn with
+    ``error_max_structured_output_retries``."""
     model = ScriptedModel(
         plugin.repo,
         steps,
@@ -408,6 +421,7 @@ def scripted_run(
         stop_on,
         never_structured,
         plain_text,
+        invalid_kinds,
     )
     gateway = StubGateway(model.respond, fault, _thread.interrupt_main)
     trap = EgressTrap()

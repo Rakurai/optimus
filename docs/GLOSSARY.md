@@ -38,7 +38,7 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 **Abandon.** The iteration is recorded as `CLO-Outcome: abandoned`, its marker commit is written, the chain continues and the slot counts against `max_abandoned_iterations`. The loop abandons when the iteration cannot produce a comparable experiment by its own caps or replies, never for an infrastructure failure.
 
-**Abandon reason.** Why an iteration was abandoned. Current reasons: `proposer_malformed` and `lesson_malformed` (a missing or malformed structured reply, including a turn that reaches its turn limit without one), `proposer_check_burnout` and `repair_burnout`. Markers committed by earlier releases may carry `planner_malformed`, `success_evaluator_malformed` or `failure_evaluator_malformed`; they keep parsing.
+**Abandon reason.** Why an iteration was abandoned. Current reasons: `proposer_malformed` and `lesson_malformed` (a missing or malformed structured reply, including a turn that reaches its turn limit or the CLI's structured-output retry limit without one), `proposer_check_burnout` and `repair_burnout`. Markers committed by earlier releases may carry `planner_malformed`, `success_evaluator_malformed` or `failure_evaluator_malformed`; they keep parsing.
 
 **Interrupt.** The engineer stops a running `clo optimize` (Ctrl-C). It is neither a halt nor an abandon: exit 130, no `RunResult` is produced, nothing is committed for the attempt, and the slot is not consumed. The attempt's worktree and output are discarded and a restart with the same run id continues from the last completed experiment. On every exit the conversation's child process is ended and the worktree removed.
 

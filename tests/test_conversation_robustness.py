@@ -116,6 +116,12 @@ CLASSIFIED = [
         "interrupted_stream",
     ),
     ("unknown_subtype", None, _result("error_something_new", is_error=False), "unclassified"),
+    (
+        "structured_output_retry_limit",
+        None,
+        _result("error_max_structured_output_retries", is_error=True),
+        None,
+    ),
     ("turn_limit", None, _result("error_max_turns", is_error=False), None),
     ("no_structured_output", None, _result("success", is_error=False), None),
     ("invalid_structured_output", None, _result("success", is_error=False, structured=5), None),

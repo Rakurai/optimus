@@ -73,6 +73,7 @@ class Scenario:
     optimizer: tuple[str, ...] = ()
     fault: Fault | None = None
     plain_text: bool = False
+    invalid_kinds: frozenset[str] = frozenset()
     never_structured: bool = False
     hypotheses: tuple[str, ...] = ()
     lessons: tuple[str, ...] = ()
@@ -121,6 +122,7 @@ def _play(root: Path, scenario: Scenario, *, iterations: int = 2) -> Ending:
         lessons={"exp-001": scenario.lessons[0]} if scenario.lessons else None,
         never_structured=scenario.never_structured,
         plain_text=scenario.plain_text,
+        invalid_kinds=scenario.invalid_kinds,
         fault=scenario.fault,
         watchdog_seconds=scenario.watchdog,
     ) as run:
@@ -152,6 +154,16 @@ ABANDONS = [
     ),
     Scenario("empty_hypothesis", "proposer_malformed", hypotheses=("",)),
     Scenario("empty_lesson", "lesson_malformed", lessons=("",)),
+    Scenario(
+        "invalid_proposal_until_the_retry_limit",
+        "proposer_malformed",
+        invalid_kinds=frozenset({"opening"}),
+    ),
+    Scenario(
+        "invalid_lesson_until_the_retry_limit",
+        "lesson_malformed",
+        invalid_kinds=frozenset({"evaluation"}),
+    ),
 ]
 
 DEADLINE = ("turn_deadline_seconds: 2",)
