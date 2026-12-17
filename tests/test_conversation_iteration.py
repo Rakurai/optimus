@@ -1,4 +1,4 @@
-"""The conversation iteration through ``optimize(RunConfig(..., iteration="conversation"))``.
+"""The conversation iteration through ``optimize(RunConfig(...))``.
 
 Python-API twins of the acceptance cases in ``tests/test_conversation_loop.py``, on the scripted
 stub gateway of ``tests/scripted_run.py`` with synthetic credentials and the egress trap in place.

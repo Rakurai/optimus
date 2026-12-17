@@ -46,9 +46,7 @@ from clo.core.goal_evaluator import GoalEvaluator, MetricTrajectoryEvaluator, ta
 from clo.core.iteration import AgentStop, run_conversation_iteration
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
-from clo.core.role_spec import RoleHalt as _RoleHaltExc
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
-from clo.llm import TransientCallError
 from clo.messages import (
     AbandonSignal,
     FailureEvalOutput,
@@ -68,7 +66,6 @@ from clo.models.experiment import (
     RunStatus,
 )
 from clo.models.policy import Policy
-from clo.workflow.workflow import run_iteration
 
 
 class TransientHalt(BaseModel):
@@ -256,9 +253,6 @@ class RunConfig:
     # Policy file the run's criteria came from, when not ``clo/policy.yaml``. Its bytes are
     # snapshotted into the baseline commit. Applies to a new run only.
     policy_path: Path | None = None
-    # Transitional switch: ``"conversation"`` runs each iteration as one experimenter
-    # conversation (``core/iteration.py``); ``"workflow"`` is the old workflow graph.
-    iteration: Literal["workflow", "conversation"] = "workflow"
 
 
 def _fire_iteration_observers(
@@ -415,11 +409,8 @@ async def _optimize_async(
     if dirty:
         raise DirtySurfaceError(dirty)
 
-    endpoint: Endpoint | None = None
-    audit: AuditLog | None = None
-    if config.iteration == "conversation":
-        endpoint = choose_endpoint("experimenter", policy.optimizer)
-        audit = AuditLog(repo_path, run_id)
+    endpoint: Endpoint = choose_endpoint("experimenter", policy.optimizer)
+    audit = AuditLog(repo_path, run_id)
 
     progress = ProgressEmitter(json_mode=config.json_output)
 
@@ -516,23 +507,18 @@ async def _optimize_async(
                     prior_terminal=prior_terminal,
                 )
 
-                if endpoint is not None and audit is not None:
-                    conversation_result = await run_conversation_iteration(
-                        iteration_input, endpoint=endpoint, audit=audit
+                conversation_result = await run_conversation_iteration(
+                    iteration_input, endpoint=endpoint, audit=audit
+                )
+                if isinstance(conversation_result, AgentStop):
+                    stop_reason = "agent_stop"
+                    completion_reason = CompletionReason.converged
+                    progress.emit(
+                        ProgressEvent(run_id=run_id, phase="stop", message=f"Stopped: {stop_reason}")
                     )
-                    if isinstance(conversation_result, AgentStop):
-                        stop_reason = "agent_stop"
-                        completion_reason = CompletionReason.converged
-                        progress.emit(
-                            ProgressEvent(
-                                run_id=run_id, phase="stop", message=f"Stopped: {stop_reason}"
-                            )
-                        )
-                        shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
-                        break
-                    terminal: IterationTerminal | None = conversation_result
-                else:
-                    terminal = await run_iteration(iteration_input)
+                    shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
+                    break
+                terminal: IterationTerminal = conversation_result
                 if isinstance(terminal, SuccessEvalOutput):
                     # The evaluated tree must still be the worktree's tree
                     # (ADR-0012): re-snapshot before teardown and compare.
@@ -550,29 +536,6 @@ async def _optimize_async(
             # (``worktree_context``); remove its output and let the interrupt pass.
             shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
             raise
-        except TransientCallError as exc:
-            # Transient infrastructure failure — halt the chain without
-            # consuming an abandoned-iteration slot (PRD #17 Slice 1). The
-            # CLI dispatches on the typed ``halt`` field — never on
-            # ``stop_reason`` text — and exits with code 2.
-            progress.emit(
-                ProgressEvent(
-                    run_id=run_id,
-                    phase="halt",
-                    message=f"Transient LLM failure: {exc}",
-                )
-            )
-            return RunResult(
-                run_id=run_id,
-                status=RunStatus.aborted,
-                stop_reason=str(exc),
-                total_experiments=experiment_count,
-                best_experiment=best_experiment,
-                best_metrics=best_experiment.metrics_after if best_experiment else {},
-                experiments=history,
-                halt=TransientHalt(message=str(exc)),
-                completion_reason=CompletionReason.halted,
-            )
         except TurnFailed as exc:
             # An experimenter turn ended without a structured reply: halt without consuming an
             # abandoned-iteration slot; nothing is recorded for this iteration.
@@ -580,48 +543,9 @@ async def _optimize_async(
             turn_failure = exc
             abort_message = str(exc)
             break
-        except _RoleHaltExc as exc:
-            # A Role with ``schema_burnout="halt"`` (today: the planner)
-            # could not produce parseable structured output across its
-            # retry budget. Symmetric with the transient-halt path —
-            # exits with code 2 and a typed payload, never consumes an
-            # abandoned-iteration slot (ADR-0009).
-            progress.emit(
-                ProgressEvent(
-                    run_id=run_id,
-                    phase="halt",
-                    message=f"Role {exc.role!r} produced no parseable output",
-                )
-            )
-            return RunResult(
-                run_id=run_id,
-                status=RunStatus.aborted,
-                stop_reason=(f"Role {exc.role!r} could not produce valid structured output"),
-                total_experiments=experiment_count,
-                best_experiment=best_experiment,
-                best_metrics=best_experiment.metrics_after if best_experiment else {},
-                experiments=history,
-                halt=RoleHalt(role=exc.role, envelope=exc.envelope),
-                completion_reason=CompletionReason.halted,
-            )
 
-        if terminal is None:
-            stop_reason = "Workflow produced no output"
-            completion_reason = CompletionReason.halted
-            break
-
-        # Track this terminal so the next iteration's planner sees it as
-        # ``prior_terminal`` — rendered inline as a "Previous iteration
-        # outcome" section in the planner's dynamic prompt (ADR-0008).
+        # The next iteration's opening turn is told how this one ended.
         prior_terminal = terminal
-
-        plan = terminal.plan
-        if plan.stop_recommendation:
-            # The planner judged further work unproductive — a convergence
-            # signal from the agent rather than a budget/error stop.
-            stop_reason = plan.stop_reason or "Agent recommended stop"
-            completion_reason = CompletionReason.converged
-            break
 
         output_subpath = f"{run_id}/{exp_id}"
 

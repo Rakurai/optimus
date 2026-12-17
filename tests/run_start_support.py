@@ -1,8 +1,8 @@
 """Driver for the run-start and run-reading tests (slice 2 of the SDK-native loop).
 
 Everything runs through the ``clo`` commands against the seeded plugin from
-``tests/git_record_support.py``; the loop-dependent part (the scripted proposer edits and canned
-Role answers) stays behind that module's ``scripted_roles`` helper, which later slices retire.
+``tests/git_record_support.py``; the scripted proposer edits are played by the stub gateway of
+``tests/scripted_run.py``.
 
 Scores are derived by hand from the evaluator formula documented there.
 """
@@ -23,8 +23,9 @@ from tests.git_record_support import (
     Script,
     git,
     run_optimization,
-    scripted_roles,
 )
+from tests.scripted_run import optimize_cli as scripted_optimize_cli
+from tests.scripted_run import scripted_run
 
 runner = CliRunner(mix_stderr=False)
 
@@ -39,9 +40,9 @@ def optimize_cli(
     *args: str,
     after_evaluation: Edit | None = None,
 ) -> Result:
-    """``clo optimize`` with the scripted Roles, from the plugin directory."""
-    with scripted_roles(plugin, script, after_evaluation=after_evaluation):
-        return runner.invoke(app, ["optimize", "--plugin-dir", str(plugin.repo), *args])
+    """``clo optimize`` on the scripted conversation, from the plugin directory."""
+    with scripted_run(plugin, script, after_evaluation=after_evaluation):
+        return scripted_optimize_cli(plugin, *args)
 
 
 def read_cli(plugin: Plugin, command: str, *args: str, cwd: Path | None = None) -> Result:

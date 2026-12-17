@@ -61,7 +61,6 @@ def _run(repo: Path, ctx: PluginContext, run_id: str) -> RunResult:
         plugin_ctx=ctx,
         adapter=load_adapter(ctx.manifest, ctx.policy),
         run_id=run_id,
-        iteration="conversation",
     )
     plugin = Plugin(repo=repo, evaluator_calls=repo.parent / "evaluator-calls.log")
     steps: dict[str, list[Edit]] = defaultdict(lambda: [_unchanged])

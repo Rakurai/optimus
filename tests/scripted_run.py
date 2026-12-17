@@ -373,6 +373,5 @@ def optimize_api(plugin: Plugin, run_id: str) -> RunResult:
         plugin_ctx=ctx,
         adapter=load_adapter(ctx.manifest, ctx.policy),
         run_id=run_id,
-        iteration="conversation",
     )
     return optimize(config)

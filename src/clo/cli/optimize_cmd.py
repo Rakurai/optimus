@@ -13,6 +13,7 @@ from clo.cli.app import (
     output_error,
     output_result,
 )
+from clo.core.endpoint import EndpointError
 from clo.core.git_ops import DirtySurfaceError
 from clo.core.plugin_context import PluginContext, PluginError
 from clo.core.run_loop import RunConfig, optimize
@@ -77,6 +78,9 @@ def optimize_cmd(
     except DirtySurfaceError as e:
         output_error("DIRTY_SURFACE", str(e), output, {"paths": e.paths})
         return
+    except EndpointError as e:
+        output_error(e.code, e.message, output)
+        return
     except KeyboardInterrupt:
         message = (
             "Interrupted: the current iteration was discarded and nothing was recorded "
@@ -96,6 +100,7 @@ def optimize_cmd(
         # from model-output quality failures (which would surface as
         # ``max_abandoned_iterations reached``). Dispatch on the typed
         # ``halt`` field — no string matching on ``stop_reason``.
+        from clo.core.run_loop import ConversationHalt as _ConversationHaltSignal
         from clo.core.run_loop import ObserverHalt as _ObserverHaltSignal
         from clo.core.run_loop import RoleHalt as _RoleHaltSignal
 
@@ -106,6 +111,9 @@ def optimize_cmd(
                 f"Role {halt.role!r} could not produce valid structured output "
                 f"({halt.envelope.reason})"
             )
+        elif isinstance(halt, _ConversationHaltSignal):
+            code = "conversation_halt"
+            message = halt.message
         elif isinstance(halt, _ObserverHaltSignal):
             code = "observer_halt"
             message = halt.message
