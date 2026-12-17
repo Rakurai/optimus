@@ -1,6 +1,6 @@
 # SDK-native experiment loop
 
-_Story stub from project planning, 2026-12-16. Feature intake expands the behavior and acceptance criteria. The route entry in `plans/roadmap.html` (SDK-native experiment loop) holds the agreed scope and the decisions it awaits._
+_Original planning stub. The [retained plan](plan.md) links the approved specification and records the accepted exception._
 
 ## Outcome
 

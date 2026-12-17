@@ -1,5 +1,7 @@
 # INTERFACES.md — Interface Design at Seams
 
+_General reference material, not canonical for `clo`. It approves nothing for this project. `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` govern._
+
 Applies to all modules exposing interfaces to callers.
 Voice: imperative, rule-based. Audience: expert coding agent.
 Scope: how to design interfaces that maximize depth (leverage for callers, locality for maintainers).

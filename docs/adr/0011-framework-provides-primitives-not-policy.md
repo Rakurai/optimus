@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. The decision holds: the framework ships no memory, transform or trust-policy abstraction for a single consumer. The primitive inventory is retired (`classified_run`, `RoleRunner`, `post_process`, `context_provider`, skills; ADR-0013). Adapters now compose the published contract in `docs/architecture.md` (Adapters) and make any model call of their own through their own client.
+Accepted. The decision holds: the framework ships no memory, transform or trust-policy abstraction for a single consumer. The primitive inventory is retired (`classified_run`, `RoleRunner`, `post_process`, `context_provider`, skills, `prior_terminal` as planner memory; ADR-0013). Adapters now compose the published contract in `docs/architecture.md` (Adapters) and make any model call of their own through their own client. The trust-topology concern now sits behind the endpoint and release seams, which a later hosted feature can change without changing their callers. Read the body as the historical reasoning for declining each abstraction.
 
 ## Context
 

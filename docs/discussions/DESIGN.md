@@ -1,7 +1,6 @@
 # Meta-Layer Design
 
-**Status:** working design notes to guide further planning. Not a specification. Captures the discussion, the research it is grounded in, and the open questions.
-**Companion docs:** `VISION.md` (the north star), `OPTIMUS_V1_LOCK_AUDIT.md` + `OPTIMUS_V1_ADDENDUM.md` (the executor contract this builds on).
+_Working design for a proposed meta-layer. The original executor proposals are unavailable. The companion vision and these notes confer no approval._
 
 ---
 

@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted (implemented with naming variation — see Consequences)
+Accepted. The proposed `git_store.py` name never shipped. Git operations stayed in `git_ops.py`.
+
+The split holds: `git_ops` owns Git plumbing and `experiment_history` owns pure derivation. Parts of the body describe mechanisms that no longer exist. The memory file I/O that `memory.py` carried is gone, because the framework keeps no memory side channel (ADR-0013). `satisfies_constraints(metrics, constraints)` is gone, and eligibility is now the adapter-reported constraint statuses on each result. A result is feasible when every status is `passed`, and the best experiment, the measured parent and `clo apply` consider only feasible results (`docs/architecture.md`, Git-Backed Experiment Lineage). `get_experiment_log` lives in `git_ops`.
 
 ## Context
 

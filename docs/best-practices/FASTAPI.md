@@ -1,11 +1,13 @@
 # FASTAPI.md — HTTP Layer as a Seam
 
+_General reference material, not canonical for `clo`. It approves nothing for this project, and `clo` exposes no HTTP API. `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` govern._
+
 Rules for FastAPI as the HTTP seam between external callers and deep domain modules.
 Voice: imperative, rule-based. Audience: expert coding agent.
 
 **Scope**: Applies to projects that expose HTTP APIs via FastAPI. Does not apply to CLI tools or MCP servers that use non-HTTP protocols. For CLI output contracts, see INTERFACES.md § "Response Contract (CLI Seams)".
 
-References: [PATTERNS.md] (depth, seams, fail-fast), [INTERFACES.md] (contracts), [PYDANTIC.md] (models at seams), [SQLMODEL.md] (persistence).
+References: [PATTERNS.md] (depth, seams, fail-fast), [INTERFACES.md] (contracts), [PYDANTIC.md] (models at seams).
 
 ---
 

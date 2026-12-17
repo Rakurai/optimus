@@ -1,5 +1,7 @@
 # Conversations, edits and permissions: research report
 
+_Status: retained research evidence. It approves nothing and was written before the SDK-native loop shipped. ADR-0013 and `docs/architecture.md` govern the current behavior._
+
 Feature `conversation` (roadmap entry `k-conversation`), branch `feature/conversation/main`, from `main` at `24ecf9d`. Reported 2026-12-15.
 
 Two spikes ran: issue #2 (conversation trace) and issue #4 (permissions and data visibility). Harness, traces and full findings: `plans/conversation/spike-results/` (`findings.md`, `findings-permissions.md`, `traces/`). Reproduce with `uv run python run_spike.py` and `uv run python run_permissions.py` in that directory. `run_spike.py` clears the traces folder, including the permissions traces, so run `run_permissions.py` after it.

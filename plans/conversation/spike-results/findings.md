@@ -1,6 +1,6 @@
 # Spike A findings: can one conversation carry a rejected edit to completion?
 
-Working material for feature `conversation`; it approves nothing. `plans/conversation/spec.md` governs scope, and `d-conversation` stays undecided until the lead decides it.
+Historical research. The scripted trial informed the later decision to use one conversation per iteration. It defines no current requirements.
 
 ## Question and method
 

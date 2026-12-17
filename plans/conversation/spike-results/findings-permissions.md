@@ -1,5 +1,7 @@
 # Spike B findings: permissions and data visibility
 
+Historical research. The accompanying generated traces record what the bundled CLI did during these experiments. They define no current permissions.
+
 Issue: Rakurai/optimus #4. Reproduce with `uv run python run_permissions.py` from this directory. Evidence: `traces/permissions.md` (readable) and `traces/permissions.json` (full).
 
 ## Scope and limits

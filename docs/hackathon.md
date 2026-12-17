@@ -1,5 +1,7 @@
 # Hackathon Review: ISE-Hackathon-BMW-2026 vs. CLO
 
+_Historical background, not canonical. This comparison was written against an earlier arrangement of `clo` (a workflow graph of Roles with skills), so its statements about `clo` internals may no longer hold. It approves nothing. `docs/intent.md`, `docs/architecture.md` and `docs/FUTURE.md` govern._
+
 This document compares the hackathon prototype (Team "Feedback Loop" in
 `ISE-Hackathon-BMW-2026`) against the current CLO implementation to identify
 ideas that were lost, oversimplified, or intentionally generalized during the

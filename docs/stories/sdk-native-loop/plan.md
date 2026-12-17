@@ -2,7 +2,7 @@
 
 _As of 2026-12-17 · [story](story.md) · [approved specification](https://github.com/Rakurai/optimus/blob/04de3b7d89dc04304ceea2b641f5a039ee7d842a/plans/sdk-native-loop/spec.md) · feature branch `feature/sdk-native-loop/main`_
 
-Delivery is a single feature PR, requested by the lead end to end: each slice PR merges into the feature branch after independent review and green checks, without stopping for the lead (the delivery request relaxes the primer's slice merge policy for this feature). Later slices are tentative and each is published only after its predecessor merges.
+_Archived at delivery. Slice instructions and proposals below describe that feature only. Open questions carry no approval._
 
 1. **[Constraints decide eligibility](https://github.com/Rakurai/optimus/issues/42)** · Accepted ([PR #48](https://github.com/Rakurai/optimus/pull/48))
    The evaluation result carries `constraints` and `evidence_ref`, and every consumer of results honors them: commit trailers, `clo history`/`clo show`, measured parent, stop conditions and `clo apply`. It comes first because the spec publishes the result shape first and it runs on the current loop, so a program can build against it before the loop changes. Covers acceptance criterion 1.

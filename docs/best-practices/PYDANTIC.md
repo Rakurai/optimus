@@ -1,9 +1,11 @@
 # PYDANTIC.md — Pydantic v2 as Interface Contracts
 
+_General reference material, not canonical for `clo`. It approves nothing for this project. `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` govern._
+
 Audience: expert coding agent. Scope: Pydantic v2 models as the typed interface at seams.
 Models define what crosses a seam — the caller's view of the module. They are the machine-readable portion of the interface.
 
-References: [PATTERNS.md] (depth, seams, types), [INTERFACES.md] (interface design), [FASTAPI.md], [SQLMODEL.md].
+References: [PATTERNS.md] (depth, seams, types), [INTERFACES.md] (interface design), [FASTAPI.md].
 
 ---
 
