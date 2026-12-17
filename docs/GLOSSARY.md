@@ -14,7 +14,7 @@ Canonical terms used across `clo` (the Closed-Loop Plugin Optimizer). Use these 
 
 **Release.** The one function every piece of feedback a conversation receives passes through. It decides what the conversation may see. Check objections, the runner failure description, the evaluation result and the history projection all pass it. The adapter's `details` never do.
 
-**Audit.** The one hook every conversation turn passes through. It appends a content-free record of the turn's identifiers, outcome and duration. The record belongs to the run's output and is never committed.
+**Audit.** A content-free record of the outcome and duration of each conversation turn.
 
 **Endpoint.** The one function that chooses a conversation's base URL, model and credential from the conversation's role and the policy's `optimizer` settings.
 
@@ -24,13 +24,13 @@ Canonical terms used across `clo` (the Closed-Loop Plugin Optimizer). Use these 
 
 **Repair turn.** A follow-up turn that carries the adapter's runner-failure description after `adapter.run` produced no comparable output. Repair turns are bounded by `repair_attempts_cap`.
 
-**Turn bound.** The wall-clock deadline (`turn_deadline_seconds`) and the SDK turn limit (`turn_max_turns`) that policy sets for every turn.
+**Turn bound.** A limit on elapsed time or model steps within one turn.
 
 **Terminal.** The typed message that ends an iteration. `SuccessEvalOutput` becomes a recorded experiment and `AbandonSignal` becomes an abandoned marker. `FailureEvalOutput` (outcome `revise`) is reader vocabulary for records already in history, and the loop never produces it.
 
-**Halt.** A classified infrastructure ending that stops the run with a structured error and the typed `RunResult.halt`. Nothing is recorded for the attempt. A raising iteration observer also halts the run (observer halt). A halt is distinct from an abandon and from an interrupt.
+**Halt.** A structured failure that stops a run. It can arise during a conversation or in an observer after a commit.
 
-**Halt kind.** The name of what ended a turn when the ending is neither a valid reply nor a malformed one. Classification reads the result's `subtype`, `is_error`, the assistant message's error and the application's own cancel state, never `subtype` alone.
+**Halt kind.** The classification of a conversation failure that stops a run.
 
 **Abandon.** An iteration that cannot produce a comparable experiment by its own caps or replies. It is recorded as a marker commit with `CLO-Outcome: abandoned`, and the run continues. Infrastructure failure never abandons.
 
@@ -38,7 +38,7 @@ Canonical terms used across `clo` (the Closed-Loop Plugin Optimizer). Use these 
 
 **Abandon stage.** Where an abandoned iteration stopped. It is derived from the reason and never stored.
 
-**Interrupt.** The engineer stops a running `clo optimize` with Ctrl-C. It is neither a halt nor an abandon. The attempt is discarded and a restart with the same run id continues from the last completed experiment.
+**Interrupt.** A caller’s cancellation of the current attempt.
 
 ## Experiment record
 
@@ -46,15 +46,15 @@ Canonical terms used across `clo` (the Closed-Loop Plugin Optimizer). Use these 
 
 **Evaluated tree.** The declared-surface snapshot the adapter scored, taken right after `adapter.evaluate`. A success experiment's commit holds exactly this surface.
 
-**Measured parent.** The experiment, or the baseline, whose tree and score the next iteration starts from. It is the most recent feasible `success`, else the baseline.
+**Measured parent.** The experiment or baseline supplying the next iteration’s starting tree and score.
 
 **Constraint.** A named required condition an adapter reports with an evaluation. The adapter defines what a name means and how it is judged, and `clo` carries the status without interpreting the condition. A constraint is distinct from the deprecated policy `constraints` field and from `SurfaceConstraints`, which restrict what the conversation may edit and say nothing about evaluation results.
 
-**Feasible.** A result, experiment or baseline is feasible when every constraint it reports passed, or when it reports none. An infeasible experiment is still a completed, comparable experiment, but it is ineligible wherever a score decides something, whatever its score.
+**Feasible.** A result for which every reported constraint passed, including the case where the adapter reported no constraints.
 
 **Evidence reference.** `evidence_ref`, an opaque, adapter-owned, single-line pointer to fuller evidence for an evaluation. `clo` records and shows it and never reads behind it.
 
-**Baseline record.** The first commit on a run branch. It carries `CLO-Baseline: measured`, the baseline's primary score and its metrics block. It is not an experiment and is never a candidate for best. A run branch without one is legacy.
+**Baseline record.** A run’s initial measurement and policy snapshot, stored separately from its experiments.
 
 **Marker commit.** The empty commit written for an abandoned iteration (and for a `revise` experiment in history). It has its parent's tree, so the starting surface and score are unchanged.
 

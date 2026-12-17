@@ -4,7 +4,7 @@
 
 ## How it works
 
-An optimization run creates a dedicated branch (`clo/experiments/{run-id}`) and records one experiment per iteration. Each iteration is one conversation with a model, which edits a candidate copy of the plugin (an isolated git worktree) with file tools.
+Each run has its own Git branch (`clo/experiments/{run-id}`). Each iteration opens one conversation that edits a candidate in an isolated worktree. A committed experiment records the resulting tree or an abandoned attempt.
 
 1. **Propose.** The model reads the plugin's surface and the results of earlier experiments, edits the candidate and replies with a hypothesis. It can instead reply that no further change is worth trying.
 2. **Check.** `clo` checks the candidate's diff, first with its own surface and syntax checks and then with the adapter's `check`. Objections go back to the model for another attempt within a bounded retry budget.
@@ -12,13 +12,13 @@ An optimization run creates a dedicated branch (`clo/experiments/{run-id}`) and 
 4. **Evaluate.** The adapter scores the run and the model replies with a lesson.
 5. **Commit.** `clo` commits the experiment with structured `CLO-*` git trailers.
 
-An iteration that exhausts a retry budget or gets an unusable reply is recorded as an abandoned marker commit and the run continues. An infrastructure failure instead stops the run as a halt and records nothing for that iteration. The best experiment is derived from history when you ask for it. Nothing marks it as promoted.
+An unusable reply or an exhausted Check or repair budget leaves an abandoned marker. A conversation halt leaves the current slot available to retry. The best experiment is derived from history when you ask for it.
 
 See [docs/architecture.md](docs/architecture.md) for diagrams and the full contract.
 
 ## Requirements
 
-- Python 3.12+
+- Python 3.12 or 3.13
 - [uv](https://docs.astral.sh/uv/)
 - Git
 - A model endpoint for the experimenter conversation of `clo optimize`. It must be an Anthropic-compatible API reachable with the credential in the environment variable named by `optimizer.api_key_env` (default `ANTHROPIC_API_KEY`).
@@ -29,6 +29,7 @@ See [docs/architecture.md](docs/architecture.md) for diagrams and the full contr
 git clone <repo-url>
 cd optimus
 uv sync --dev
+source .venv/bin/activate
 ```
 
 ## Quick start
@@ -39,7 +40,7 @@ uv sync --dev
 clo init --runtime cli
 ```
 
-This creates a `clo/` directory in your plugin repo with `manifest.json`, `policy.yaml` and an evaluator template. Use `clo scaffold` instead to generate a complete new example plugin.
+Run this from your plugin’s Git repository. It creates a `clo/` directory with a manifest, policy and evaluator template. Implement the evaluator so it returns the primary metric in your policy. Use `clo scaffold` to generate a new example plugin instead.
 
 ### 2. Configure your plugin
 
@@ -80,7 +81,7 @@ clo evaluate          # run the evaluator against the current plugin state
 
 ### 4. Optimize
 
-Commit your surface edits first. A run starts from committed files and refuses to start while the surface has uncommitted changes.
+Commit the plugin, its `clo/` files and the declared surface first. Choose a trusted plugin and set `optimizer.base_url` or `ANTHROPIC_BASE_URL` explicitly to your local endpoint before starting. Without either setting, the SDK can use its provider default. Run one optimization per checkout at a time.
 
 ```bash
 export ANTHROPIC_API_KEY=...    # or the variable named by optimizer.api_key_env
@@ -102,11 +103,11 @@ clo apply             # install the best experiment's surface into your working 
 
 ## Comparing against the baseline
 
-The baseline is measured before the first iteration and recorded as the first commit on the run branch. `clo apply` installs the best experiment only when it strictly beats that baseline under the objective's direction, with no tolerance. A tie or a regression changes nothing, exits 0 and says so (`applied: false` with `--output json`).
+A new run records its baseline before the first iteration. When that baseline is feasible, `clo apply` requires a strict improvement. A tie or regression leaves the working tree unchanged and returns exit 0 with `applied: false` in JSON.
 
-An experiment counts only if it is feasible, meaning every constraint the adapter reports for it passed. An infeasible experiment is recorded with its metrics but is never installed, never becomes the starting point for the next iteration and never counts toward a stop condition. When the baseline itself is infeasible, the best feasible experiment is installed whatever its score. The `detail` line of a no-improvement result names the infeasible experiments that were withheld.
+A feasible result passes every reported constraint. If the baseline is infeasible, the best feasible experiment wins regardless of score. An infeasible experiment remains visible but cannot become the next parent, meet the target or be installed. It counts as a stall. A no-improvement result can name the excluded experiments in `detail`.
 
-A run branch from before baseline records existed cannot be applied or continued. Start a new run instead.
+You can inspect a run branch without a baseline record. Start a new run to apply or continue work. Check your current policy before continuing or applying, especially if the run started with `--policy`. Both commands use the caller’s current policy.
 
 ## Optimizer settings
 
@@ -124,10 +125,10 @@ optimizer:
   turn_deadline_seconds: 900
 ```
 
-- **Credential.** Export the variable named by `api_key_env` before running `clo optimize`. If it is unset or empty the command refuses to start with `ENDPOINT_UNCONFIGURED`. The key reaches only the conversation's child process and is never written to the audit log or to a commit.
+- **Credential.** Export the variable named by `api_key_env`. If it is unset or empty, the command refuses to start with `ENDPOINT_UNCONFIGURED`. The CLI does not include the key in the audit log. Plugin subprocesses can inherit environment variables.
 - **Hosted configuration.** `hosted: true` is not supported in this release and is refused with `ENDPOINT_UNSUPPORTED`. Leave it `false`.
 - **Turn bounds.** `turn_max_turns` caps the model's steps within one turn. `turn_deadline_seconds` is a wall-clock limit, and a turn still running when it elapses is cut off and halts the run. Both must be positive integers.
-- **Scratch configuration.** Each conversation gets a fresh configuration directory so nothing from your own Claude configuration leaks in. `clo` creates `config_dir` when it is missing and removes only the directory it made inside it when the conversation closes.
+- **Scratch configuration.** Each conversation uses its own temporary configuration directory under `config_dir` or the system temporary directory. The parent remains when the conversation ends.
 - **What the conversation can touch.** The model reads and searches files only inside the candidate worktree and writes only inside the effective surface, which is the manifest's surface narrowed by `surface_constraints` when the policy sets it. It has no shell or network tool and loads no settings, hooks, skills or MCP servers from the plugin or the environment. A call outside these limits is refused and returned to the model as a tool error, and it does not count against `proposer_check_retry_cap`. After each turn `clo` also checks the diff against the manifest's surface, so a change outside the manifest surface is rejected whatever the tools allowed. One gap remains. `Glob` can list the names, never the contents, of paths outside the worktree.
 
 ## Continuing and stopping
@@ -144,7 +145,7 @@ Pressing Ctrl-C discards the iteration in progress, records nothing for it and p
 
 - **0.** The run ended. A stop condition was met, the model chose to stop, or the run stopped early with the reason in `stop_reason`.
 - **1.** The command refused to start, for example with `DIRTY_SURFACE`, `RUN_EXISTS`, `INVALID_REV` or `ENDPOINT_UNCONFIGURED`. Nothing was measured or recorded.
-- **2.** A halt. The run stopped on an infrastructure failure such as a failed model call, a rejected credential or a turn that outlived its deadline. The error's `details.halt_kind` names the cause and nothing was recorded for that iteration.
+- **2.** A conversation halt leaves the iteration uncommitted and reports `details.halt_kind` in JSON. An observer halt leaves the completed commit in place.
 - **130.** You interrupted the run.
 
 With `--output json`, success is the bare result on stdout and any error is a JSON object with `code`, `message` and optional `details` on stderr. The [CLI Run Outcomes](docs/architecture.md#cli-run-outcomes) table is the full contract.
@@ -157,7 +158,7 @@ An abandoned iteration shows the stage it stopped at, the reason, the measured p
 
 ## The audit log
 
-Each run appends one JSON line per conversation turn to `clo/output/<run-id>/audit.jsonl`. A turn is one message sent to the model and the model's reply, and it may involve several lower-level model requests and tool steps that the log does not record separately. A line holds the run and experiment identifiers, the role, the `endpoint_name` setting, the outcome (`completed`, `failed` or `cancelled`) and the duration in seconds. It never holds prompt, response or file content, and it records no token counts or cost. The file lives under `clo/output/`, which is never committed.
+The run appends a content-free record per conversation turn to `clo/output/<run-id>/audit.jsonl`. Use it to inspect outcomes and durations. One turn can include several requests and tool steps. The log provides no per-request cost or token totals.
 
 ## Getting help
 
@@ -184,7 +185,7 @@ Unit and integration tests make no model calls and run in CI. Tests marked `smok
 - [Code standards](docs/CODE_STANDARDS.md) and [test standards](docs/TEST_STANDARDS.md) — engineering conventions
 - [Future work](docs/FUTURE.md) — deferred capabilities, not commitments
 - [ADRs](docs/adr/) — architecture decision records, which preserve rationale and history
-- [Feature stories](docs/stories/) — each delivered feature's outcome, acceptance criteria and archived slice plan
+- [Feature stories](docs/stories/) and archived plans preserve delivered scope and decisions.
 - Background, not canonical: [best practices](docs/best-practices/), [meta-layer discussions](docs/discussions/) and the [hackathon comparison](docs/hackathon.md)
 - [Delivery primer](docs/agents/workflow.md) — branch, planning and validation choices for delivery
 
