@@ -60,6 +60,11 @@ Tasks 2 and 3 edit `conversation.py` in turn. Every task runs `make check`; unti
 
 Workers: stay inside your own child's scope; do not run a second interpreter (`uv run --python 3.13`) during `make check`, it recreates `.venv` and corrupts the run; no smoke or live run; scratch files under `.scratch/`.
 
+## Planner decisions
+
+- **No Glob hook.** The spec decides "no reliance on a hook; a hook fails open", so task 3 (#69) is closed as not planned and the Glob-pattern test class is removed. `Glob` can list names, never contents, outside the worktree; the limitation goes to the lead as an open decision in `plan.md`. Tasks 2 and 4 proceed without it; task 4 states the limitation in the README.
+- **Red observed for the remaining classes.** Against the unchanged driver the surface-from-policy class fails as expected (4 of 4: the excluded entry, a sibling and a new file beside the entries are writable, and the edit test never reaches `evaluation`) and the two backstop tests pass, as intended. Two runs were slow past the 60 s watchdog (a class setup of about 190 s and a passing backstop test of about 183 s); their cause is not established. Workers record test durations and report a test that takes more than 60 s.
+
 ## Open questions
 
 1. Is a `Glob` pattern hook acceptable? The spec's "no reliance on a hook" is met (the rules hold alone), but this is a hook in the driver. If not, drop task 3 and the Glob-pattern test class, and record that `Glob` can list names outside the worktree (never contents).

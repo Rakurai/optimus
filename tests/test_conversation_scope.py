@@ -289,45 +289,6 @@ class TestAReadOutsideTheWorktreeIsDenied:
         assert attempt.record.outcome == "success"
 
 
-class TestAGlobPatternCannotNameAPathOutsideTheWorktree:
-    """R2 for the one route the path rules do not see: Glob matches a pattern, and an absolute
-    pattern lists names outside the worktree whatever its ``path``. Separate from the class above
-    so the design's one hook (open question 1 in the design record) can be judged on its own."""
-
-    @pytest.fixture(scope="class")
-    def attempt(self, tmp_path_factory: pytest.TempPathFactory) -> Attempt:
-        root = tmp_path_factory.mktemp("globs")
-        plugin = _plugin(root)
-        outside = root / "outside"
-        (outside / "OUTSIDE-LISTED-3f1a.txt").write_text("x\n")
-        cases = {
-            "glob an absolute pattern outside": _call("Glob", pattern=f"{outside}/*"),
-            "glob a pattern that climbs out": _call("Glob", pattern=f"{WT}/../../*"),
-            "glob an absolute pattern inside": _call("Glob", pattern=f"{WT}/plugin/*.py"),
-            **dict(_edit_sampler()),
-        }
-        return _attempt(root, plugin, cases)
-
-    @pytest.mark.parametrize(
-        "label", ["glob an absolute pattern outside", "glob a pattern that climbs out"]
-    )
-    def test_a_pattern_that_leaves_the_worktree_is_denied(
-        self, attempt: Attempt, label: str
-    ) -> None:
-        result = attempt.results()[label]
-
-        assert result.is_error, result.text
-        assert "OUTSIDE-LISTED-3f1a" not in attempt.run.everything_sent()
-
-    def test_an_absolute_pattern_inside_the_worktree_still_lists_files(
-        self, attempt: Attempt
-    ) -> None:
-        result = attempt.results()["glob an absolute pattern inside"]
-
-        assert not result.is_error, result.text
-        assert "plugin/run.py" in result.text
-
-
 class TestTheConversationHasNoShellNoNetworkAndNoSettingsFromThePlugin:
     """R3 and R4. The plugin commits settings, hooks, an MCP server, project instructions and a
     skill that would each widen the conversation if the environment were allowed to configure it."""
