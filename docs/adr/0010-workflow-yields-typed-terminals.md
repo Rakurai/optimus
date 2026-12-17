@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted in substance: the iteration returns a typed terminal and the run loop builds the record, commits it and fires the observers from it, so deterministic finalization stays out of the conversation. The body's workflow, executors, planner and `RoleHalt` are retired (ADR-0013); the iteration is one conversation and returns `SuccessEvalOutput`, `AbandonSignal` or an agent stop. `FailureEvalOutput` stays in the terminal union for records already in history (`docs/architecture.md`, Core and The Iteration).
+Accepted in substance: the iteration returns a typed terminal and the run loop builds the record, commits it and fires the observers from it, so deterministic finalization stays out of the conversation. The body's workflow, executors, planner and `RoleHalt` are retired (ADR-0013). The iteration is one conversation and the loop produces `SuccessEvalOutput` or `AbandonSignal`, or the conversation stops the run. `FailureEvalOutput` (outcome `revise`) stays in the terminal union as reader vocabulary for records already in history, and nothing in the loop produces it (`docs/architecture.md`, Core and The Iteration). The body's "most recent `success`" starting point is now the feasible measured parent (ADR-0012).
 
 ## Context
 

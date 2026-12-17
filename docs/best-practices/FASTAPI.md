@@ -1,5 +1,7 @@
 # FASTAPI.md — HTTP Layer as a Seam
 
+_General reference material, not canonical for `clo`. It approves nothing for this project, and `clo` exposes no HTTP API. `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` govern._
+
 Rules for FastAPI as the HTTP seam between external callers and deep domain modules.
 Voice: imperative, rule-based. Audience: expert coding agent.
 

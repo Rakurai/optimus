@@ -1,5 +1,7 @@
 # Meta-Layer Design
 
+_Working material for the planned meta-layer, not canonical. It approves nothing, and `docs/intent.md` and `docs/architecture.md` govern optimus. The executor documents it names are not in this repository._
+
 **Status:** working design notes to guide further planning. Not a specification. Captures the discussion, the research it is grounded in, and the open questions.
 **Companion docs:** `VISION.md` (the north star), `OPTIMUS_V1_LOCK_AUDIT.md` + `OPTIMUS_V1_ADDENDUM.md` (the executor contract this builds on).
 

@@ -1,6 +1,6 @@
 # clo — Closed-Loop Plugin Optimizer
 
-`clo` is a CLI that autonomously optimizes LLM-based plugins by running a closed evaluation loop: **plan → propose → check → run → evaluate → commit**. Experiment history lives in structured git commits — there is no database.
+`clo` is a CLI that autonomously optimizes LLM-based plugins by running a closed evaluation loop: **propose → check → run → evaluate → commit**. Experiment history lives in structured git commits — there is no database.
 
 ## How it works
 
@@ -162,7 +162,7 @@ See [Ending a run from the conversation](#ending-a-run-from-the-conversation) fo
 
 ## Writing an adapter
 
-An adapter connects `clo` to a platform: it runs the plugin, scores a run, and can object to a candidate diff. The adapter contract is the `PlatformAdapter` protocol (`scaffold_check`, `run`, `has_comparable_output`, `describe_runner_output`, `evaluate`, `check`, `prompt_fragment`). Subclass `BasePlatformAdapter` for defaults of the optional members, name the class in `manifest.platform`, and let `clo` load it through the registry. The members, their meaning and what the loop does with each result are in [Adapters](docs/architecture.md#adapters). The built-in `CLISubprocessAdapter` serves plugins with a `clo/runner.py` and a `clo/evaluator.py`.
+An adapter connects `clo` to a platform: it runs the plugin, scores a run, and can object to a candidate diff. The adapter contract is the `PlatformAdapter` protocol. Subclass `BasePlatformAdapter` for defaults of the optional members, name the class in `manifest.platform`, and let `clo` load it through the registry. The members, their meaning and what the loop does with each result are in [Adapters](docs/architecture.md#adapters). The built-in `CLISubprocessAdapter` serves plugins with a `clo/runner.py` and a `clo/evaluator.py`.
 
 ## Development
 
@@ -198,8 +198,10 @@ src/clo/
 - [Architecture](docs/architecture.md) — system diagrams, layer responsibilities, data flow
 - [Glossary](docs/GLOSSARY.md) — canonical terms
 - [Code standards](docs/CODE_STANDARDS.md) and [test standards](docs/TEST_STANDARDS.md) — engineering conventions
-- [Future work](docs/FUTURE.md) — planned enhancements beyond v1
-- [ADRs](docs/adr/) — architecture decision records
+- [Future work](docs/FUTURE.md) — deferred capabilities, not commitments
+- [ADRs](docs/adr/) — architecture decision records, which preserve rationale and history
+- [Feature stories](docs/stories/) — each delivered feature's outcome, acceptance criteria and archived slice plan
+- Background, not canonical: [best practices](docs/best-practices/), [meta-layer discussions](docs/discussions/) and the [hackathon comparison](docs/hackathon.md)
 - [Delivery primer](docs/agents/workflow.md) — branch, planning and validation choices for delivery
 
 ## Example plugin

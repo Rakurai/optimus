@@ -1,5 +1,7 @@
 # Findings: make Git tell the truth (issue #1)
 
+_Status: retained research evidence. It approves nothing and describes `main` at `24ecf9d`, before the evaluated-tree commit shipped. ADR-0012 and `docs/architecture.md` govern the current behavior._
+
 Evidence base: Optimus `main` at `24ecf9d` (worktree `feature/git-truth/main`), real Git in temporary repositories, the real `clo.core.run_loop.optimize`, `clo apply` and `clo show` through Typer's `CliRunner`, and the real `CLISubprocessAdapter`. No LLM call, no gateway, no `pytest -m smoke`. Nothing under `src/`, `tests/` or `docs/` changed. The sibling `comfy-opt` checkout (`cfe3c8d`) was not needed: the defect reproduces from Optimus code alone.
 
 Files in this directory:

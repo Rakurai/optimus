@@ -9,7 +9,7 @@ all stand).
 
 Amended by ADR-0012: the Check-stage diff also covers untracked added files.
 
-The decision holds: the conversation edits the worktree and the Check stage reads the diff, not a structured patch. The mechanism the body describes is retired: the `proposer_precheck` and `proposer_check` adapter hooks, the critic agent and its skills, `ProposerOutput`, and the workflow. The Check stage now runs inline in the iteration and the adapter's part is `check` (`docs/architecture.md`, Adapters and The Iteration; ADR-0013).
+The decision holds: the conversation edits the worktree and the Check stage reads the diff, not a structured patch. The mechanism the body describes is retired: the `proposer_precheck` and `proposer_check` adapter hooks, the critic agent and its skills, `ProposerOutput`, `ProposerResult` and its `rationale`, the repair-context provider, and the workflow. The Check stage now runs inline in the iteration and the adapter's part is `check` (`docs/architecture.md`, Adapters and The Iteration; ADR-0013). The hypothesis and lesson of an experiment come from the conversation's structured replies, and a repair is a follow-up turn in the same conversation against the same worktree. Read the sections below as the historical reasoning for dropping the patch artifact.
 
 ## Context
 

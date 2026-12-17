@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted. Amends ADR-0007 on the Check-stage diff input. ADR-0002 still holds: `git_ops` owns Git plumbing and `experiment_history` owns pure derivation. The decision holds; the snapshot is now taken in the iteration right after `adapter.evaluate` and carried on `SuccessEvalOutput`, not by the retired `evaluation_executor` (ADR-0013).
+Accepted. Amends ADR-0007 on the Check-stage diff input. ADR-0002 still holds: `git_ops` owns Git plumbing and `experiment_history` owns pure derivation. The decision holds. The snapshot is now taken in the iteration right after `adapter.evaluate` and carried on `SuccessEvalOutput`, not by the retired `evaluation_executor` (ADR-0013).
+
+Two statements in the body were later narrowed. The measured parent is the most recent feasible `success` experiment, or the baseline, so an experiment with a `failed` or `unverified` constraint is committed but never carried forward as the starting tree. Because of that, the tip of a run branch holds the starting tree only while the tip is the measured parent, and after an infeasible experiment it does not (`docs/architecture.md`, Git-Backed Experiment Lineage). Revise markers appear only in history written earlier, and the loop writes empty marker commits for abandoned iterations only.
 
 ## Context
 

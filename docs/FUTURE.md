@@ -1,6 +1,6 @@
 # Future Work
 
-Ideas and planned enhancements beyond the current implementation. Items are not committed to a timeline.
+Deferred capabilities beyond the current implementation. This list is input to roadmap planning and approves nothing, and items have no timeline.
 
 ## Multi-branch experiment exploration
 
@@ -64,7 +64,7 @@ Packaging a plugin after optimization:
 
 - Bundle optimized plugin files for deployment.
 - Include benchmark summary and optimization metadata.
-- Exclude traces and memory by default.
+- Exclude traces and run output by default.
 
 ## Richer experiment history queries
 

@@ -1,5 +1,7 @@
 # PATTERNS.md — Architectural Foundations
 
+_General reference material, not canonical for `clo`. It approves nothing for this project. `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` govern._
+
 Applies to all code (backend, frontend, workers, CLI).
 Voice: imperative, rule-based. Audience: expert coding agent.
 Scope: universal principles for building deep, testable modules with clear seams.

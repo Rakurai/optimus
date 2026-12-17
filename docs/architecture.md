@@ -121,50 +121,26 @@ Thin Typer commands. Each command loads the manifest/policy, delegates to core o
 
 **Interrupt.** `clo optimize` exits with status 130 when interrupted (Ctrl-C) and writes `Interrupted: the current iteration was discarded and nothing was recorded for it. Continue with: clo optimize --run-id <run-id>` to stderr; with `--output json` stderr carries a `CLIError` with `code: interrupted` and the same message. The command generates the run id up front when none is given so the message can name it. Exit 2 stays reserved for halts, and an interrupt is neither a halt nor an abandon: `RunResult` is not produced.
 
-| Command file | Subcommand |
-|---|---|
-| `init_cmd.py` | `clo init` |
-| `scaffold_cmd.py` | `clo scaffold` |
-| `scaffold_check_cmd.py` | `clo scaffold-check` |
-| `evaluate_cmd.py` | `clo evaluate` |
-| `optimize_cmd.py` | `clo optimize` |
-| `apply_cmd.py` | `clo apply` |
-| `status_cmd.py` | `clo status` |
-| `history_cmd.py` | `clo history` |
-| `show_cmd.py` | `clo show` |
+The subcommands are `init`, `scaffold`, `scaffold-check`, `evaluate`, `optimize`, `apply`, `status`, `history` and `show`.
 
 ### Models (`src/clo/models/`)
 
-Pydantic v2 data models shared across all layers. No behavior, no imports from other `clo` modules.
-
-| Model module | Contents |
-|---|---|
-| `manifest.py` | `Manifest` — plugin identity, runtime, contracts, optimization surface, secrets, platform config |
-| `policy.py` | `Policy`, `ObjectiveConfig`, `StopConditions`, `SurfaceConstraints`, `SecretsPolicy`, `OptimizerConfig` (the endpoint, the per-turn deadline and the per-turn SDK turn limit) |
-| `experiment.py` | `ExperimentRecord` and `BaselineRecord` — immutable records parsed from git commit trailers; `outcome: success \| revise \| abandoned`. Both carry `constraints` and `evidence_ref` and a `feasible` property (see Git-Backed Experiment Lineage). An abandoned record also carries `abandon_stage` and `measured_parent` (the parent's commit sha, `None` when the marker predates the diagnostic); its `primary_metric` and `primary_before` are the measured parent's score. |
-| `evaluation.py` | `EvaluationResult` (metrics, `constraints`, `evidence_ref`, adapter-private `details`), `ConstraintStatus`, `RunnerOutput`, `ExecutionConfig`, `ValidationError` |
-| `conversation.py` | `TurnReply` — the one structured reply shape the conversation returns (`hypothesis`, `stop`, `lesson`); `CheckContext` — what the loop tells an adapter's `check` about the candidate |
-| `agents.py` | `FailureAnalysis`, `SuccessAnalysis`, `ExperimentPlan`, `ProposerResult` — the values a terminal carries |
-| `abandon_envelope.py` | `AbandonedEnvelope` discriminated union: `ProposerCheckBurnoutPayload \| RepairBurnoutPayload \| RoleMalformedPayload`, the `AbandonStage` literal (`plan \| propose \| check \| evaluate_success \| evaluate_failure \| repair`) and the malformed-reply reasons. `ProposerCheckBurnoutPayload` carries `objection_counts` (severity to count) so the released form keeps the shape of the objections without their text. |
-| `cli.py` | `CLIError` |
+Pydantic v2 data models shared across all layers, with no behavior and no imports from other `clo` modules. They hold the manifest, the policy (including the `optimizer` endpoint settings and the per-turn bounds), the evaluation result and runner output, the structured conversation reply and the context handed to an adapter's `check`, the experiment and baseline records, the abandoned-iteration envelope and `CLIError`. The experiment and baseline records are immutable and parsed from commit trailers. An abandoned record carries its abandon stage and its measured parent commit, with `primary_before` holding the measured parent's score. The `agents` module holds the values a terminal carries, and the loop produces the success analysis only. The failure analysis, experiment plan and proposer result remain for records and observers that predate the conversation loop.
 
 ### Core (`src/clo/core/`)
 
-Deterministic orchestration and the conversation driver. `core/` may import `models/`, `adapters/`, `messages` and `prompts/`; it never imports `cli/`.
+Deterministic orchestration and the conversation driver. `core/` may import `models/`, `adapters/`, `messages` and `prompts/` and never imports `cli/`.
 
-- **`run_loop.py`** — Outer loop driver. Derives run state from git history, checks stop conditions, creates worktrees, runs one iteration, builds an `ExperimentRecord` from the iteration's terminal, commits the result (or writes the abandoned marker with the released diagnostic and the measured parent), and fires the iteration observers after each commit. An interrupt is not a terminal: the loop discards the attempt's output and re-raises, and a start discards the stale attempts of its own run id (see Candidate Isolation). It maps a halting turn to `ConversationHalt` and a raising observer to `ObserverHalt` on `RunResult.halt`. `IterationInput.prior_terminal` carries the previous iteration's terminal into the observer's `IterationContext`; the conversation reads the released projection of history instead.
-- **`iteration.py`** — One iteration as one conversation (`run_conversation_iteration`): the opening turn, the Check stage and its `check` turns, the runner and its `repair` turns, the evaluation and the `evaluation` turn. Returns an iteration terminal (`SuccessEvalOutput | AbandonSignal`) or `AgentStop`; a halting turn propagates as `TurnFailed`.
-- **`conversation.py`** — The only module that imports `claude_agent_sdk`. `open_conversation` opens the SDK client for one worktree and closes it on every exit; `Conversation.send` accepts only a `Released` turn, bounds it with the turn deadline, classifies a failed turn and passes the audit hook around it.
-- **`endpoint.py`**, **`release.py`**, **`audit.py`** — The three seams (see Seams).
-- **`permission_scope.py`** — Derives the path-scoped permission rules from the worktree, the effective surface and the symlinks in the worktree.
-- **`proposer_precheck.py`** — The Check stage's framework floor: surface compliance and syntax (`check_surface_compliance`, `check_syntax`) and the effective surface (`resolve_effective_surface`).
-- **`git_ops.py`** — All git calls: branch refs, worktree lifecycle, the evaluated-surface snapshot, plumbing commits with CLO trailers (ADR-0012), raw commit retrieval, and the diff helpers the Check stage uses.
-- **`experiment_history.py`** — Pure parsing and derivation logic. Parses commit messages into `ExperimentRecord`s and the baseline record into a `BaselineRecord`, derives best experiment from history (filtering abandoned commits out of selection), derives the measured parent (commit and score; `derive_measured_parent_score` is its score), computes stall count. No I/O. Parsing an abandoned marker releases its envelope (`release_envelope`) and fills `abandon_stage` from the reason, so markers written before the diagnostic read the same way.
-- **`abandon_envelope.py`** — Codec for the abandoned-iteration commit body: writes the released `AbandonedEnvelope` as a fenced JSON block (`clo-abandon-envelope`) and parses it back, and owns the two pure projections `release_envelope(envelope)` (drops model text, see Git-Backed Experiment Lineage) and `abandon_stage(reason)`. The `CLO-Abandoned: <reason>` trailer lives alongside for cheap routing.
-- **`goal_evaluator.py`** — Decides from history whether a stop condition is met and names the typed completion reason.
-- **`plugin_context.py`** — Loads manifest/policy from disk, resolves plugin paths, finds experiment branches. Used by CLI commands and the run loop.
-- **`secrets.py`** — Loads env vars, scopes secrets for plugin subprocess, redacts in logs.
-- **`progress.py`** — Emits structured progress events to stderr.
+- **Run loop.** Derives run state from Git history, checks stop conditions, creates worktrees, runs one iteration, builds an `ExperimentRecord` from the iteration's terminal, commits the result (or writes the abandoned marker with the released diagnostic and the measured parent) and fires the iteration observers after each commit. An interrupt is not a terminal. The loop discards the attempt's output and re-raises, and a start discards the stale attempts of its own run id (see Candidate Isolation). It maps a halting turn to a conversation halt and a raising observer to an observer halt on `RunResult.halt`. `IterationInput.prior_terminal` carries the previous iteration's terminal into the observer's `IterationContext`, and the conversation reads the released projection of history instead.
+- **Iteration.** One iteration as one conversation. It covers the opening turn, the Check stage and its `check` turns, the runner and its `repair` turns, and the evaluation and its `evaluation` turn. It returns `SuccessEvalOutput`, `AbandonSignal` or an agent stop, and a halting turn propagates to the run loop.
+- **Conversation.** The only module that imports `claude_agent_sdk`. It opens the SDK client for one worktree and closes it on every exit. Sending accepts only a `Released` turn, bounds it with the turn deadline, classifies a failed turn and passes the audit hook around it.
+- **Seams.** The endpoint, release and audit functions (see Seams).
+- **Permission scope.** Derives the path-scoped permission rules from the worktree, the effective surface and the symlinks in the worktree.
+- **Check floor.** Surface compliance and syntax, and the effective surface they use.
+- **Git operations.** All Git calls, covering branch refs, the worktree lifecycle, the evaluated-surface snapshot, plumbing commits with CLO trailers (ADR-0012), raw commit retrieval and the diff helpers the Check stage uses.
+- **Experiment history.** Pure parsing and derivation with no I/O. It parses commit messages into records, derives the best experiment (filtering abandoned commits out of selection), the measured parent and the stall count, and releases an abandoned marker's envelope on read so markers written before the diagnostic read the same way.
+- **Abandon envelope.** The codec for the abandoned-iteration commit body, a fenced `clo-abandon-envelope` JSON block, with the pure projections that drop model text and derive the stage from the reason. The `CLO-Abandoned: <reason>` trailer lives alongside for cheap routing.
+- **Goal evaluator, plugin context, secrets and progress.** Stop-condition decisions with a typed completion reason, loading and path resolution for the manifest and policy, secret scoping and redaction, and structured progress events on stderr.
 
 ### Prompts (`src/clo/prompts/`)
 
@@ -349,7 +325,7 @@ gitGraph
     commit id: "baseline (policy snapshot)"
     commit id: "exp-001: field_f1 0.780→0.812 success"
     commit id: "exp-002: field_f1 0.812→0.846 success ★ best"
-    commit id: "exp-003: revise (hypothesis wrong)"
+    commit id: "exp-003: revise (earlier record)"
     commit id: "exp-004: abandoned (proposer_check_burnout)"
     commit id: "exp-005: field_f1 0.846→0.839 success"
 ```
@@ -362,7 +338,7 @@ gitGraph
 
 **Reading a run branch.** `find_latest_experiment_branch` considers local `clo/experiments/*` heads and remote-tracking `refs/remotes/<remote>/clo/experiments/*` refs, so a fresh clone with no local branch works. The latest run is the greatest run id (ids embed a timestamp). A local head wins over a remote-tracking ref of the same run id; among remotes `origin` comes first, then alphabetical. `history`, `show` and the search commands share this discovery; `history` and `show` can also select a run by id with `--run`.
 
-**`clo apply` selection and install.** The baseline is a candidate: `derive_apply_target(history, baseline, policy)` in `experiment_history` returns the best feasible comparable `success` experiment under the objective's direction only when its primary score is strictly better than the baseline's, with no `improvement_epsilon`; when the baseline is infeasible, any feasible best is returned whatever its score. A score of `0.0` is compared as a score. A missing baseline record is a refusal, decided before the working tree is touched. Installing makes each declared `manifest.surface` path equal to the winning commit's tree: files are written from the commit, and files under the surface path that are absent from it are deleted unless Git ignores them. File contents, the executable bit and symlinks follow the commit; a working-tree symlink is replaced, never written through, and a file or directory that blocks a path inside the surface is replaced. An install that fails part-way raises `APPLY_FAILED` naming the paths already written and deleted. Nothing outside the surface is read or written, so run output, traces and the engineer's other edits stay. The manifest and policy come from the working tree being applied to.
+**`clo apply` selection and install.** The baseline is a candidate: `derive_apply_target(history, baseline, policy)` in `experiment_history` returns the best feasible comparable `success` experiment under the objective's direction only when its primary score is strictly better than the baseline's, with no `improvement_epsilon`; when the baseline is infeasible, any feasible best is returned whatever its score. A score of `0.0` is compared as a score. A missing baseline record is a refusal, decided before the working tree is touched. Installing makes each declared `manifest.surface` path equal to the winning commit's tree: files are written from the commit, and files under the surface path that are absent from it are deleted unless Git ignores them. File contents, the executable bit and symlinks follow the commit; a working-tree symlink is replaced, never written through, and a file or directory that blocks a path inside the surface is replaced. An install that fails part-way raises `APPLY_FAILED` naming the paths already written and deleted. Nothing outside the surface is read or written, so run output, traces and the engineer's other edits stay. The manifest and policy come from the working tree being applied to. That is the current rule and not a settled design. A run started with `--policy` records its policy in the baseline commit, and neither `clo apply` nor a continued run reads that snapshot, so a caller whose policy now names a different objective direction applies or continues under the caller's. Whether they should use the run's snapshot instead is an open choice for planning.
 
 **Measured parent.** The most recent feasible `success` experiment, or the baseline when there is none. Its tree is the next iteration's starting tree: the candidate worktree is created at the measured parent's commit, so an infeasible result is not carried forward. Its score is the next experiment's `primary_before`, including `0.0`; a comparable regression is carried forward. Revise and abandoned commits are empty commits with their parent's tree. While the branch tip is the measured parent, the tip holds the starting tree and `git show <experiment>` is the history diff against it; after an infeasible experiment the tip does not. The starting-tree rule is provisional.
 

@@ -1,5 +1,7 @@
 # Vision
 
+_Working material for the planned meta-layer, not canonical. It approves nothing, and `docs/intent.md` governs what optimus is for._
+
 ## What we are building
 
 A system that **improves an arbitrary executable artifact toward a goal** — turning knobs, changing structure, swapping components — in a closed loop. The artifact can be a ComfyUI workflow, an agentic pipeline, or generic code; adapters supply the domain specifics. The defining feature is that **understanding the artifact is part of the job**: you usually cannot optimize a system you do not understand, and the understanding you build should outlive the single problem that motivated it.

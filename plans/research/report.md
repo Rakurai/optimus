@@ -1,5 +1,7 @@
 # Git records the tree that was evaluated: research report
 
+_Status: retained research evidence. It approves nothing and describes `main` at `24ecf9d`, before the evaluated-tree commit shipped. ADR-0012 and `docs/architecture.md` govern the current behavior._
+
 Spike issue: https://github.com/Rakurai/optimus/issues/1 (closed). Evidence base: Optimus `main` at `24ecf9d`, real Git in temporary repositories, no LLM calls. Findings commit: `e836bc1`. This report summarizes the outcome and the decisions it hands to the lead. The per-case evidence is in `findings.md`, the traces in `trace-output.md`, the harness in `spike_harness.py`, and the drafted regression test in `test_patch_loss_regression.py`, all in this directory.
 
 ## Answer
