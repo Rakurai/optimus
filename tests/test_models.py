@@ -215,3 +215,74 @@ class TestAgentModels:
     def test_proposer_result(self):
         pr = ProposerResult(rationale="Added table section to improve extraction")
         assert pr.rationale.startswith("Added table section")
+
+
+class TestOptimizerConversationSettings:
+    def test_defaults(self):
+        o = Policy(objective={"primary_metric": "f1"}).optimizer
+        assert o.base_url is None
+        assert o.model is None
+        assert o.api_key_env == "ANTHROPIC_API_KEY"
+        assert o.config_dir is None
+        assert o.endpoint_name == "default"
+        assert o.hosted is False
+        assert o.turn_max_turns == 30
+        assert o.turn_deadline_seconds == 900
+
+    def test_overrides(self, tmp_path):
+        p = Policy(
+            objective={"primary_metric": "f1"},
+            optimizer={
+                "base_url": "http://127.0.0.1:9",
+                "model": "m",
+                "api_key_env": "KEY",
+                "config_dir": str(tmp_path),
+                "endpoint_name": "local",
+                "hosted": True,
+                "turn_max_turns": 5,
+                "turn_deadline_seconds": 60,
+            },
+        )
+        assert p.optimizer.base_url == "http://127.0.0.1:9"
+        assert p.optimizer.config_dir == tmp_path
+        assert p.optimizer.hosted is True
+        assert (p.optimizer.turn_max_turns, p.optimizer.turn_deadline_seconds) == (5, 60)
+
+    @pytest.mark.parametrize("field", ["turn_max_turns", "turn_deadline_seconds"])
+    @pytest.mark.parametrize("value", [0, -1, "many"])
+    def test_turn_bounds_must_be_positive_integers(self, field, value):
+        with pytest.raises(ValueError):
+            Policy(objective={"primary_metric": "f1"}, optimizer={field: value})
+
+
+class TestTurnReply:
+    def test_defaults_and_schema(self):
+        from clo.models import TurnReply
+
+        assert TurnReply().model_dump() == {"hypothesis": "", "stop": False, "lesson": ""}
+        schema = TurnReply.model_json_schema()
+        assert schema["additionalProperties"] is False
+        assert set(schema["properties"]) == {"hypothesis", "stop", "lesson"}
+
+    def test_unknown_field_rejected(self):
+        from clo.models import TurnReply
+
+        with pytest.raises(ValueError):
+            TurnReply(hypothesis="h", extra="x")
+
+
+class TestCheckContext:
+    def test_frozen(self, sample_manifest_data, tmp_path):
+        from clo.models import CheckContext
+
+        ctx = CheckContext(
+            worktree_path=tmp_path,
+            manifest=Manifest(**sample_manifest_data),
+            policy=Policy(objective={"primary_metric": "f1"}),
+            run_id="r",
+            experiment_id="e",
+            attempt=1,
+        )
+        assert ctx.attempt == 1
+        with pytest.raises(ValueError):
+            ctx.attempt = 2

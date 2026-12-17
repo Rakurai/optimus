@@ -6,11 +6,13 @@ from typing import TYPE_CHECKING, Literal, Protocol
 from pydantic import BaseModel
 
 from clo.models.abandon_envelope import ProposerCheckObjection
+from clo.models.conversation import CheckContext
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
 __all__ = [
     "AgentRole",
+    "CheckContext",
     "PlatformAdapter",
     "ProposerCheckObjection",
 ]
@@ -34,7 +36,23 @@ class PlatformAdapter(Protocol):
     platform_config_schema: type[BaseModel] | None
     platform_policy_schema: type[BaseModel] | None
 
-    def prompt_fragment(self, role: AgentRole) -> str: ...
+    def prompt_fragment(self, role: AgentRole | None = None) -> str:
+        """Platform guidance for the conversation's opening turn.
+
+        The conversation loop calls this with no argument. The ``role`` argument stays only for
+        the old workflow, which passes the Role it is prompting, until that workflow is removed.
+        """
+        ...
+
+    def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
+        """Adapter-owned Check on the candidate diff; every objection goes back to the conversation.
+
+        Runs after the framework floor (surface, syntax) passes. ``diff`` is the unified diff of
+        the candidate against the measured parent, additions and deletions included. Return
+        ``[]`` when the candidate passes. Each returned objection is sent back to the conversation
+        as feedback and counts against ``proposer_check_retry_cap``.
+        """
+        ...
 
     def context_provider(
         self, role: AgentRole, ctx: IterationContext, msg: RoleMessage

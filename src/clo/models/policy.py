@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import warnings
 from enum import StrEnum
+from pathlib import Path
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, PositiveInt, model_validator
 
 
 class Direction(StrEnum):
@@ -45,6 +46,14 @@ class OptimizerConfig(BaseModel):
     deployment: str = "gpt-4o"
     temperature: float = 0.2
     log_llm_content: bool = False
+    base_url: str | None = None
+    model: str | None = None
+    api_key_env: str = "ANTHROPIC_API_KEY"
+    config_dir: Path | None = None
+    endpoint_name: str = "default"
+    hosted: bool = False
+    turn_max_turns: PositiveInt = 30
+    turn_deadline_seconds: PositiveInt = 900
 
 
 class Policy(BaseModel):
