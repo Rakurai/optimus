@@ -18,6 +18,7 @@ import logging
 import os
 import shutil
 import signal
+import sys
 import tempfile
 import time
 from collections.abc import AsyncIterator, Sequence
@@ -30,6 +31,7 @@ from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
     ClaudeSDKClient,
+    ClaudeSDKError,
     PermissionMode,
     ResultMessage,
 )
@@ -93,6 +95,17 @@ def _classify(subtype: str, is_error: bool, assistant_error: str | None) -> Halt
     if subtype in ("success", "error_max_turns"):
         return None
     return "unclassified"
+
+
+def _sdk_failure(stage: str, exc: ClaudeSDKError) -> TurnFailed:
+    """The turn ending for an SDK failure that produced no result.
+
+    Only the stage and the exception class are logged. The exception text (an exit code's stderr,
+    a decode error's line) is raw SDK output and appears in no message, subtype or log, and the
+    cause is not chained.
+    """
+    log.warning("the SDK failed at %s with no result (%s)", stage, type(exc).__name__)
+    return TurnFailed(f"sdk_{stage}_failed", True, "unclassified")
 
 
 def _end_child(client: object) -> None:
@@ -166,7 +179,16 @@ class Conversation:
             log.exception("the audit log could not record a %s turn", outcome)
 
     async def _exchange(self, turn: Released) -> TurnReply:
-        await self._client.query(turn.text)
+        try:
+            await self._client.query(turn.text)
+        except ClaudeSDKError as exc:
+            raise _sdk_failure("query", exc) from None
+        try:
+            return await self._receive()
+        except ClaudeSDKError as exc:
+            raise _sdk_failure("receive", exc) from None
+
+    async def _receive(self) -> TurnReply:
         assistant_error: str | None = None
         async for message in self._client.receive_response():
             if isinstance(message, AssistantMessage) and message.error:
@@ -226,7 +248,10 @@ async def open_conversation(
             env=endpoint.environment(scratch),
         )
         client = ClaudeSDKClient(options)
-        await client.connect()
+        try:
+            await client.connect()
+        except ClaudeSDKError as exc:
+            raise _sdk_failure("connect", exc) from None
         yield Conversation(
             client,
             audit=audit,
@@ -235,6 +260,7 @@ async def open_conversation(
             deadline_seconds=optimizer.turn_deadline_seconds,
         )
     finally:
+        in_flight = sys.exc_info()[1] is not None
         try:
             if client is not None:
                 try:
@@ -243,5 +269,12 @@ async def open_conversation(
                 except TimeoutError:
                     _end_child(client)
                     log.warning("the CLI did not close within the grace period; killed it")
+                except Exception as exc:
+                    if not in_flight:
+                        raise
+                    _end_child(client)
+                    log.warning(
+                        "the CLI did not disconnect cleanly (%s); killed it", type(exc).__name__
+                    )
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
