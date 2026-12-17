@@ -6,7 +6,7 @@ The feature uses `feature/sdk-only/main` from [merged f7dcb8c](https://github.co
 
 ## 1. Who controls the experiment · R1, R5, R6
 
-Use [application-directed feedback](plan.md#1-how-should-the-conversation-get-feedback) in the SDK conversation. Keep the accepted filename visibility limitation and do not expand tool permissions. Use one fresh Claude Agent SDK conversation per experiment with the goal, effective permissions, measured parent, allowed history and platform guidance. Resume from Git without a transcript. The model can edit, explain or stop. Optimus controls permission, Check, budgets, execution, evaluation, released feedback, persistence, automatic selection and continuation.
+Use [application-directed feedback](plan.md#1-how-should-the-conversation-get-feedback) in the SDK conversation. Reassess visibility of filenames under the editor boundary below. Keep tool permissions narrow. Use one fresh Claude Agent SDK conversation per experiment with the goal, effective permissions, measured parent, allowed history and platform guidance. Resume from Git without a transcript. The model can edit, explain or stop. Optimus controls permission, Check, budgets, execution, evaluation, released feedback, persistence, automatic selection and continuation.
 
 Preserve scoped file access, isolated settings, structured reply validation, turn and elapsed limits, error handling and a content-free turn audit identifying the endpoint and outcome. Distinguish a usable reply from stream completion. Verify connection failure, no result, late edits and cleanup failure through bounded offline cases. Keep command status separate from experiment outcome. For `clo optimize`, verify both text and machine-readable results against these cases.
 
@@ -19,6 +19,12 @@ Preserve scoped file access, isolated settings, structured reply validation, tur
 | Interrupted | 130 | Operator interrupt. Preserve the run identity and continuation instructions. |
 
 An interrupted SDK stream is a conversation failure. An operator interrupt is distinct. Neither a halt nor an interrupt consumes an abandonment slot. An abandoned experiment is a marker within the run, never a command status.
+
+### What reaches the editing conversation
+
+The editor may see only material approved for workflow planning and editing. The caller, its studio assistant, platform execution, evaluation, review and redaction can use full project content. Their trust does not extend to the editor. Optimus enforces one release decision for every route into that conversation, including the visible files and paths, goal, platform guidance, history, diagnostics, execution feedback and tool output. The platform supplies the approved data and files through an explicit contract. Keep platform-specific interpretation there. Never infer permission to disclose raw artifacts, resolved values or trusted caller inputs from permission to run or evaluate them.
+
+Exercise genuine SDK Read, Glob, Grep and edit operations against a scripted gateway. Include attempted access to excluded paths, filenames, hidden files, sidecars, evaluator inputs and links, and inspect complete requests for withheld synthetic values. Verify that approved files remain usable, an allowed edit can be measured, and a resumed run cannot reintroduce withheld content via history. Treat the prior filename visibility exception as a documented limitation requiring a fresh decision if it persists. Do not expand tool authority or add a hosted tier or redaction service.
 
 ## 2. Platform contract · R1, R2
 

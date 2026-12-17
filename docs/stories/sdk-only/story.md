@@ -10,6 +10,8 @@ As a platform author, I want one set of instructions for giving a Claude Agent S
 
 Optimus owns enforcement, evidence and automatic comparisons. An agent can explain its hypothesis or lesson. When something fails, the record must distinguish what happened without inventing an explanation or exposing private diagnostics. Existing histories must remain readable.
 
+As an operator, I need to keep private workflow inputs available for execution and review. I want the editing conversation to receive only the files and feedback the platform approved for that purpose, including after I resume a run.
+
 ## Feedback decision
 
 Keep one Claude Agent SDK conversation. Optimus directs Check, execution, evaluation and feedback. In the [offline comparison](https://github.com/Rakurai/optimus/issues/100), letting the model call a feedback tool saved requests on corrections and repairs. It added timer, cancellation and duplicate-call handling. Both approaches still needed independent checks of the measured files and the reply. A stream can end with SDK success and no usable reply.

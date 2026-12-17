@@ -12,11 +12,13 @@ Keep [directed feedback](../../docs/stories/sdk-only/story.md#feedback-decision)
 
 ## 2. Prove what reaches the platform
 
-**Proposed next · Depends on 1 · Agreement §§2–3**
+**In progress · Depends on 1 · Agreement §§1–3**
 
-Start with role-free discovery, opening guidance and Check before execution. Then verify child environments, attempts and input integrity.
+[Slice #101](https://github.com/Rakurai/optimus/issues/101) verified role-free discovery, opening guidance and Check before execution. Check rejects an unchanged candidate and counts a whole objection round as one retry after the initial Check. A platform repair resets that allowance.
 
-Today independent Check admits files the policy excludes. Adapter configuration can be empty while subprocesses still inherit credentials. Check attempts do not distinguish actual executions, and repairs can reuse the same output path.
+Next, constrain what reaches the editing conversation. Reject missing required hooks before work while keeping intentional empty hooks. Prove the [editor boundary](spec.md#what-reaches-the-editing-conversation) with real SDK file tools, a scripted gateway and withheld synthetic content and filenames, including on resume. Verify approved edits reach execution and private inputs stay available to trusted code. Resolve any remaining disclosure before relying on the boundary.
+
+Then verify child environments, attempts and input integrity. A subprocess may currently inherit credentials even with empty settings. Supply minimal runtime inputs and values explicitly declared for that recipient. Reject conflicting declarations before launch. Never forward optimizer credentials. Check attempts do not distinguish actual executions, and repairs can reuse the same output path.
 
 Take one installed reference adapter through discovery, guidance, rejection, correction, runner failure, repair and evaluation. Use a real file-backed workload sensitive to the allowed edit, two metrics, explicit constraints, traces and separate output artifacts. Count actual invocations. Verify policy narrowing, intentionally empty hooks and obsolete integrations, caps, safe environments and distinct execution outputs. Bind each execution to its pre-run files. Challenge the runner and evaluator separately with mutations. A changed file during the lesson must also prevent a measured commit.
 
