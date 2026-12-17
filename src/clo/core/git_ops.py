@@ -58,7 +58,9 @@ __all__ = [
     "list_branches",
     "list_remote_tracking_branches",
     "remove_worktree",
+    "resolve_commit",
     "snapshot_surface",
+    "starting_tree_commit",
     "worktree_context",
 ]
 
@@ -177,6 +179,50 @@ def snapshot_surface(worktree: Path, surface: list[SurfaceEntry], *, parent: str
             return str(repo.git.write_tree()).strip()
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
+
+
+def resolve_commit(rev: str, *, cwd: Path) -> str | None:
+    """Return the full sha of the commit ``rev`` names, or ``None`` when it names no commit."""
+    if not rev or rev.startswith("-"):
+        return None
+    repo = _repo(cwd)
+    try:
+        return _sha(repo, f"{rev}^{{commit}}")
+    except git.GitCommandError:
+        return None
+
+
+def starting_tree_commit(
+    surface: list[SurfaceEntry], *, rev: str, parent: str, cwd: Path
+) -> tuple[str, str]:
+    """Build an unreferenced commit holding ``parent``'s tree with the surface taken from ``rev``.
+
+    Every declared surface path is replaced by its state at ``rev``: files ``rev`` lacks are
+    removed and files it adds are added. Works in a temporary index; no ref, checkout or
+    working tree changes. Returns ``(commit sha, tree sha)``; the commit's parent is ``parent``.
+    """
+    repo = _repo(cwd)
+    try:
+        with (
+            tempfile.TemporaryDirectory(prefix="clo-index-") as tmp,
+            repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
+        ):
+            repo.git.read_tree(parent)
+            for entry in surface:
+                rel = entry.path.rstrip("/")
+                repo.git.rm("-r", "--cached", "--ignore-unmatch", "-q", "--", rel)
+                listing = str(repo.git.ls_tree("-r", "-z", rev, "--", rel))
+                for line in filter(None, listing.split("\0")):
+                    meta, path = line.split("\t", 1)
+                    mode, _kind, blob = meta.split()
+                    repo.git.update_index("--add", "--cacheinfo", f"{mode},{blob},{path}")
+            tree = str(repo.git.write_tree()).strip()
+        sha = str(
+            repo.git.commit_tree(tree, "-p", parent, "-m", f"clo: starting tree from {rev}")
+        ).strip()
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    return sha, tree
 
 
 _SYMLINK_MODE = 0o120000
@@ -451,11 +497,17 @@ def commit_baseline(
     policy_path: Path | None,
     branch: str,
     cwd: Path,
+    parent: str | None = None,
+    from_sha: str | None = None,
+    policy_snapshot_as: str | None = None,
 ) -> str:
     """Create ``branch`` with the measured baseline as its first commit.
 
-    The commit's parent is ``start``; its tree is ``start``'s tree plus a
-    snapshot of the policy file. The primary checkout is not touched.
+    The commit's parent is ``parent`` (default ``start``); its tree is ``start``'s tree plus a
+    snapshot of the policy file, stored at ``policy_snapshot_as`` (default: the file's
+    repo-relative path). The file's bytes are written with ``hash-object``, so it may lie
+    outside the repository. ``from_sha`` is recorded as ``CLO-From``. The primary checkout is
+    not touched.
     """
     score = metrics.get(primary_metric)
     trailers = "\n".join(
@@ -465,6 +517,7 @@ def commit_baseline(
             f"CLO-Primary-Metric: {primary_metric}",
             f"CLO-Primary-After: {score if score is not None else 'N/A'}",
             *_constraint_trailers(constraints, evidence_ref),
+            *([f"CLO-From: {from_sha}"] if from_sha else []),
             f"CLO-Schema: {CLO_SCHEMA_VERSION}",
         ]
     )
@@ -479,9 +532,14 @@ def commit_baseline(
         ):
             repo.git.read_tree(start)
             if policy_path is not None and policy_path.exists():
-                repo.git.add("-f", "--", str(policy_path))
+                dest = policy_snapshot_as
+                if dest is None:
+                    root = Path(repo.working_tree_dir or cwd).resolve()
+                    dest = policy_path.resolve().relative_to(root).as_posix()
+                blob = str(repo.git.hash_object("-w", "--", str(policy_path))).strip()
+                repo.git.update_index("--add", "--cacheinfo", f"100644,{blob},{dest}")
             tree = str(repo.git.write_tree()).strip()
-        sha = str(repo.git.commit_tree(tree, "-p", start, "-m", message)).strip()
+        sha = str(repo.git.commit_tree(tree, "-p", parent or start, "-m", message)).strip()
         repo.git.update_ref(f"refs/heads/{branch}", sha, "0" * 40)
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc

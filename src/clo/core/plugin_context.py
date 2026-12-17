@@ -79,11 +79,14 @@ class PluginContext:
     policy: Policy | None
 
     @classmethod
-    def load(cls, base: Path) -> PluginContext:
-        """Load and validate both manifest and policy. Raises PluginError on failure."""
+    def load(cls, base: Path, policy_path: Path | None = None) -> PluginContext:
+        """Load and validate both manifest and policy. Raises PluginError on failure.
+
+        ``policy_path`` names a policy file to use instead of ``clo/policy.yaml``.
+        """
         paths = PluginPaths.from_root(base)
         manifest = _load_manifest(paths.manifest)
-        policy = _load_policy(paths.policy)
+        policy = _load_policy(policy_path if policy_path is not None else paths.policy)
         return cls(paths=paths, manifest=manifest, policy=policy)
 
     @classmethod
