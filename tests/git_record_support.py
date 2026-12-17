@@ -2,8 +2,9 @@
 
 The plugin is a seeded repository whose evaluator scores the surface files, so every expected
 score in the tests is derived by hand from the evaluator formula below, not from the code under
-test. Optimization runs go through ``clo.core.run_loop.optimize`` with the real workflow, the real
-``CLISubprocessAdapter`` and a mocked ``clo.role_runner.get_openai_client`` (the shared seam).
+test. :func:`run_optimization` runs ``clo.core.run_loop.optimize`` on the scripted conversation
+(``tests/scripted_run.py``): the real loop and ``CLISubprocessAdapter`` against a loopback stub
+gateway.
 
 Score formula (``clo/evaluator.py``): ``1 - steps / 40`` (0.0 when ``steps >= 40``), plus 0.05
 when ``surfaces/extra.yaml`` exists and 0.1 when ``surfaces/lora.yaml`` exists. Baseline is
@@ -14,19 +15,14 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from unittest.mock import MagicMock, patch
-
-from pydantic import BaseModel
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.core.git_ops import add_and_commit, init_repo
 from clo.core.plugin_context import PluginContext
-from clo.core.run_loop import RunConfig, RunResult, optimize
-from clo.models.agents import ExperimentPlan, FailureAnalysis, ProposerResult, SuccessAnalysis
+from clo.core.run_loop import RunResult
 from clo.models.evaluation import ExecutionConfig
 
 SURFACE_DIR = "surfaces"
@@ -169,11 +165,20 @@ def steps(n: int) -> Edit:
     return edit
 
 
-def write(rel: str, text: str) -> Edit:
-    def edit(wt: Path) -> None:
-        (wt / rel).write_text(text)
+@dataclass(frozen=True)
+class _Write:
+    """An edit that writes one file. A callable object, not a function, so a test class can keep
+    it as an attribute (``STRAY = write(...)``) without it binding as a method."""
 
-    return edit
+    rel: str
+    text: str
+
+    def __call__(self, wt: Path) -> None:
+        (wt / self.rel).write_text(self.text)
+
+
+def write(rel: str, text: str) -> Edit:
+    return _Write(rel, text)
 
 
 def delete(rel: str) -> Edit:
@@ -201,132 +206,20 @@ Script = dict[str, list[Edit]]
 experiment and repeats the last edit when the Check stage sends it back for more attempts."""
 
 
-def _client(
-    response_value: BaseModel,
-    on_call: Callable[[], None] | None = None,
-    raw_text: str | None = None,
-) -> MagicMock:
-    """A mocked chat client. With ``raw_text`` the Role answers unparseable text, which burns its
-    schema retry budget and abandons the iteration with that text as the raw output."""
-
-    async def run(*_a: object, **_k: object) -> MagicMock:
-        if on_call is not None:
-            on_call()
-        response = MagicMock()
-        if raw_text is None:
-            response.value = response_value
-        else:
-            response.value = None
-            response.text = raw_text
-        return response
-
-    agent = MagicMock()
-    agent.run = run
-    client = MagicMock()
-    client.as_agent.return_value = agent
-    return client
-
-
-@contextmanager
-def scripted_roles(
-    plugin: Plugin,
-    script: Script,
-    *,
-    after_evaluation: Edit | None = None,
-    malformed: dict[str, str] | None = None,
-    failure_analysis: FailureAnalysis | None = None,
-) -> Iterator[None]:
-    """Answer every Role from a script at the shared ``get_openai_client`` seam.
-
-    Use it around any entry point that runs the real loop: :func:`run_optimization` or the
-    ``clo optimize`` command.
-
-    ``malformed`` maps a Role name (for example ``"success-evaluator"``) to unparseable text that
-    Role answers instead of its canned value. ``after_evaluation`` and the proposer edits may
-    raise (for example :func:`interrupt`) to stop the run at that point.
-    """
-    repo = plugin.repo
-    calls: dict[str, int] = {}
-
-    def active_worktree() -> Path:
-        (worktree,) = [p for p in (repo / ".clo-worktrees").iterdir() if p.is_dir()]
-        return worktree
-
-    def proposer_edit() -> None:
-        worktree = active_worktree()
-        exp_id = worktree.name.rsplit("-exp-", 1)[1]
-        key = f"exp-{exp_id}"
-        edits = script[key]
-        index = calls.get(key, 0)
-        calls[key] = index + 1
-        edits[min(index, len(edits) - 1)](worktree)
-
-    def success_hook() -> None:
-        if after_evaluation is not None:
-            after_evaluation(active_worktree())
-
-    raw = malformed or {}
-    clients = {
-        "experiment-planner": _client(
-            ExperimentPlan(hypothesis="scripted hypothesis", target_surfaces=["surfaces"]),
-            raw_text=raw.get("experiment-planner"),
-        ),
-        "patch-proposer": _client(
-            ProposerResult(rationale="scripted rationale"),
-            proposer_edit,
-            raw_text=raw.get("patch-proposer"),
-        ),
-        "success-evaluator": _client(
-            SuccessAnalysis(lesson="scripted lesson", success_summary="s"),
-            success_hook,
-            raw_text=raw.get("success-evaluator"),
-        ),
-        "failure-evaluator": _client(
-            failure_analysis
-            or FailureAnalysis(
-                diagnosis="scripted diagnosis",
-                repair_target="revise",
-                revise_direction="try something else",
-            ),
-            raw_text=raw.get("failure-evaluator"),
-        ),
-    }
-
-    def get_client(_deployment: str, _endpoint: object = None) -> MagicMock:
-        client = MagicMock()
-
-        def as_agent(**kwargs: str) -> MagicMock:
-            agent: MagicMock = clients[kwargs["name"]].as_agent(**kwargs)
-            return agent
-
-        client.as_agent = as_agent
-        return client
-
-    with patch("clo.role_runner.get_openai_client", side_effect=get_client):
-        yield
-
-
 def run_optimization(
     plugin: Plugin,
     run_id: str,
     script: Script,
     *,
     after_evaluation: Edit | None = None,
-    malformed: dict[str, str] | None = None,
-    failure_analysis: FailureAnalysis | None = None,
 ) -> RunResult:
-    """Run the real loop with scripted proposer edits and canned Role answers (see
-    :func:`scripted_roles` for the arguments)."""
-    ctx = PluginContext.load(plugin.repo)
-    config = RunConfig(plugin_ctx=ctx, adapter=CLISubprocessAdapter(), run_id=run_id)
-    with scripted_roles(
-        plugin,
-        script,
-        after_evaluation=after_evaluation,
-        malformed=malformed,
-        failure_analysis=failure_analysis,
-    ):
-        return optimize(config)
+    """Run the real loop on the scripted conversation: the stub gateway plays ``script`` (see
+    ``tests/scripted_run.py``). ``after_evaluation`` and the edits may raise (for example
+    :func:`interrupt`) to stop the run at that point."""
+    from tests.scripted_run import optimize_api, scripted_run
+
+    with scripted_run(plugin, script, after_evaluation=after_evaluation):
+        return optimize_api(plugin, run_id)
 
 
 def rescore_from_fresh_clone(plugin: Plugin, sha: str, scratch: Path) -> float | None:

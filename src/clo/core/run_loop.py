@@ -12,6 +12,9 @@ from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
 from clo.core.abandon_envelope import AbandonedEnvelope, abandon_stage, release_envelope
+from clo.core.audit import AuditLog
+from clo.core.conversation import TurnFailed
+from clo.core.endpoint import Endpoint, choose_endpoint
 from clo.core.experiment_history import (
     derive_baseline,
     derive_best_experiment,
@@ -40,11 +43,10 @@ from clo.core.git_ops import (
     worktree_context,
 )
 from clo.core.goal_evaluator import GoalEvaluator, MetricTrajectoryEvaluator, target_reached
+from clo.core.iteration import AgentStop, run_conversation_iteration
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
-from clo.core.role_spec import RoleHalt as _RoleHaltExc
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
-from clo.llm import TransientCallError
 from clo.messages import (
     AbandonSignal,
     FailureEvalOutput,
@@ -64,7 +66,6 @@ from clo.models.experiment import (
     RunStatus,
 )
 from clo.models.policy import Policy
-from clo.workflow.workflow import run_iteration
 
 
 class TransientHalt(BaseModel):
@@ -116,7 +117,23 @@ class ObserverHalt(BaseModel):
     message: str
 
 
-HaltSignal = Annotated[TransientHalt | RoleHalt | ObserverHalt, PydField(discriminator="kind")]
+class ConversationHalt(BaseModel):
+    """Typed signal that an experimenter turn ended without a structured reply.
+
+    Attached to :attr:`RunResult.halt`. A halt does not consume an abandoned-iteration slot.
+    ``halt_kind`` is ``"unclassified"`` until the conversation's endings are classified.
+    """
+
+    kind: Literal["conversation"] = "conversation"
+    halt_kind: Literal["unclassified"] = "unclassified"
+    subtype: str
+    is_error: bool
+    message: str
+
+
+HaltSignal = Annotated[
+    TransientHalt | RoleHalt | ObserverHalt | ConversationHalt, PydField(discriminator="kind")
+]
 
 
 def build_record(
@@ -392,6 +409,9 @@ async def _optimize_async(
     if dirty:
         raise DirtySurfaceError(dirty)
 
+    endpoint: Endpoint = choose_endpoint("experimenter", policy.optimizer)
+    audit = AuditLog(repo_path, run_id)
+
     progress = ProgressEmitter(json_mode=config.json_output)
 
     try:
@@ -436,6 +456,7 @@ async def _optimize_async(
     observer_halt_msg: str | None = None
     # Set when the run stops on an infrastructure failure the loop cannot recover from.
     abort_message: str | None = None
+    turn_failure: TurnFailed | None = None
     # ADR-0008: the prior iteration's terminal is threaded into the next
     # iteration via ``IterationInput.prior_terminal``. The planner's
     # dynamic-prompt builder renders it inline as a "Previous iteration
@@ -486,7 +507,18 @@ async def _optimize_async(
                     prior_terminal=prior_terminal,
                 )
 
-                terminal = await run_iteration(iteration_input)
+                conversation_result = await run_conversation_iteration(
+                    iteration_input, endpoint=endpoint, audit=audit
+                )
+                if isinstance(conversation_result, AgentStop):
+                    stop_reason = "agent_stop"
+                    completion_reason = CompletionReason.converged
+                    progress.emit(
+                        ProgressEvent(run_id=run_id, phase="stop", message=f"Stopped: {stop_reason}")
+                    )
+                    shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
+                    break
+                terminal: IterationTerminal = conversation_result
                 if isinstance(terminal, SuccessEvalOutput):
                     # The evaluated tree must still be the worktree's tree
                     # (ADR-0012): re-snapshot before teardown and compare.
@@ -504,71 +536,16 @@ async def _optimize_async(
             # (``worktree_context``); remove its output and let the interrupt pass.
             shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
             raise
-        except TransientCallError as exc:
-            # Transient infrastructure failure — halt the chain without
-            # consuming an abandoned-iteration slot (PRD #17 Slice 1). The
-            # CLI dispatches on the typed ``halt`` field — never on
-            # ``stop_reason`` text — and exits with code 2.
-            progress.emit(
-                ProgressEvent(
-                    run_id=run_id,
-                    phase="halt",
-                    message=f"Transient LLM failure: {exc}",
-                )
-            )
-            return RunResult(
-                run_id=run_id,
-                status=RunStatus.aborted,
-                stop_reason=str(exc),
-                total_experiments=experiment_count,
-                best_experiment=best_experiment,
-                best_metrics=best_experiment.metrics_after if best_experiment else {},
-                experiments=history,
-                halt=TransientHalt(message=str(exc)),
-                completion_reason=CompletionReason.halted,
-            )
-        except _RoleHaltExc as exc:
-            # A Role with ``schema_burnout="halt"`` (today: the planner)
-            # could not produce parseable structured output across its
-            # retry budget. Symmetric with the transient-halt path —
-            # exits with code 2 and a typed payload, never consumes an
-            # abandoned-iteration slot (ADR-0009).
-            progress.emit(
-                ProgressEvent(
-                    run_id=run_id,
-                    phase="halt",
-                    message=f"Role {exc.role!r} produced no parseable output",
-                )
-            )
-            return RunResult(
-                run_id=run_id,
-                status=RunStatus.aborted,
-                stop_reason=(f"Role {exc.role!r} could not produce valid structured output"),
-                total_experiments=experiment_count,
-                best_experiment=best_experiment,
-                best_metrics=best_experiment.metrics_after if best_experiment else {},
-                experiments=history,
-                halt=RoleHalt(role=exc.role, envelope=exc.envelope),
-                completion_reason=CompletionReason.halted,
-            )
-
-        if terminal is None:
-            stop_reason = "Workflow produced no output"
-            completion_reason = CompletionReason.halted
+        except TurnFailed as exc:
+            # An experimenter turn ended without a structured reply: halt without consuming an
+            # abandoned-iteration slot; nothing is recorded for this iteration.
+            shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
+            turn_failure = exc
+            abort_message = str(exc)
             break
 
-        # Track this terminal so the next iteration's planner sees it as
-        # ``prior_terminal`` — rendered inline as a "Previous iteration
-        # outcome" section in the planner's dynamic prompt (ADR-0008).
+        # The next iteration's opening turn is told how this one ended.
         prior_terminal = terminal
-
-        plan = terminal.plan
-        if plan.stop_recommendation:
-            # The planner judged further work unproductive — a convergence
-            # signal from the agent rather than a budget/error stop.
-            stop_reason = plan.stop_reason or "Agent recommended stop"
-            completion_reason = CompletionReason.converged
-            break
 
         output_subpath = f"{run_id}/{exp_id}"
 
@@ -685,6 +662,12 @@ async def _optimize_async(
         if observer_halt_msg is not None:
             abort_message = f"Iteration observer failed: {observer_halt_msg}"
             halt = ObserverHalt(message=observer_halt_msg)
+        elif turn_failure is not None:
+            halt = ConversationHalt(
+                subtype=turn_failure.subtype,
+                is_error=turn_failure.is_error,
+                message=str(turn_failure),
+            )
         progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=str(abort_message)))
         return RunResult(
             run_id=run_id,
