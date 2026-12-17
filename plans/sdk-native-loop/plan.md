@@ -1,6 +1,6 @@
 # Slice plan: SDK-native experiment loop
 
-_As of 2026-12-17 · story: [story.md](story.md) · spec: [spec.md at the reviewed commit](https://github.com/Rakurai/optimus/blob/328f12d6f2e9639ac7959373f014fedaa64feea0/plans/sdk-native-loop/spec.md) (approved 2026-12-16; retired from the tree at feature completion) · feature branch `feature/sdk-native-loop/main`_
+_As of 2026-12-17 · [story](../../docs/stories/sdk-native-loop/story.md) · [approved specification](spec.md) · feature branch `feature/sdk-native-loop/main`_
 
 Delivery is a single feature PR, requested by the lead end to end: each slice PR merges into the feature branch after independent review and green checks, without stopping for the lead (the delivery request relaxes the primer's slice merge policy for this feature). Later slices are tentative and each is published only after its predecessor merges.
 
@@ -19,10 +19,12 @@ Delivery is a single feature PR, requested by the lead end to end: each slice PR
 7. **[Invalid structured output abandons, release is guarded, stale references corrected](https://github.com/Rakurai/optimus/issues/88)** · Accepted ([PR #90](https://github.com/Rakurai/optimus/pull/90))
    Corrective slice from the whole-feature acceptance review. A turn the CLI ends at its structured-output retry limit (`error_max_structured_output_retries`, `is_error` true) classified as `api_error` and halted the run; the spec's failure table says abandon. It now abandons (`proposer_malformed` or `lesson_malformed`, slot consumed). A static test fails when `Released` is constructed outside `release.py` (criterion 8). Stale references corrected. Known limit: the release guard misses an aliased import, rebinding and `getattr`.
 
+8. **Measure and record one baseline policy snapshot** · In correction after [PR #91](https://github.com/Rakurai/optimus/pull/91) opened. With local changes to the default policy, the runner could receive the committed version while the baseline recorded the working file. Use the selected working policy or explicit override consistently, including when the source changes during measurement.
+
 ## Open decisions
 
 - **Which policy does `clo apply` use?** It reads the caller's `clo/policy.yaml`, not the run's snapshot, so a run started with `--policy` and a different objective direction would be applied under the wrong one. A: apply under the run's baseline snapshot (the snapshot exists since slice 2). B: keep today's rule. Recommended: A, as a small change in slice 6 or earlier. Nothing in slices 1–3 depends on the answer.
-- **Baseline policy with uncommitted edits.** If `clo/policy.yaml` has uncommitted edits and `--policy` is absent, the baseline is measured under the committed policy while the snapshot stores the working file (reviewer's observation on slice 2). A: refuse a dirty `clo/policy.yaml` at start. B: measure under the working file. Recommended: B, so what is recorded is what was measured; fold into the loop slices that touch the same code.
+
 
 - **Slice 3 behaviors for the lead to confirm** (all conform to the spec text): the new loop never records `revise`, so a non-comparable run abandons with `repair_burnout` and uses a `max_abandoned` slot; the only credential source is one API-key environment variable, so Bedrock, Vertex and token-authenticated users cannot run `clo optimize` yet; the audit unit is a conversation turn, not each model call (R9 says "every model call").
 - **`Glob` pattern gap (R2, slice 4).** `Glob` checks its `path`, not its `pattern`, so an absolute pattern can list the names, never the contents, of files outside the worktree. No permission rule closes it; a `PreToolUse` hook does, but the spec decides "no reliance on a hook; a hook fails open", so the hook task was dropped and the README states the limitation. A: accept and amend R2 to say content is never readable and names may be listed. B: add the one hook as a second layer. Recommended: A. The independent review calls this a conformance gap against R2 as written.
