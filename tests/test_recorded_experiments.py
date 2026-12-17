@@ -249,7 +249,7 @@ class TestPrimaryBeforeIsTheMeasuredParentsScore:
                 "exp-001": [steps(7)],
                 "exp-002": [steps(0)],
                 "exp-003": [steps(5)],
-                "exp-004": [steps(5)],
+                "exp-004": [steps(6)],
             },
         )
         branch = experiment_branch("run-revise")
