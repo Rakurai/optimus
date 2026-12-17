@@ -1,6 +1,6 @@
 # Slice plan: SDK-native experiment loop
 
-_As of 2026-12-17 · [story](../../docs/stories/sdk-native-loop/story.md) · [approved specification](spec.md) · feature branch `feature/sdk-native-loop/main`_
+_As of 2026-12-17 · [story](story.md) · [approved specification](https://github.com/Rakurai/optimus/blob/04de3b7d89dc04304ceea2b641f5a039ee7d842a/plans/sdk-native-loop/spec.md) · feature branch `feature/sdk-native-loop/main`_
 
 Delivery is a single feature PR, requested by the lead end to end: each slice PR merges into the feature branch after independent review and green checks, without stopping for the lead (the delivery request relaxes the primer's slice merge policy for this feature). Later slices are tentative and each is published only after its predecessor merges.
 
@@ -28,6 +28,13 @@ Delivery is a single feature PR, requested by the lead end to end: each slice PR
 ## Accepted exception for [PR #91](https://github.com/Rakurai/optimus/pull/91)
 
 On 2026-12-17 the lead accepted the documented filename limitation for [slice 4, R2](https://github.com/Rakurai/optimus/issues/66). An absolute `Glob` pattern can list names outside the worktree. File contents remain inaccessible and the write boundary stays unchanged.
+
+## Follow-up after acceptance review
+
+- A disconnect failure after a successful result can still surface an SDK exception and lose an uncommitted iteration. Decide whether to keep the result or halt without a record. Test a successful reply followed by a failed disconnect, checking the CLI outcome, committed tree and cleanup. [Slice #95](https://github.com/Rakurai/optimus/issues/95) covers failures without a result and preserves failures already in flight.
+- A continued run and `clo apply` can use a different objective if the caller's policy changes. Exercise opposing directions when selecting the policy source.
+- The permission rules narrow writes to the effective surface. The diff check uses the manifest surface. Test a policy-excluded manifest entry in the backstop before relying on that narrower boundary.
+- [Slice #42](https://github.com/Rakurai/optimus/issues/42) treats an infeasible experiment as a stall. It cannot reset the counter or meet the target.
 
 ## Open decisions
 
