@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel
 
 from clo.adapters.base import AgentRole, ProposerCheckObjection
+from clo.models.conversation import CheckContext
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
@@ -75,8 +76,12 @@ class BasePlatformAdapter(abc.ABC):
 
     # --- advisory hooks: concrete no-op defaults ---------------------------
 
-    def prompt_fragment(self, _role: AgentRole) -> str:
+    def prompt_fragment(self, _role: AgentRole | None = None) -> str:
         return ""
+
+    def check(self, _diff: str, _context: CheckContext) -> list[ProposerCheckObjection]:
+        """No platform-specific objections by default."""
+        return []
 
     def context_provider(
         self, _role: AgentRole, _ctx: IterationContext, _msg: RoleMessage
