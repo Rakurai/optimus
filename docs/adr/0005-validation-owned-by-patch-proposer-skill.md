@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by ADR-0013. The Check stage runs inline in the iteration, with no proposer skill or validator executor. The split between `clo scaffold-check` (static plugin scaffold) and the per-iteration Check stage is kept and now lives in `docs/architecture.md` (Adapters, The Iteration).
 
 ## Context
 
