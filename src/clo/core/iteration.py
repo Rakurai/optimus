@@ -34,13 +34,9 @@ from clo.core.release import (
     release,
 )
 from clo.messages import AbandonSignal, IterationInput, IterationTerminal, SuccessEvalOutput
-from clo.models.abandon_envelope import (
-    ProposerCheckObjection,
-    RoleMalformedPayload,
-    RoleMalformedReason,
-)
+from clo.models.abandon_envelope import RoleMalformedPayload, RoleMalformedReason
 from clo.models.agents import ExperimentPlan, FailureAnalysis, ProposerResult, SuccessAnalysis
-from clo.models.conversation import CheckContext, TurnReply
+from clo.models.conversation import CheckContext, CheckObjection, TurnReply
 from clo.models.evaluation import ConstraintStatus, ExecutionConfig
 from clo.models.experiment import ExperimentRecord
 
@@ -122,19 +118,26 @@ def _opening(inp: IterationInput, adapter: PlatformAdapter) -> OpeningFeedback:
 
 def _check_stage(
     inp: IterationInput, adapter: PlatformAdapter, attempt: int
-) -> list[ProposerCheckObjection]:
-    """The framework floor, then the adapter's ``check``, on the candidate diff."""
+) -> list[CheckObjection]:
+    """The framework floor and the unchanged-candidate rejection, then the adapter's ``check``."""
     worktree = inp.worktree_path
     changed = get_diff_stat(cwd=worktree, baseline=inp.baseline_ref)
     floor = [
-        f"{e.path}: {e.message}" for e in check_surface_compliance(changed, inp.manifest.surface)
+        f"{e.path}: {e.message}"
+        for e in check_surface_compliance(changed, resolve_effective_surface(inp.manifest, inp.policy))
     ]
     for rel in changed:
         floor.extend(f"{rel}: {e.message}" for e in check_syntax(worktree / rel))
     if floor:
-        return [ProposerCheckObjection(severity="high", message=m) for m in floor]
+        return [CheckObjection(severity="high", message=m) for m in floor]
     if not changed:
-        return []
+        return [
+            CheckObjection(
+                severity="high",
+                message="The candidate is unchanged from the measured parent. Edit a file in "
+                "the optimization surface to test your hypothesis.",
+            )
+        ]
     context = CheckContext(
         worktree_path=worktree,
         manifest=inp.manifest,
@@ -147,7 +150,7 @@ def _check_stage(
     return list(adapter.check(diff, context))
 
 
-def _check_burnout(objections: list[ProposerCheckObjection], attempts: int) -> AbandonSignal:
+def _check_burnout(objections: list[CheckObjection], attempts: int) -> AbandonSignal:
     counts: dict[str, int] = {}
     for objection in objections:
         counts[objection.severity] = counts.get(objection.severity, 0) + 1

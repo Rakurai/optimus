@@ -4,7 +4,7 @@ from clo.models.agents import (
     ProposerResult,
 )
 from clo.models.cli import CLIError
-from clo.models.conversation import CheckContext, TurnReply
+from clo.models.conversation import CheckContext, CheckObjection, TurnReply
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.experiment import (
     CommitTrailers,
@@ -33,6 +33,7 @@ from clo.models.policy import (
 __all__ = [
     "CLIError",
     "CheckContext",
+    "CheckObjection",
     "CommitTrailers",
     "ContractsConfig",
     "Direction",

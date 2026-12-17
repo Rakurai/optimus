@@ -51,19 +51,21 @@ def _setup_plugin_repo(tmp_path: Path) -> Path:
     return repo
 
 
-def _unchanged(_worktree: Path) -> None:
-    """The scripted proposer leaves the surface as it found it, as the canned patcher did."""
+def _touch_prompt(worktree: Path) -> None:
+    """The scripted proposer's edit: a real change to the prompt that leaves the scores alone."""
+    prompt = worktree / "plugin" / "prompts" / "main.md"
+    prompt.write_text(prompt.read_text() + "\nA note that changes no score.\n")
 
 
 def _run(repo: Path, ctx: PluginContext, run_id: str) -> RunResult:
-    """``optimize`` on the scripted conversation, whose proposer changes nothing."""
+    """``optimize`` on the scripted conversation, whose proposer edits the prompt."""
     config = RunConfig(
         plugin_ctx=ctx,
         adapter=load_adapter(ctx.manifest, ctx.policy),
         run_id=run_id,
     )
     plugin = Plugin(repo=repo, evaluator_calls=repo.parent / "evaluator-calls.log")
-    steps: dict[str, list[Edit]] = defaultdict(lambda: [_unchanged])
+    steps: dict[str, list[Edit]] = defaultdict(lambda: [_touch_prompt])
     with scripted_run(plugin, steps):
         return optimize(config)
 

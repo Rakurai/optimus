@@ -13,7 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from clo.models.abandon_envelope import ProposerCheckObjection
+from clo.models.conversation import CheckObjection
 from clo.models.evaluation import ConstraintStatus
 
 TurnKind = Literal["opening", "check", "repair", "evaluation"]
@@ -56,7 +56,7 @@ class OpeningFeedback(_Input):
 
 class CheckFeedback(_Input):
     kind: Literal["check"] = "check"
-    objections: list[ProposerCheckObjection]
+    objections: list[CheckObjection]
 
 
 class RepairFeedback(_Input):

@@ -241,7 +241,8 @@ class TestBasePlatformAdapter:
     def test_minimal_subclass_picks_up_advisory_defaults(self) -> None:
         adapter = self._make_minimal()()
         assert adapter.prompt_fragment() == ""
-        assert adapter.prompt_fragment("patch_proposer") == ""
+        with pytest.raises(TypeError):
+            adapter.prompt_fragment("patch_proposer")  # type: ignore[call-arg]
         assert adapter.check("", None) == []  # type: ignore[arg-type]
         for removed in (
             "proposer_precheck",

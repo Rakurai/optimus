@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from clo.adapters.base import PlatformAdapter
 from clo.adapters.base_adapter import BasePlatformAdapter
-from clo.models import CheckContext, Manifest, Policy
-from clo.models.abandon_envelope import ProposerCheckObjection
+from clo.models import CheckContext, CheckObjection, Manifest, Policy
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 
 
@@ -15,11 +16,11 @@ class _ContractOnly:
     platform_config_schema = None
     platform_policy_schema = None
 
-    def prompt_fragment(self, role: object = None) -> str:
+    def prompt_fragment(self) -> str:
         return "guidance"
 
-    def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
-        return [ProposerCheckObjection(severity="high", message=f"{context.attempt}:{diff}")]
+    def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
+        return [CheckObjection(severity="high", message=f"{context.attempt}:{diff}")]
 
     def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
         return []
@@ -77,7 +78,8 @@ def test_base_adapter_defaults(sample_manifest_data, tmp_path):
     adapter = _MinimalBase()
     assert adapter.check("diff", _context(sample_manifest_data, tmp_path)) == []
     assert adapter.prompt_fragment() == ""
-    assert adapter.prompt_fragment("patch_proposer") == ""
+    with pytest.raises(TypeError):
+        adapter.prompt_fragment("patch_proposer")  # type: ignore[call-arg]
 
 
 PUBLISHED_METHODS = {
