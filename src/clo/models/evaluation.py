@@ -106,7 +106,7 @@ class ExecutionConfig(BaseModel):
 
     Invariant: commits carry insights, not logs. Adapters MUST NOT stuff
     raw stdout/stderr or trace content into agent outputs that reach the
-    durable commit envelope (see ``PlatformAdapter.post_process``).
+    durable commit envelope.
     """
 
     policy_path: Path

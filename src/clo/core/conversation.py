@@ -78,7 +78,14 @@ class TurnFailed(Exception):  # noqa: N818 - the name is fixed by the design
 
 
 def _classify(subtype: str, is_error: bool, assistant_error: str | None) -> HaltKind | None:
-    """Classify a turn ending that carries no valid reply, never from ``subtype`` alone."""
+    """Classify a turn ending that carries no valid reply, never from ``subtype`` alone.
+
+    The structured-output retry limit arrives with ``is_error`` true, but the model answered and
+    its reply did not fit the schema. That is a malformed reply, so it returns ``None`` (the
+    iteration abandons) and is checked before the ``is_error`` branch, which halts the run.
+    """
+    if subtype == "error_max_structured_output_retries":
+        return None
     if is_error:
         return "authentication_failed" if assistant_error == "authentication_failed" else "api_error"
     if subtype == "error_during_execution":
