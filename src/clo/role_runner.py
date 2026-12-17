@@ -16,7 +16,7 @@ Boundary contract (see ADR-0006):
 * **Schema retry is the runner's job.** :class:`DefaultRoleRunner` runs its
   own bounded loop against ``policy.stop_conditions.schema_retry_cap`` and
   raises :class:`clo.llm.StructuredOutputError` on exhaustion. The framework
-  loop in :mod:`clo.core.role_loop` owns *Check* retry only.
+  loop (removed) owned *Check* retry only.
 * **Transient infrastructure failures bubble out.** :class:`TransientCallError`
   is unchanged across the seam; the chain halts at run-loop level.
 
@@ -126,8 +126,7 @@ class DefaultRoleRunner:
     Owns its own bounded schema-retry loop (using
     ``policy.stop_conditions.schema_retry_cap``) and surfaces
     :class:`StructuredOutputError` only on exhaustion. The framework
-    loop in :mod:`clo.core.role_loop` then translates that into a
-    one-shot :class:`~clo.core.role_loop.RoleSchemaBurnout` terminal.
+    loop (removed) translated that into a one-shot schema-burnout terminal.
 
     The optional ``agent_name`` is propagated to the constructed
     ``agent_framework.Agent`` so observability tooling (and ADR-0003
@@ -192,7 +191,7 @@ async def typed_call[T: BaseModel](
 
     :class:`DefaultRoleRunner` is a thin wrapper over this primitive that
     pulls the caps and deployment from :class:`IterationContext`; chain-level
-    abandon semantics live one layer up in :func:`clo.core.role_spec.drive_role`.
+    abandon semantics lived one layer up in the removed Role driver.
 
     ``endpoint`` addresses an explicit OpenAI-compatible endpoint for this
     call, overriding the environment-selected one; ``deployment`` is then the

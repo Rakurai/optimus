@@ -86,10 +86,8 @@ class RoleHalt(BaseModel):
 
     Symmetric with :class:`TransientHalt` — attached to
     :attr:`RunResult.halt` so the CLI dispatches on the discriminated
-    union without string-matching ``stop_reason``. Surfaced when a
-    :class:`~clo.core.role_spec.RoleHalt` exception escapes the workflow
-    boundary; today the only Role with ``schema_burnout="halt"`` is
-    :data:`~clo.workflow.role_specs.PLANNER_SPEC`.
+    union without string-matching ``stop_reason``. Retired with the Role
+    loop: nothing produces it now, and the next task removes it.
 
     A halt does **not** consume a ``max_abandoned_iterations`` slot —
     the budget covers recoverable model-output quality failures only,

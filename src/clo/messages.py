@@ -281,10 +281,7 @@ class FailureEvalInput:
     workflow edge into ``failure_evaluator_executor``. The executor
     rehydrates the plan and history from its workflow-state slots, packs
     them into this dataclass, and hands the result to ``drive_role`` as
-    ``msg``. Lives in :mod:`clo.messages` so the unified
-    :func:`~clo.agents.prompts.build_dynamic_prompt` dispatcher can
-    dispatch on its type without importing from ``workflow/``
-    (layer-boundary rule: ``agents/`` may not import ``workflow/``).
+    ``msg``. Retired with the workflow graph; the next task removes it.
     """
 
     router_output: RouterOutput
