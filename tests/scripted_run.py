@@ -1,0 +1,362 @@
+"""Scripted runs of ``clo optimize`` against a loopback stub gateway (the conversation loop).
+
+The stand-in for the model is :class:`ScriptedModel`, a pure function of the request the stub
+gateway receives. It answers the Claude Agent SDK's bundled CLI over the Messages protocol, so a
+run drives the real loop, the real SDK conversation and the real file tools with no model call and
+no external traffic. Synthetic credentials point the CLI at the stub; an egress trap refuses
+anything else; variables a developer's shell may carry (a Bedrock switch, a session marker, a
+model override) are set on purpose so a run proves the loop does not inherit them.
+
+Turn protocol the loop must follow, which the model reads: every prompt the loop sends begins with
+the line ``CLO-TURN: <kind>`` where ``kind`` is ``opening``, ``check``, ``repair`` or
+``evaluation``. The conversation's structured output is one flat object: ``hypothesis`` (string)
+and ``stop`` (boolean) after the proposing turns (``opening``, ``check``, ``repair``), ``lesson``
+(string) after the ``evaluation`` turn.
+
+The script keeps the semantics of ``tests/git_record_support.py``: ``script[exp_id][i]`` is the
+edit the model makes on its i-th proposing turn within that experiment (the last repeats), applied
+in the experiment's worktree; ``after_evaluation`` runs when the evaluation turn arrives. A
+:class:`ToolWrite` step is made with the built-in ``Read`` and ``Write`` tools instead. An edit may
+raise ``KeyboardInterrupt``: the stub delivers it to the main thread as an interrupt, as Ctrl-C
+would.
+"""
+
+from __future__ import annotations
+
+import _thread
+import json
+import os
+import re
+import threading
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from unittest.mock import patch
+
+from click.testing import Result
+from typer.testing import CliRunner
+
+from clo.cli.app import app
+from clo.core.git_ops import add_and_commit
+from tests.git_record_support import Edit, Plugin
+from tests.stub_gateway import Block, Body, EgressTrap, StubGateway
+
+SYNTHETIC_KEY = "stub-key-not-a-secret"
+DEFAULT_HYPOTHESIS = "scripted hypothesis"
+DEFAULT_LESSON = "scripted lesson"
+PROPOSING = ("opening", "check", "repair")
+
+INHERITED = {
+    "CLAUDECODE": "1",
+    "CLAUDE_CODE_USE_BEDROCK": "1",
+    "CLAUDE_CODE_USE_VERTEX": "1",
+    "ANTHROPIC_MODEL": "inherited-model",
+    "ANTHROPIC_AUTH_TOKEN": "inherited-token",
+    "AWS_PROFILE": "inherited-profile",
+}
+"""What a developer's shell or an enclosing agent session may carry. The loop must not inherit it."""
+
+_TURN = re.compile(r"^CLO-TURN: (\w+)", re.MULTILINE)
+_runner = CliRunner(mix_stderr=False)
+
+
+@dataclass(frozen=True)
+class ToolWrite:
+    """A proposing step made with the built-in ``Read`` and ``Write`` tools."""
+
+    rel: str
+    text: str
+
+
+Step = Edit | ToolWrite
+Steps = Mapping[str, list[Step]]
+
+
+@dataclass(frozen=True)
+class Turn:
+    """One prompt the loop sent: the experiment, its kind, its text and its place in the
+    conversation (1 for the opening turn)."""
+
+    experiment_id: str
+    kind: str
+    text: str
+    ordinal: int
+
+
+@dataclass
+class ScriptedModel:
+    repo: Path
+    steps: Steps
+    after_evaluation: Edit | None = None
+    hypotheses: Mapping[str, list[str]] = field(default_factory=dict)
+    lessons: Mapping[str, str] = field(default_factory=dict)
+    stop_on: frozenset[str] = frozenset()
+    never_structured: bool = False
+    turns: list[Turn] = field(default_factory=list)
+
+    def active_worktree(self) -> Path:
+        (worktree,) = [p for p in (self.repo / ".clo-worktrees").iterdir() if p.is_dir()]
+        return worktree
+
+    def respond(self, body: Body, _headers: dict[str, str]) -> tuple[list[Block], str]:
+        messages = _messages(body)
+        if not body.get("tools"):
+            return [{"type": "text", "text": "{}"}], "end_turn"
+        prompts = [(i, _prompt_text(m)) for i, m in enumerate(messages) if m["role"] == "user"]
+        marked = [(i, t) for i, t in prompts if t is not None and _TURN.search(t)]
+        if not marked:
+            return [{"type": "text", "text": "no turn"}], "end_turn"
+        last_index, text = marked[-1]
+        match = _TURN.search(text)
+        assert match is not None
+        kind = match.group(1)
+        worktree = self.active_worktree()
+        exp_id = f"exp-{worktree.name.rsplit('-exp-', 1)[1]}"
+        proposing = sum(1 for _, t in marked[:-1] if _kind(t) in PROPOSING)
+        after = messages[last_index + 1 :]
+        if not after:
+            self.turns.append(Turn(exp_id, kind, text, len(marked)))
+        step = self._step(exp_id, proposing) if kind in PROPOSING else None
+        if not after and kind == "evaluation" and self.after_evaluation is not None:
+            self._run_edit(self.after_evaluation, worktree)
+        stopping = kind == "opening" and exp_id in self.stop_on
+        if not after and step is not None and not isinstance(step, ToolWrite) and not stopping:
+            self._run_edit(step, worktree)
+        if self.never_structured:
+            keep_working: Block = {
+                "type": "tool_use",
+                "id": f"toolu_stub_{len(messages):04d}",
+                "name": "Glob",
+                "input": {"pattern": "*"},
+            }
+            return [keep_working], "tool_use"
+        if isinstance(step, ToolWrite):
+            call = _tool_call(step, worktree, after)
+            if call is not None:
+                return call, "tool_use"
+        if _answered(after):
+            return [{"type": "text", "text": "done"}], "end_turn"
+        reply = self._reply(exp_id, kind, proposing)
+        block: Block = {
+            "type": "tool_use",
+            "id": f"toolu_stub_{len(messages):04d}",
+            "name": "StructuredOutput",
+            "input": reply,
+        }
+        return [block], "tool_use"
+
+    def _step(self, exp_id: str, proposing: int) -> Step:
+        steps = self.steps[exp_id]
+        return steps[min(proposing, len(steps) - 1)]
+
+    def _reply(self, exp_id: str, kind: str, proposing: int) -> dict[str, object]:
+        if kind == "evaluation":
+            return {"lesson": self.lessons.get(exp_id, DEFAULT_LESSON)}
+        hypotheses = self.hypotheses.get(exp_id) or [DEFAULT_HYPOTHESIS]
+        stop = kind == "opening" and exp_id in self.stop_on
+        return {"hypothesis": hypotheses[min(proposing, len(hypotheses) - 1)], "stop": stop}
+
+    @staticmethod
+    def _run_edit(edit: Edit, worktree: Path) -> None:
+        try:
+            edit(worktree)
+        except KeyboardInterrupt:
+            _thread.interrupt_main()
+
+
+def _messages(body: Body) -> list[dict[str, object]]:
+    raw = body["messages"]
+    assert isinstance(raw, list)
+    return raw
+
+
+def _prompt_text(message: Mapping[str, object]) -> str | None:
+    """The loop-authored text of a user message, or ``None`` for a tool result or a reminder."""
+    content = message["content"]
+    if isinstance(content, str):
+        return content
+    assert isinstance(content, list)
+    if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+        return None
+    parts = [
+        str(b["text"])
+        for b in content
+        if isinstance(b, dict)
+        and b.get("type") == "text"
+        and not str(b["text"]).startswith("<system-reminder>")
+    ]
+    return "\n".join(parts) if parts else None
+
+
+def _kind(text: str) -> str:
+    match = _TURN.search(text)
+    return match.group(1) if match else ""
+
+
+def _tool_uses(after: list[dict[str, object]]) -> list[dict[str, object]]:
+    uses: list[dict[str, object]] = []
+    for message in after:
+        content = message["content"]
+        if message["role"] == "assistant" and isinstance(content, list):
+            uses.extend(b for b in content if isinstance(b, dict) and b.get("type") == "tool_use")
+    return uses
+
+
+def _answered(after: list[dict[str, object]]) -> bool:
+    return any(use["name"] == "StructuredOutput" for use in _tool_uses(after))
+
+
+def _tool_call(
+    step: ToolWrite, worktree: Path, after: list[dict[str, object]]
+) -> list[Block] | None:
+    """The next ``Read`` or ``Write`` call of a tool step, or ``None`` once it is done."""
+    target = str(worktree / step.rel)
+    sequence: list[tuple[str, dict[str, object]]] = []
+    if (worktree / step.rel).exists():
+        sequence.append(("Read", {"file_path": target}))
+    sequence.append(("Write", {"file_path": target, "content": step.text}))
+    done = [u for u in _tool_uses(after) if u["name"] in {"Read", "Write"}]
+    if len(done) >= len(sequence):
+        return None
+    name, tool_input = sequence[len(done)]
+    return [
+        {
+            "type": "tool_use",
+            "id": f"toolu_stub_{name.lower()}_{len(done)}",
+            "name": name,
+            "input": tool_input,
+        }
+    ]
+
+
+@dataclass
+class ScriptedRun:
+    """What a scripted run exposes to a test: the turns the loop sent and the raw requests."""
+
+    gateway: StubGateway
+    trap: EgressTrap
+    model: ScriptedModel
+
+    @property
+    def turns(self) -> list[Turn]:
+        return self.model.turns
+
+    def turns_of(self, exp_id: str) -> list[Turn]:
+        return [t for t in self.model.turns if t.experiment_id == exp_id]
+
+    def kinds(self, exp_id: str) -> list[str]:
+        return [t.kind for t in self.turns_of(exp_id)]
+
+    @property
+    def conversations(self) -> int:
+        return sum(1 for t in self.model.turns if t.ordinal == 1)
+
+    @property
+    def requests(self) -> int:
+        return len(self.gateway.requests)
+
+    def everything_sent(self) -> str:
+        """Every request body the stub received, as text."""
+        return "\n".join(json.dumps(r.body) for r in self.gateway.requests)
+
+    def tool_names(self) -> set[str]:
+        names: set[str] = set()
+        for request in self.gateway.requests:
+            tools = request.body.get("tools") or []
+            assert isinstance(tools, list)
+            names.update(str(t["name"]) for t in tools)
+        return names
+
+
+def _legacy_runner_reached(*_args: object, **_kwargs: object) -> object:
+    """Fail fast when a run reaches the Role runner's client factory instead of the gateway.
+    Remove with ``clo.role_runner`` when the old stack is retired."""
+    raise AssertionError("the legacy Role runner was reached; the loop must use the conversation")
+
+
+@contextmanager
+def scripted_run(
+    plugin: Plugin,
+    steps: Steps,
+    *,
+    after_evaluation: Edit | None = None,
+    hypotheses: Mapping[str, list[str]] | None = None,
+    lessons: Mapping[str, str] | None = None,
+    stop_on: frozenset[str] = frozenset(),
+    never_structured: bool = False,
+    env: Mapping[str, str] | None = None,
+    watchdog_seconds: float = 120,
+) -> Iterator[ScriptedRun]:
+    """Point ``clo`` at a stub gateway that plays ``steps``, with the process environment a
+    developer's shell may have and the egress trap in place. ``env`` adds variables (for example a
+    custom credential variable).
+
+    With ``never_structured`` the model keeps calling a file tool and never returns its structured
+    output, so only the SDK turn limit ends it. A watchdog interrupts a run that outlives
+    ``watchdog_seconds`` so a defect shows as a failure and not as a hung suite."""
+    model = ScriptedModel(
+        plugin.repo,
+        steps,
+        after_evaluation,
+        hypotheses or {},
+        lessons or {},
+        stop_on,
+        never_structured,
+    )
+    gateway = StubGateway(model.respond)
+    trap = EgressTrap()
+    gateway.start()
+    trap.start()
+    settings = {
+        **INHERITED,
+        "ANTHROPIC_BASE_URL": gateway.url,
+        "ANTHROPIC_API_KEY": SYNTHETIC_KEY,
+        "HTTPS_PROXY": trap.url,
+        "HTTP_PROXY": trap.url,
+        "https_proxy": trap.url,
+        "http_proxy": trap.url,
+        "NO_PROXY": "127.0.0.1,localhost",
+        "no_proxy": "127.0.0.1,localhost",
+        **(env or {}),
+    }
+    saved = {key: os.environ.get(key) for key in settings}
+    os.environ.update(settings)
+    watchdog = threading.Timer(watchdog_seconds, _thread.interrupt_main)
+    watchdog.start()
+    try:
+        with patch("clo.role_runner.get_openai_client", side_effect=_legacy_runner_reached):
+            yield ScriptedRun(gateway, trap, model)
+    finally:
+        watchdog.cancel()
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        gateway.stop()
+        trap.stop()
+
+
+def optimize_cli(plugin: Plugin, *args: str) -> Result:
+    """``clo optimize`` from the plugin directory, inside a surrounding :func:`scripted_run`."""
+    return _runner.invoke(app, ["optimize", "--plugin-dir", str(plugin.repo), *args])
+
+
+def configure_optimizer(plugin: Plugin, *lines: str) -> None:
+    """Append an ``optimizer:`` section to the plugin's committed policy.
+
+    ``lines`` are the section's entries, for example ``"turn_max_turns: 2"``. Call
+    :func:`append_policy` first: the section ends the file.
+    """
+    policy = plugin.repo / "clo" / "policy.yaml"
+    section = "optimizer:\n" + "".join(f"  {line}\n" for line in lines)
+    policy.write_text(policy.read_text() + section)
+    add_and_commit("configure optimizer", cwd=plugin.repo)
+
+
+def append_policy(plugin: Plugin, text: str) -> None:
+    """Append raw YAML to the committed policy (for example under ``stop_conditions``)."""
+    policy = plugin.repo / "clo" / "policy.yaml"
+    policy.write_text(policy.read_text() + text)
+    add_and_commit("adjust policy", cwd=plugin.repo)
