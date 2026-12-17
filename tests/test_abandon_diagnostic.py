@@ -8,7 +8,7 @@ formula in ``tests/git_record_support.py``: baseline 0.55, 7 steps 0.875.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -17,7 +17,6 @@ from typer.testing import CliRunner
 
 from clo.cli.app import app
 from clo.core.git_ops import get_experiment_log
-from clo.models.agents import FailureAnalysis
 from tests.git_record_support import (
     BASELINE_SCORE,
     SEVEN_STEPS_SCORE,
@@ -39,9 +38,8 @@ runner = CliRunner()
 
 REJECTED = "SENTINEL_REJECTED_EDIT"
 RAW = "SENTINEL_RAW_MODEL_OUTPUT"
-DIAGNOSIS = "SENTINEL_DIAGNOSIS"
-DIRECTION = "SENTINEL_DIRECTION"
-NEVER_RELEASED = [REJECTED, RAW, DIAGNOSIS, DIRECTION, "scripted rationale", "scripted hypothesis"]
+RUNNER_FAILURE = "SENTINEL_RUNNER_FAILURE"
+NEVER_RELEASED = [REJECTED, RAW, RUNNER_FAILURE, "scripted hypothesis"]
 
 REJECTED_FILES = both(
     write("surfaces/broken.yaml", f"key: [{REJECTED}\n"),
@@ -54,52 +52,26 @@ class Scenario:
     reason: str
     stage: str
     script: dict[str, list[Edit]]
-    malformed: dict[str, str] = field(default_factory=dict)
-    failure_analysis: FailureAnalysis | None = None
 
 
+# The malformed-Role scenarios (propose, evaluate_success, evaluate_failure) are retired: they
+# injected unparseable Role output through the old client, which the conversation does not have.
+# Slice 5 re-adds them as ``proposer_malformed`` and ``lesson_malformed`` through the stub gateway.
 SCENARIOS = {
     "check": Scenario(
         "proposer_check_burnout", "check", {"exp-001": [both(steps(5), REJECTED_FILES)]}
     ),
-    "propose": Scenario(
-        "proposer_malformed",
-        "propose",
-        {"exp-001": [both(steps(5), write("surfaces/note.yaml", f"note: {REJECTED}\n"))]},
-        malformed={"patch-proposer": RAW},
-    ),
-    "evaluate_success": Scenario(
-        "success_evaluator_malformed",
-        "evaluate_success",
-        {"exp-001": [steps(7)]},
-        malformed={"success-evaluator": RAW},
-    ),
-    "evaluate_failure": Scenario(
-        "failure_evaluator_malformed",
-        "evaluate_failure",
-        {"exp-001": [steps(0)]},
-        malformed={"failure-evaluator": RAW},
-    ),
     "repair": Scenario(
         "repair_burnout",
         "repair",
-        {"exp-001": [steps(0)]},
-        failure_analysis=FailureAnalysis(
-            diagnosis=DIAGNOSIS, repair_target="repair", repair_direction=DIRECTION
-        ),
+        {"exp-001": [write("surfaces/sampler.yaml", f"steps: {RUNNER_FAILURE}\n")]},
     ),
 }
 
 
 def _run(tmp_path: Path, scenario: Scenario) -> tuple[Plugin, str]:
     plugin = seed_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
-    run_optimization(
-        plugin,
-        "run-abandon",
-        scenario.script,
-        malformed=scenario.malformed,
-        failure_analysis=scenario.failure_analysis,
-    )
+    run_optimization(plugin, "run-abandon", scenario.script)
     return plugin, experiment_branch("run-abandon")
 
 
@@ -181,13 +153,7 @@ class TestAnAbandonedMarkerReleasesNothingOfTheEditOrTheTranscript:
     def test_the_run_result_records_no_content_either(self, tmp_path: Path, name: str) -> None:
         scenario = SCENARIOS[name]
         plugin = seed_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
-        result = run_optimization(
-            plugin,
-            "run-abandon",
-            scenario.script,
-            malformed=scenario.malformed,
-            failure_analysis=scenario.failure_analysis,
-        )
+        result = run_optimization(plugin, "run-abandon", scenario.script)
 
         dumped = json.dumps([e.model_dump() for e in result.experiments])
 

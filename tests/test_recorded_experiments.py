@@ -251,12 +251,17 @@ class TestPrimaryBeforeIsTheMeasuredParentsScore:
         run_optimization(
             plugin,
             "run-revise",
-            {"exp-001": [steps(7)], "exp-002": [steps(0)], "exp-003": [steps(5)]},
+            {
+                "exp-001": [steps(7)],
+                "exp-002": [steps(0)],
+                "exp-003": [steps(5)],
+                "exp-004": [steps(5)],
+            },
         )
         branch = experiment_branch("run-revise")
-        first, revised, third = get_experiment_log(branch, cwd=plugin.repo)
+        first, revised, third, _fourth = get_experiment_log(branch, cwd=plugin.repo)
 
-        assert revised.outcome == "revise"
+        assert revised.outcome == "abandoned"
         assert git("rev-parse", f"{revised.commit_sha}^{{tree}}", cwd=plugin.repo) == git(
             "rev-parse", f"{first.commit_sha}^{{tree}}", cwd=plugin.repo
         )

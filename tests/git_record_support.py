@@ -2,8 +2,10 @@
 
 The plugin is a seeded repository whose evaluator scores the surface files, so every expected
 score in the tests is derived by hand from the evaluator formula below, not from the code under
-test. Optimization runs go through ``clo.core.run_loop.optimize`` with the real workflow, the real
-``CLISubprocessAdapter`` and a mocked ``clo.role_runner.get_openai_client`` (the shared seam).
+test. :func:`run_optimization` runs ``clo.core.run_loop.optimize`` on the scripted conversation
+(``tests/scripted_run.py``): the real loop and ``CLISubprocessAdapter`` against a loopback stub
+gateway. ``scripted_roles`` is the old Role-runner seam, kept for the CLI-driven tests until the
+switch.
 
 Score formula (``clo/evaluator.py``): ``1 - steps / 40`` (0.0 when ``steps >= 40``), plus 0.05
 when ``surfaces/extra.yaml`` exists and 0.1 when ``surfaces/lora.yaml`` exists. Baseline is
@@ -25,7 +27,7 @@ from pydantic import BaseModel
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.core.git_ops import add_and_commit, init_repo
 from clo.core.plugin_context import PluginContext
-from clo.core.run_loop import RunConfig, RunResult, optimize
+from clo.core.run_loop import RunResult
 from clo.models.agents import ExperimentPlan, FailureAnalysis, ProposerResult, SuccessAnalysis
 from clo.models.evaluation import ExecutionConfig
 
@@ -312,21 +314,14 @@ def run_optimization(
     script: Script,
     *,
     after_evaluation: Edit | None = None,
-    malformed: dict[str, str] | None = None,
-    failure_analysis: FailureAnalysis | None = None,
 ) -> RunResult:
-    """Run the real loop with scripted proposer edits and canned Role answers (see
-    :func:`scripted_roles` for the arguments)."""
-    ctx = PluginContext.load(plugin.repo)
-    config = RunConfig(plugin_ctx=ctx, adapter=CLISubprocessAdapter(), run_id=run_id)
-    with scripted_roles(
-        plugin,
-        script,
-        after_evaluation=after_evaluation,
-        malformed=malformed,
-        failure_analysis=failure_analysis,
-    ):
-        return optimize(config)
+    """Run the real loop on the scripted conversation: the stub gateway plays ``script`` (see
+    ``tests/scripted_run.py``). ``after_evaluation`` and the edits may raise (for example
+    :func:`interrupt`) to stop the run at that point."""
+    from tests.scripted_run import optimize_api, scripted_run
+
+    with scripted_run(plugin, script, after_evaluation=after_evaluation):
+        return optimize_api(plugin, run_id)
 
 
 def rescore_from_fresh_clone(plugin: Plugin, sha: str, scratch: Path) -> float | None:
