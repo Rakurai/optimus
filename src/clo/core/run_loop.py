@@ -168,6 +168,8 @@ def build_record(
             primary_after=terminal.evaluation_result.aggregate_metrics.get(primary_metric),
             metrics_before=baseline_metrics,
             metrics_after=terminal.evaluation_result.aggregate_metrics,
+            constraints=dict(terminal.evaluation_result.constraints),
+            evidence_ref=terminal.evaluation_result.evidence_ref,
         )
 
     if isinstance(terminal, FailureEvalOutput):
@@ -291,7 +293,11 @@ def _resolve_baseline(
                     "it cannot be continued. Use a new run id."
                 ),
             )
-        return recorded, EvaluationResult(aggregate_metrics=recorded.metrics)
+        return recorded, EvaluationResult(
+            aggregate_metrics=recorded.metrics,
+            constraints=recorded.constraints,
+            evidence_ref=recorded.evidence_ref,
+        )
 
     exec_config = ExecutionConfig(
         policy_path=config.plugin_ctx.paths.policy,
@@ -319,6 +325,8 @@ def _resolve_baseline(
         run_id=run_id,
         primary_metric=primary_metric,
         metrics=baseline_eval.aggregate_metrics,
+        constraints=baseline_eval.constraints,
+        evidence_ref=baseline_eval.evidence_ref,
         start=get_head_sha(cwd=repo_path),
         policy_path=config.plugin_ctx.paths.policy,
         branch=branch,
@@ -423,10 +431,13 @@ async def _optimize_async(
             break
 
         exp_id = f"exp-{experiment_count + abandoned_count + 1:03d}"
-        baseline_ref = get_branch_tip(branch, cwd=repo_path)
+        parent = derive_measured_parent(history, baseline)
+        # The iteration starts from the measured parent's tree, so an infeasible result is never
+        # carried forward. Before any parent is known it starts from the branch tip.
+        baseline_ref = parent[0] if parent is not None else get_branch_tip(branch, cwd=repo_path)
 
         try:
-            with worktree_context(repo_path, branch, f"wt-{run_id}-{exp_id}") as worktree:
+            with worktree_context(repo_path, baseline_ref, f"wt-{run_id}-{exp_id}") as worktree:
                 iteration_input = IterationInput(
                     repo_path=repo_path,
                     worktree_path=worktree,
@@ -529,7 +540,6 @@ async def _optimize_async(
 
         output_subpath = f"{run_id}/{exp_id}"
 
-        parent = derive_measured_parent(history, baseline)
         measured_parent = parent[0] if parent is not None else None
         primary_before = parent[1] if parent is not None else None
 
@@ -607,6 +617,8 @@ async def _optimize_async(
             primary_after=record.primary_after,
             metrics_before=record.metrics_before,
             metrics_after=record.metrics_after,
+            constraints=record.constraints,
+            evidence_ref=record.evidence_ref,
             lesson=record.lesson,
             output_subpath=output_subpath,
             branch=branch,

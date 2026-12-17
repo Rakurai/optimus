@@ -16,6 +16,7 @@ from clo.cli.app import (
     output_error,
     output_result,
 )
+from clo.cli.constraint_render import constraint_lines
 from clo.core.git_ops import GitError, get_commit_diff, get_experiment_log
 from clo.core.plugin_context import NoBranchesError, find_latest_experiment_branch
 
@@ -66,6 +67,8 @@ def show(
             typer.echo(
                 f"Primary: {record.primary_metric} {record.primary_before} → {record.primary_after}"
             )
+            for line in constraint_lines(record.constraints, record.evidence_ref):
+                typer.echo(line)
             typer.echo(f"Lesson: {record.lesson}")
         if diff:
             typer.echo(f"\nDiff:\n{diff}")

@@ -60,7 +60,13 @@ Both exit with code 2 and a structured stderr payload; the discriminated union l
 
 **Evaluated tree.** The declared-surface snapshot the adapter scored, taken right after `adapter.evaluate`. A success experiment's commit holds exactly this surface.
 
-**Measured parent.** The most recent `success` experiment, or the baseline when none exists. Its tree is the next iteration's starting tree and its score is the next `primary_before`. A comparable regression and a `0.0` score are both carried forward.
+**Measured parent.** The most recent feasible `success` experiment, or the baseline when none exists. Its tree is the next iteration's starting tree and its score is the next `primary_before`. A comparable regression and a `0.0` score are both carried forward; an infeasible result is not.
+
+**Constraint.** A named required condition an adapter reports with an evaluation, as a status of `passed`, `failed` or `unverified`. The adapter defines what a name means and how it is judged; `clo` carries and honors the status and never interprets the condition. A name is a non-empty token of letters, digits, `_`, `.` and `-`. This is distinct from the deprecated policy `constraints` field and from `SurfaceConstraints`, which restrict what the proposer may edit and say nothing about evaluation results.
+
+**Feasible.** A result, experiment or baseline is feasible when every constraint is `passed`, and when it has no constraints. `failed` and `unverified` are both infeasible. Constraints decide eligibility before score: an infeasible experiment is still a completed, comparable experiment that is committed with its metrics, but it is never a measured parent, a candidate for best or for `clo apply`, or progress toward a stop condition, whatever its score.
+
+**Evidence reference.** `evidence_ref`: an opaque, adapter-owned, single-line pointer to fuller evidence for an evaluation. `clo` records and shows it and never reads behind it.
 
 **Baseline record.** The first commit on a run branch, carrying `CLO-Baseline: measured`, the baseline's primary score and its metrics block. It is not an experiment and is never a candidate for best among experiments. A run branch without one is legacy.
 

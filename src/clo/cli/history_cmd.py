@@ -14,6 +14,7 @@ from clo.cli.app import (
     output_error,
     output_result,
 )
+from clo.cli.constraint_render import constraints_suffix
 from clo.core.git_ops import get_experiment_log
 from clo.core.plugin_context import NoBranchesError, find_latest_experiment_branch
 
@@ -50,4 +51,5 @@ def history(
             marker = "+" if r.outcome == "success" else "-"
             typer.echo(
                 f"[{marker}] {r.experiment_id}: {r.hypothesis} ({r.primary_metric}: {r.primary_before} → {r.primary_after})"
+                f"{constraints_suffix(r.constraints)}"
             )
