@@ -116,6 +116,7 @@ optimizer:
 - **Hosted configuration.** `hosted: true` is not supported in this release; `clo optimize` refuses it with `ENDPOINT_UNSUPPORTED`. Leave it `false`.
 - **Turn bounds.** `turn_max_turns` caps the model's agentic steps within one turn (default 30). `turn_deadline_seconds` (default 900) is validated and recorded with the conversation, but this release does not yet cut a turn off when it elapses. Both must be positive integers.
 - **Scratch configuration.** Each conversation gets a fresh scratch configuration directory (under `config_dir` when set) that is removed when the conversation closes, so nothing from your own Claude configuration leaks in.
+- **What the conversation can touch.** The model reads and searches files only inside the candidate worktree, and writes only inside the declared surface, narrowed by `surface_constraints` when the policy sets it. It has no shell or network tool, and it loads no settings, hooks, skills or MCP servers from the plugin or the environment. A call outside these limits is refused and returns to the model as a tool error; a refusal does not count against `proposer_check_retry_cap`. The diff check after each turn is the backstop: a change outside the permitted surface is rejected whatever the tools allowed. One gap remains: `Glob` can list the names, never the contents, of paths outside the worktree.
 
 ### The audit log
 

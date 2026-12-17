@@ -3,7 +3,10 @@
 This is the only module that imports ``claude_agent_sdk``. :func:`open_conversation` opens the
 client with the endpoint environment and a fresh scratch configuration directory, and closes it on
 every exit (success, failure, cancellation): the SDK child process ends and the scratch directory
-is removed. :meth:`Conversation.send` is the only way to send a turn; it accepts only
+is removed. The client exposes only the file tools, loads no settings, and runs in ``dontAsk``
+mode with permission rules from :mod:`clo.core.permission_scope`: reads are limited to the
+worktree and writes to the surface, so any other tool call is denied inside the turn.
+:meth:`Conversation.send` is the only way to send a turn; it accepts only
 :class:`~clo.core.release.Released` and passes the audit hook around every turn.
 """
 
@@ -12,22 +15,28 @@ from __future__ import annotations
 import shutil
 import tempfile
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from importlib import resources
 from pathlib import Path
+from typing import cast
 
-from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ResultMessage
+from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, PermissionMode, ResultMessage
 from pydantic import ValidationError
 
 from clo.core.audit import AuditLog, Outcome
 from clo.core.endpoint import Endpoint
+from clo.core.permission_scope import find_links, scope_rules
 from clo.core.release import Released
 from clo.models.conversation import TurnReply
+from clo.models.manifest import SurfaceEntry
 from clo.models.policy import OptimizerConfig
 
 ROLE = "experimenter"
 FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
+# The bundled CLI accepts "dontAsk" and the SDK passes the string through, but the SDK's
+# ``PermissionMode`` type does not list it.
+DONT_ASK = cast("PermissionMode", "dontAsk")
 
 
 class TurnFailed(Exception):  # noqa: N818 - the name is fixed by the design
@@ -107,8 +116,15 @@ async def open_conversation(
     optimizer: OptimizerConfig,
     audit: AuditLog,
     experiment_id: str,
+    surface: Sequence[SurfaceEntry] = (),
 ) -> AsyncIterator[Conversation]:
-    """Open one conversation for the candidate ``worktree``; close it on every exit."""
+    """Open one conversation for the candidate ``worktree``; close it on every exit.
+
+    ``surface`` is the set of entries the conversation may write. Reads stay inside the worktree.
+    An empty surface leaves nothing writable.
+    """
+    real_worktree = worktree.resolve()
+    rules = scope_rules(real_worktree, surface, find_links(real_worktree))
     parent = optimizer.config_dir
     if parent is not None:
         parent.mkdir(parents=True, exist_ok=True)
@@ -118,7 +134,9 @@ async def open_conversation(
         options = ClaudeAgentOptions(
             cwd=worktree,
             tools=list(FILE_TOOLS),
-            permission_mode="acceptEdits",
+            permission_mode=DONT_ASK,
+            allowed_tools=rules.allow,
+            disallowed_tools=rules.deny,
             setting_sources=[],
             max_turns=optimizer.turn_max_turns,
             model=endpoint.model,
