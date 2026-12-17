@@ -22,8 +22,10 @@ from tests.git_record_support import (
     BASELINE_SCORE,
     SEVEN_STEPS_SCORE,
     Plugin,
+    both,
     branch_commits,
     commit_message,
+    delete,
     experiment_branch,
     file_at,
     git,
@@ -189,7 +191,7 @@ class TestTheCheckStageSendsObjectionsBackInTheSameConversation:
         self, tmp_path: Path
     ) -> None:
         plugin = seed_plugin(tmp_path / "p", max_iterations=1)
-        script = {"exp-001": [self.STRAY, steps(7)]}
+        script = {"exp-001": [self.STRAY, both(steps(7), delete("plugin/stray.txt"))]}
 
         with scripted_run(plugin, script, hypotheses={"exp-001": ["stray", "fixed"]}) as run:
             done = optimize_cli(plugin, "--run-id", "run-floor", "--output", "json")
