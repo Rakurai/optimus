@@ -58,5 +58,5 @@ module = [
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["clo.cli.*", "clo.skills.*"]
+module = ["clo.cli.*"]
 disallow_untyped_decorators = false
