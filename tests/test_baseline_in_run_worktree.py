@@ -12,10 +12,7 @@ from pathlib import Path
 from clo.models.experiment import RunStatus
 from tests.git_record_support import (
     Plugin,
-    branch_commits,
     caller_state,
-    commit_message,
-    experiment_branch,
     git,
     run_optimization,
     seed_plugin,
@@ -25,11 +22,10 @@ from tests.git_record_support import (
 )
 from tests.run_start_support import commit_all
 
-AUTOLORA_BASELINE = 0.65
-
-
 def _autolora_plugin(tmp_path: Path) -> Plugin:
-    """Baseline sampler: 20 steps, ``autolora``; the runner adds ``lora.yaml`` (+0.1)."""
+    """Baseline sampler: 20 steps, ``autolora``; the runner adds ``lora.yaml`` (+0.1). Such a
+    baseline is rejected (``tests/test_measured_input_integrity.py``); what is left to show here
+    is that its side effect stays out of the engineer's checkout either way."""
     plugin = seed_plugin(tmp_path / "p", max_iterations=1)
     (plugin.repo / "surfaces" / "sampler.yaml").write_text("steps: 20\nmode: autolora\n")
     commit_all(plugin, "autolora baseline")
@@ -67,15 +63,6 @@ class TestTheBaselineIsMeasuredAwayFromTheEngineersCheckout:
 
         assert caller_state(plugin) == before
         assert not (plugin.repo / "surfaces" / "lora.yaml").exists()
-
-    def test_the_recorded_baseline_is_what_the_worktree_measured(self, tmp_path: Path) -> None:
-        plugin = _autolora_plugin(tmp_path)
-
-        run_optimization(plugin, "run-w", {"exp-001": [steps(7)]})
-
-        baseline = branch_commits(plugin, experiment_branch("run-w"))[-2]
-        message = commit_message(plugin, baseline)
-        assert f"CLO-Primary-After: {AUTOLORA_BASELINE}" in message.splitlines()
 
     def test_the_baseline_worktree_is_gone_before_the_first_iteration_and_after_the_run(
         self, tmp_path: Path

@@ -56,6 +56,10 @@ class PlatformAdapter(Protocol):
         with ``None`` if the underlying platform genuinely cannot expose
         them. Readers of the output distinguish these cases when
         diagnosing runtime failures.
+
+        ``plugin_dir`` is the candidate worktree; ``config`` carries the original project, the
+        run, experiment and attempt identity, and the unclaimed ``output_dir`` for this
+        execution. Claim it exclusively and refuse, without writing, a location already taken.
         """
         ...
 

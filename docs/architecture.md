@@ -403,7 +403,7 @@ repo/
 
 The baseline is measured the same way, in `wt-<run-id>-baseline` rather than in the engineer's checkout; the worktree is removed when the measurement ends, including on failure, before the first iteration begins.
 
-**Interrupt and restart.** An interrupt (`KeyboardInterrupt`, or cancellation of the loop) during an iteration commits nothing: the experiment commit and the marker are each a single compare-and-swap `update-ref`, so an attempt is either recorded whole or not at all, and an interrupt landing after the commit leaves a completed experiment. The loop removes the attempt's worktree (as for any exit) and its output directory `clo/output/<run-id>/<exp-id>`, then re-raises. It never switches the caller's branch: no production code calls `checkout_branch` or `create_branch` (they remain in `git_ops` for fixtures), and a test scans for it. A start discards what an attempt that never reached a commit can leave, including after a kill that ran no cleanup: the registered worktrees `.clo-worktrees/wt-<run-id>-exp-*` and `wt-<run-id>-baseline`, and the output directories `clo/output/<run-id>/exp-*` that no commit names. `cleanup_orphaned_worktrees` still spares the active run id, so the discard is a separate step for the run's own leavings. The next experiment id and its `primary_before` come from the committed history alone, which is why a restart leaves no gap, duplicate or trace. A halt is unchanged: it returns a `RunResult` with `halt` set and records nothing, and its uncommitted output is discarded at the next start as well.
+**Interrupt and restart.** An interrupt (`KeyboardInterrupt`, or cancellation of the loop) during an iteration commits nothing: the experiment commit and the marker are each a single compare-and-swap `update-ref`, so an attempt is either recorded whole or not at all, and an interrupt landing after the commit leaves a completed experiment. The loop removes the attempt's worktree (as for any exit) and its output directory `clo/output/<run-id>/<exp-id>`, then re-raises. It never switches the caller's branch: no production code calls `checkout_branch` or `create_branch` (they remain in `git_ops` for fixtures), and a test scans for it. A start discards what an attempt that never reached a commit can leave, including after a kill that ran no cleanup: the registered worktrees `.clo-worktrees/wt-<run-id>-exp-*` and `wt-<run-id>-baseline`, and the output directories `clo/output/<run-id>/exp-*` and `baseline` that no commit names and whose attempt left such a worktree. A start never deletes or overwrites any other existing output location: it refuses the baseline or the next experiment whose directory already exists, before any execution, with a reason naming it. `cleanup_orphaned_worktrees` still spares the active run id, so the discard is a separate step for the run's own leavings. The next experiment id and its `primary_before` come from the committed history alone, which is why a restart leaves no gap, duplicate or trace. A halt is unchanged: it returns a `RunResult` with `halt` set and records nothing, and it discards its own uncommitted output.
 
 The Check stage's diff covers the worktree's edits against the iteration's baseline ref, including untracked added files and excluding framework artifacts under `clo/traces/` and `clo/output/`.
 
@@ -439,22 +439,34 @@ plugin-root/                       ← CLISubprocessAdapter layout
 reads directly (the registry uses `manifest.platform` to resolve the
 adapter). Everything else under `clo/` is an adapter convention.
 
-**Framework-imposed path conventions.** Two paths the iteration constructs
-unconditionally and passes into `adapter.run()` via `ExecutionConfig` —
-adapters inherit these whether they want to or not:
+**Execution identity and paths.** The iteration and the baseline measurement hand each
+execution to `adapter.run()` through `ExecutionConfig`. Adapters read identity from it and never
+infer it from paths or Check counters:
 
-- `policy_path = <worktree>/clo/policy.yaml` — the policy file location is
-  framework-driven (`core/iteration.py`), not adapter-derived; in a run
-  started with `--policy` it holds that file's snapshot. Adapters
-  that scaffold their own plugin layout MUST keep `policy.yaml` at this
-  path. If a future external adapter wants policy elsewhere, this becomes
-  an adapter hook.
-- `trace_dir = <worktree>/clo/traces/` — worktree-scoped and intentionally
-  ephemeral, torn down with the worktree. Distinct from
-  `ExecutionConfig.output_dir`, which is plugin-rooted at
-  `<plugin>/clo/output/<run-id>/<exp-id>/` and survives teardown so
-  `clo history` / `clo show` and the adapter can read prior-iteration
-  artifacts.
+- `project_dir` is the original project; `plugin_dir` (the `run` argument) is the candidate
+  worktree the platform executes in. `run_id` and `experiment_id` are stable across corrections
+  and repairs (`baseline` names the baseline measurement). `attempt_id` is distinct for each
+  actual execution of an experiment; a Check round consumes none. A standalone `clo evaluate`
+  supplies `project_dir` only, with no run, experiment, attempt, `experiment_dir` or
+  `output_dir`.
+- `experiment_dir = <project>/clo/output/<run-id>/<experiment-id>/` is stable and survives
+  teardown. `output_dir` is the unclaimed location Optimus assigns to the execution
+  (`<experiment_dir>/<attempt_id>/`; the baseline's is its `experiment_dir`). The adapter claims
+  it exclusively and refuses, never overwrites, a location already claimed; the built-in adapter
+  does so with a `.clo-claimed` marker. A failed attempt's output stays beside the scored one's,
+  and the recorded `output_subpath` / `CLO-Output-Dir` names the attempt that supplied the result,
+  independently of any `evidence_ref`.
+- `policy_path` is a copy of the selected policy made for that execution alone (the bytes the
+  baseline commit records), so one execution rewriting it cannot reach the next.
+- `trace_dir = <worktree>/clo/traces/` is worktree-scoped and intentionally ephemeral, torn down
+  with the worktree.
+
+Executions per experiment are bounded by one plus `repair_attempts_cap`.
+
+**Measured inputs.** The declared surface is captured before each execution (baseline and
+candidate) and compared after the runner, after evaluation, after the lesson and immediately
+before recording. Any edit, addition or deletion halts the run (exit code 2) with nothing
+recorded for that execution; earlier commits, their output and operator files stay.
 
 ---
 
@@ -468,6 +480,7 @@ The exits that end or halt a run are in Bounds and Exits. These conditions compl
 | **Execution failure** | The adapter reports no comparable output (runner timeout, non-zero exit, anything `has_comparable_output` rejects) | A `repair` turn carries `describe_runner_output` back to the conversation, up to `repair_attempts_cap` times. On burnout: abandoned marker with `CLO-Abandoned: repair_burnout` (stage `repair`) and the released `RepairBurnoutPayload`: `repair_attempts` and the final `repair_target`, no diagnosis. |
 | **Malformed reply** | A missing or invalid structured reply | Abandoned marker with `CLO-Abandoned: proposer_malformed` or `lesson_malformed` and the released `RoleMalformedPayload`: the reason, no raw output. |
 | **Infrastructure failure** | Git error, disk full, evaluated-snapshot mismatch at commit time | Abort run. Last committed experiment is the recovery point. |
+| **Integrity halt** | A measured surface file changed during an execution, its evaluation or the lesson | Halt without scoring or recording; earlier commits and operator files are untouched. |
 
 ---
 

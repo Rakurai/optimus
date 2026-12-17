@@ -41,7 +41,7 @@ class IterationInput:
     run_id: str = ""
     experiment_id: str = ""
     baseline_ref: str = ""
-    output_dir: Path | None = None
+    experiment_dir: Path | None = None
     repair_attempts: int = 0  # tracks in-iteration repair loop count
     prior_terminal: IterationTerminal | None = None
 
@@ -61,7 +61,7 @@ class IterationContext:
     run_id: str
     experiment_id: str
     baseline_ref: str
-    output_dir: Path | None
+    experiment_dir: Path | None
     repair_attempts: int = 0
     prior_terminal: IterationTerminal | None = None
 
@@ -84,7 +84,7 @@ def iteration_context_from_input(msg: IterationInput) -> IterationContext:
         run_id=msg.run_id,
         experiment_id=msg.experiment_id,
         baseline_ref=msg.baseline_ref,
-        output_dir=msg.output_dir,
+        experiment_dir=msg.experiment_dir,
         repair_attempts=msg.repair_attempts,
         prior_terminal=msg.prior_terminal,
     )
@@ -106,6 +106,8 @@ class SuccessEvalOutput:
     )
     plan: ExperimentPlan = field(default_factory=lambda: ExperimentPlan(hypothesis="unknown"))
     surface_tree: str | None = None
+    attempt_id: str | None = None
+    """The execution that supplied ``evaluation_result``; its output lies below the experiment's."""
 
 
 @dataclass(frozen=True)

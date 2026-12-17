@@ -29,7 +29,9 @@ def _make_config(tmp_path: Path, *, output_dir: Path | None = None) -> Execution
     policy.parent.mkdir(parents=True, exist_ok=True)
     policy.write_text("objective:\n  primary_metric: accuracy\n")
     trace_dir = tmp_path / "clo" / "traces"
-    return ExecutionConfig(policy_path=policy, trace_dir=trace_dir, output_dir=output_dir)
+    return ExecutionConfig(
+        project_dir=tmp_path, policy_path=policy, trace_dir=trace_dir, output_dir=output_dir
+    )
 
 
 @pytest.fixture
@@ -167,6 +169,25 @@ class TestRunSplit:
         output = adapter.run(plugin_dir, manifest, config)
         assert output.exit_code == 0
         assert output_dir.exists()
+
+    def test_a_second_claim_of_the_same_output_is_refused_and_keeps_the_first_data(
+        self, plugin_dir: Path, tmp_path: Path
+    ) -> None:
+        (plugin_dir / "clo" / "runner.py").write_text(
+            (FIXTURES_DIR / "trivial_runner.py").read_text()
+        )
+        output_dir = tmp_path / "artifacts" / "run-001" / "exp-001"
+        adapter = CLISubprocessAdapter()
+        manifest = _make_manifest()
+        config = _make_config(plugin_dir, output_dir=output_dir)
+
+        assert adapter.run(plugin_dir, manifest, config).exit_code == 0
+        (output_dir / "result.bin").write_bytes(b"first")
+        refused = adapter.run(plugin_dir, manifest, config)
+
+        assert refused.exit_code != 0
+        assert "already claimed" in (refused.stderr or "")
+        assert (output_dir / "result.bin").read_bytes() == b"first"
 
     def test_output_dir_none_does_not_fail(self, plugin_dir: Path) -> None:
         runner_src = FIXTURES_DIR / "trivial_runner.py"

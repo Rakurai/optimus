@@ -9,7 +9,9 @@ or an :class:`AgentStop`. :class:`~clo.core.conversation.TurnFailed` propagates 
 
 from __future__ import annotations
 
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import cast
 
 from clo.adapters.base import PlatformAdapter
@@ -17,7 +19,12 @@ from clo.core.abandon_envelope import ProposerCheckBurnoutPayload, RepairBurnout
 from clo.core.audit import AuditLog
 from clo.core.conversation import Conversation, TurnFailed, open_conversation
 from clo.core.endpoint import Endpoint
-from clo.core.git_ops import get_diff_stat, get_diff_text, snapshot_surface
+from clo.core.git_ops import (
+    get_diff_stat,
+    get_diff_text,
+    snapshot_surface,
+    verify_measured_surface,
+)
 from clo.core.proposer_precheck import (
     check_surface_compliance,
     check_syntax,
@@ -37,7 +44,7 @@ from clo.messages import AbandonSignal, IterationInput, IterationTerminal, Succe
 from clo.models.abandon_envelope import RoleMalformedPayload, RoleMalformedReason
 from clo.models.agents import ExperimentPlan, FailureAnalysis, ProposerResult, SuccessAnalysis
 from clo.models.conversation import CheckContext, CheckObjection, TurnReply
-from clo.models.evaluation import ConstraintStatus, ExecutionConfig
+from clo.models.evaluation import ConstraintStatus, ExecutionConfig, RunnerOutput
 from clo.models.experiment import ExperimentRecord
 
 
@@ -150,6 +157,16 @@ def _check_stage(
     return list(adapter.check(diff, context))
 
 
+def _verify(inp: IterationInput, measured: str, when: str) -> None:
+    verify_measured_surface(
+        inp.worktree_path,
+        inp.manifest.surface,
+        parent=inp.baseline_ref,
+        measured=measured,
+        when=when,
+    )
+
+
 def _check_burnout(objections: list[CheckObjection], attempts: int) -> AbandonSignal:
     counts: dict[str, int] = {}
     for objection in objections:
@@ -161,12 +178,36 @@ def _check_burnout(objections: list[CheckObjection], attempts: int) -> AbandonSi
     )
 
 
+def _execute(
+    inp: IterationInput, adapter: PlatformAdapter, policy: bytes, attempt_id: str
+) -> RunnerOutput:
+    """One real platform execution with its own policy copy and its own unclaimed output."""
+    experiment_dir = cast(Path, inp.experiment_dir)
+    with tempfile.TemporaryDirectory(prefix="clo-policy-") as tmp:
+        policy_path = Path(tmp) / "policy.yaml"
+        policy_path.write_bytes(policy)
+        config = ExecutionConfig(
+            project_dir=inp.repo_path,
+            run_id=inp.run_id,
+            experiment_id=inp.experiment_id,
+            attempt_id=attempt_id,
+            experiment_dir=experiment_dir,
+            output_dir=experiment_dir / attempt_id,
+            policy_path=policy_path,
+            trace_dir=inp.worktree_path / "clo" / "traces",
+            env={},
+        )
+        return adapter.run(inp.worktree_path, inp.manifest, config)
+
+
 async def run_conversation_iteration(
     inp: IterationInput, *, endpoint: Endpoint, audit: AuditLog
 ) -> IterationTerminal | AgentStop:
     """Run one iteration as one conversation on the candidate worktree ``inp.worktree_path``."""
     adapter = cast(PlatformAdapter, inp.adapter)
     stop = inp.policy.stop_conditions
+    if inp.experiment_dir is None:
+        raise ValueError("An optimization iteration needs its experiment directory")
     async with open_conversation(
         inp.worktree_path,
         endpoint=endpoint,
@@ -192,8 +233,11 @@ async def _drive(
     check_cap: int,
     repair_cap: int,
 ) -> IterationTerminal | AgentStop:
+    policy = (inp.worktree_path / "clo" / "policy.yaml").read_bytes()
     reply = await _send(conversation, release(_opening(inp, adapter)))
-    attempt = 0
+    surface = inp.manifest.surface
+    checked = 0
+    executions = 0
     repairs = 0
     while True:
         hypothesis = _proposal(reply)
@@ -201,8 +245,8 @@ async def _drive(
             return AgentStop()
         checks = 0
         while True:
-            attempt += 1
-            objections = _check_stage(inp, adapter, attempt)
+            checked += 1
+            objections = _check_stage(inp, adapter, checked)
             if not objections:
                 break
             if checks >= check_cap:
@@ -213,13 +257,11 @@ async def _drive(
             if hypothesis is None:
                 return AgentStop()
 
-        config = ExecutionConfig(
-            policy_path=inp.worktree_path / "clo" / "policy.yaml",
-            trace_dir=inp.worktree_path / "clo" / "traces",
-            output_dir=inp.output_dir,
-            env={},
-        )
-        output = adapter.run(inp.worktree_path, inp.manifest, config)
+        executions += 1
+        attempt_id = f"attempt-{executions}"
+        measured = snapshot_surface(inp.worktree_path, surface, parent=inp.baseline_ref)
+        output = _execute(inp, adapter, policy, attempt_id)
+        _verify(inp, measured, "during the runner")
         if adapter.has_comparable_output(output):
             break
         if repairs >= repair_cap:
@@ -234,7 +276,7 @@ async def _drive(
         reply = await _send(conversation, release(RepairFeedback(runner_failure=failure)))
 
     result = adapter.evaluate(output, inp.worktree_path, inp.manifest)
-    tree = snapshot_surface(inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref)
+    _verify(inp, measured, "during evaluation")
     lesson_reply = await _send(
         conversation,
         release(
@@ -246,6 +288,7 @@ async def _drive(
         ),
         "lesson_malformed",
     )
+    _verify(inp, measured, "while the lesson was written")
     if not lesson_reply.lesson.strip():
         raise _Malformed("lesson_malformed", "the reply has an empty lesson")
     return SuccessEvalOutput(
@@ -253,5 +296,6 @@ async def _drive(
         proposer_result=ProposerResult(rationale=""),
         evaluation_result=result,
         plan=ExperimentPlan(hypothesis=hypothesis),
-        surface_tree=tree,
+        surface_tree=measured,
+        attempt_id=attempt_id,
     )
