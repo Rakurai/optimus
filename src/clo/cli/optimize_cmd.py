@@ -13,6 +13,7 @@ from clo.cli.app import (
     output_error,
     output_result,
 )
+from clo.core.git_ops import DirtySurfaceError
 from clo.core.plugin_context import PluginContext, PluginError
 from clo.core.run_loop import RunConfig, optimize
 
@@ -45,6 +46,9 @@ def optimize_cmd(
 
     try:
         result = optimize(config)
+    except DirtySurfaceError as e:
+        output_error("DIRTY_SURFACE", str(e), output, {"paths": e.paths})
+        return
     except KeyboardInterrupt:
         message = (
             "Interrupted: the current iteration was discarded and nothing was recorded "

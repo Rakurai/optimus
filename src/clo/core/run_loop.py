@@ -19,12 +19,14 @@ from clo.core.experiment_history import (
     derive_stall_count,
 )
 from clo.core.git_ops import (
+    DirtySurfaceError,
     baseline_worktree_name,
     branch_exists,
     cleanup_orphaned_worktrees,
     commit_abandoned,
     commit_baseline,
     commit_experiment,
+    dirty_surface_paths,
     discard_run_worktrees,
     experiment_branch_name,
     generate_run_id,
@@ -366,6 +368,10 @@ async def _optimize_async(
         raise ValueError("RunConfig requires a PluginContext with policy loaded")
     repo_path = config.plugin_ctx.paths.root
     adapter = config.adapter
+
+    dirty = dirty_surface_paths(manifest.surface, cwd=repo_path)
+    if dirty:
+        raise DirtySurfaceError(dirty)
 
     progress = ProgressEmitter(json_mode=config.json_output)
 

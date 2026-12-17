@@ -28,6 +28,7 @@ from clo.models.manifest import SurfaceEntry
 CLO_SCHEMA_VERSION = 1
 
 __all__ = [
+    "DirtySurfaceError",
     "GitError",
     "RawCommit",
     "add_and_commit",
@@ -42,6 +43,7 @@ __all__ = [
     "create_branch_ref",
     "create_worktree",
     "current_branch",
+    "dirty_surface_paths",
     "experiment_branch_name",
     "generate_run_id",
     "get_branch_tip",
@@ -66,6 +68,17 @@ class GitError(Exception):
         super().__init__(message)
         self.returncode = returncode
         self.stderr = stderr
+
+
+class DirtySurfaceError(Exception):
+    """The declared surface has uncommitted edits, so a run cannot start from ``HEAD``."""
+
+    def __init__(self, paths: list[str]):
+        self.paths = paths
+        super().__init__(
+            "The surface has uncommitted changes; commit or discard them before optimizing: "
+            + ", ".join(paths)
+        )
 
 
 def _wrap_git_error(exc: git.GitCommandError) -> GitError:
@@ -117,6 +130,25 @@ def _add_surface_path(repo: git.Repo, rel: str) -> None:
             repo.git.check_ignore("-q", "--", rel)
         except git.GitCommandError:
             raise add_exc from None
+
+
+def dirty_surface_paths(surface: list[SurfaceEntry], *, cwd: Path) -> list[str]:
+    """Return the sorted repo-relative paths under the surface that differ from ``HEAD``.
+
+    Counts modified, staged and deleted tracked files and untracked files that Git
+    does not ignore. Paths outside the surface and ignored files are not reported.
+    """
+    repo = _repo(cwd)
+    dirty: set[str] = set()
+    try:
+        for entry in surface:
+            spec = f":(literal){entry.path.rstrip('/')}"
+            changed = repo.git.diff("--name-only", "--no-renames", "-z", "HEAD", "--", spec)
+            untracked = repo.git.ls_files("-z", "--others", "--exclude-standard", "--", spec)
+            dirty.update(p for p in f"{changed}\0{untracked}".split("\0") if p)
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    return sorted(dirty)
 
 
 def snapshot_surface(worktree: Path, surface: list[SurfaceEntry], *, parent: str) -> str:
