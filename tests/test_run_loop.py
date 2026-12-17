@@ -8,11 +8,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
+from clo.adapters.registry import load_adapter
 from clo.core.git_ops import add_and_commit, branch_exists, get_experiment_log, init_repo
 from clo.core.plugin_context import PluginContext
-from clo.core.run_loop import RunConfig, derive_run_state, optimize
-from clo.models.agents import ExperimentPlan, ProposerResult, SuccessAnalysis
+from clo.core.run_loop import RunConfig, RunResult, derive_run_state, optimize
 from clo.models.experiment import RunStatus
+from tests.git_record_support import Edit, Plugin, write
+from tests.scripted_run import scripted_run
 
 EVALUATOR_TEMPLATE = '''"""Trivial evaluator that returns improving metrics."""
 import argparse
@@ -84,114 +86,53 @@ stop_conditions:
     return repo
 
 
-def _mock_success_evaluator_client() -> MagicMock:
-    """Mock client for success_evaluator: returns canned SuccessAnalysis."""
-    canned = SuccessAnalysis(
-        lesson="Approach worked: more structured instructions improved extraction.",
-        success_summary="field_f1 improved after adding table extraction instructions.",
+def _table_edit(n: int) -> Edit:
+    """The n-th improving edit of the prompt: ``2n + 1`` table instructions under the heading, so
+    the evaluator scores ``0.80 + 0.02 * (2n + 2)`` (0.88, 0.92, 0.96)."""
+    lines = ["Extract fields from document."] + [
+        f"Table extraction instruction {i + 1}." for i in range(2 * n + 1)
+    ]
+    return write("plugin/prompts/main.md", "\n".join(lines) + "\n")
+
+
+IMPROVING: dict[str, list[Edit]] = {f"exp-{n:03d}": [_table_edit(n)] for n in range(1, 4)}
+"""Scripted proposer edits for a three-iteration run in which every experiment improves."""
+
+STRAY: dict[str, list[Edit]] = {
+    f"exp-{n:03d}": [write("plugin/stray.txt", "outside the declared surface\n")]
+    for n in range(1, 4)
+}
+"""Every experiment edits a file outside the declared surface: the Check stage keeps objecting."""
+
+
+def _plugin(repo: Path) -> Plugin:
+    return Plugin(repo=repo, evaluator_calls=repo.parent / "evaluator-calls.log")
+
+
+def _run(
+    repo: Path,
+    run_id: str,
+    steps: dict[str, list[Edit]],
+    *,
+    observers: list[Any] | None = None,
+    **config: object,
+) -> RunResult:
+    """``optimize`` on the scripted conversation with the given proposer edits."""
+    ctx = PluginContext.load(repo)
+    run_config = RunConfig(
+        plugin_ctx=ctx,
+        adapter=load_adapter(ctx.manifest, ctx.policy),
+        run_id=run_id,
+        iteration="conversation",
+        **config,
     )
-    response = MagicMock()
-    response.value = canned
-
-    agent = MagicMock()
-    agent.run = AsyncMock(return_value=response)
-
-    client = MagicMock()
-    client.as_agent.return_value = agent
-    return client
-
-
-def _mock_planner_client() -> MagicMock:
-    """Mock client for experiment_planner: returns canned ExperimentPlan."""
-    canned = ExperimentPlan(
-        hypothesis="Add table structure instructions to prompt",
-        target_surfaces=["prompt.main"],
-        change_strategy="Add row/column preservation directives",
-        expected_impact="field_f1 +0.03",
-    )
-    response = MagicMock()
-    response.value = canned
-
-    agent = MagicMock()
-    agent.run = AsyncMock(return_value=response)
-
-    client = MagicMock()
-    client.as_agent.return_value = agent
-    return client
-
-
-def _mock_patcher_client(repo_path: Path) -> MagicMock:
-    """Mock client for patch_proposer: writes files to worktree and returns ProposerResult."""
-    iteration: list[int] = [0]
-
-    response = MagicMock()
-    response.value = ProposerResult(
-        rationale="Improved prompt with table extraction",
-    )
-
-    async def mock_run(*args: Any, **kwargs: Any) -> Any:
-        wt_dir = repo_path / ".clo-worktrees"
-        for wt in wt_dir.iterdir():
-            if wt.is_dir():
-                prompt = wt / "plugin" / "prompts" / "main.md"
-                n = iteration[0] + 1
-                lines = ["Extract fields from document."] + [
-                    f"Table extraction instruction {i + 1}." for i in range(2 * n + 1)
-                ]
-                prompt.write_text("\n".join(lines) + "\n")
-                break
-        iteration[0] += 1
-        return response
-
-    agent = MagicMock()
-    agent.run = mock_run
-
-    client = MagicMock()
-    client.as_agent.return_value = agent
-    return client
-
-
-def _patch_all_agents(plugin_repo: Path) -> tuple[Any]:
-    """Return a single context manager patching get_openai_client in the factory."""
-    success_eval = _mock_success_evaluator_client()
-    planner = _mock_planner_client()
-    patcher = _mock_patcher_client(plugin_repo)
-
-    # Generic adapter's proposer_check returns None — no critic agent is
-    # spawned in the default flow (PRD #16 Slice 4).
-    agent_map = {
-        "success-evaluator": success_eval,
-        "experiment-planner": planner,
-        "patch-proposer": patcher,
-    }
-
-    def side_effect(deployment: str, endpoint: object = None) -> MagicMock:
-        client = MagicMock()
-
-        def as_agent(**kwargs: Any) -> Any:
-            name = kwargs.get("name", "")
-            real_client = agent_map.get(name, planner)
-            return real_client.as_agent(**kwargs)
-
-        client.as_agent = as_agent
-        return client
-
-    return (patch("clo.role_runner.get_openai_client", side_effect=side_effect),)
+    with scripted_run(_plugin(repo), steps):
+        return optimize(run_config, iteration_observers=observers or [])
 
 
 class TestOptimizeLoop:
     def test_full_loop_with_mock_agents(self, plugin_repo: Path) -> None:
-        (p1,) = _patch_all_agents(plugin_repo)
-        with p1:
-            ctx = PluginContext.load(plugin_repo)
-
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="run-test-001",
-            )
-
-            result = optimize(config)
+        result = _run(plugin_repo, "run-test-001", IMPROVING)
 
         assert result.status == RunStatus.completed
         assert result.run_id == "run-test-001"
@@ -207,32 +148,13 @@ class TestOptimizeLoop:
 
 class TestAbandonedOutcome:
     def test_max_abandoned_iterations_stops_run(self, plugin_repo: Path, tmp_path: Path) -> None:
-        """All workflow iterations return Abandoned → loop stops at max_abandoned_iterations."""
-        from unittest.mock import AsyncMock
-
-        from clo.messages import AbandonSignal
-
+        """Every iteration is abandoned by Check burnout → loop stops at max_abandoned_iterations."""
         # Lower the cap so the test runs quickly.
         policy_path = plugin_repo / "clo" / "policy.yaml"
         policy_path.write_text(policy_path.read_text() + "  max_abandoned_iterations: 2\n")
         add_and_commit("lower max_abandoned_iterations", cwd=plugin_repo)
 
-        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
-
-        async def always_abandon(_input: Any) -> AbandonSignal:
-            return AbandonSignal(
-                envelope=ProposerCheckBurnoutPayload(llm_prose="forced abandon"),
-            )
-
-        ctx = PluginContext.load(plugin_repo)
-        config = RunConfig(
-            plugin_ctx=ctx,
-            adapter=CLISubprocessAdapter(),
-            run_id="run-abandon-001",
-        )
-
-        with patch("clo.core.run_loop.run_iteration", new=AsyncMock(side_effect=always_abandon)):
-            result = optimize(config)
+        result = _run(plugin_repo, "run-abandon-001", STRAY)
 
         assert result.status == RunStatus.completed
         assert "max_abandoned_iterations" in result.stop_reason
@@ -359,15 +281,7 @@ class TestIterationObservers:
             def on_iteration_committed(self, event: IterationCommitted) -> None:
                 events.append(event)
 
-        (p1,) = _patch_all_agents(plugin_repo)
-        with p1:
-            ctx = PluginContext.load(plugin_repo)
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="run-observer-001",
-            )
-            result = optimize(config, iteration_observers=[RecordingObserver()])
+        result = _run(plugin_repo, "run-observer-001", IMPROVING, observers=[RecordingObserver()])
 
         assert result.status == RunStatus.completed
         # One event per committed experiment.
@@ -380,15 +294,7 @@ class TestIterationObservers:
 
     def test_zero_observers_is_passthrough(self, plugin_repo: Path) -> None:
         """No observers → behavior identical to the bare optimize() call."""
-        (p1,) = _patch_all_agents(plugin_repo)
-        with p1:
-            ctx = PluginContext.load(plugin_repo)
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="run-observer-none",
-            )
-            result = optimize(config)
+        result = _run(plugin_repo, "run-observer-none", IMPROVING)
 
         assert result.status == RunStatus.completed
         assert result.total_experiments == 3
@@ -403,15 +309,7 @@ class TestIterationObservers:
             def on_iteration_committed(self, event: IterationCommitted) -> None:
                 raise RuntimeError("kg updater unreachable")
 
-        (p1,) = _patch_all_agents(plugin_repo)
-        with p1:
-            ctx = PluginContext.load(plugin_repo)
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="run-observer-boom",
-            )
-            result = optimize(config, iteration_observers=[ExplodingObserver()])
+        result = _run(plugin_repo, "run-observer-boom", IMPROVING, observers=[ExplodingObserver()])
 
         assert result.status == RunStatus.aborted
         assert isinstance(result.halt, ObserverHalt)
@@ -422,10 +320,7 @@ class TestIterationObservers:
 
     def test_observer_fires_on_abandoned_path(self, plugin_repo: Path) -> None:
         """The abandoned commit path also fires observers (PRD #50 F1)."""
-        from unittest.mock import AsyncMock
-
-        from clo.messages import AbandonSignal, IterationCommitted
-        from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
+        from clo.messages import IterationCommitted
 
         policy_path = plugin_repo / "clo" / "policy.yaml"
         policy_path.write_text(policy_path.read_text() + "  max_abandoned_iterations: 2\n")
@@ -437,20 +332,9 @@ class TestIterationObservers:
             def on_iteration_committed(self, event: IterationCommitted) -> None:
                 events.append(event)
 
-        async def always_abandon(_input: Any) -> AbandonSignal:
-            return AbandonSignal(
-                envelope=ProposerCheckBurnoutPayload(llm_prose="forced abandon"),
-            )
-
-        ctx = PluginContext.load(plugin_repo)
-        config = RunConfig(
-            plugin_ctx=ctx,
-            adapter=CLISubprocessAdapter(),
-            run_id="run-observer-abandon",
+        result = _run(
+            plugin_repo, "run-observer-abandon", STRAY, observers=[RecordingObserver()]
         )
-
-        with patch("clo.core.run_loop.run_iteration", new=AsyncMock(side_effect=always_abandon)):
-            result = optimize(config, iteration_observers=[RecordingObserver()])
 
         assert result.status == RunStatus.completed
         assert len(events) == 2
@@ -462,15 +346,7 @@ class TestCompletionReason:
     def test_budget_exhausted_on_max_iterations(self, plugin_repo: Path) -> None:
         from clo.models.experiment import CompletionReason
 
-        (p1,) = _patch_all_agents(plugin_repo)
-        with p1:
-            ctx = PluginContext.load(plugin_repo)
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="run-cr-budget",
-            )
-            result = optimize(config)
+        result = _run(plugin_repo, "run-cr-budget", IMPROVING)
 
         assert result.completion_reason == CompletionReason.budget_exhausted
         assert result.stop_reason == "max_iterations reached (3)"
@@ -484,15 +360,7 @@ class TestCompletionReason:
         policy_path.write_text(policy_path.read_text() + "  target_score: 0.82\n")
         add_and_commit("set target_score", cwd=plugin_repo)
 
-        (p1,) = _patch_all_agents(plugin_repo)
-        with p1:
-            ctx = PluginContext.load(plugin_repo)
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="run-cr-target",
-            )
-            result = optimize(config)
+        result = _run(plugin_repo, "run-cr-target", IMPROVING)
 
         assert result.completion_reason == CompletionReason.converged
         assert "target_score" in result.stop_reason
@@ -536,16 +404,7 @@ class TestExternalAbort:
         cancel = asyncio.Event()
         cancel.set()
 
-        (p1,) = _patch_all_agents(plugin_repo)
-        with p1:
-            ctx = PluginContext.load(plugin_repo)
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="run-abort-001",
-                cancel_event=cancel,
-            )
-            result = optimize(config)
+        result = _run(plugin_repo, "run-abort-001", IMPROVING, cancel_event=cancel)
 
         assert result.status == RunStatus.completed
         assert result.completion_reason == CompletionReason.abandoned_externally
@@ -568,17 +427,13 @@ class TestInterfaceReservations:
         assert config.parent_ref is None
 
     def test_reservation_fields_do_not_change_behavior(self, plugin_repo: Path) -> None:
-        (p1,) = _patch_all_agents(plugin_repo)
-        with p1:
-            ctx = PluginContext.load(plugin_repo)
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="run-reserve-001",
-                intent="discover",
-                parent_ref="deadbeef",
-            )
-            result = optimize(config)
+        result = _run(
+            plugin_repo,
+            "run-reserve-001",
+            IMPROVING,
+            intent="discover",
+            parent_ref="deadbeef",
+        )
 
         assert result.status == RunStatus.completed
         assert result.total_experiments == 3
@@ -588,17 +443,9 @@ class TestInterfaceReservations:
 
 class TestDeriveRunState:
     def test_derive_from_committed_experiments(self, plugin_repo: Path) -> None:
-        (p1,) = _patch_all_agents(plugin_repo)
-        with p1:
-            ctx = PluginContext.load(plugin_repo)
+        _run(plugin_repo, "run-state-001", IMPROVING)
 
-            config = RunConfig(
-                plugin_ctx=ctx,
-                adapter=CLISubprocessAdapter(),
-                run_id="run-state-001",
-            )
-            optimize(config)
-
+        ctx = PluginContext.load(plugin_repo)
         assert ctx.policy is not None
         branch = "clo/experiments/run-state-001"
         state = derive_run_state(branch, ctx.policy, cwd=plugin_repo)
