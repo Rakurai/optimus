@@ -12,7 +12,7 @@ Each run has its own Git branch (`clo/experiments/{run-id}`). Each iteration ope
 4. **Evaluate.** The adapter scores the run and the model replies with a lesson.
 5. **Commit.** `clo` commits the experiment with structured `CLO-*` git trailers.
 
-An unusable reply or an exhausted Check or repair budget leaves an abandoned marker. A conversation halt leaves the current slot available to retry. The best experiment is derived from history when you ask for it.
+An unusable reply or an exhausted Check or repair budget leaves an abandoned marker. After a conversation halt, continuing the run retries the same experiment ID. The best experiment is derived from history when you ask for it.
 
 See [docs/architecture.md](docs/architecture.md) for diagrams and the full contract.
 
@@ -29,7 +29,7 @@ See [docs/architecture.md](docs/architecture.md) for diagrams and the full contr
 git clone <repo-url>
 cd optimus
 uv sync --dev
-source .venv/bin/activate
+source .venv/bin/activate  # POSIX shell
 ```
 
 ## Quick start
@@ -127,7 +127,7 @@ optimizer:
 
 - **Credential.** Export the variable named by `api_key_env`. If it is unset or empty, the command refuses to start with `ENDPOINT_UNCONFIGURED`. The CLI does not include the key in the audit log. Plugin subprocesses can inherit environment variables.
 - **Hosted configuration.** `hosted: true` is not supported in this release and is refused with `ENDPOINT_UNSUPPORTED`. Leave it `false`.
-- **Turn bounds.** `turn_max_turns` caps the model's steps within one turn. `turn_deadline_seconds` is a wall-clock limit, and a turn still running when it elapses is cut off and halts the run. Both must be positive integers.
+- **Turn bounds.** `turn_max_turns` caps the model's steps within one turn. `turn_deadline_seconds` is a wall-clock limit, and a turn still running when it elapses is cut off and halts the run. Both must be positive integers. A failing endpoint can cause many requests before the deadline. The turn limit does not cap those requests.
 - **Scratch configuration.** Each conversation uses its own temporary configuration directory under `config_dir` or the system temporary directory. The parent remains when the conversation ends.
 - **What the conversation can touch.** The model reads and searches files only inside the candidate worktree and writes only inside the effective surface, which is the manifest's surface narrowed by `surface_constraints` when the policy sets it. It has no shell or network tool and loads no settings, hooks, skills or MCP servers from the plugin or the environment. A call outside these limits is refused and returned to the model as a tool error, and it does not count against `proposer_check_retry_cap`. After each turn `clo` also checks the diff against the manifest's surface, so a change outside the manifest surface is rejected whatever the tools allowed. One gap remains. `Glob` can list the names, never the contents, of paths outside the worktree.
 
@@ -141,9 +141,9 @@ clo optimize --run-id run-20260511-143022
 
 Pressing Ctrl-C discards the iteration in progress, records nothing for it and prints the exact command above with your run id filled in. An abandoned iteration is different. It is recorded, the run carries on, and it counts toward `max_abandoned_iterations`. Halts and interrupts never count toward it.
 
-`clo optimize` ends with one of four typed exits.
+The CLI reports these exit codes for handled outcomes. A disconnect error after a successful reply can still escape without a typed result. Use Ctrl-C for a graceful interruption. SIGTERM has no dedicated handler.
 
-- **0.** The run ended. A stop condition was met, the model chose to stop, or the run stopped early with the reason in `stop_reason`.
+- **0.** The run ended. A stop condition was met, the model chose to stop, or the run stopped early with `status: aborted` and a reason in `stop_reason`.
 - **1.** The command refused to start, for example with `DIRTY_SURFACE`, `RUN_EXISTS`, `INVALID_REV` or `ENDPOINT_UNCONFIGURED`. Nothing was measured or recorded.
 - **2.** A conversation halt leaves the iteration uncommitted and reports `details.halt_kind` in JSON. An observer halt leaves the completed commit in place.
 - **130.** You interrupted the run.

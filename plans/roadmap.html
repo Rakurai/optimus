@@ -179,11 +179,11 @@
       </li>
       <li class="decision" id="d-halt-abandon">
         <h3>Failure accounting</h3>
-        <p class="findings">A halt leaves the attempt available to retry. An abandoned iteration consumes a slot. Bounded turns stop repeated tool use and retries.</p>
+        <p class="findings">A halt leaves the attempt available to retry. An abandoned iteration consumes a slot. The turn limit bounds tool use. For an endpoint that keeps failing, the deadline bounds elapsed time but leaves the request count uncapped.</p>
       </li>
       <li class="decision" id="d-baseline-dirty">
         <h3>What happens to uncommitted surface edits when a run starts?</h3>
-        <p class="findings">A new run refuses uncommitted edits on the declared surface. Measuring a dirty surface while recording HEAD could make the baseline irreproducible. The selected policy is captured separately at validation.</p>
+        <p class="findings">On 2026-12-16 the project coordinator, acting under delegation, chose to refuse new runs with uncommitted edits on the declared surface. Revisit this if runs must include uncommitted edits. Measuring a dirty surface while recording HEAD could make the baseline irreproducible. The selected policy is captured separately at validation.</p>
         <aside><p class="affects"><a href="#s-sdk-loop">SDK-native experiment loop</a>, <a href="#s-run-control">Concurrent runs and run control</a></p></aside>
       </li>
       <li class="decision" id="d-hosted-need">
@@ -208,7 +208,7 @@
       </li>
       <li class="decision" id="d-next-tree">
         <h3>Which tree does the next experiment start from?</h3>
-        <p class="findings">Use the most recent feasible comparable result, falling back to the baseline. A feasible regression can still become the parent. Whether a model can recover from it remains unmeasured.</p>
+        <p class="findings">The provisional starting point is the most recent feasible comparable result, falling back to the baseline. A feasible regression can still become the parent. Whether a model can recover from it remains unmeasured.</p>
       </li>
       <li class="decision" id="d-best">
         <h3>What counts as best, and what does <code>clo apply</code> do when nothing beats the baseline?</h3>

@@ -30,7 +30,7 @@ Canonical terms used across `clo` (the Closed-Loop Plugin Optimizer). Use these 
 
 **Halt.** A structured failure that stops a run. It can arise during a conversation or in an observer after a commit.
 
-**Halt kind.** The classification of a conversation failure that stops a run.
+**Halt kind.** The reason reported in `details.halt_kind` when a conversation failure stops a run.
 
 **Abandon.** An iteration that cannot produce a comparable experiment by its own caps or replies. It is recorded as a marker commit with `CLO-Outcome: abandoned`, and the run continues. Infrastructure failure never abandons.
 
@@ -38,7 +38,7 @@ Canonical terms used across `clo` (the Closed-Loop Plugin Optimizer). Use these 
 
 **Abandon stage.** Where an abandoned iteration stopped. It is derived from the reason and never stored.
 
-**Interrupt.** A caller’s cancellation of the current attempt.
+**Interrupt.** A caller’s cancellation of the current attempt, which leaves completed records intact and discards uncommitted work.
 
 ## Experiment record
 
@@ -67,7 +67,7 @@ These terms named the earlier workflow-graph arrangement. They name nothing in t
 - **Role, Role runner, Role loop.** The earlier LLM-mediated stage with a typed output (planner, proposer, success evaluator, failure evaluator), the seam that ran it, and its retry state machine. The experimenter conversation replaces them, and no adapter hook supplies a runner.
 - **Skill spec, Harness alias, Optimus-executed and Harness-executed skill.** The loop exposes no skills. The conversation uses the SDK's built-in file tools under path-scoped permission rules.
 - **Planner research context.** Recall is the released projection of prior experiments in the opening turn. `IterationInput.prior_terminal` carries the previous terminal to the observer's `IterationContext` only, and the conversation does not read it.
-- **Instructions vs dynamic prompt, Chain-start lifecycle, Runner context, Schema retry, Transient halt, Role halt.** Concepts of the Role arrangement. The exits are the halt kinds and abandon reasons above.
+- **Instructions vs dynamic prompt, Chain-start lifecycle, Runner context, Schema retry, Transient halt, Role halt.** Concepts of the Role arrangement.
 
 ## Reserved terminology (meta-layer)
 
