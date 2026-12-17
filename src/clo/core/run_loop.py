@@ -19,6 +19,7 @@ from clo.core.experiment_history import (
     derive_stall_count,
 )
 from clo.core.git_ops import (
+    baseline_worktree_name,
     branch_exists,
     cleanup_orphaned_worktrees,
     commit_abandoned,
@@ -299,15 +300,21 @@ def _resolve_baseline(
             evidence_ref=recorded.evidence_ref,
         )
 
-    exec_config = ExecutionConfig(
-        policy_path=config.plugin_ctx.paths.policy,
-        trace_dir=config.plugin_ctx.paths.trace_dir,
-        output_dir=repo_path / "clo" / "output" / run_id / "baseline",
-        env=plugin_env,
-    )
     adapter = config.adapter
-    runner_output = adapter.run(repo_path, manifest, exec_config)
-    baseline_eval = adapter.evaluate(runner_output, repo_path, manifest)
+    discard_run_worktrees(repo_path, run_id)
+    start = get_head_sha(cwd=repo_path)
+    with worktree_context(repo_path, start, baseline_worktree_name(run_id)) as worktree:
+        worktree_policy = worktree / "clo" / "policy.yaml"
+        exec_config = ExecutionConfig(
+            policy_path=(
+                worktree_policy if worktree_policy.exists() else config.plugin_ctx.paths.policy
+            ),
+            trace_dir=worktree / "clo" / "traces",
+            output_dir=repo_path / "clo" / "output" / run_id / "baseline",
+            env=plugin_env,
+        )
+        runner_output = adapter.run(worktree, manifest, exec_config)
+        baseline_eval = adapter.evaluate(runner_output, worktree, manifest)
     progress.emit(
         ProgressEvent(
             run_id=run_id,
@@ -327,7 +334,7 @@ def _resolve_baseline(
         metrics=baseline_eval.aggregate_metrics,
         constraints=baseline_eval.constraints,
         evidence_ref=baseline_eval.evidence_ref,
-        start=get_head_sha(cwd=repo_path),
+        start=start,
         policy_path=config.plugin_ctx.paths.policy,
         branch=branch,
         cwd=repo_path,

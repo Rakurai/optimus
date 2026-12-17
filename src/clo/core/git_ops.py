@@ -678,15 +678,20 @@ def cleanup_orphaned_worktrees(repo_path: Path, active_run_id: str | None = None
     return cleaned
 
 
+def baseline_worktree_name(run_id: str) -> str:
+    """Name of the worktree a run's baseline is measured in (never contains ``-exp-``)."""
+    return f"wt-{run_id}-baseline"
+
+
 def discard_run_worktrees(repo_path: Path, run_id: str) -> list[Path]:
     """Remove the worktrees a killed attempt of ``run_id`` left behind.
 
-    Matches ``wt-<run_id>-exp-<n>`` exactly, so ``run-1`` never matches ``run-10``.
+    Matches ``wt-<run_id>-exp-<n>`` and the baseline worktree exactly, so ``run-1`` never matches ``run-10``.
     """
     worktrees_dir = repo_path / ".clo-worktrees"
     if not worktrees_dir.exists():
         return []
-    pattern = re.compile(rf"wt-{re.escape(run_id)}-exp-\d+")
+    pattern = re.compile(rf"wt-{re.escape(run_id)}-(?:exp-\d+|baseline)")
     discarded: list[Path] = []
     for entry in sorted(worktrees_dir.iterdir()):
         if entry.is_dir() and pattern.fullmatch(entry.name):
