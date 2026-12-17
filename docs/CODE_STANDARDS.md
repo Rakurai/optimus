@@ -10,7 +10,7 @@ Introduce a seam where behavior varies today or a boundary carries a guarantee. 
 
 Declare dependencies in constructors or function parameters and wire them at the composition boundary (`run_loop`, `registry.load_adapter`). Do not instantiate adapters inside business logic, swap module globals, or select behavior through dynamic imports. Resolve adapters through `registry.load_adapter`, never by constructing `CLISubprocessAdapter` directly.
 
-Package layering is enforced by `tests/test_layer_boundaries.py`, which also rejects imports of the retired agent-framework, Azure and OpenAI client stack. A layer violation is fixed by moving the code, never by relaxing the test.
+`tests/test_layer_boundaries.py` checks package layering and forbidden imports. A layer violation is fixed by moving the code, never by relaxing the test.
 
 Remove a superseded path in the same change unless a real consumer needs it. Do not leave migration shims, compatibility aliases, or comments that describe what code used to do. Version control holds history. Before adding a helper, type or constant, look for the existing one that owns the meaning.
 
