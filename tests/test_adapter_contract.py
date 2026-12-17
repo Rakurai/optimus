@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from clo.adapters.base import PlatformAdapter
 from clo.adapters.base_adapter import BasePlatformAdapter
 from clo.models import CheckContext, Manifest, Policy
@@ -15,7 +17,7 @@ class _ContractOnly:
     platform_config_schema = None
     platform_policy_schema = None
 
-    def prompt_fragment(self, role: object = None) -> str:
+    def prompt_fragment(self) -> str:
         return "guidance"
 
     def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
@@ -77,7 +79,8 @@ def test_base_adapter_defaults(sample_manifest_data, tmp_path):
     adapter = _MinimalBase()
     assert adapter.check("diff", _context(sample_manifest_data, tmp_path)) == []
     assert adapter.prompt_fragment() == ""
-    assert adapter.prompt_fragment("patch_proposer") == ""
+    with pytest.raises(TypeError):
+        adapter.prompt_fragment("patch_proposer")  # type: ignore[call-arg]
 
 
 PUBLISHED_METHODS = {

@@ -26,7 +26,7 @@ DETAILS = "DETAILS-SENTINEL"
 
 
 class ConversationAdapter(CLISubprocessAdapter):
-    def prompt_fragment(self, _role: object = None) -> str:
+    def prompt_fragment(self) -> str:
         return FRAGMENT
 
     def check(self, diff: str, _context: object) -> list[ProposerCheckObjection]:
