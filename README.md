@@ -161,7 +161,7 @@ See [Ending a run from the conversation](#ending-a-run-from-the-conversation) fo
 
 ## Writing an adapter
 
-An adapter connects `clo` to a platform: it runs the plugin, scores a run, and can object to a candidate diff. The adapter contract is the `PlatformAdapter` protocol (`scaffold_check`, `run`, `has_comparable_output`, `describe_runner_output`, `evaluate`, `check`, `prompt_fragment`). Subclass `BasePlatformAdapter` for defaults of the optional members, name the class in `manifest.platform`, and let `clo` load it through the registry. The members, their meaning and what the loop does with each result are in [Adapters](docs/architecture.md#adapters). The built-in `CLISubprocessAdapter` serves plugins with a `clo/runner.py` and a `clo/evaluator.py`.
+An adapter connects `clo` to a platform: it runs the plugin, scores a run, and can object to a candidate diff. The adapter contract is the `PlatformAdapter` protocol. Subclass `BasePlatformAdapter` for defaults of the optional members, name the class in `manifest.platform`, and let `clo` load it through the registry. The hooks, a working example, environment scoping, run and output identity, and failure behavior are in the [adapter interface](docs/adapter-interface.md); the loop that calls them is in [Adapters](docs/architecture.md#adapters). The built-in `CLISubprocessAdapter` serves plugins with a `clo/runner.py` and a `clo/evaluator.py`.
 
 ## Development
 

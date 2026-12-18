@@ -168,17 +168,7 @@ The experimenter's system prompt and one template per turn kind (`opening`, `che
 
 `PlatformAdapter` is the published adapter contract: the protocol an adapter implements so the loop can run, score and review a platform's plugin without forking the optimizer. An external adapter is built against exactly these members and nothing else in `clo`. Optimus names no adapter consumer; the contract is the whole interface.
 
-| Member | Meaning, and what the loop does with the result |
-|---|---|
-| `scaffold_check(plugin_dir, manifest) -> list[ValidationError]` | Static plugin-scaffold check (file existence, basic shape) on the plugin's authored layout. Run by `clo scaffold-check`. Distinct from the per-iteration Check stage: it inspects the plugin, never a candidate diff. |
-| `run(plugin_dir, manifest, config) -> RunnerOutput` | Execute the plugin in the candidate worktree. The runner owns trace capture: it must fill `RunnerOutput.stdout` and `stderr` with the captured streams (`""` when the process produced none, `None` when the platform cannot expose them). The loop also calls it once, in the baseline worktree, to measure the baseline. |
-| `has_comparable_output(output) -> bool` | Whether the run produced output `evaluate` can score. `True` goes to evaluation; `False` starts a repair turn (or abandons when `repair_attempts_cap` is exhausted). Platform-specific. |
-| `describe_runner_output(output) -> str` | The platform's account of why a run produced no comparable output. The loop releases it verbatim as the failure description in the `repair` turn. |
-| `evaluate(output, plugin_dir, manifest) -> EvaluationResult` | Score a comparable run. The loop commits `aggregate_metrics`, `constraints` and `evidence_ref` and releases the same three to the conversation. `details` is adapter-private: it is not committed, released or printed. |
-| `check(diff, context) -> list[CheckObjection]` | The adapter's part of the Check stage. Runs after the framework floor passes, on the unified diff of the candidate against the measured parent (additions and deletions included). `[]` passes; every returned objection (`severity` of `high`, `medium` or `low`, and a `message`) goes back to the conversation as a `check` turn and counts against `check_retry_cap`. `context` is a `CheckContext`: worktree path, manifest, policy, run id, experiment id and the attempt number. |
-| `prompt_fragment() -> str` | Platform guidance appended to the opening turn. |
-
-The protocol also declares two optional class attributes, `platform_config_schema` and `platform_policy_schema`, for the adapter's own `manifest.platform_config` and `policy.platform_policy` sections.
+The members, their meaning, the execution context, environment scoping, output claims and failure behavior are owned by [the adapter interface](adapter-interface.md); the typed definitions are `PlatformAdapter` and `ExecutionConfig`. The loop calls `scaffold_check` from `clo scaffold-check`; `run` once in the baseline worktree and once per attempt; `has_comparable_output` and `describe_runner_output` to start a repair turn; `evaluate` on a comparable run; `check` as the adapter's part of the Check stage; and `prompt_fragment` for the opening turn.
 
 The layer splits two concerns explicitly:
 
@@ -434,11 +424,9 @@ adapters inherit these whether they want to or not:
   path. If a future external adapter wants policy elsewhere, this becomes
   an adapter hook.
 - `trace_dir = <worktree>/clo/traces/` — worktree-scoped and intentionally
-  ephemeral, torn down with the worktree. Distinct from
-  `ExecutionConfig.output_dir`, which is plugin-rooted at
-  `<plugin>/clo/output/<run-id>/<exp-id>/` and survives teardown so
-  `clo history` / `clo show` and the adapter can read prior-iteration
-  artifacts.
+  ephemeral, torn down with the worktree. Distinct from the plugin-rooted
+  `ExecutionConfig.experiment_dir`, `<plugin>/clo/output/<run-id>/<exp-id>/`,
+  which survives checkout removal and holds each attempt's output leaf.
 
 ---
 
