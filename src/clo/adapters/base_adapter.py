@@ -19,6 +19,8 @@ is one concrete subclass; an external adapter targeting another platform
 from __future__ import annotations
 
 import abc
+import os
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -91,11 +93,44 @@ def evaluate_checked(
     )
 
 
+CLAIMS_DIR = ".clo-claims"
+"""Beside a run's experiment directories: one empty file per baseline leaf a claim created."""
+_CLAIM = re.compile(r"baseline\.attempt-(\d{3,})")
+
+
+def claimed_attempts(baseline_dir: Path) -> list[int]:
+    """The numbers of the baseline attempts whose leaf a claim created, however they ended.
+
+    Only a recorded claim is proof an attempt was this producer's; a directory that merely
+    exists, whatever its name, proves nothing.
+    """
+    claims = baseline_dir.parent / CLAIMS_DIR
+    if claims.is_symlink() or not claims.is_dir():
+        return []
+    return [
+        int(m.group(1))
+        for p in claims.iterdir()
+        if (m := _CLAIM.fullmatch(p.name)) and p.is_file() and not p.is_symlink()
+    ]
+
+
+def _record_baseline_claim(experiment_dir: Path, attempt_id: str) -> None:
+    claims = experiment_dir.parent / CLAIMS_DIR
+    if claims.is_symlink():
+        raise FileExistsError(str(claims))
+    claims.mkdir(exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    os.close(os.open(claims / f"baseline.{attempt_id}", flags, 0o600))
+
+
 def claim_output_leaf(config: ExecutionConfig) -> Path | None:
     """Claim the fresh output leaf ``config.output_dir``; ``None`` when there is none (standalone).
 
     Creates the leaf and its missing parents and refuses a leaf that exists, whatever it holds,
-    so an earlier attempt or unrelated media is never overwritten or removed.
+    so an earlier attempt or unrelated media is never overwritten or removed. A baseline claim
+    that succeeds is also recorded (see :func:`claimed_attempts`), so the attempt keeps its
+    identity after a failure or a kill. A claim that cannot be recorded is refused and its
+    just-created empty leaf removed.
     """
     leaf = config.output_dir
     if leaf is None:
@@ -105,6 +140,12 @@ def claim_output_leaf(config: ExecutionConfig) -> Path | None:
         leaf.mkdir()
     except FileExistsError as exc:
         raise OutputClaimError(f"Output leaf already claimed: {leaf}") from exc
+    if config.experiment_id == "baseline" and config.experiment_dir and config.attempt_id:
+        try:
+            _record_baseline_claim(config.experiment_dir, config.attempt_id)
+        except OSError as exc:
+            leaf.rmdir()
+            raise OutputClaimError(f"Output claim cannot be recorded: {leaf}") from exc
     return leaf
 
 
