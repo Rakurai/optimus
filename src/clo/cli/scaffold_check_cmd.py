@@ -70,11 +70,11 @@ def scaffold_check(
     if errors:
         if output == OutputFormat.json:
             output_result({"valid": False, "errors": errors}, output)
-        else:
-            typer.echo("Scaffold check failed:")
-            for err in errors:
-                typer.echo(f"  - {err}")
-            raise typer.Exit(1)
+            output_error("SCAFFOLD_INVALID", "; ".join(errors), output, {"errors": errors})
+        typer.echo("Scaffold check failed:")
+        for err in errors:
+            typer.echo(f"  - {err}")
+        raise typer.Exit(1)
     elif output == OutputFormat.json:
         output_result({"valid": True, "errors": []}, output)
     else:
