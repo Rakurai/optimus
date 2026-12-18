@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from clo.models.manifest import Manifest
 
@@ -109,7 +109,10 @@ class ExecutionFacts(DomainDocument):
     """What a platform reports about one execution. ``files`` are project-relative paths.
 
     ``uncertain`` is the platform saying a job it accepted has no known completion, whatever its
-    receipts show."""
+    receipts show. ``standalone_root`` is the absolute leaf a platform chose for a standalone
+    execution, which has no engine-assigned one. When it is given, every reported file path, an
+    output slot's included, is relative to it instead of the project. A directed run or a search
+    assigns its own location and refuses a report that names another."""
 
     outcome: Literal["succeeded", "failed", "uncertain"]
     settings: dict[str, object]
@@ -118,6 +121,14 @@ class ExecutionFacts(DomainDocument):
     seeds: list[RealizedSeed]
     outputs: list[OutputSlot]
     files: list[str]
+    standalone_root: Path | None = None
+
+    @field_validator("standalone_root")
+    @classmethod
+    def _absolute(cls, root: Path | None) -> Path | None:
+        if root is not None and not root.is_absolute():
+            raise ValueError("standalone_root must be an absolute path")
+        return root
 
 
 class DomainContext(DomainDocument):
