@@ -101,7 +101,7 @@ def message_of(plugin: Plugin, rev: str) -> str:
 def commit_message(
     experiment_id: str,
     *,
-    outcome: str = "success",
+    outcome: str = "measured",
     after: float | None,
     constraints: dict[str, str] | None = None,
     evidence: str | None = None,

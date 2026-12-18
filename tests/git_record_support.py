@@ -281,7 +281,7 @@ def legacy_branch(plugin: Plugin, run_id: str, primary_after: str) -> str:
     trailers = [
         f"CLO-Run: {run_id}",
         "CLO-Experiment: exp-001",
-        "CLO-Outcome: success",
+        "CLO-Outcome: measured",
         "CLO-Primary-Metric: score",
         "CLO-Primary-Before: 0.55",
         f"CLO-Primary-After: {primary_after}",

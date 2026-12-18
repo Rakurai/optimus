@@ -26,7 +26,7 @@ BRANCH = "clo/experiments/run-test"
 
 def _make_record(
     exp_id: str,
-    outcome: Literal["success", "abandoned"],
+    outcome: Literal["measured", "abandoned"],
     primary_after: float | None,
     metrics_after: dict[str, float] | None = None,
 ) -> ExperimentRecord:
@@ -76,7 +76,7 @@ class TestParseCommitMessage:
         assert record is not None
         assert record.run_id == "run-20260511-143022"
         assert record.experiment_id == "exp-001"
-        assert record.outcome == "success"
+        assert record.outcome == "measured"
         assert record.hypothesis == "Add column header anchoring"
         assert record.primary_metric == "field_f1"
         assert record.primary_before == 0.812
@@ -158,7 +158,7 @@ class TestDeriveExperimentLog:
             RawCommit(
                 sha="bbb",
                 message="clo-exp: test\n\nCLO-Run: run-1\nCLO-Experiment: exp-001\n"
-                "CLO-Outcome: success\nCLO-Primary-Metric: f1\n"
+                "CLO-Outcome: measured\nCLO-Primary-Metric: f1\n"
                 "CLO-Primary-Before: 0.5\nCLO-Primary-After: 0.7",
             ),
         ]
@@ -173,9 +173,9 @@ class TestDeriveExperimentLog:
 class TestDeriveBestExperiment:
     def test_best_maximize(self) -> None:
         experiments = [
-            _make_record("exp-001", "success", 0.7),
-            _make_record("exp-002", "success", 0.9),
-            _make_record("exp-003", "success", 0.8),
+            _make_record("exp-001", "measured", 0.7),
+            _make_record("exp-002", "measured", 0.9),
+            _make_record("exp-003", "measured", 0.8),
         ]
         policy = _make_policy("maximize")
         best = derive_best_experiment(experiments, policy)
@@ -184,9 +184,9 @@ class TestDeriveBestExperiment:
 
     def test_best_minimize(self) -> None:
         experiments = [
-            _make_record("exp-001", "success", 0.7),
-            _make_record("exp-002", "success", 0.3),
-            _make_record("exp-003", "success", 0.5),
+            _make_record("exp-001", "measured", 0.7),
+            _make_record("exp-002", "measured", 0.3),
+            _make_record("exp-003", "measured", 0.5),
         ]
         policy = _make_policy("minimize")
         best = derive_best_experiment(experiments, policy)
@@ -196,7 +196,7 @@ class TestDeriveBestExperiment:
     def test_skips_abandoned(self) -> None:
         experiments = [
             _make_record("exp-001", "abandoned", 0.99),
-            _make_record("exp-002", "success", 0.6),
+            _make_record("exp-002", "measured", 0.6),
         ]
         policy = _make_policy("maximize")
         best = derive_best_experiment(experiments, policy)
@@ -219,44 +219,44 @@ class TestDeriveBestExperiment:
 class TestDeriveStallCount:
     def test_no_stall(self) -> None:
         experiments = [
-            _make_record("exp-001", "success", 0.6),
-            _make_record("exp-002", "success", 0.7),
-            _make_record("exp-003", "success", 0.8),
+            _make_record("exp-001", "measured", 0.6),
+            _make_record("exp-002", "measured", 0.7),
+            _make_record("exp-003", "measured", 0.8),
         ]
         policy = _make_policy("maximize")
         assert derive_stall_count(experiments, policy) == 0
 
     def test_stall_after_improvement(self) -> None:
         experiments = [
-            _make_record("exp-001", "success", 0.8),
-            _make_record("exp-002", "success", 0.7),
-            _make_record("exp-003", "success", 0.75),
+            _make_record("exp-001", "measured", 0.8),
+            _make_record("exp-002", "measured", 0.7),
+            _make_record("exp-003", "measured", 0.75),
         ]
         policy = _make_policy("maximize")
         assert derive_stall_count(experiments, policy) == 2
 
     def test_unscored_result_counts_as_stall(self) -> None:
         experiments = [
-            _make_record("exp-001", "success", 0.8),
-            _make_record("exp-002", "success", None),
-            _make_record("exp-003", "success", None),
+            _make_record("exp-001", "measured", 0.8),
+            _make_record("exp-002", "measured", None),
+            _make_record("exp-003", "measured", None),
         ]
         policy = _make_policy("maximize")
         assert derive_stall_count(experiments, policy) == 2
 
     def test_abandoned_invisible_to_stall(self) -> None:
         experiments = [
-            _make_record("exp-001", "success", 0.8),
+            _make_record("exp-001", "measured", 0.8),
             _make_record("exp-002", "abandoned", None),
-            _make_record("exp-003", "success", 0.9),
+            _make_record("exp-003", "measured", 0.9),
         ]
         policy = _make_policy("maximize")
         assert derive_stall_count(experiments, policy) == 0
 
     def test_all_unscored(self) -> None:
         experiments = [
-            _make_record("exp-001", "success", None),
-            _make_record("exp-002", "success", None),
+            _make_record("exp-001", "measured", None),
+            _make_record("exp-002", "measured", None),
         ]
         policy = _make_policy("maximize")
         assert derive_stall_count(experiments, policy) == 2
@@ -264,9 +264,9 @@ class TestDeriveStallCount:
     def test_improvement_epsilon_counts_sub_epsilon_as_stall(self) -> None:
         # Each step improves, but by less than epsilon → reads as a plateau.
         experiments = [
-            _make_record("exp-001", "success", 0.800),
-            _make_record("exp-002", "success", 0.801),
-            _make_record("exp-003", "success", 0.802),
+            _make_record("exp-001", "measured", 0.800),
+            _make_record("exp-002", "measured", 0.801),
+            _make_record("exp-003", "measured", 0.802),
         ]
         policy = Policy(
             objective={"primary_metric": "f1", "direction": "maximize"},
@@ -276,8 +276,8 @@ class TestDeriveStallCount:
 
     def test_improvement_epsilon_above_threshold_resets(self) -> None:
         experiments = [
-            _make_record("exp-001", "success", 0.80),
-            _make_record("exp-002", "success", 0.90),
+            _make_record("exp-001", "measured", 0.80),
+            _make_record("exp-002", "measured", 0.90),
         ]
         policy = Policy(
             objective={"primary_metric": "f1", "direction": "maximize"},
@@ -296,7 +296,7 @@ _BASELINE_MESSAGE = (
 
 _EXP_MESSAGE = (
     "clo-exp: t\n\nCLO-Run: run-1\nCLO-Experiment: exp-001\n"
-    "CLO-Outcome: success\nCLO-Primary-Metric: f1\n"
+    "CLO-Outcome: measured\nCLO-Primary-Metric: f1\n"
     "CLO-Primary-Before: 0.4\nCLO-Primary-After: 0.3"
 )
 
@@ -348,16 +348,16 @@ class TestDeriveMeasuredParentScore:
         assert _parent_score([], _baseline(0.4)) == 0.4
 
     def test_latest_success_wins(self) -> None:
-        history = [_make_record("exp-001", "success", 0.6), _make_record("exp-002", "success", 0.7)]
+        history = [_make_record("exp-001", "measured", 0.6), _make_record("exp-002", "measured", 0.7)]
         assert _parent_score(history, _baseline(0.4)) == 0.7
 
     def test_comparable_regression_is_carried_forward(self) -> None:
-        history = [_make_record("exp-001", "success", 0.8), _make_record("exp-002", "success", 0.5)]
+        history = [_make_record("exp-001", "measured", 0.8), _make_record("exp-002", "measured", 0.5)]
         assert _parent_score(history, _baseline(0.4)) == 0.5
 
     def test_abandoned_markers_do_not_move_the_parent(self) -> None:
         history = [
-            _make_record("exp-001", "success", 0.6),
+            _make_record("exp-001", "measured", 0.6),
             _make_record("exp-002", "abandoned", None),
         ]
         assert _parent_score(history, _baseline(0.4)) == 0.6
@@ -395,19 +395,19 @@ def _baseline(score: float | None) -> BaselineRecord:
 
 class TestDeriveApplyTarget:
     def test_the_best_success_wins_when_strictly_better_than_the_baseline(self) -> None:
-        history = [_make_record("exp-001", "success", 0.6), _make_record("exp-002", "success", 0.8)]
+        history = [_make_record("exp-001", "measured", 0.6), _make_record("exp-002", "measured", 0.8)]
         target = derive_apply_target(history, _baseline(0.5), _make_policy())
         assert isinstance(target, ExperimentRecord)
         assert target.experiment_id == "exp-002"
 
     def test_minimize_picks_the_lowest_score(self) -> None:
-        history = [_make_record("exp-001", "success", 0.4), _make_record("exp-002", "success", 0.2)]
+        history = [_make_record("exp-001", "measured", 0.4), _make_record("exp-002", "measured", 0.2)]
         target = derive_apply_target(history, _baseline(0.5), _make_policy("minimize"))
         assert isinstance(target, ExperimentRecord)
         assert target.experiment_id == "exp-002"
 
     def test_a_tie_with_the_baseline_is_no_improvement(self) -> None:
-        history = [_make_record("exp-001", "success", 0.5)]
+        history = [_make_record("exp-001", "measured", 0.5)]
         target = derive_apply_target(history, _baseline(0.5), _make_policy())
         assert isinstance(target, NoImprovement)
         assert target.baseline_score == 0.5
@@ -416,13 +416,13 @@ class TestDeriveApplyTarget:
         assert target.best.experiment_id == "exp-001"
 
     def test_a_lone_regression_is_no_improvement(self) -> None:
-        history = [_make_record("exp-001", "success", 0.3)]
+        history = [_make_record("exp-001", "measured", 0.3)]
         target = derive_apply_target(history, _baseline(0.5), _make_policy())
         assert isinstance(target, NoImprovement)
         assert target.best_score == 0.3
 
     def test_a_lone_regression_under_minimize_is_no_improvement(self) -> None:
-        history = [_make_record("exp-001", "success", 0.9)]
+        history = [_make_record("exp-001", "measured", 0.9)]
         target = derive_apply_target(history, _baseline(0.5), _make_policy("minimize"))
         assert isinstance(target, NoImprovement)
 
@@ -434,17 +434,17 @@ class TestDeriveApplyTarget:
         assert target.best_score is None
 
     def test_zero_is_a_baseline_score(self) -> None:
-        history = [_make_record("exp-001", "success", 0.1)]
+        history = [_make_record("exp-001", "measured", 0.1)]
         target = derive_apply_target(history, _baseline(0.0), _make_policy())
         assert isinstance(target, ExperimentRecord)
 
     def test_zero_is_an_experiment_score_under_minimize(self) -> None:
-        history = [_make_record("exp-001", "success", 0.0)]
+        history = [_make_record("exp-001", "measured", 0.0)]
         target = derive_apply_target(history, _baseline(0.5), _make_policy("minimize"))
         assert isinstance(target, ExperimentRecord)
 
     def test_a_zero_baseline_ties_a_zero_experiment(self) -> None:
-        history = [_make_record("exp-001", "success", 0.0)]
+        history = [_make_record("exp-001", "measured", 0.0)]
         target = derive_apply_target(history, _baseline(0.0), _make_policy())
         assert isinstance(target, NoImprovement)
         assert target.best_score == 0.0
@@ -454,13 +454,13 @@ class TestDeriveApplyTarget:
             objective={"primary_metric": "f1", "direction": "maximize"},
             stop_conditions={"improvement_epsilon": 0.5},
         )
-        history = [_make_record("exp-001", "success", 0.51)]
+        history = [_make_record("exp-001", "measured", 0.51)]
         assert isinstance(derive_apply_target(history, _baseline(0.5), policy), ExperimentRecord)
 
     def test_a_missing_baseline_is_distinguishable(self) -> None:
-        history = [_make_record("exp-001", "success", 0.9)]
+        history = [_make_record("exp-001", "measured", 0.9)]
         assert derive_apply_target(history, None, _make_policy()) is None
 
     def test_an_unscored_baseline_is_distinguishable(self) -> None:
-        history = [_make_record("exp-001", "success", 0.9)]
+        history = [_make_record("exp-001", "measured", 0.9)]
         assert derive_apply_target(history, _baseline(None), _make_policy()) is None

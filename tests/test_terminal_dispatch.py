@@ -30,7 +30,7 @@ def test_success_record_carries_the_measured_result() -> None:
         )
     )
 
-    assert (record.outcome, record.hypothesis, record.lesson) == ("success", "Add structure", "L")
+    assert (record.outcome, record.hypothesis, record.lesson) == ("measured", "Add structure", "L")
     assert (record.primary_before, record.primary_after) == (0.85, 0.92)
     assert (record.metrics_before, record.metrics_after) == ({"f1": 0.85}, {"f1": 0.92})
 

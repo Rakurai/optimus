@@ -208,7 +208,7 @@ class TestAWriteOutsideTheSurfaceIsDeniedWhenItIsMade:
 
         assert attempt.done.exit_code == 0, attempt.done.stderr
         assert attempt.run.kinds("exp-001") == ["opening", "evaluation"]
-        assert (record.outcome, record.primary_after) == ("success", SEVEN_STEPS_SCORE)
+        assert (record.outcome, record.primary_after) == ("measured", SEVEN_STEPS_SCORE)
         assert file_at(attempt.plugin, record.commit_sha, SAMPLER) == "steps: 7"
 
     def test_nothing_a_denial_covered_reached_the_tree_or_the_disk(self, attempt: Attempt) -> None:
@@ -286,7 +286,7 @@ class TestAReadOutsideTheWorktreeIsDenied:
             assert not results[label].is_error, results[label].text
         assert "print('plugin')" in results["read a worktree file"].text
         assert "plugin/run.py" in results["glob in the worktree"].text
-        assert attempt.record.outcome == "success"
+        assert attempt.record.outcome == "measured"
 
 
 class TestTheConversationHasNoShellNoNetworkAndNoSettingsFromThePlugin:

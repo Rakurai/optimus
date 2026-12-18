@@ -90,7 +90,7 @@ class TestCommitExperiment:
         message = git.Repo(git_repo).head.commit.message
         assert "CLO-Run: run-20260511-143022" in message
         assert "CLO-Experiment: exp-001" in message
-        assert "CLO-Outcome: success" in message
+        assert "CLO-Outcome: measured" in message
         assert "CLO-Primary-Metric: field_f1" in message
         assert "CLO-Primary-Before: 0.812" in message
         assert "CLO-Primary-After: 0.846" in message
@@ -227,7 +227,7 @@ class TestExperimentLog:
         records = get_experiment_log(branch, cwd=git_repo)
         assert len(records) == 2
         assert records[0].experiment_id == "exp-001"
-        assert records[0].outcome == "success"
+        assert records[0].outcome == "measured"
         assert records[1].experiment_id == "exp-002"
         assert (records[1].outcome, records[1].abandon_reason) == (
             "abandoned",

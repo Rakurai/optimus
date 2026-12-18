@@ -59,7 +59,7 @@ class TestAnInfeasibleResultIsStillAnExperiment:
 
         assert result.status == RunStatus.completed
         (record,) = get_experiment_log(experiment_branch("run-r3"), cwd=plugin.repo)
-        assert record.outcome == "success"
+        assert record.outcome == "measured"
         assert record.primary_after == 0.9
         assert record.metrics_after == {"score": 0.9}
         assert record.constraints == {"quality": "failed", "audit": "unverified"}

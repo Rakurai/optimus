@@ -178,7 +178,7 @@ class TestARunInProgressReadsWhole:
 
         (first,) = reads["between"]
 
-        assert first["outcome"] == "success"
+        assert first["outcome"] == "measured"
         assert first["hypothesis"] == "scripted hypothesis"
         assert first["lesson"] == "scripted lesson"
         assert first["primary_after"] == SEVEN_STEPS
