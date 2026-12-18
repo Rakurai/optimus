@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -72,16 +73,6 @@ def _constraints(trailers: list[str]) -> dict[str, ConstraintStatus]:
     return constraints
 
 
-def read_constraints(message: str) -> dict[str, ConstraintStatus]:
-    """Read every ``CLO-Constraint: <name>=<status>`` trailer of a commit message.
-
-    A message without the trailer has no constraints. A status outside the closed set reads as
-    ``unverified`` so a damaged trailer can never make a result look eligible; a trailer without
-    ``=`` carries no name and is ignored.
-    """
-    return _constraints(_split(message).trailers)
-
-
 def _sections(narrative: list[str]) -> dict[str, str]:
     """The prose sections in their written order; a header line out of order is section text."""
     sections: dict[str, list[str]] = {}
@@ -139,10 +130,12 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
 
 
 def _parse_float(value: str) -> float | None:
+    """A recorded score, or ``None`` when it is absent, malformed or not finite."""
     try:
-        return float(value)
+        score = float(value)
     except (ValueError, TypeError):
         return None
+    return score if math.isfinite(score) else None
 
 
 def _parse_int(value: str | None) -> int | None:
@@ -174,47 +167,28 @@ def derive_baseline(raw_commits: list[RawCommit]) -> BaselineRecord | None:
 
 @dataclass(frozen=True)
 class Comparison:
-    """The measurement a new experiment is compared with, read from one record.
-
-    ``primary`` is ``None`` only for a baseline whose score was not recorded.
-    """
+    """The measurement a new experiment is compared with, read from one record."""
 
     commit_sha: str
-    primary: float | None
+    primary: float
     metrics: dict[str, float]
     constraints: dict[str, ConstraintStatus]
-
-
-def _latest_comparable(history: list[ExperimentRecord]) -> ExperimentRecord | None:
-    """The latest eligible measurement with a usable score, wherever it sits in Git ancestry."""
-    for exp in reversed(history):
-        if exp.eligible and exp.primary_after is not None:
-            return exp
-    return None
 
 
 def derive_comparison(history: list[ExperimentRecord], baseline: BaselineRecord) -> Comparison:
     """The latest eligible measurement with a usable score, else the measured baseline.
 
-    Abandoned markers, ineligible results and results without a primary score are never the
-    comparison. ``0.0`` is a score.
+    Abandoned markers, ineligible results and results without a usable primary score are never the
+    comparison. ``0.0`` is a score. A baseline without a usable score cannot seed one.
     """
-    latest = _latest_comparable(history)
-    if latest is not None:
-        return Comparison(latest.commit_sha, latest.primary_after, latest.metrics_after, latest.constraints)
+    for exp in reversed(history):
+        if exp.eligible and exp.primary_after is not None:
+            return Comparison(exp.commit_sha, exp.primary_after, exp.metrics_after, exp.constraints)
+    if baseline.primary_score is None:
+        raise ValueError(f"Baseline {baseline.commit_sha} has no usable primary score")
     return Comparison(
         baseline.commit_sha, baseline.primary_score, baseline.metrics, baseline.constraints
     )
-
-
-def derive_measured_parent(
-    history: list[ExperimentRecord], baseline: BaselineRecord | None
-) -> tuple[str, float | None] | None:
-    """Commit and score of the comparison measurement, or ``None`` when none is known."""
-    latest = _latest_comparable(history)
-    if latest is not None:
-        return latest.commit_sha, latest.primary_after
-    return None if baseline is None else (baseline.commit_sha, baseline.primary_score)
 
 
 def derive_experiment_log(raw_commits: list[RawCommit]) -> list[ExperimentRecord]:
