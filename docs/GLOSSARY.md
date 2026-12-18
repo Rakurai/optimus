@@ -56,7 +56,7 @@ The terms below describe the released search loop. Its experiment outcomes apply
 
 **Abandon reason.** Why an iteration was abandoned. Current reasons: `proposal_malformed` and `lesson_malformed` (a missing or malformed structured reply, including a turn that reaches its turn limit or the CLI's structured-output retry limit without one), `check_burnout`, `repair_burnout`, and `primary_missing`, `primary_malformed` and `primary_nonfinite` (the evaluation has no usable primary score). A marker with any other reason is read as recorded, with no stage.
 
-**Interrupt.** The engineer stops a running `clo optimize` (Ctrl-C). It is neither a halt nor an abandon: exit 130, no `RunResult` is produced, nothing is committed for the attempt, and the slot is not consumed. The attempt's worktree and output are discarded, except a baseline's claimed output, which is kept, and a restart with the same run id continues from the last completed experiment. On every exit the conversation's child process is ended and the worktree removed.
+**Interrupt.** The engineer stops a running `clo optimize` with Ctrl-C. The command exits 130 without a `RunResult`, a commit for the interrupted iteration or a consumed slot. It ends the conversation’s child process and removes the worktree. It discards only the interrupted experiment’s current claims. Earlier halted attempts and claimed baseline output stay intact. A restart with the same run ID continues from the last committed measurement or abandonment.
 
 ## Experiment record
 
