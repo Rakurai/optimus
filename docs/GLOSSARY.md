@@ -38,7 +38,7 @@ The terms below describe the released search loop. Its experiment outcomes apply
 
 **Endpoint.** The one function that chooses a conversation's base URL, model and credential from the policy's `optimizer` settings.
 
-**Check stage.** The loop's inspection of the candidate diff after each turn that edits the candidate. It runs the framework floor (surface compliance and syntax; non-suppressible) and then the adapter's `check`. It returns acceptance or a list of objections. A rejection goes back through the release function as a follow-up turn in the same conversation. It is distinct from `clo scaffold-check`, the adapter's static plugin-scaffold check.
+**Check stage.** The loop's inspection of the candidate diff after each turn that edits the candidate. It runs the framework floor (surface compliance and syntax; non-suppressible) and then the adapter's `check`. For a platform with domain preparation it also compares the prepared candidate's actual targets and work with the policy's optional `grant`, which never overrides the floor. It returns acceptance or a list of objections. A rejection goes back through the release function as a follow-up turn in the same conversation. It is distinct from `clo scaffold-check`, the adapter's static plugin-scaffold check.
 
 **Check retry.** A follow-up turn after the Check stage rejected the candidate, carrying the objections. Budget: `policy.stop_conditions.check_retry_cap`. Exhaustion abandons the iteration with reason `check_burnout`. A permission-rule denial of a tool call is in-turn feedback and does not count against the cap.
 
@@ -48,7 +48,7 @@ The terms below describe the released search loop. Its experiment outcomes apply
 
 **Terminal.** An iteration ends in exactly one of two terminal types: `SuccessEvalOutput` or `AbandonSignal`. (A conversation's stop decision ends the run and is not a terminal.) The run loop builds the `ExperimentRecord` and commits from the terminal.
 
-**Halt.** A classified ending that stops the run: the loop returns a typed `RunResult.halt`, and the CLI reports it as an error on stderr at exit 2 without printing the `RunResult`. Nothing is recorded for the attempt, and no abandoned slot consumed. A halt carries a halt kind. Halt is distinct from abandon and from interrupt.
+**Halt.** A classified ending that stops the run: the loop returns a typed `RunResult.halt`, and the CLI reports it as an error on stderr at exit 2 without printing the `RunResult`. Nothing is recorded for the attempt, and no abandoned slot consumed. An execution whose outcome is not known (a platform with domain preparation reporting unclear or excess receipts, a malformed report or a raised exception) is also a halt, and nothing is resubmitted. A halt carries a halt kind. Halt is distinct from abandon and from interrupt.
 
 **Halt kind.** What ended a conversation turn without a valid structured reply, when the ending is not a malformed reply: `api_error` (a failed API call after the CLI's own retries), `authentication_failed`, `deadline_exceeded`, `interrupted_stream` (the stream ended in error without an application cancel) and `unclassified`. Classification reads the result's `subtype`, `is_error`, the application's own cancel state and the tree, never `subtype` alone. Optimus adds no retry on top of the CLI's.
 
@@ -56,7 +56,7 @@ The terms below describe the released search loop. Its experiment outcomes apply
 
 **Abandon reason.** Why an iteration was abandoned. Current reasons: `proposal_malformed` and `lesson_malformed` (a missing or malformed structured reply, including a turn that reaches its turn limit or the CLI's structured-output retry limit without one), `check_burnout`, `repair_burnout`, and `primary_missing`, `primary_malformed` and `primary_nonfinite` (the evaluation has no usable primary score). A marker with any other reason is read as recorded, with no stage.
 
-**Interrupt.** The engineer stops a running `clo optimize` with Ctrl-C. The command exits 130 without a `RunResult`, a commit for the interrupted iteration or a consumed slot. It ends the conversation’s child process and removes the worktree. It discards only the interrupted experiment’s current claims. Earlier halted attempts and claimed baseline output stay intact. A restart with the same run ID continues from the last committed measurement or abandonment.
+**Interrupt.** The engineer stops a running `clo optimize` with Ctrl-C. The command exits 130 without a `RunResult`, a commit for the interrupted iteration or a consumed slot. It ends the conversation’s child process and removes the worktree. It discards only the interrupted experiment’s current unsettled claims. Earlier halted attempts, settled prepared-domain attempts and claimed baseline output stay intact. A restart with the same run ID continues from the last committed measurement or abandonment.
 
 ## Experiment record
 

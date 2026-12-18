@@ -5,69 +5,49 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import ConfigDict, computed_field
 
-SeedPolicy = dict[str, str | int]
-
-
-class _Document(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-
-class Blocker(_Document):
-    code: str
-    message: str
-
-
-class ExpectedWork(_Document):
-    submissions: int
-    replicas: int
-    outputs: int
+from clo.models.domain import (
+    Blocker,
+    DomainDocument,
+    FileEvidence,
+    InputIdentity,
+    Outcome,
+    OutputSlot,
+    RealizedSeed,
+    SeedPolicy,
+    Submission,
+    Work,
+)
 
 
-class PlatformPlan(_Document):
-    """What a platform reports about executing a candidate, validated where it enters."""
-
-    inputs: dict[str, str]
-    settings: dict[str, object]
-    seed: SeedPolicy
-    expected_work: ExpectedWork
-    blockers: list[Blocker]
-
-
-class BaseRevision(_Document):
+class BaseRevision(DomainDocument):
     requested: str
     commit: str
 
 
-class FileChange(_Document):
+class FileChange(DomainDocument):
     path: str
     change: Literal["added", "modified", "deleted"]
     before_sha256: str | None
     after_sha256: str | None
 
 
-class Difference(_Document):
+class Difference(DomainDocument):
     files: list[FileChange]
     diff: str
 
 
-class ProtectedFile(_Document):
+class ProtectedFile(DomainDocument):
     path: str
     sha256: str
 
 
-class InputIdentity(_Document):
-    slot: str
-    path: str
-    sha256: str
-
-
-class Scope(_Document):
+class Scope(DomainDocument):
     allowed_paths: list[str]
 
 
-class DirectedReview(_Document):
+class DirectedReview(DomainDocument):
     """Everything an operator weighs before authorizing one execution. Reviewing runs nothing."""
 
     base: BaseRevision
@@ -79,12 +59,13 @@ class DirectedReview(_Document):
     settings: dict[str, object]
     seed: SeedPolicy
     scope: Scope
+    targets: list[str]
     blockers: list[Blocker]
-    expected_work: ExpectedWork
+    expected_work: Work
     candidate_digest: str
 
 
-class _Strict(_Document):
+class _Strict(DomainDocument):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
@@ -105,50 +86,34 @@ class Grant(_Strict):
     base_commit: str
     expected_head: str
     allowed_paths: list[str]
+    targets: list[str]
     inputs: dict[str, str]
     resources: Resources
     budget: Budget
 
-
-Outcome = Literal["succeeded", "failed", "uncertain", "not_submitted"]
-
-
-class Submission(_Document):
-    replica: int
-    reference: str | None
-    state: Literal["accepted", "rejected", "unknown"]
-
-
-class PlatformExecution(_Document):
-    """What a platform reports about one execution, validated where it enters. ``files`` are
-    project-relative paths."""
-
-    outcome: Literal["succeeded", "failed"]
-    settings: dict[str, object]
-    seed: SeedPolicy
-    submissions: list[Submission]
-    files: list[str]
+    @property
+    def work(self) -> Work:
+        return Work(
+            submissions=self.budget.submissions,
+            replicas=self.resources.replicas,
+            outputs=self.resources.outputs,
+        )
 
 
-class FileEvidence(_Document):
-    """A retained file as Optimus found it when the attempt ended. ``sha256`` is ``None`` only
-    when the file was missing. ``changed`` is never stored: it is what reopening reports when the
-    file now differs from the recorded digest."""
+class Attempt(DomainDocument):
+    """One dispatch: the platform's receipts, the seeds it realized, one entry per output slot
+    and the files Optimus found in the attempt's output location."""
 
-    path: str
-    sha256: str | None
-    status: Literal["verified", "missing", "changed"]
-
-
-class Attempt(_Document):
     attempt_id: str
     outcome: Outcome
     submissions: list[Submission]
+    seeds: list[RealizedSeed]
+    outputs: list[OutputSlot]
     files: list[FileEvidence]
     detail: str | None
 
 
-class Iteration(_Document):
+class Iteration(DomainDocument):
     """One directed iteration as retained in Git: the identities, the authorized request and what
     each attempt did."""
 
@@ -170,7 +135,7 @@ class Iteration(_Document):
         return self.attempts[-1].outcome
 
 
-class IterationSummary(_Document):
+class IterationSummary(DomainDocument):
     """One line of discovery: enough to choose an iteration to open."""
 
     iteration_id: str

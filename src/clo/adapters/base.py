@@ -7,54 +7,60 @@ from typing import Protocol, runtime_checkable
 from pydantic import BaseModel
 
 from clo.models.conversation import CheckContext, CheckObjection
+from clo.models.domain import Blocker, DomainPreparation, PreparationContext
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
 __all__ = [
     "CheckContext",
     "CheckObjection",
-    "DirectedExecutor",
-    "DirectedPlatform",
+    "DomainPlatform",
+    "ExecutablePlatform",
     "PlatformAdapter",
+    "RequestEditor",
 ]
 
 
 @runtime_checkable
-class DirectedPlatform(Protocol):
-    """Optional capabilities for reviewing one exact change. An adapter that lacks them still
-    satisfies :class:`PlatformAdapter`. Names and shapes are provisional until the consumer
-    comparison settles the boundary."""
+class DomainPlatform(Protocol):
+    """Optional capability to prepare a candidate for one domain execution. Names and shapes are
+    provisional until the consumer comparison settles the boundary."""
 
-    def apply_request(self, request: dict[str, object], candidate_dir: Path) -> None:
-        """Make the requested change in ``candidate_dir``, a throwaway checkout of the base."""
-        ...
+    def prepare(self, candidate_dir: Path, context: PreparationContext) -> DomainPreparation:
+        """Validate ``candidate_dir`` and describe what executing it would do. Runs nothing.
 
-    def validate_candidate(self, candidate_dir: Path) -> list[dict[str, str]]:
-        """Return ``{"code", "message"}`` problems that make the candidate unfit to run."""
-        ...
-
-    def plan_execution(self, candidate_dir: Path) -> dict[str, object]:
-        """Report ``inputs`` (slot to project-relative path), ``settings``, ``seed``,
-        ``expected_work`` and ``blockers`` for executing the candidate. Runs nothing."""
+        ``candidate_dir`` is a checkout of the candidate. When ``context.base_commit`` is set,
+        read the version it changes with Git through that checkout and name the actual domain
+        effects in ``targets``. Return a problem the platform cannot run past as a blocker rather
+        than guessing an alternative. Execute the prepared candidate with
+        :meth:`PlatformAdapter.run`.
+        """
         ...
 
 
 @runtime_checkable
-class DirectedExecutor(Protocol):
-    """Optional capability to execute a reviewed candidate once. Separate from
-    :class:`DirectedPlatform` so a platform that only reviews stays valid. Name and shape are
-    provisional until the consumer comparison settles the boundary."""
+class RequestEditor(Protocol):
+    """Optional capability to apply a literal request. A platform whose editor is a model has no
+    use for it."""
 
-    def execute(
-        self, candidate_dir: Path, project_dir: Path, config: ExecutionConfig
-    ) -> dict[str, object]:
-        """Submit the candidate in ``candidate_dir`` and report ``outcome``, ``settings``,
-        ``seed``, ``submissions`` and project-relative ``files``.
+    def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:
+        """Make the requested change in ``candidate_dir``, a throwaway checkout of the base.
 
-        ``config`` carries the retained operation (``run_id``), iteration (``experiment_id``) and
-        attempt identities and the output leaf to claim with ``claim_output_leaf``. Never
-        resubmit: Optimus never calls this twice for one attempt.
+        Return ``[]`` when the change was made. When an explicit constraint prevents the exact
+        edit, change nothing and return a blocker whose message names that constraint; the caller
+        shows it to the operator and neither prepares, authorizes nor submits the candidate. A
+        platform error is raised, never returned as a blocker.
         """
+        ...
+
+
+@runtime_checkable
+class ExecutablePlatform(Protocol):
+    """The one execution entry point of :class:`PlatformAdapter`, for a caller that must know a
+    platform has it before it commits to anything."""
+
+    def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
+        """Execute the plugin; see :meth:`PlatformAdapter.run`."""
         ...
 
 
@@ -99,6 +105,10 @@ class PlatformAdapter(Protocol):
         ``config`` is the context of this execution (identity, project, policy, output leaf,
         runner ``env``); see :class:`~clo.models.evaluation.ExecutionConfig`. Claim
         ``config.output_dir`` with :func:`~clo.adapters.base_adapter.claim_output_leaf`.
+
+        A platform that offers :class:`DomainPlatform` receives what the caller approved in
+        ``config.domain`` and reports what it did in ``RunnerOutput.execution``. Submit at most
+        once per execution and never resubmit after an unanswered submission.
 
         The runner owns trace capture for the execution window: it is the
         only component holding a live handle on the executing process, so

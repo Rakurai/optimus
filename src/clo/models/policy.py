@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from enum import StrEnum
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import BaseModel, Field, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+
+Quantity = Annotated[int, Field(strict=True, ge=0)]
+"""A granted amount of platform work: a whole number of zero or more, never a bool or a string."""
 
 
 class Direction(StrEnum):
@@ -44,9 +48,36 @@ class OptimizerConfig(BaseModel):
     turn_deadline_seconds: PositiveInt = 900
 
 
+class WorkLimits(BaseModel):
+    """The most platform work one candidate may need. An omitted quantity is not limited; zero is a
+    limit."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    submissions: Quantity | None = None
+    replicas: Quantity | None = None
+    outputs: Quantity | None = None
+
+
+class SearchGrant(BaseModel):
+    """What the caller allows a search candidate to do beyond its file scope, for a platform that
+    names the domain effects of a change.
+
+    The grant comes from the selected policy, which no candidate can edit. ``targets`` lists the
+    domain targets a candidate may affect (an empty list allows none); ``work`` bounds what one
+    candidate execution may need. An omitted field imposes no limit.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    targets: list[str] | None = None
+    work: WorkLimits | None = None
+
+
 class Policy(BaseModel):
     objective: ObjectiveConfig
     surface_constraints: SurfaceConstraints | None = None
+    grant: SearchGrant | None = None
     stop_conditions: StopConditions = Field(default_factory=StopConditions)
     optimizer: OptimizerConfig = Field(default_factory=OptimizerConfig)
     platform_policy: dict[str, object] | None = None

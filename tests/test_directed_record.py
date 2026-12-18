@@ -19,7 +19,7 @@ import pytest
 
 from clo.core import git_ops
 from clo.core.directed import DirectedError, review, run
-from clo.models.evaluation import ExecutionConfig
+from clo.models.evaluation import ExecutionConfig, RunnerOutput
 from tests.directed_support import Cli, Repo, Scratch, grant_for, make_project, sha256
 from tests.reference_platform.project import OTHER_REQUEST, REQUEST, ReferenceProject, git
 from tests.reference_platform.refplatform import ReferenceAdapter
@@ -121,12 +121,12 @@ class TestCompetingClaims:
 class _WanderingAdapter(ReferenceAdapter):
     """Reports a file that lies outside the output leaf it claimed."""
 
-    def execute(
-        self, candidate_dir: Path, project_dir: Path, config: ExecutionConfig
-    ) -> dict[str, object]:
-        report = super().execute(candidate_dir, project_dir, config)
-        report["files"] = [*report["files"], "NOTES.md"]  # type: ignore[misc]
-        return report
+    def run(self, plugin_dir: Path, manifest: object, config: ExecutionConfig) -> RunnerOutput:
+        output = super().run(plugin_dir, manifest, config)
+        facts = output.execution
+        assert facts is not None
+        wandering = facts.model_copy(update={"files": [*facts.files, "NOTES.md"]})
+        return output.model_copy(update={"execution": wandering})
 
 
 class TestOutputOutsideTheLeaf:
@@ -149,6 +149,25 @@ class TestOutputOutsideTheLeaf:
         assert len(scratch.submissions()) == 1
 
 
+def test_a_review_whose_setting_differs_only_in_type_is_not_the_one_the_request_produces(
+    world: tuple[ReferenceProject, Scratch, Cli], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, scratch, _ = world
+    monkeypatch.setenv("REFERENCE_LEDGER", str(scratch.ledger))
+    load = lambda _manifest: ReferenceAdapter()  # noqa: E731
+    reviewed = review(project.root, project.base, REQUEST, load).model_dump(mode="json")
+    steps = reviewed["settings"]["sampler.steps"]
+    assert type(steps) is int
+    reviewed["settings"]["sampler.steps"] = float(steps)
+
+    with pytest.raises(DirectedError) as refused:
+        run(project.root, reviewed, grant_for(reviewed), "op-typed", load)
+
+    assert refused.value.code == "REVIEW_TAMPERED"
+    assert _iteration_refs(project.root) == []
+    assert scratch.submissions() == []
+
+
 def test_a_platform_that_cannot_execute_is_refused_before_anything_is_retained(
     world: tuple[ReferenceProject, Scratch, Cli], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -159,8 +178,7 @@ def test_a_platform_that_cannot_execute_is_refused_before_anything_is_retained(
         platform_config_schema = None
         platform_policy_schema = None
         apply_request = ReferenceAdapter.apply_request
-        validate_candidate = ReferenceAdapter.validate_candidate
-        plan_execution = ReferenceAdapter.plan_execution
+        prepare = ReferenceAdapter.prepare
 
     load = lambda _manifest: ReviewOnly()  # type: ignore[arg-type,return-value]  # noqa: E731
     reviewed = review(project.root, project.base, REQUEST, load).model_dump(mode="json")
@@ -198,6 +216,21 @@ def _clone(project: ReferenceProject, target: Path) -> ReferenceProject:
     return ReferenceProject(root=target, base=project.base, tip=project.tip)
 
 
+def _statuses(document: dict) -> set[str]:
+    return {f["status"] for attempt in document["attempts"] for f in attempt["files"]}
+
+
+def _without_file_status(document: dict) -> dict:
+    """The record with only each retained file's currently-verified status removed."""
+    def stripped(files: list[dict]) -> list[dict]:
+        return [{k: v for k, v in f.items() if k != "status"} for f in files]
+
+    return {
+        **document,
+        "attempts": [{**a, "files": stripped(a["files"])} for a in document["attempts"]],
+    }
+
+
 class TestRecordsFromOtherRefs:
     def test_a_fresh_clone_replays_a_recorded_operation_without_submitting_or_writing(
         self, world: tuple[ReferenceProject, Scratch, Cli], tmp_path: Path
@@ -211,7 +244,9 @@ class TestRecordsFromOtherRefs:
 
         again = Cli(clone, scratch).run(review_doc, grant, "op-clone").json()
 
-        assert again == first
+        assert _statuses(first) == {"verified"}
+        assert _statuses(again) == {"missing"}
+        assert _without_file_status(again) == _without_file_status(first)
         assert len(scratch.submissions()) == 1
         after = Repo.capture(clone.root)
         assert before.undisturbed_by(after)
@@ -360,13 +395,11 @@ class TestOccupiedOutputLeaf:
 class _RacingAdapter(ReferenceAdapter):
     """Someone else takes the leaf after Optimus looked and before the platform claims it."""
 
-    def execute(
-        self, candidate_dir: Path, project_dir: Path, config: ExecutionConfig
-    ) -> dict[str, object]:
+    def run(self, plugin_dir: Path, manifest: object, config: ExecutionConfig) -> RunnerOutput:
         assert config.output_dir is not None
         config.output_dir.mkdir(parents=True)
         (config.output_dir / "theirs.txt").write_text("someone else's output\n")
-        return super().execute(candidate_dir, project_dir, config)
+        return super().run(plugin_dir, manifest, config)
 
 
 def test_a_claim_lost_to_a_racing_party_is_refused_and_their_output_is_not_reported(

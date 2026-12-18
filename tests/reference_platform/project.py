@@ -22,6 +22,7 @@ PLATFORM = "refplatform:ReferenceAdapter"
 INPUT_BYTES = b"reference source v1\n"
 REQUEST = {"set": {"tint.strength": 0.2}}
 OTHER_REQUEST = {"set": {"tint.strength": 0.3}}
+RUNNER_KEY, EVALUATOR_KEY = "REF_RUNNER_KEY", "REF_EVAL_KEY"
 
 _IDENTITY = {
     "GIT_AUTHOR_NAME": "Reference",
@@ -79,6 +80,7 @@ def build(root: Path) -> ReferenceProject:
         "name": "Reference render",
         "surface": [{"id": "pipeline", "kind": "json_config", "path": PIPELINE}],
         "platform": PLATFORM,
+        "secrets": {"optional": [RUNNER_KEY], "evaluator": {"optional": [EVALUATOR_KEY]}},
     }
     _write(root, "clo/manifest.json", json.dumps(manifest, indent=2) + "\n")
     _write(root, "clo/policy.yaml", "objective:\n  primary_metric: score\n")

@@ -83,7 +83,7 @@ class TestReview:
             {"slot": "source", "path": "inputs/source.txt", "sha256": sha256(INPUT_BYTES)}
         ]
         assert review["settings"] == {"sampler.cfg": 7.0, "sampler.steps": 20, "tint.strength": 0.2}
-        assert review["seed"] == {"policy": "fixed", "value": 1234}
+        assert review["seed"] == {"sampler.seed": 1234}
         assert review["scope"]["allowed_paths"] == [PIPELINE]
         assert review["blockers"] == []
         assert review["expected_work"] == {"submissions": 1, "replicas": 1, "outputs": 1}
@@ -98,6 +98,18 @@ class TestReview:
         [blocker] = review["blockers"]
         assert BINDINGS in blocker["message"]
         assert {f["path"] for f in review["difference"]["files"]} == {PIPELINE, BINDINGS}
+        assert world.jobs() == 0
+
+    def test_names_the_pinned_control_and_neither_prepares_nor_submits(self, world: World) -> None:
+        review = world.cli.review(REQUEST, fault="pinned_control").json()
+
+        [blocker] = review["blockers"]
+        assert blocker["code"] == "control_pinned"
+        assert "tint.strength" in blocker["message"] and "pinned" in blocker["message"]
+        assert review["difference"]["files"] == []
+        assert world.scratch.validations() == 0
+        refused = world.cli.run(review, grant_for(review), "op-pinned", fault="pinned_control")
+        assert "tint.strength" in str(refused.refusal()["message"])
         assert world.jobs() == 0
 
 

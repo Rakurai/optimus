@@ -9,12 +9,15 @@ Review document (``clo direct review --base REV --request FILE -o json``)::
 
     base{requested, commit}  project_head  request  difference{files[{path, change,
     before_sha256, after_sha256}], diff}  protected[{path, sha256}]  inputs[{slot, path,
-    sha256}]  settings  seed  scope{allowed_paths}  blockers[{code, message}]  expected_work
-    candidate_digest
+    sha256}]  settings  seed  scope{allowed_paths}  targets  blockers[{code, message}]
+    expected_work  candidate_digest
+
+``targets`` names the domain effects the actual change has: each setting whose value differs from
+the base's, ``seed`` when the seed policy differs and ``inputs.<slot>`` when a binding differs.
 
 Grant (written by the operator, never by the proposal)::
 
-    candidate_digest  base_commit  expected_head  allowed_paths  inputs{slot: sha256}
+    candidate_digest  base_commit  expected_head  allowed_paths  targets  inputs{slot: sha256}
     resources{replicas, outputs}  budget{submissions}
 
 Run (``clo direct run --review FILE --grant FILE --operation ID -o json``) and show
@@ -22,7 +25,12 @@ Run (``clo direct run --review FILE --grant FILE --operation ID -o json``) and s
 
     operation_id  iteration_id  parent{commit}  requested  actual{files, diff}  inputs  settings
     seed  outcome  attempts[{attempt_id, outcome, submissions[{replica, reference, state}],
-    files[{path, sha256, status}]}]
+    seeds[{replica, location, value}], outputs[{slot, replica, file}], files[{path, sha256,
+    status}]}]
+
+``seeds`` are the values the platform realized, one per replica and seed location, whatever the
+policy asked for. ``outputs`` has one entry per expected slot; a slot with no file has
+``file: null``.
 """
 
 from __future__ import annotations
@@ -76,11 +84,18 @@ class Scratch:
         self.tmp.mkdir(parents=True, exist_ok=True)
         (self.root / "home").mkdir(exist_ok=True)
 
-    def _entries(self, kind: str) -> list[dict[str, object]]:
+    def ledger_entries(self) -> list[dict[str, object]]:
+        """Everything the platform logged, validations, jobs and evaluations, in order."""
         if not self.ledger.exists():
             return []
-        entries = [json.loads(line) for line in self.ledger.read_text().splitlines()]
-        return [e for e in entries if e["kind"] == kind]
+        return [json.loads(line) for line in self.ledger.read_text().splitlines()]
+
+    def _entries(self, kind: str) -> list[dict[str, object]]:
+        return [e for e in self.ledger_entries() if e["kind"] == kind]
+
+    def evaluations(self) -> list[dict[str, object]]:
+        """Scores the platform was asked for."""
+        return self._entries("evaluate")
 
     def submissions(self) -> list[dict[str, object]]:
         """Jobs the platform really took, whatever Optimus recorded."""
@@ -175,15 +190,19 @@ def grant_for(review: dict[str, object]) -> dict[str, object]:
     assert isinstance(inputs, list)
     base = review["base"]
     assert isinstance(base, dict)
-    return {
+    work = review["expected_work"]
+    assert isinstance(work, dict)
+    grant: dict[str, object] = {
         "candidate_digest": review["candidate_digest"],
         "base_commit": base["commit"],
         "expected_head": review["project_head"],
         "allowed_paths": list(scope["allowed_paths"]),
+        "targets": review["targets"],
         "inputs": {item["slot"]: item["sha256"] for item in inputs},
-        "resources": {"replicas": 1, "outputs": 1},
-        "budget": {"submissions": 1},
+        "resources": {"replicas": work["replicas"], "outputs": work["outputs"]},
+        "budget": {"submissions": work["submissions"]},
     }
+    return grant
 
 
 def sha256(data: bytes) -> str:
