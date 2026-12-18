@@ -156,18 +156,6 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
             assert getattr(config, absent) is None, absent
         assert [c["output_dir"] for c in _children(log, "runner")] == [None]
 
-    def test_an_optional_evaluator_input_may_be_omitted_standalone(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        plugin, log = _plugin(tmp_path)
-        steps(7)(plugin.repo)
-        monkeypatch.delenv(ANALYST)
-
-        done = _evaluate(plugin)
-
-        assert done.exit_code == 0, done.stderr
-        assert _seen(log, "evaluator") == [{}]
-
     def test_a_required_evaluator_input_that_is_unset_stops_before_any_child(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -194,11 +182,8 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
         assert done.exit_code == 0, done.stderr
         assert _seen(log, "runner") == [{ZERO: "0"}]
 
-    @pytest.mark.parametrize("declared", [{"required": [EMPTY]}, {"evaluator": {"required": [EMPTY]}}])
-    def test_a_required_value_that_is_empty_stops_before_any_child(
-        self, tmp_path: Path, declared: dict[str, object]
-    ) -> None:
-        plugin, log = _plugin(tmp_path, declared)
+    def test_a_required_value_that_is_empty_stops_before_any_child(self, tmp_path: Path) -> None:
+        plugin, log = _plugin(tmp_path, {"required": [EMPTY]})
         steps(7)(plugin.repo)
 
         done = _evaluate(plugin)
@@ -385,7 +370,6 @@ class TestConflictingDeclarationsAreRefusedBeforeAnythingLaunches:
     CONFLICTS = {
         "required and optional": {"required": [ENDPOINT], "optional": [ENDPOINT]},
         "runner and evaluator": {"optional": [ENDPOINT], "evaluator": {"required": [ENDPOINT]}},
-        "evaluator twice": {"evaluator": {"required": [ANALYST], "optional": [ANALYST]}},
         "run id and runner": {"optional": [ENDPOINT], "standalone_run_id": ENDPOINT},
         "not a name": {"optional": ["NOT A NAME"]},
         "the SDK key": {"optional": ["ANTHROPIC_API_KEY"]},

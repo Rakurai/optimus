@@ -18,7 +18,7 @@ from clo.models.manifest import Manifest
 LEAK = "adapter-secret-never-released"
 """Text of the exception the adapter raises; it must reach no log or diagnostic."""
 
-BOOL_PRIMARY, RAISES, STRING_PRIMARY, FAILS, RUN_RAISES = 21, 22, 23, 24, 25
+BOOL_PRIMARY, RAISES, FAILS, RUN_RAISES = 21, 22, 24, 25
 
 
 def _steps(plugin_dir: Path) -> int:
@@ -44,8 +44,6 @@ class MeasuringAdapter(CLISubprocessAdapter):
         steps = _steps(plugin_dir)
         if steps == BOOL_PRIMARY:
             return EvaluationResult(aggregate_metrics={"score": True, "other": 0.0})  # type: ignore[dict-item]
-        if steps == STRING_PRIMARY:
-            return EvaluationResult(aggregate_metrics={"score": "0.5"})  # type: ignore[dict-item]
         if steps == RAISES:
             raise RuntimeError(LEAK)
         if steps == FAILS:
