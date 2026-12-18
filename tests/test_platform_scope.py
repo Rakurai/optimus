@@ -170,6 +170,23 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
         assert ANALYST in str(stderr_error(done)["message"])
         assert _children(log, "runner") == []
 
+    def test_optimize_with_a_required_input_unset_is_aborted_for_missing_inputs_and_starts_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        plugin, log = _plugin(tmp_path)
+        monkeypatch.delenv(RUNNER_KEY)
+
+        with scripted_run(plugin, {}):
+            done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
+
+        shown = json.loads(done.stdout)
+        assert done.exit_code == 0, done.stderr
+        assert (shown["status"], shown["completion_reason"]) == ("aborted", "missing_inputs")
+        assert RUNNER_KEY in shown["stop_reason"]
+        assert VALUES[ANALYST] not in done.stdout
+        assert _children(log, "runner") == []
+        assert run_branches(plugin) == []
+
     def test_a_required_value_of_zero_is_a_value_and_an_unset_optional_one_stays_absent(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

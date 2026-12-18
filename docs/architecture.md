@@ -114,7 +114,7 @@ Thin Typer commands. Each command loads the manifest/policy, delegates to core o
 
 **Reading a named run.** `clo history` and `clo show` accept `--run <run-id>` and default to the latest run without it. The run is found among local `clo/experiments/*` heads and remote-tracking refs (see Git-Backed Experiment Lineage), so a clone that only tracks a run reads it. An unknown run id is `RUN_NOT_FOUND` (exit 1, message `Run not found: <run-id>`). `clo show --run` looks up the experiment within that run, and `NOT_FOUND` names an experiment the run lacks. A run that is still executing reads whole: each experiment or marker is recorded by one atomic ref update, so a read between iterations lists exactly the completed experiments, each as a complete record, and never a partial one.
 
-**Interrupt.** `clo optimize` exits with status 130 when interrupted (Ctrl-C) and writes `Interrupted: the current iteration was discarded and nothing was recorded for it. Continue with: clo optimize --run-id <run-id>` to stderr; with `--output json` stderr carries a `CLIError` with `code: interrupted` and the same message. The command generates the run id up front when none is given so the message can name it. Exit 2 stays reserved for halts, and an interrupt is neither a halt nor an abandon: `RunResult` is not produced.
+**Interrupt.** `clo optimize` exits with status 130 when interrupted (Ctrl-C) and writes `Interrupted: the current iteration was discarded and nothing was recorded for it.` and the continuation command (see Recovering from a halt or interrupt) to stderr; with `--output json` stderr carries a `CLIError` with `code: interrupted` and the same message. The command generates the run id up front when none is given so the message can name it. Exit 2 stays reserved for halts, and an interrupt is neither a halt nor an abandon: `RunResult` is not produced.
 
 | Command file | Subcommand |
 |---|---|
@@ -189,12 +189,14 @@ An adapter makes no model call of its own through `clo`: the loop reaches the mo
 | Outcome | Exit | Output | Cause |
 |---|---|---|---|
 | Completed | 0 | `RunResult` on stdout (JSON object with `--output json`), `status: completed` | A stop condition (`max_iterations`, `target_score`, `no_improvement_after`, `max_abandoned_iterations`), or the conversation's stop decision (`stop_reason: agent_stop`, `completion_reason: converged`, nothing recorded for that iteration). |
-| Stopped without a halt | 0 | `RunResult` with `status: aborted` and the reason in `stop_reason` | Secrets that cannot load, a baseline measurement with no metrics, a run branch without a recorded baseline, or an evaluated surface that changed before its commit. Nothing is recorded for the iteration in progress. |
+| Stopped before iterating | 0 | `RunResult` with `status: aborted`, the typed `completion_reason` and the explanation in `stop_reason` | `missing_inputs` (a required platform value is unset), `baseline_unusable` (the baseline measurement has no usable primary score; nothing is recorded) or `run_not_continuable` (the run branch has no usable baseline record; use a new run id). Exit 0 alone does not mean completion: read `status`. |
 | Refused | 1 | `CLIError` (`code`, `message`, optional `details`) as JSON on stderr, or `Error: <message>` as text | `DIRTY_SURFACE` (`details.paths`), `INVALID_REV`, `RUN_EXISTS`, `ENDPOINT_UNSUPPORTED` (a hosted `optimizer` configuration), `ENDPOINT_UNCONFIGURED` (the credential variable named by `optimizer.api_key_env` is unset or empty), and the plugin-load error codes. Nothing is measured or recorded. |
-| Halt | 2 | `CLIError` on stderr (`Error: <code>: <message>` as text) | `conversation_halt` with `details.halt_kind` (`api_error`, `authentication_failed`, `deadline_exceeded`, `interrupted_stream` or `unclassified`). `RunResult` carries the typed `halt`. |
+| Halt | 2 | `CLIError` on stderr (`Error: <code>: <message>` as text) | `conversation_halt` with `details.halt_kind` (`api_error`, `authentication_failed`, `deadline_exceeded`, `interrupted_stream` or `unclassified`); `integrity_halt` (the surface that entered a measurement differs from the one to record, for the baseline or an experiment); `infrastructure_halt` (the adapter could not run or score). `RunResult` carries the typed `halt` with `status: aborted` and `completion_reason: halted`. |
 | Interrupt | 130 | `CLIError` with `code: interrupted` on stderr | The engineer pressed Ctrl-C. See Interrupt above. |
 
 A halt and an interrupt never consume an abandoned-iteration slot. An abandoned iteration is not an outcome of the command: it is a recorded marker, and the run continues until `max_abandoned_iterations`.
+
+**Recovering from a halt or interrupt.** The message names what happened, says nothing was recorded for the iteration in flight, and gives the command to continue: `clo optimize --run-id <run-id>` (plus `--plugin-dir` when one was given), shell-quoted. A halt says to fix the cause first. `--from` and `--policy` apply only to a new run, so when the run has no branch yet (the baseline failed before recording one) the message instead says to start again with those arguments. The message holds no raw SDK or process text.
 
 ---
 
@@ -301,6 +303,8 @@ Every turn is bounded by a wall-clock deadline (`optimizer.turn_deadline_seconds
 | The conversation's stop decision | The run ends, exit 0, `stop_reason: agent_stop` | n/a | Nothing |
 | An application cancel (`KeyboardInterrupt`) | Interrupt: exit 130 | Not consumed | Nothing |
 
+A usable reply is not a complete conversation. If the SDK client's disconnect raises after a good reply, the loop ends the child process and halts as `unclassified` (`sdk_disconnect_failed`) without the raw exception text, and the reply is not recorded. If the disconnect instead exceeds its grace period, the loop force-ends the child and the reply stands, because the tree comparison, not the close, decides whether it may be recorded. A disconnect that fails while a halt or an interrupt is propagating never replaces it.
+
 A turn is classified from the result's `subtype`, `is_error`, the assistant message's error and whether the application cancelled, never from `subtype` alone: the structured-output retry limit is a malformed reply even though its result sets `is_error`; any other error result is `authentication_failed` when the assistant error says so and `api_error` otherwise; `error_during_execution` is `interrupted_stream`; `success` and `error_max_turns` without a valid reply are a malformed reply; any other subtype is `unclassified`. A halt is never an abandon, so infrastructure failure does not consume `max_abandoned_iterations`, which signals reply quality only. Continuing a halted run with the same run id reuses the experiment id the halt did not consume.
 
 With a structured-output schema the CLI re-prompts after a failed call instead of returning it, and re-prompts a model that answers only in text, so in practice the turn deadline, not the turn limit or `is_error`, ends those turns, as a `deadline_exceeded` halt.
@@ -334,7 +338,7 @@ gitGraph
 
 `clo apply` does not merge the branch. It installs exp-002's surface into the engineer's working tree, for the engineer to review and commit.
 
-**Experiment record.** Each completed experiment is one commit whose tree is the starting tree with the declared surface replaced by the snapshot the adapter evaluated, additions and deletions included. Commits are created by plumbing on the run branch ref (ADR-0012); the primary checkout is never switched to the run branch and nothing is staged outside `manifest.surface`, so run output (`clo/output`), traces and unrelated files cannot enter the record. The iteration takes the snapshot right after `adapter.evaluate`; the run loop snapshots the worktree again before committing and aborts the run if the two differ.
+**Experiment record.** Each completed experiment is one commit whose tree is the starting tree with the declared surface replaced by the snapshot the adapter evaluated, additions and deletions included. Commits are created by plumbing on the run branch ref (ADR-0012); the primary checkout is never switched to the run branch and nothing is staged outside `manifest.surface`, so run output (`clo/output`), traces and unrelated files cannot enter the record. The iteration takes the snapshot right after `adapter.evaluate`; the run loop snapshots the worktree again before committing and halts the run (`integrity_halt`) if the two differ.
 
 **Baseline record.** The first commit on the run branch carries the baseline measurement (`CLO-Baseline: measured`, the primary score and the full metrics block). It is not an experiment: `derive_experiment_log` skips it. A restart reads it instead of measuring again. A run branch without it cannot be continued. The baseline is measured in a worktree at the starting tree (see Run start), so what is measured is what is recorded: uncommitted surface edits are refused rather than measured. The baseline commit also stores `CLO-From` and a snapshot of the run's policy.
 
@@ -444,7 +448,7 @@ The exits that end or halt a run are in Bounds and Exits. These conditions compl
 | **Check failure** | A framework-floor objection (surface, syntax) or an `adapter.check` objection, within `check_retry_cap` | Every objection goes back to the conversation as a `check` turn. On burnout: abandoned marker with `CLO-Abandoned: check_burnout` (stage `check`) and `CLO-Attempts`; no objection text. |
 | **Execution failure** | The adapter reports no comparable output (runner timeout, non-zero exit, anything `has_comparable_output` rejects) | A `repair` turn carries `describe_runner_output` back to the conversation, up to `repair_attempts_cap` times. On burnout: abandoned marker with `CLO-Abandoned: repair_burnout` (stage `repair`) and `CLO-Attempts`; no diagnosis. |
 | **Malformed reply** | A missing or invalid structured reply | Abandoned marker with `CLO-Abandoned: proposer_malformed` or `lesson_malformed`; no raw output. |
-| **Infrastructure failure** | Git error, disk full, evaluated-snapshot mismatch at commit time | Abort run. Last committed experiment is the recovery point. |
+| **Infrastructure failure** | The adapter cannot run or score (`infrastructure_halt`), or the evaluated surface differs from the measured one (`integrity_halt`) | Halt, exit 2. Last committed experiment is the recovery point. |
 
 ---
 

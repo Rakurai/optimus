@@ -223,6 +223,7 @@ def _resolve_baseline(
                 stop_reason=(
                     f"Run {run_id!r} has {problem}; it cannot be continued. Use a new run id."
                 ),
+                completion_reason=CompletionReason.run_not_continuable,
             )
         return recorded
 
@@ -319,6 +320,7 @@ def _resolve_baseline(
                 f"Baseline has no usable primary metric {primary_metric!r} ({unusable}); "
                 "nothing was recorded. Fix the plugin and use a new run id."
             ),
+            completion_reason=CompletionReason.baseline_unusable,
         )
     progress.emit(
         ProgressEvent(
@@ -390,7 +392,12 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     try:
         environments = resolve_environments(manifest, standalone=False)
     except SecretsError as e:
-        return RunResult(run_id=run_id, status=RunStatus.aborted, stop_reason=str(e))
+        return RunResult(
+            run_id=run_id,
+            status=RunStatus.aborted,
+            stop_reason=str(e),
+            completion_reason=CompletionReason.missing_inputs,
+        )
 
     branch = experiment_branch_name(run_id)
     primary_metric = policy.objective.primary_metric

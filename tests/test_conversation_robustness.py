@@ -143,3 +143,14 @@ def test_a_turn_is_classified_from_its_result_and_the_assistant_error_never_from
     failure = _failed(error, result)
 
     assert failure.halt_kind == halt_kind
+
+
+def test_a_stream_that_ends_without_a_result_is_an_unclassified_halt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R2: a usable reply needs a result. Messages without one end the turn as a halt."""
+    monkeypatch.chdir(tmp_path)
+
+    failure = _failed(None, AssistantMessage([], "model"))
+
+    assert (failure.subtype, failure.halt_kind) == ("no_result", "unclassified")
