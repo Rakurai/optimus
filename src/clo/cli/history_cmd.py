@@ -49,8 +49,9 @@ def history(
             return
         for r in records:
             if r.outcome == "abandoned":
+                at = f" at {r.abandon_stage}" if r.abandon_stage else ""
                 typer.echo(
-                    f"[!] {r.experiment_id}: abandoned at {r.abandon_stage} ({r.abandon_reason}), "
+                    f"[!] {r.experiment_id}: abandoned{at} ({r.abandon_reason}), "
                     f"measured parent {measured_parent_text(r, short=True)} — {format_detail(r)}"
                 )
                 continue

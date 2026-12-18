@@ -21,7 +21,6 @@ AbandonStage = Literal["propose", "check", "evaluate", "repair"]
 
 _STAGE_BY_REASON: dict[str, AbandonStage] = {
     "proposal_malformed": "propose",
-    "proposer_malformed": "propose",  # markers recorded before the rename stay readable
     "check_burnout": "check",
     "lesson_malformed": "evaluate",
     "repair_burnout": "repair",
