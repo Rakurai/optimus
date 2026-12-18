@@ -201,7 +201,7 @@ def both(*edits: Edit) -> Edit:
 
 
 Script = dict[str, list[Edit]]
-"""Edits per experiment id. The proposer applies the i-th edit on its i-th call within that
+"""Edits per experiment id. The scripted conversation applies the i-th edit on its i-th turn within that
 experiment and repeats the last edit when the Check stage sends it back for more attempts."""
 
 

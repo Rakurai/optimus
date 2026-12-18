@@ -28,11 +28,15 @@ def scaffold_check(
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Check the plugin's static layout: manifest, surface, runner, evaluator, policy and secrets.
+    """Check the plugin's layout: manifest, surface, runner, evaluator, policy and secrets.
 
-    Runs no plugin code and makes no model call.
+    Loads the manifest's adapter and calls its scaffold check.
 
-    Exits 1 and lists every problem when the layout is invalid, in text and in JSON.
+    A platform adapter may probe its platform there and so need endpoint access.
+
+    Makes no model call.
+
+    Exits 1 and lists the problems found when the layout is invalid, in text and in JSON.
     """
     base = Path(get_plugin_dir(plugin_dir))
     errors: list[str] = []

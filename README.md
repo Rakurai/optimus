@@ -1,6 +1,6 @@
 # clo — Closed-Loop Plugin Optimizer
 
-`clo` is a CLI that autonomously optimizes LLM-based plugins by running a closed evaluation loop: **plan → propose → check → run → evaluate → commit**. Experiment history lives in structured git commits — there is no database.
+`clo` is a CLI that autonomously optimizes LLM-based plugins by running a closed evaluation loop: **propose → check → run → evaluate → commit**. Experiment history lives in structured git commits — there is no database.
 
 ## How it works
 
@@ -8,7 +8,7 @@ An optimization run creates a dedicated branch (`clo/experiments/{run-id}`) and 
 
 1. **Propose** — the model reads the plugin's surface and the results of earlier experiments, edits the candidate, and replies with a hypothesis. It can instead reply that no further change is worth trying.
 2. **Check** — `clo` checks the candidate's diff: first the framework's own checks (surface compliance, syntax), then the adapter's `check`. Objections go back to the model for another attempt, within a bounded retry budget.
-3. **Run** — the adapter runs the candidate. Output that cannot be scored goes back to the model as a repair turn, within a bounded budget.
+3. **Run** — the adapter runs the candidate. Only output the adapter reports as not comparable (a timeout or a nonzero exit, for example) goes back to the model as a repair turn, within a bounded budget. Any other runner or evaluator failure halts the run.
 4. **Evaluate** — the adapter scores the run, and the model replies with a lesson.
 5. **Commit** — `clo` commits the experiment with structured `CLO-*` git trailers.
 
@@ -23,27 +23,36 @@ See [docs/architecture.md](docs/architecture.md) for diagrams and detailed layer
 - Python 3.12+
 - [uv](https://docs.astral.sh/uv/)
 - Git
-- A model endpoint for `clo optimize`'s experimenter conversation: an Anthropic-compatible API reachable with the credential in the environment variable named by `optimizer.api_key_env` (default `ANTHROPIC_API_KEY`). See [Optimizer settings](#optimizer-settings).
+- A model endpoint for `clo optimize` only: an Anthropic-compatible API reachable with the credential in the environment variable named by `optimizer.api_key_env` (default `ANTHROPIC_API_KEY`). See [Optimizer settings](#optimizer-settings). `clo evaluate` needs no optimizer credential, but a plugin can need its own credentials, which its manifest declares.
 
 ## Installation
+
+Install `clo` from a local checkout so the `clo` command is on your `PATH`:
 
 ```bash
 git clone <repo-url>
 cd optimus
-uv sync --dev
+uv tool install .
 ```
+
+If `clo` is not found afterwards, run `uv tool update-shell` and open a new shell. To work on `clo` itself, run `uv sync --dev` instead and call `uv run clo` from the checkout.
 
 ## Quick start
 
 ### 1. Create a project
 
-Start a new plugin with the built-in runner and evaluator layout:
+Work outside the `clo` source checkout, in a directory of your own. Start a new plugin with the built-in runner and evaluator layout, then make it its own Git repository:
 
 ```bash
 clo scaffold my-plugin
+cd my-plugin                  # run every later command from the plugin root
+git init
+printf 'clo/output/\n' > .gitignore
+git add .
+git commit -m "Initial plugin"
 ```
 
-Or add `clo/` to an existing plugin repo:
+Or add `clo/` to an existing plugin repo, from its root:
 
 ```bash
 clo init
@@ -82,20 +91,22 @@ stop_conditions:
   repair_attempts_cap: 3
 ```
 
-The generated `clo/evaluator.py` is a placeholder. It scores `accuracy` 1.0 when the plugin prints back the sample input and 0.0 otherwise, so replace it with a score for what your plugin should produce. The `primary_metric` in the policy must be a finite number the evaluator reports. Zero is a valid score.
+`objective.primary_metric` is the name of a metric the evaluator reports. Its value must be a finite number, and zero is a valid score. The generated policy names `accuracy`, so rename it to match your evaluator.
+
+**Adapt the generated plugin before you optimize.** A generated plugin only echoes its sample input. Its prompt and config are not read, so editing the surface changes nothing and the model has nothing useful to try. Replace `plugin/run.py` with your plugin, the sample input in `clo/runner.py` with representative input, and the placeholder score in `clo/evaluator.py` (1.0 when the plugin prints back the sample, 0.0 otherwise) with a score for what your plugin should produce. Then commit the changes.
 
 ### 3. Check the layout and measure once
 
 ```bash
-clo scaffold-check    # static check of manifest, surface, runner, evaluator and secrets
+clo scaffold-check    # check manifest, surface, runner, evaluator and secrets declarations
 clo evaluate          # run the plugin and score it once
 ```
 
-`clo scaffold-check` exits 1 and lists the problems when the layout is invalid, in text and in JSON. `clo evaluate` needs no optimizer setting and no model credential. It uses no Git and records nothing. A runner or evaluator that fails makes `clo evaluate` exit nonzero with the reason, and it never turns a failure into a score. Relative and absolute `--plugin-dir` values name the same plugin.
+`clo scaffold-check` exits 1 and lists the problems it found when the layout is invalid, in text and in JSON. It loads the manifest's adapter and calls the adapter's own scaffold check, which a platform adapter can use to probe its platform, so it may need that platform's endpoint access. The built-in adapter probes nothing. `clo evaluate` needs no optimizer setting and no model credential, but it runs your plugin, which can need its own credentials and can produce media that `clo evaluate` reports with the score. It uses no Git and records nothing. The sample plugin and the invoice example run offline. A runner or evaluator that fails makes `clo evaluate` exit nonzero with the reason, and it never turns a failure into a score. Relative and absolute `--plugin-dir` values name the same plugin.
 
 ### 4. Optimize
 
-Commit your surface first. A run starts from the committed surface and refuses with `DIRTY_SURFACE` while a declared surface path has uncommitted changes.
+Commit your surface first, in the plugin's own Git repository. A run starts from the committed surface and refuses with `DIRTY_SURFACE` while a declared surface path has uncommitted changes.
 
 ```bash
 export ANTHROPIC_API_KEY=...   # or the variable named by optimizer.api_key_env
@@ -111,7 +122,7 @@ clo runs              # runs and their recorded baselines
 clo status            # current run state, best metrics, experiment count
 clo history           # every experiment and abandoned marker on the run
 clo show exp-001      # one experiment's facts and its diff against its comparison commit
-clo apply             # install the best eligible experiment's surface, only if it strictly beats the baseline
+clo apply             # install the best eligible experiment's surface (see Reading results for when)
 ```
 
 ## Reading results
@@ -175,10 +186,10 @@ The log holds identifiers, outcome and timing only, never prompt, response or fi
 |---------|---------|
 | `clo init` | Add `clo/` metadata to an **existing** plugin repo. Keeps files that exist |
 | `clo scaffold` | Generate a **new** complete example plugin (code + `clo/` metadata) from scratch. Refuses to overwrite |
-| `clo scaffold-check` | Static plugin-scaffold check: manifest, surface, runner, evaluator, secrets. Exits 1 when invalid |
-| `clo evaluate` | Run the plugin and score it once. Needs no model credential and records nothing. Exits nonzero on a failed runner or evaluator |
+| `clo scaffold-check` | Plugin-scaffold check: manifest, surface, runner, evaluator, secrets. Loads the adapter and calls its scaffold check, which may probe its platform. Exits 1 when invalid |
+| `clo evaluate` | Run the plugin and score it once. Needs no optimizer credential and records nothing. Exits nonzero on a failed runner or evaluator |
 | `clo optimize` | Run the optimization loop. Refuses to start while the surface has uncommitted changes (`DIRTY_SURFACE`). `--run-id <id>` names or continues a run; `--from <rev>` starts a new run from the surface at that revision (default `HEAD`); `--policy <file>` starts a new run under that policy file instead of `clo/policy.yaml`. `--from` and `--policy` on an existing run id fail with `RUN_EXISTS` |
-| `clo apply` | Install the best experiment's surface into the working tree when it strictly improves on the baseline; otherwise report that nothing improved and change nothing. Refuses a run branch that has no baseline record |
+| `clo apply` | Install the best eligible experiment's surface into the working tree when it strictly beats an eligible baseline, or whatever its score when the baseline is ineligible; otherwise report that nothing improved and change nothing. Refuses a run branch that has no baseline record |
 | `clo runs` | List every run with its recorded baseline |
 | `clo status` | Current run state, best metrics, experiment count |
 | `clo history` | List all experiments on a run's branch; `--run <id>` selects a run (default: the latest), including one still in progress |
@@ -192,8 +203,8 @@ All commands support `--output json`. Exit 0 = success with bare typed JSON on s
 |------|---------|
 | 0 | The run ended. `status: completed` means a stop condition was met or the model chose to stop. `status: aborted` means it stopped before iterating (`missing_inputs`, `baseline_unusable` or `run_not_continuable`) with the reason in `stop_reason`. Check `status` even at exit 0 |
 | 1 | The command refused to start (for example `DIRTY_SURFACE`, `RUN_EXISTS` or `ENDPOINT_UNCONFIGURED`); nothing was measured or recorded |
-| 2 | A halt: the run stopped on a conversation, integrity or infrastructure failure, with nothing recorded for that iteration. Fix the cause and continue with `--run-id` |
-| 130 | Interrupted with Ctrl-C. Nothing is recorded for the iteration in progress. Continue with `--run-id` |
+| 2 | **Halted**: the run stopped on a conversation, integrity or infrastructure failure, with nothing recorded for that iteration. This is not the exit-0 `aborted` status. Fix the cause and continue with `--run-id` |
+| 130 | **Interrupted** with Ctrl-C, which is neither aborted nor halted. Nothing is recorded for the iteration in progress. Continue with `--run-id` |
 
 See [Ending a run from the conversation](#ending-a-run-from-the-conversation) for halts and abandons, and [CLI Run Outcomes](docs/architecture.md#cli-run-outcomes) for the full table.
 
