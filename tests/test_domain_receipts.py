@@ -153,8 +153,8 @@ def test_clear_receipts_for_every_replica_settle_as_succeeded(
     [
         pytest.param(report([receipt(0, None)]), "uncertain", "job identity", id="missing_identity"),
         pytest.param(report([receipt(0, "a\nb")]), "uncertain", "job identity", id="malformed_identity"),
-        pytest.param(report([receipt(0), receipt(0, "job-2")]), "uncertain", "beyond|two receipts", id="duplicate_replica"),
-        pytest.param(report([receipt(0), receipt(1)]), "uncertain", "beyond", id="excess_replica"),
+        pytest.param(report([receipt(0), receipt(0, "job-2")]), "uncertain", None, id="duplicate_replica"),
+        pytest.param(report([receipt(0), receipt(1)]), "uncertain", None, id="excess_replica"),
         pytest.param(report([receipt(0, state="unknown")]), "uncertain", "did not acknowledge", id="unknown"),
         pytest.param(report([]), "uncertain", "without a receipt", id="missing_receipt"),
         pytest.param(report([receipt(0, state="rejected")]), "failed", "rejected", id="rejected"),
@@ -327,6 +327,39 @@ def test_a_mixed_acknowledgement_is_uncertain_and_keeps_every_job_reference(
         ("job-1", "accepted"),
         ("job-2", "rejected"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("receipts", "jobs", "replicas"),
+    [
+        pytest.param(
+            [receipt(0, "job-1"), receipt(1, "job-2")], 1, 2, id="two_jobs_on_two_replicas"
+        ),
+        pytest.param(
+            [receipt(0, "job-1"), receipt(0, "job-2")], 1, 1, id="two_jobs_on_one_replica"
+        ),
+        pytest.param([receipt(0, "job-1"), receipt(0, "job-1")], 1, 1, id="duplicate_receipt"),
+    ],
+)
+def test_submissions_beyond_the_authorized_count_are_uncertain_and_keep_every_reference(
+    tmp_path: Path,
+    sample_manifest_data: dict[str, object],
+    receipts: list[Submission],
+    jobs: int,
+    replicas: int,
+) -> None:
+    output = report(receipts, replicas=replicas)
+
+    done, stub = settled(tmp_path, sample_manifest_data, output, jobs=jobs, replicas=replicas)
+
+    assert done.outcome == "uncertain"
+    assert done.facts is not None
+    assert [(s.replica, s.reference) for s in done.facts.submissions] == [
+        (r.replica, r.reference) for r in receipts
+    ]
+    assert done.output is not None and done.output.execution == output.execution
+    assert ("out/0.txt", "verified") in [(f.path, f.status) for f in done.files]
+    assert stub.calls == 1
 
 
 def test_a_platform_that_owns_its_output_location_is_retained_without_an_engine_leaf(

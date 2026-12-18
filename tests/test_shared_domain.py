@@ -347,6 +347,11 @@ def _excess_submission(output: RunnerOutput) -> object:
     return _facts(output, submissions=[*output.execution.submissions, extra])
 
 
+def _duplicate_receipt(output: RunnerOutput) -> object:
+    assert output.execution is not None
+    return _facts(output, submissions=[*output.execution.submissions] * 2)
+
+
 def _malformed(_output: RunnerOutput) -> object:
     return {"outcome": "succeeded"}
 
@@ -365,7 +370,8 @@ def _raises(_output: RunnerOutput) -> object:
         pytest.param(_submission_state("rejected"), {"failed", "uncertain"}, 1, id="rejected_ack"),
         pytest.param(_submission_state("unknown"), {"uncertain"}, 1, id="unknown_ack"),
         pytest.param(_no_submissions, {"uncertain"}, 1, id="no_receipt"),
-        pytest.param(_excess_submission, {"failed", "uncertain"}, 2, id="excess_submissions"),
+        pytest.param(_excess_submission, {"uncertain"}, 2, id="a_second_job_on_the_replica"),
+        pytest.param(_duplicate_receipt, {"uncertain"}, 1, id="a_duplicated_receipt"),
         pytest.param(_malformed, {"uncertain"}, 1, id="malformed_report"),
         pytest.param(_without_facts, {"uncertain"}, 1, id="report_without_execution_facts"),
         pytest.param(_raises, {"uncertain"}, 1, id="raised_exception"),
