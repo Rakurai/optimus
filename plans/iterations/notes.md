@@ -1,0 +1,16 @@
+# What the two examples need
+
+## Observed offline
+
+On Optimus 1a11df3, standalone evaluation scored the invoice example 1.0. Removing its evaluator or making it exit 9 produced EVALUATOR_FAILED. None of the three invocations retained runner_output.json. The existing search commands address experiments on run branches. They cannot establish the directed proof.
+
+The adapter needs to finalize execution even when the evaluator is disabled. A successful runner and an image alone do not provide a durable execution receipt. The prepared candidate reports the base, difference, blockers and objections. An exact control adjustment can be described without applying it to the version the runner will open. Comparing the actual submitted graph with the reviewed candidate is essential.
+
+## Proposal for the adapter's render and reopen slice
+
+- **Before dispatch** Optimus supplies the reviewed starting version, expected head, independent edit grant and input identities. The plugin must materialize the exact reviewed changes, including direct control edits, and recheck dependencies and bindings. Compare actual content and changes with the approval. Readiness is only a validation result.
+- **At dispatch** Optimus provides durable operation, iteration and attempt identities and a distinct output claim. The plugin retains each replica's submission state and actual service reference when known. Recover by that reference or report uncertainty. Neither party retries on timeout.
+- **Before returning** the plugin finalizes execution evidence without loading assessment criteria. Preserve actual graph and input identities, realized seeds, replica faults, expected slots, relative files and digests or explicit gaps. Optimus links this evidence to the exact parent and attempt so a different process can reopen it. A raw runner response is useful only if sufficient for the domain.
+- **Before agreeing a transport** compare the first CLI proof and an adapter-only scripted execution at both sides of acknowledgement. Resolve how an exact candidate is supplied, how the caller recovers the receipt after interruption and how evidence survives checkout removal. Verify execution-only authority first. Expected Main publication in the consumer plan requires the subsequent guarded publication capability.
+
+The consumer can independently prove finalization, exact-graph submission and receipt recovery with temporary local identities and a scripted service under a separate agreement. A joint installed proof needs the reviewed producer operations. Keep signatures, command spelling, storage layout and serialization open until those examples have been compared.

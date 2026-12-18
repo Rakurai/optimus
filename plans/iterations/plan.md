@@ -1,0 +1,10 @@
+# One directed execution
+
+The [agreement](spec.md) authorizes the first offline execution slice through review and integration on the feature branch. Later slices remain proposals. No external API is settled.
+
+1. **Reopen one unscored result.** From a real local project, select an older immutable base, review a deterministic configuration edit and authorize one CLI execution against an offline plugin. Exit, discard temporary storage, advance the working copy and locate the retained iteration from a fresh CLI process. Read the actual parent, diff, effective inputs, outcome and file digest. Show no assessment, search branch or Main write. Count submissions externally. Changed input or scope means zero. A replay after lost acknowledgement means one in total. Check a failed execution with partial output and an unavailable file. Return the installed CLI transcript and a reproducible project for consumer review. Covers the exact-change path in criteria 1–5.
+2. **Driver and recovery checks.** Exercise the same proposal through scripted SDK search and independent direction. Verify independent scope checks, attempt recovery, known and uncertain submissions, new authority after failure and deliberate repeats. Compare the behavior with an installed adapter before settling the boundary. Covers the remaining cases in 1–5.
+3. **Installed execution proof.** Together with the adapter owner verify the actual edited graph, one scripted job, persisted receipt and inspectable output after restart without assessment. Prove interception before and after acknowledgement and review changed bindings. Covers 7. Publication remains separately gated.
+4. **Independent assessment.** Demonstrate criterion 6 on previous outputs with the rendering service disabled. Verify the original evidence and comparison behavior after restart.
+
+Offline reference work can start independently of the baseline correction. Reconcile shared code with that feature before integration. Use the [evidence and proposed handoff](notes.md) for capability review. No consumer depends on a draft transport.
