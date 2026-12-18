@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 
 from clo.adapters.base import DomainPlatform, ExecutablePlatform
 from clo.adapters.base_adapter import PlatformFailure, platform_call
+from clo.core.secrets import scaffold_environment
 from clo.models.domain import (
     Blocker,
     DomainContext,
@@ -25,7 +26,9 @@ from clo.models.domain import (
     FileEvidence,
     InputIdentity,
     Outcome,
+    PreparationContext,
     Submission,
+    Work,
 )
 from clo.models.evaluation import ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest, SurfaceEntry
@@ -33,21 +36,40 @@ from clo.models.manifest import Manifest, SurfaceEntry
 UNANSWERED = "The submission may have been accepted, so Optimus will not resubmit it."
 
 
+def preparation_context(
+    project: Path,
+    base_commit: str | None,
+    manifest: Manifest,
+    platform_policy: dict[str, object] | None = None,
+) -> PreparationContext:
+    """What every driver gives ``prepare``: the original project, the selected base (``None`` when
+    there is none, as standalone), the manifest, the selected policy's platform section when there
+    is one and the declared scaffold values that are set. No runner, evaluator or optimizer value
+    is included."""
+    return PreparationContext(
+        project_dir=project,
+        base_commit=base_commit,
+        manifest=manifest,
+        platform_policy=platform_policy,
+        env=scaffold_environment(manifest),
+    )
+
+
 def _prepared(
-    platform: DomainPlatform, candidate_dir: Path, base_dir: Path | None
+    platform: DomainPlatform, candidate_dir: Path, context: PreparationContext
 ) -> DomainPreparation:
-    return DomainPreparation.model_validate(platform.prepare(candidate_dir, base_dir))
+    return DomainPreparation.model_validate(platform.prepare(candidate_dir, context))
 
 
 def prepare(
-    platform: DomainPlatform, candidate_dir: Path, base_dir: Path | None
+    platform: DomainPlatform, candidate_dir: Path, context: PreparationContext
 ) -> DomainPreparation:
     """What the platform reports about ``candidate_dir``, validated where it enters.
 
     Any failure of the platform, a malformed report included, is a :class:`PlatformFailure` that
     holds only the exception's type name.
     """
-    return platform_call(PlatformFailure, "preparer", _prepared, platform, candidate_dir, base_dir)
+    return platform_call(PlatformFailure, "preparer", _prepared, platform, candidate_dir, context)
 
 
 def allowed_paths(surface: list[SurfaceEntry]) -> list[str]:
@@ -99,33 +121,37 @@ def changed_inputs(live: list[InputIdentity], granted: dict[str, str]) -> list[s
     return sorted(slot for slot in now.keys() | granted.keys() if now.get(slot) != granted.get(slot))
 
 
-def retained_files(project: Path, leaf: Path, reported: list[str]) -> tuple[list[FileEvidence], int]:
-    """Every file in the attempt's output leaf plus every reported one, digested as found now.
+def retained_files(
+    root: Path, leaf: Path | None, reported: list[str]
+) -> tuple[list[FileEvidence], int]:
+    """Every file in the attempt's output ``leaf`` plus every reported one, digested as found now.
 
-    Returns the evidence and how many reported paths lie outside the leaf. Those are not
-    followed: only what the attempt itself claimed can be retained for it.
+    Paths are relative to ``root``, which may be an output root outside the project. Without a
+    ``leaf`` the platform owns where its evidence lives and only reported files are retained.
+    Returns the evidence and how many reported paths lie outside the leaf (outside ``root`` when
+    there is none). Those are not followed: only what the attempt itself claimed can be retained.
     """
-    root = project.resolve()
-    inside = leaf.resolve()
+    base = root.resolve()
+    inside = leaf.resolve() if leaf is not None else base
     paths = {
-        p.relative_to(root).as_posix()
-        for p in (inside.rglob("*") if inside.is_dir() else [])
+        p.relative_to(base).as_posix()
+        for p in (inside.rglob("*") if leaf is not None and inside.is_dir() else [])
         if p.is_file() and not p.is_symlink()
     }
     outside = 0
     for rel in reported:
-        target = (root / rel).resolve()
+        target = (base / rel).resolve()
         if inside in target.parents:
-            paths.add(target.relative_to(root).as_posix())
+            paths.add(target.relative_to(base).as_posix())
         else:
             outside += 1
     evidence: list[FileEvidence] = []
     for rel in sorted(paths):
-        present = (root / rel).is_file()
+        present = (base / rel).is_file()
         evidence.append(
             FileEvidence(
                 path=rel,
-                sha256=file_sha256(root / rel) if present else None,
+                sha256=file_sha256(base / rel) if present else None,
                 status="verified" if present else "missing",
             )
         )
@@ -162,37 +188,71 @@ def media_status(project: Path, evidence: FileEvidence) -> FileEvidence:
 class Executed:
     """How one execution ended, from the platform's report and the files its attempt left.
 
-    ``facts`` is whatever valid report the platform gave and is kept even when the outcome is not
-    its own claim.
+    ``output`` is the platform's whole report, kept so a caller can evaluate it independently of
+    its facts. ``facts`` is whatever valid report the platform gave and is kept even when the
+    outcome is not its own claim.
     """
 
     outcome: Outcome
     detail: str | None
+    output: RunnerOutput | None
     facts: ExecutionFacts | None
     files: list[FileEvidence]
 
 
-def _receipt_problem(receipts: list[Submission], authorized: int) -> str | None:
-    if not receipts:
-        return "The platform reported no submission receipt"
-    if any(r.state == "unknown" for r in receipts):
+_MAX_REFERENCE = 200
+
+
+def _valid_reference(reference: str | None) -> bool:
+    return (
+        reference is not None
+        and 0 < len(reference) <= _MAX_REFERENCE
+        and reference == reference.strip()
+        and reference.isprintable()
+    )
+
+
+def _unreliable_receipts(receipts: list[Submission], limits: Work) -> str | None:
+    """Why the receipts cannot be believed, or ``None``. Any problem means a job may exist that
+    nothing identifies, so the outcome is ``uncertain`` whatever the platform claims."""
+    replicas = [r.replica for r in receipts]
+    states = {r.state for r in receipts}
+    accepted = [r for r in receipts if r.state == "accepted"]
+    jobs = {r.reference for r in accepted}
+    if "unknown" in states:
         return "The platform did not acknowledge a submission"
-    if len(receipts) > authorized:
-        return f"The platform reported {len(receipts)} submissions where {authorized} were authorized"
+    if {"accepted", "rejected"} <= states:
+        return "The platform acknowledged some submissions and rejected others"
+    if len(jobs) > limits.submissions or any(not 0 <= n < limits.replicas for n in replicas):
+        return f"The platform reported submissions beyond the {limits.submissions} authorized"
+    if len(set(replicas)) != len(replicas):
+        return "The platform reported two receipts for one replica"
+    if not all(_valid_reference(r.reference) for r in accepted):
+        return "The platform acknowledged a submission without a valid job identity"
+    return None
+
+
+def _missing_receipts(receipts: list[Submission], limits: Work) -> str | None:
+    missing = sorted(set(range(limits.replicas)) - {r.replica for r in receipts})
+    if missing:
+        return "The platform reported success without a receipt for replica(s) " + ", ".join(
+            map(str, missing)
+        )
     return None
 
 
 def _contradiction(
     facts: ExecutionFacts, context: DomainContext, files: list[FileEvidence]
 ) -> str | None:
-    if facts.settings != context.settings:
+    if facts.settings != context.settings or facts.seed != context.seed:
         return "The platform reported success with settings other than the reviewed ones"
     if any(r.state == "rejected" for r in facts.submissions):
         return "The platform reported success although it rejected a submission"
-    if len(facts.outputs) != context.limits.outputs:
+    slots = [o.slot for o in facts.outputs]
+    if len(slots) != context.limits.outputs or len(set(slots)) != len(slots):
         return (
-            f"The platform reported success with {len(facts.outputs)} output slot(s) "
-            f"where {context.limits.outputs} were authorized"
+            f"The platform reported success with {len(slots)} output slot(s) "
+            f"where {context.limits.outputs} distinct ones were authorized"
         )
     present = {f.path for f in files if f.status == "verified"}
     gaps = [o.slot for o in facts.outputs if o.file not in present]
@@ -208,11 +268,16 @@ def _settle(
     outside: int,
     reason: str,
 ) -> tuple[Outcome, str | None]:
-    """An unreliable or incomplete receipt set is ``uncertain``: a retry could duplicate work.
-    A clear receipt set that contradicts a success claim is ``failed``."""
+    """An unreliable receipt set, or the platform's own uncertainty, is ``uncertain``: a retry
+    could duplicate work. A failure the platform reports with a clear receipt set, or none because
+    it never submitted, is ``failed``, and so is a success claim a clear receipt set contradicts."""
     if facts is None:
         return "uncertain", f"The platform did not report a result ({reason}). {UNANSWERED}"
-    problem = _receipt_problem(facts.submissions, context.limits.submissions)
+    problem = _unreliable_receipts(facts.submissions, context.limits)
+    if facts.outcome == "uncertain":
+        problem = problem or "The platform could not establish how a submitted job ended"
+    elif facts.outcome == "succeeded":
+        problem = problem or _missing_receipts(facts.submissions, context.limits)
     if problem:
         return "uncertain", f"{problem}. {UNANSWERED}"
     if outside:
@@ -224,8 +289,8 @@ def _settle(
 
 
 def execute(
-    project: Path,
-    leaf: Path,
+    root: Path,
+    leaf: Path | None,
     platform: ExecutablePlatform,
     plugin_dir: Path,
     manifest: Manifest,
@@ -238,7 +303,8 @@ def execute(
     approval. Its report is believed only where it is consistent with its own receipts, the
     output slots, the reviewed settings and the authorized work. A raised exception, a report
     that is not a :class:`RunnerOutput` with execution facts and a lost reply all end
-    ``uncertain``; none of them is retried. Whatever the attempt's ``leaf`` holds is kept.
+    ``uncertain``; none of them is retried. Whatever the attempt's ``leaf`` holds is kept, or only
+    the files the platform reports under ``root`` when it owns its output location.
     :class:`OutputClaimError` propagates: nothing was submitted.
     """
     reason = ""
@@ -254,11 +320,12 @@ def execute(
         )
     except PlatformFailure as exc:
         reason = exc.message
-    facts = output.execution if isinstance(output, RunnerOutput) else None
+    report = output if isinstance(output, RunnerOutput) else None
+    facts = report.execution if report else None
     if facts is None and not reason:
         reason = "its report was not a valid execution result"
     slots = [o.file for o in facts.outputs if o.file] if facts else []
     reported = list(dict.fromkeys([*facts.files, *slots])) if facts else []
-    files, outside = retained_files(project, leaf, reported)
+    files, outside = retained_files(root, leaf, reported)
     outcome, detail = _settle(facts, context, files, outside, reason)
-    return Executed(outcome=outcome, detail=detail, facts=facts, files=files)
+    return Executed(outcome=outcome, detail=detail, output=report, facts=facts, files=files)

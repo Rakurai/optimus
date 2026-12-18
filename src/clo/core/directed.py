@@ -120,19 +120,16 @@ def prepared(
 ) -> Iterator[Prepared]:
     """Apply ``request`` to a fresh checkout of ``base_rev`` and have the platform prepare it.
 
-    The platform sees a pristine second checkout of the base to name the effects of the change.
-    The candidate is described after the edit and again after the platform has prepared it; a
-    platform that altered the files while doing so is refused, so the content that was checked is
-    the content that is held. Both checkouts are removed on exit. The project's checkout, refs and
-    ignored files are untouched.
+    The platform names the effects of the change by reading the base commit with Git through the
+    one checkout. The candidate is described after the edit and again after the platform has
+    prepared it; a platform that altered the files while doing so is refused, so the content that
+    was checked is the content that is held. The checkout is removed on exit. The project's
+    checkout, refs and ignored files are untouched.
     """
     base = git_ops.resolve_commit(base_rev, cwd=project)
     if base is None:
         raise DirectedError("BASE_NOT_FOUND", f"No commit named '{base_rev}' in the project")
-    with (
-        git_ops.detached_worktree(project, base) as directory,
-        git_ops.detached_worktree(project, base) as pristine,
-    ):
+    with git_ops.detached_worktree(project, base) as directory:
         manifest = PluginContext.load_manifest_only(directory).manifest
         platform = load(manifest)
         if not (isinstance(platform, DomainPlatform) and isinstance(platform, RequestEditor)):
@@ -143,7 +140,8 @@ def prepared(
         platform_call(PlatformFailure, "editor", platform.apply_request, request, directory)
         base_digests = git_ops.committed_file_digests(base, cwd=project)
         changes, diff, digest = _describe(base, base_digests, directory)
-        preparation = domain.prepare(platform, directory, pristine)
+        context = domain.preparation_context(project, base, manifest)
+        preparation = domain.prepare(platform, directory, context)
         if _describe(base, base_digests, directory)[2] != digest:
             raise DirectedError(
                 "CANDIDATE_ALTERED", "The platform changed the candidate while checking it"

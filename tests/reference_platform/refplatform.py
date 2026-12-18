@@ -45,6 +45,7 @@ import subprocess
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from clo.adapters.base_adapter import PlatformFailure, claim_output_leaf
 from clo.models.domain import (
@@ -53,6 +54,7 @@ from clo.models.domain import (
     DomainPreparation,
     ExecutionFacts,
     OutputSlot,
+    PreparationContext,
     RealizedSeed,
     SeedPolicy,
     Submission,
@@ -172,17 +174,34 @@ def _load(directory: Path) -> dict[str, dict[str, dict[str, object]]]:
     return document
 
 
-def _targets(candidate: Path, base: Path | None) -> list[str]:
+def _at_base(candidate: Path, base_commit: str, path: str) -> dict[str, Any]:
+    """``path`` as the selected base holds it, read with Git through the candidate checkout."""
+    shown = subprocess.run(
+        ["git", "-C", str(candidate), "show", f"{base_commit}:{path}"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    document: dict[str, Any] = json.loads(shown)
+    return document
+
+
+def _targets(candidate: Path, base_commit: str | None) -> list[str]:
     """The effects the candidate has: each setting that differs from the base's, ``seed`` when the
     seed policy differs and ``inputs.<slot>`` when a binding differs. No base, no change."""
-    if base is None:
+    if base_commit is None:
         return []
-    now, before = _load(candidate), _load(base)
+    now = _load(candidate)
+    before = _at_base(candidate, base_commit, PIPELINE)
     settings, earlier = _flat_settings(now), _flat_settings(before)
     found = [key for key in settings.keys() | earlier.keys() if settings.get(key) != earlier.get(key)]
     if _seed(now) != _seed(before):
         found.append("seed")
-    slots, earlier_slots = _inputs(candidate), _inputs(base)
+    slots = _inputs(candidate)
+    earlier_slots = {
+        slot: path
+        for slot, path in _at_base(candidate, base_commit, BINDINGS).items()
+        if isinstance(path, str)
+    }
     found += [
         f"inputs.{slot}"
         for slot in slots.keys() | earlier_slots.keys()
@@ -225,7 +244,7 @@ class ReferenceAdapter:
             document["touched"] = True
             bindings.write_text(dump(document))
 
-    def prepare(self, candidate_dir: Path, base_dir: Path | None) -> DomainPreparation:
+    def prepare(self, candidate_dir: Path, context: PreparationContext) -> DomainPreparation:
         digest = hashlib.sha256((candidate_dir / PIPELINE).read_bytes()).hexdigest()
         log_entry({"kind": "validate", "candidate": str(candidate_dir), "pipeline_sha256": digest})
         pipeline = _load(candidate_dir)
@@ -236,7 +255,7 @@ class ReferenceAdapter:
         return DomainPreparation(
             blockers=blockers,
             inputs=_inputs(candidate_dir),
-            targets=_targets(candidate_dir, base_dir),
+            targets=_targets(candidate_dir, context.base_commit),
             settings=_flat_settings(pipeline),
             seed=_seed(pipeline),
             expected_work=Work(submissions=1, replicas=replicas, outputs=replicas),
@@ -297,7 +316,10 @@ class ReferenceAdapter:
             outcome="failed" if failing else "succeeded",
             settings=_flat_settings(pipeline),
             seed=_seed(pipeline),
-            submissions=[Submission(replica=0, reference=job, state="accepted")],
+            submissions=[
+                Submission(replica=replica, reference=job, state="accepted")
+                for replica in range(replicas)
+            ],
             seeds=realized,
             outputs=outputs,
             files=[

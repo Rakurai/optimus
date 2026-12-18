@@ -7,7 +7,7 @@ from typing import Protocol, runtime_checkable
 from pydantic import BaseModel
 
 from clo.models.conversation import CheckContext, CheckObjection
-from clo.models.domain import DomainPreparation
+from clo.models.domain import DomainPreparation, PreparationContext
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
@@ -26,13 +26,14 @@ class DomainPlatform(Protocol):
     """Optional capability to prepare a candidate for one domain execution. Names and shapes are
     provisional until the consumer comparison settles the boundary."""
 
-    def prepare(self, candidate_dir: Path, base_dir: Path | None) -> DomainPreparation:
+    def prepare(self, candidate_dir: Path, context: PreparationContext) -> DomainPreparation:
         """Validate ``candidate_dir`` and describe what executing it would do. Runs nothing.
 
-        ``base_dir`` is a pristine checkout of the version the candidate changes, or ``None`` when
-        there is no selected base. Name the actual domain effects in ``targets`` by comparing the
-        two, and return a problem the platform cannot run past as a blocker rather than guessing
-        an alternative. Execute the prepared candidate with :meth:`PlatformAdapter.run`.
+        ``candidate_dir`` is a checkout of the candidate. When ``context.base_commit`` is set,
+        read the version it changes with Git through that checkout and name the actual domain
+        effects in ``targets``. Return a problem the platform cannot run past as a blocker rather
+        than guessing an alternative. Execute the prepared candidate with
+        :meth:`PlatformAdapter.run`.
         """
         ...
 

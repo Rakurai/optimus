@@ -7,9 +7,12 @@ identifiers: targets, slots and facts are opaque strings and mappings the platfo
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
+
+from clo.models.manifest import Manifest
 
 SeedPolicy = dict[str, str | int]
 """What the platform was asked to do about a seed, for example a literal value (zero included) or
@@ -22,6 +25,23 @@ class DomainDocument(BaseModel):
 
 Outcome = Literal["succeeded", "failed", "uncertain", "not_submitted"]
 """How an attempt ended. ``uncertain`` means the submission may have been accepted."""
+
+
+class PreparationContext(DomainDocument):
+    """What a platform may use to prepare a candidate, whichever driver asks.
+
+    ``project_dir`` is the original project, where inputs live even when they are outside the
+    candidate checkout. ``base_commit`` is the immutable version the candidate changes, readable
+    with Git through the checkout, or ``None`` when there is no selected base. ``platform_policy``
+    is the selected policy's platform section when the driver has one. ``env`` holds only the
+    declared scaffold values that are set.
+    """
+
+    project_dir: Path
+    base_commit: str | None
+    manifest: Manifest
+    platform_policy: dict[str, object] | None
+    env: dict[str, str]
 
 
 class Blocker(DomainDocument):
@@ -61,7 +81,8 @@ class DomainPreparation(DomainDocument):
 
 
 class Submission(DomainDocument):
-    """The platform's receipt for one submission: ``reference`` is its own identifier."""
+    """The platform's receipt for one replica. ``reference`` is the platform's identifier of the job
+    that carries it: replicas of one job share it, and an accepted receipt needs one."""
 
     replica: int
     reference: str | None
@@ -85,9 +106,12 @@ class OutputSlot(DomainDocument):
 
 
 class ExecutionFacts(DomainDocument):
-    """What a platform reports about one execution. ``files`` are project-relative paths."""
+    """What a platform reports about one execution. ``files`` are project-relative paths.
 
-    outcome: Literal["succeeded", "failed"]
+    ``uncertain`` is the platform saying a job it accepted has no known completion, whatever its
+    receipts show."""
+
+    outcome: Literal["succeeded", "failed", "uncertain"]
     settings: dict[str, object]
     seed: SeedPolicy
     submissions: list[Submission]
