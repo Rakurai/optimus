@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from clo.core.experiment_history import Comparison
 from clo.core.run_loop import build_record
 from clo.core.iteration import AbandonSignal, SuccessEvalOutput
 from clo.models.evaluation import EvaluationResult
@@ -13,9 +14,7 @@ def _record(terminal: SuccessEvalOutput | AbandonSignal):  # type: ignore[no-unt
         run_id="run-1",
         experiment_id="exp-001",
         primary_metric="f1",
-        primary_before=0.85,
-        baseline_metrics={"f1": 0.85},
-        measured_parent="abc123",
+        comparison=Comparison("abc123", 0.85, {"f1": 0.85}, {}),
     )
 
 

@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Literal
 
 import git
+import pytest
 
 from clo.core.experiment_history import (
     NoImprovement,
@@ -11,8 +12,8 @@ from clo.core.experiment_history import (
     derive_apply_target,
     derive_baseline,
     derive_best_experiment,
+    derive_comparison,
     derive_experiment_log,
-    derive_measured_parent,
     derive_stall_count,
     parse_commit_message,
 )
@@ -48,9 +49,8 @@ def _make_policy(direction: str = "maximize") -> Policy:
     )
 
 
-def _parent_score(history: list[ExperimentRecord], baseline: BaselineRecord | None) -> float | None:
-    parent = derive_measured_parent(history, baseline)
-    return parent[1] if parent is not None else None
+def _parent_score(history: list[ExperimentRecord], baseline: BaselineRecord) -> float:
+    return derive_comparison(history, baseline).primary
 
 
 class TestParseCommitMessage:
@@ -425,8 +425,36 @@ class TestDeriveMeasuredParentScore:
     def test_zero_baseline_is_returned_as_zero(self) -> None:
         assert _parent_score([], _baseline(0.0)) == 0.0
 
-    def test_none_without_history_or_baseline(self) -> None:
-        assert _parent_score([], None) is None
+    def test_a_baseline_without_a_usable_score_cannot_seed_a_comparison(self) -> None:
+        with pytest.raises(ValueError, match="no usable primary score"):
+            derive_comparison([], _baseline(None))
+
+    @pytest.mark.parametrize("recorded", ["NaN", "inf", "-inf", "N/A"])
+    def test_a_reloaded_nonfinite_score_is_not_a_comparison_point_but_zero_is(
+        self, recorded: str
+    ) -> None:
+        def message(experiment: str, after: str) -> str:
+            return (
+                f"clo-exp: {experiment}\n\nCLO-Run: r\nCLO-Experiment: {experiment}\n"
+                f"CLO-Outcome: measured\nCLO-Primary-Metric: f1\nCLO-Primary-After: {after}"
+            )
+
+        history = derive_experiment_log(
+            [RawCommit("zero", message("exp-001", "0.0")), RawCommit("bad", message("exp-002", recorded))]
+        )
+        reloaded_baseline = derive_baseline(
+            [
+                RawCommit(
+                    "base",
+                    "clo-baseline\n\nCLO-Run: r\nCLO-Baseline: measured\n"
+                    f"CLO-Primary-Metric: f1\nCLO-Primary-After: {recorded}",
+                )
+            ]
+        )
+
+        assert derive_comparison(history, _baseline(0.4)).commit_sha == "zero"
+        assert derive_best_experiment(history, _make_policy()) is history[0]
+        assert reloaded_baseline is not None and reloaded_baseline.primary_score is None
 
 
 def _baseline(score: float | None) -> BaselineRecord:

@@ -398,6 +398,31 @@ class TestApplyInstallsTheBestEligibleResultFromAFreshClone:
 class TestContinuingTheRunStartsFromTheLatestEligibleMeasurement:
     """R1, R4: the next experiment follows C (not B, not the best A) and rewrites nothing."""
 
+    def test_a_clone_continues_from_c_through_a_local_branch_made_from_the_remote_one(
+        self, history: History, tmp_path: Path
+    ) -> None:
+        clone = Plugin(fresh_clone(history.plugin, tmp_path), history.plugin.evaluator_calls)
+        branch = f"clo/experiments/{RUN}"
+        git("branch", branch, _remote(), cwd=clone.repo)
+        (clone.repo / "clo" / "policy.yaml").write_text(
+            "objective:\n  primary_metric: score\n  direction: maximize\n"
+            "stop_conditions:\n  max_iterations: 4\n"
+        )
+        add_and_commit("continue for one more experiment", cwd=clone.repo)
+        seen: list[str] = []
+
+        with scripted_run(clone, {"exp-004": [observing(seen, EDIT_D)]}):
+            done = optimize_cli(clone, "--run-id", RUN, "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
+        assert seen == [C_STATE]
+        shown = _show(clone.repo, "exp-004")
+        assert shown["measured_parent"] == history.c
+        assert shown["primary_before"] == 0.6
+        assert git("rev-list", "--reverse", branch, cwd=clone.repo).splitlines()[:-1] == git(
+            "rev-list", "--reverse", _remote(), cwd=clone.repo
+        ).splitlines()
+
     def test_the_next_experiment_starts_from_c_and_records_c_as_its_comparison(
         self, history: History
     ) -> None:
@@ -528,6 +553,34 @@ class TestOnlyTheBaselineIsEligibleAndItsScoreIsZero:
             assert absent not in text
         assert "Hypothesis:" not in message
         assert "Lesson:" not in message
+
+
+@pytest.mark.parametrize("recorded", ["nan", "inf"])
+def test_a_recorded_baseline_without_a_finite_primary_cannot_seed_a_continuation(
+    tmp_path: Path, recorded: str
+) -> None:
+    plugin = seed_constrained(tmp_path, BASELINE_STATE, max_iterations=2)
+    branch = f"clo/experiments/{BASE_RUN}"
+    commit_baseline(
+        run_id=BASE_RUN,
+        primary_metric="score",
+        metrics={"score": float(recorded)},
+        start=git("rev-parse", "HEAD", cwd=plugin.repo),
+        policy=b"objective:\n  primary_metric: score\n",
+        branch=branch,
+        cwd=plugin.repo,
+    )
+    before = git("rev-list", branch, cwd=plugin.repo)
+
+    with scripted_run(plugin, {}):
+        done = optimize_cli(plugin, "--run-id", BASE_RUN, "--output", "json")
+
+    assert done.exit_code == 0, done.stderr
+    result = json.loads(done.stdout)
+    assert result["status"] == "aborted"
+    assert "without a usable primary score" in result["stop_reason"]
+    assert result["total_experiments"] == 0
+    assert git("rev-list", branch, cwd=plugin.repo) == before
 
 
 class TestRepairsAreCountedOnAMeasuredExperiment:

@@ -18,6 +18,7 @@ from clo.core.audit import AuditLog
 from clo.core.conversation import HaltKind, TurnFailed
 from clo.core.endpoint import Endpoint, choose_endpoint
 from clo.core.experiment_history import (
+    Comparison,
     derive_baseline,
     derive_best_experiment,
     derive_comparison,
@@ -114,16 +115,16 @@ def build_record(
     run_id: str,
     experiment_id: str,
     primary_metric: str,
-    primary_before: float | None,
-    baseline_metrics: dict[str, float],
-    measured_parent: str | None = None,
+    comparison: Comparison,
 ) -> ExperimentRecord:
     """Construct an :class:`ExperimentRecord` from an iteration terminal.
 
     Pure function: no git I/O, no commit. The caller stamps ``commit_sha`` and ``output_subpath``
-    after committing. ``measured_parent``, ``primary_before`` and ``baseline_metrics`` are the
-    revision, score and complete vector of the one measurement the experiment is compared with.
+    after committing. ``comparison`` is the one measurement the experiment is compared with: its
+    revision, score and complete metric vector become the record's parent, before and vector.
     """
+    primary_before = comparison.primary
+    measured_parent = comparison.commit_sha
     if isinstance(terminal, AbandonSignal):
         return ExperimentRecord(
             run_id=run_id,
@@ -148,7 +149,7 @@ def build_record(
         primary_metric=primary_metric,
         primary_before=primary_before,
         primary_after=metrics.get(primary_metric),
-        metrics_before=baseline_metrics,
+        metrics_before=comparison.metrics,
         metrics_after=metrics,
         check_retries=terminal.check_retries,
         repairs=terminal.repairs,
@@ -208,13 +209,19 @@ def _resolve_baseline(
 
     if branch_exists(branch, cwd=repo_path):
         recorded = derive_baseline(get_raw_experiment_commits(branch, cwd=repo_path))
-        if recorded is None:
+        problem = (
+            "a branch without a recorded baseline measurement"
+            if recorded is None
+            else "a recorded baseline without a usable primary score"
+            if recorded.primary_score is None
+            else None
+        )
+        if recorded is None or problem is not None:
             return RunResult(
                 run_id=run_id,
                 status=RunStatus.aborted,
                 stop_reason=(
-                    f"Run {run_id!r} has a branch without a recorded baseline measurement; "
-                    "it cannot be continued. Use a new run id."
+                    f"Run {run_id!r} has {problem}; it cannot be continued. Use a new run id."
                 ),
             )
         return recorded
@@ -507,9 +514,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
             run_id=run_id,
             experiment_id=exp_id,
             primary_metric=primary_metric,
-            primary_before=comparison.primary,
-            baseline_metrics=comparison.metrics,
-            measured_parent=comparison.commit_sha,
+            comparison=comparison,
         )
 
         if isinstance(terminal, AbandonSignal):
