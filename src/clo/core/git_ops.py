@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import hashlib
 import os
 import re
 import shutil
@@ -10,6 +11,7 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import git
 
@@ -34,11 +36,14 @@ __all__ = [
     "GitError",
     "RawCommit",
     "branch_exists",
+    "candidate_changes",
     "cleanup_orphaned_worktrees",
     "commit_abandoned",
     "commit_baseline",
     "commit_experiment",
+    "committed_file_digests",
     "create_worktree",
+    "detached_worktree",
     "dirty_surface_paths",
     "experiment_branch_name",
     "generate_run_id",
@@ -321,11 +326,16 @@ def get_head_sha(*, cwd: Path) -> str:
 _ARTIFACT_EXCLUDES = (":(exclude)clo/traces", ":(exclude)clo/output")
 
 
-def _diff_with_added_files(repo: git.Repo, baseline: str | None, *diff_args: str) -> str:
+def _diff_with_added_files(
+    repo: git.Repo,
+    baseline: str | None,
+    *diff_args: str,
+    excludes: tuple[str, ...] = _ARTIFACT_EXCLUDES,
+) -> str:
     """Diff the working tree against ``baseline`` including untracked, non-ignored files.
 
     The worktree's own index is untouched: the working tree is staged into a
-    temporary index, and framework artifacts under ``clo/traces/`` and
+    temporary index, and by default framework artifacts under ``clo/traces/`` and
     ``clo/output/`` are left out.
     """
     with (
@@ -333,8 +343,47 @@ def _diff_with_added_files(repo: git.Repo, baseline: str | None, *diff_args: str
         repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
     ):
         repo.git.read_tree("HEAD")
-        repo.git.add("-A", "--", ".", *_ARTIFACT_EXCLUDES)
+        repo.git.add("-A", "--", ".", *excludes)
         return str(repo.git.diff("--cached", *diff_args, baseline or "HEAD"))
+
+
+def candidate_changes(
+    baseline: str, *, cwd: Path
+) -> tuple[dict[str, Literal["added", "modified", "deleted"]], str]:
+    """Return ``({path: "added"|"modified"|"deleted"}, patch)`` of the working tree against ``baseline``.
+
+    Nothing is left out, so an edit under a framework artifact directory is seen too. Renames are
+    reported as a deletion and an addition.
+    """
+    repo = _repo(cwd)
+    try:
+        listing = _diff_with_added_files(
+            repo, baseline, "--name-status", "--no-renames", "-z", excludes=()
+        )
+        patch = _diff_with_added_files(repo, baseline, "--no-renames", excludes=())
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    tokens = [t for t in listing.split("\0") if t]
+    changes: dict[str, Literal["added", "modified", "deleted"]] = {}
+    for code, path in zip(tokens[::2], tokens[1::2], strict=True):
+        changes[path] = "added" if code[0] == "A" else "deleted" if code[0] == "D" else "modified"
+    return changes, patch
+
+
+def committed_file_digests(rev: str, *, cwd: Path) -> dict[str, str]:
+    """Return the SHA-256 of every file's bytes at commit ``rev``, keyed by path.
+
+    A symlink's bytes are its target text. Submodules are not files and are left out.
+    """
+    repo = _repo(cwd)
+    try:
+        return {
+            str(item.path): hashlib.sha256(item.data_stream.read()).hexdigest()
+            for item in repo.commit(rev).tree.traverse()
+            if isinstance(item, git.Blob)
+        }
+    except (git.GitCommandError, git.BadName, ValueError) as exc:
+        raise GitError(f"Cannot read the files of {rev}: {exc}") from exc
 
 
 def get_diff_stat(*, cwd: Path, baseline: str | None = None) -> list[str]:
@@ -736,3 +785,22 @@ def worktree_context(repo_path: Path, start: str, name: str) -> Generator[Path]:
         yield worktree_path
     finally:
         remove_worktree(repo_path, worktree_path)
+
+
+@contextmanager
+def detached_worktree(repo_path: Path, rev: str) -> Generator[Path]:
+    """Check ``rev`` out detached in temporary storage outside the project and remove it on exit.
+
+    The project's checkout, index, refs and ignored files are not touched.
+    """
+    repo = _repo(repo_path)
+    with tempfile.TemporaryDirectory(prefix="clo-candidate-") as tmp:
+        path = Path(tmp) / "candidate"
+        try:
+            repo.git.worktree("add", "--detach", str(path), rev)
+        except git.GitCommandError as exc:
+            raise _wrap_git_error(exc) from exc
+        try:
+            yield path
+        finally:
+            remove_worktree(repo_path, path)

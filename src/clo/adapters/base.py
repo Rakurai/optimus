@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
@@ -13,8 +13,29 @@ from clo.models.manifest import Manifest
 __all__ = [
     "CheckContext",
     "CheckObjection",
+    "DirectedPlatform",
     "PlatformAdapter",
 ]
+
+
+@runtime_checkable
+class DirectedPlatform(Protocol):
+    """Optional capabilities for reviewing one exact change. An adapter that lacks them still
+    satisfies :class:`PlatformAdapter`. Names and shapes are provisional until the consumer
+    comparison settles the boundary."""
+
+    def apply_request(self, request: dict[str, object], candidate_dir: Path) -> None:
+        """Make the requested change in ``candidate_dir``, a throwaway checkout of the base."""
+        ...
+
+    def validate_candidate(self, candidate_dir: Path) -> list[dict[str, str]]:
+        """Return ``{"code", "message"}`` problems that make the candidate unfit to run."""
+        ...
+
+    def plan_execution(self, candidate_dir: Path) -> dict[str, object]:
+        """Report ``inputs`` (slot to project-relative path), ``settings``, ``seed``,
+        ``expected_work`` and ``blockers`` for executing the candidate. Runs nothing."""
+        ...
 
 
 class PlatformAdapter(Protocol):
