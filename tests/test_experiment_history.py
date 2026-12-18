@@ -362,6 +362,14 @@ class TestDeriveMeasuredParentScore:
         ]
         assert _parent_score(history, _baseline(0.4)) == 0.6
 
+    def test_a_measurement_whose_score_is_unknown_is_never_the_comparison_point(self) -> None:
+        history = [
+            _make_record("exp-001", "measured", 0.6),
+            _make_record("exp-002", "measured", None),
+        ]
+        assert _parent_score(history, _baseline(0.4)) == 0.6
+        assert _parent_score(history[1:], _baseline(0.4)) == 0.4
+
     def test_only_markers_falls_back_to_baseline(self) -> None:
         history = [
             _make_record("exp-001", "abandoned", 0.9),
