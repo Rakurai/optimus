@@ -15,7 +15,12 @@ from clo.cli.app import (
     output_result,
 )
 from clo.core.plugin_context import PluginContext, PluginError
-from clo.core.secrets import DeclarationError, check_declarations, scaffold_environment
+from clo.core.secrets import (
+    DeclarationError,
+    check_declarations,
+    policy_optimizer,
+    scaffold_environment,
+)
 
 
 @app.command(name="scaffold-check")
@@ -47,7 +52,7 @@ def scaffold_check(
         output_error("ADAPTER_LOAD_FAILED", str(e), output)
         return
     try:
-        check_declarations(ctx.manifest, ctx.policy.optimizer if ctx.policy else None)
+        check_declarations(ctx.manifest, policy_optimizer(ctx.paths.policy))
     except DeclarationError as e:
         errors.extend(e.problems)
     else:

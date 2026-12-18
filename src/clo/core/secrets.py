@@ -12,6 +12,9 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
 
 from clo.core.plugin_context import PluginError
 from clo.models.manifest import Manifest
@@ -75,6 +78,20 @@ def check_declarations(manifest: Manifest, optimizer: OptimizerConfig | None = N
         raise DeclarationError(sorted(set(problems)))
 
 
+def policy_optimizer(path: Path) -> OptimizerConfig | None:
+    """The credential name a policy file configures, read without validating the rest of it.
+
+    Standalone evaluation has no validated policy; a file that names ``optimizer.api_key_env``
+    still reserves that name. A missing or unreadable file reserves nothing.
+    """
+    try:
+        section = (yaml.safe_load(path.read_text()) or {}).get("optimizer")
+        name = section.get("api_key_env") if isinstance(section, dict) else None
+    except (OSError, yaml.YAMLError, AttributeError):
+        return None
+    return OptimizerConfig(api_key_env=name) if isinstance(name, str) else None
+
+
 def _present(names: list[str]) -> dict[str, str]:
     return {n: os.environ[n] for n in names if n in os.environ}
 
@@ -84,10 +101,10 @@ def resolve_environments(manifest: Manifest, *, standalone: bool) -> RecipientEn
 
     The runner gets its ``required`` and ``optional`` names and, standalone only, the declared run
     ID variable; the evaluator gets its own. Raises :class:`SecretsError` when a required name of
-    either is unset; an empty value is a value.
+    either is unset or empty; "0" is a value, and an unset optional name stays absent.
     """
     s = manifest.secrets
-    missing = [n for n in (*s.required, *s.evaluator.required) if n not in os.environ]
+    missing = [n for n in (*s.required, *s.evaluator.required) if not os.environ.get(n)]
     if missing:
         raise SecretsError(f"Missing required secrets: {', '.join(missing)}")
     runner = _present([*s.required, *s.optional])

@@ -182,18 +182,56 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
         assert ANALYST in str(stderr_error(done)["message"])
         assert _children(log, "runner") == []
 
-    def test_standalone_accepts_the_policys_own_credential_name_empty_and_zero_values(
-        self, tmp_path: Path
+    def test_a_required_value_of_zero_is_a_value_and_an_unset_optional_one_stays_absent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        declared = {"required": [DEMO_KEY, EMPTY], "optional": [ZERO]}
-        plugin, log = _plugin(tmp_path, declared)
-        configure_optimizer(plugin, f"api_key_env: {DEMO_KEY}")
+        plugin, log = _plugin(tmp_path, {"required": [ZERO], "optional": [RUNNER_KEY]})
         steps(7)(plugin.repo)
+        monkeypatch.delenv(RUNNER_KEY)
 
         done = _evaluate(plugin)
 
         assert done.exit_code == 0, done.stderr
-        assert _seen(log, "runner") == [{k: VALUES[k] for k in (DEMO_KEY, EMPTY, ZERO)}]
+        assert _seen(log, "runner") == [{ZERO: "0"}]
+
+    @pytest.mark.parametrize("declared", [{"required": [EMPTY]}, {"evaluator": {"required": [EMPTY]}}])
+    def test_a_required_value_that_is_empty_stops_before_any_child(
+        self, tmp_path: Path, declared: dict[str, object]
+    ) -> None:
+        plugin, log = _plugin(tmp_path, declared)
+        steps(7)(plugin.repo)
+
+        done = _evaluate(plugin)
+
+        assert done.exit_code == 1
+        assert stderr_error(done)["code"] == "SECRETS_MISSING"
+        assert not log.exists()
+
+    def test_the_policys_credential_name_cannot_be_declared_even_in_a_bare_optimizer_section(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, log = _plugin(tmp_path, {"required": [DEMO_KEY]})
+        (plugin.repo / "clo" / "policy.yaml").write_text(f"optimizer:\n  api_key_env: {DEMO_KEY}\n")
+        steps(7)(plugin.repo)
+
+        done = _evaluate(plugin)
+
+        assert done.exit_code == 1
+        assert stderr_error(done)["code"] == "DECLARATION_CONFLICT"
+        assert VALUES[DEMO_KEY] not in done.stdout + done.stderr
+        assert not log.exists()
+
+    def test_the_scaffold_probe_never_receives_the_policys_credential(self, tmp_path: Path) -> None:
+        plugin, _ = _plugin(tmp_path, {"scaffold": [DEMO_KEY]})
+        configure_optimizer(plugin, f"api_key_env: {DEMO_KEY}")
+
+        done = cli.invoke(
+            app, ["scaffold-check", "--plugin-dir", str(plugin.repo), "--output", "json"]
+        )
+
+        assert json.loads(done.stdout)["valid"] is False
+        assert ContextRecordingAdapter.scaffolds == []
+        assert VALUES[DEMO_KEY] not in done.stdout + done.stderr
 
     def test_an_optimization_runner_gets_its_inputs_only_and_the_evaluator_only_the_key(
         self, tmp_path: Path
@@ -310,6 +348,21 @@ class TestOutputThatIsNotThisExecutionsIsNeverRemoved:
         assert (claimed / "keep.bin").read_bytes() == b"keep"
         assert (claimed.parent / "sibling.bin").read_bytes() == b"sibling"
         assert len(_children(log, "runner")) == before + (0 if experiment == "baseline" else 1)
+
+    def test_a_look_alike_directory_git_does_not_know_does_not_authorize_deleting_output(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, _ = _plugin(tmp_path)
+        kept = plugin.repo / "clo" / "output" / "run-z" / "exp-001" / "keep.bin"
+        kept.parent.mkdir(parents=True)
+        kept.write_bytes(b"keep")
+        (plugin.repo / ".clo-worktrees" / "wt-run-z-exp-001").mkdir(parents=True)
+
+        with scripted_run(plugin, {"exp-001": [steps(7)]}):
+            done = optimize_cli(plugin, "--run-id", "run-z", "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
+        assert kept.read_bytes() == b"keep"
 
     def test_an_agent_stop_leaves_unrecorded_and_other_runs_output_alone(
         self, tmp_path: Path

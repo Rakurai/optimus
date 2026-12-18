@@ -17,6 +17,7 @@ from clo.core.secrets import (
     DeclarationError,
     SecretsError,
     check_declarations,
+    policy_optimizer,
     resolve_environments,
 )
 from clo.models.evaluation import ExecutionConfig
@@ -42,7 +43,7 @@ def evaluate(
         output_error("ADAPTER_LOAD_FAILED", str(e), output)
         return
     try:
-        check_declarations(ctx.manifest)
+        check_declarations(ctx.manifest, policy_optimizer(ctx.paths.policy))
         environments = resolve_environments(ctx.manifest, standalone=True)
     except DeclarationError as e:
         output_error(e.code, e.message, output, {"problems": e.problems})
