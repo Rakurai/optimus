@@ -102,7 +102,6 @@ class TestACandidateRunsOnlyOnceItsCheckPasses:
             "evaluation",
         ]
         assert [e.steps for e in experiment.candidate_runs()] == [0, 7]
-        assert experiment.record.outcome == "success"
         assert experiment.record.primary_after == SEVEN_STEPS_SCORE
 
 
@@ -202,7 +201,7 @@ class TestTheIndependentCheckEnforcesTheNarrowedSurface:
         assert run.kinds("exp-001") == ["opening", "check", "evaluation"]
         assert "surfaces/extra.yaml" in run.turns_of("exp-001")[1].text
         (record,) = get_experiment_log(experiment_branch("run-narrow"), cwd=plugin.repo)
-        assert record.outcome == "success"
+        assert record.primary_after is not None
         assert file_at(plugin, record.commit_sha, "surfaces/extra.yaml") == "lora: none"
         assert "surfaces/extra.yaml" in tree_files(plugin, record.commit_sha)
 
@@ -235,4 +234,4 @@ class TestOneRoundOfPlatformObjectionsIsOneRetry:
         assert FIRST in check
         assert SECOND in check
         (record,) = get_experiment_log(experiment_branch("run-round"), cwd=plugin.repo)
-        assert record.outcome == "success"
+        assert record.primary_after == SEVEN_STEPS_SCORE

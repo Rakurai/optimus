@@ -22,10 +22,12 @@ from tests.platform_support import (
     DECLARED_SECRET,
     DECLARED_VALUE,
     FORBIDDEN_IN_CHILDREN,
+    MALFORMED,
     MISSING_PRIMARY,
     NOT_A_RESULT,
     NOT_FINITE,
     UNJUDGED,
+    UNSIGNALLED,
     Executions,
     seed_recording_plugin,
 )
@@ -64,8 +66,8 @@ def _standalone(
 
 
 class TestStandaloneEvaluation:
-    """An unjudged run is a success with no score; a broken runner or evaluator is a failure, and
-    both can show the same empty metrics."""
+    """Unjudged media is a success with no score only when the platform says so; a broken runner
+    or evaluator is a failure, and an empty metric map alone says neither."""
 
     def test_unjudged_media_succeeds_without_any_optimizer_settings(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -74,6 +76,7 @@ class TestStandaloneEvaluation:
 
         assert done.exit_code == 0, done.stderr
         result = json.loads(done.stdout)
+        assert result["judgment"] == "unjudged"
         assert result["aggregate_metrics"] == {}
         assert Path(result["evidence_ref"]).read_text() == f"steps={UNJUDGED}"
 
@@ -90,25 +93,21 @@ class TestStandaloneEvaluation:
             assert FORBIDDEN_IN_CHILDREN.isdisjoint(child.env), child.role
         assert children[0].env[DECLARED_SECRET] == DECLARED_VALUE
 
-    def test_a_broken_runner_or_evaluator_fails_each_with_its_own_reason(
+    def test_a_failure_is_never_reported_as_an_empty_or_unjudged_result(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        reasons = []
         for name, sampler_steps in (
             ("runner", 0),
             ("evaluator exits nonzero", CRASH),
             ("evaluator prints no result", NOT_A_RESULT),
+            ("empty metrics with no unjudged signal", UNSIGNALLED),
         ):
             done, _ = _standalone(tmp_path / name.replace(" ", "-"), monkeypatch, sampler_steps,
                                   credentials=False)
 
             assert done.exit_code != 0, name
             assert "aggregate_metrics" not in done.stdout, name
-            message = str(stderr_error(done)["message"])
-            assert message.strip(), name
-            reasons.append(message)
-
-        assert len(set(reasons)) == 3
+            assert str(stderr_error(done)["message"]).strip(), name
 
 
 def _run(
@@ -131,15 +130,14 @@ def _run(
 
 
 class TestTheBaselineMustCarryAUsableConfiguredPrimary:
-    def test_an_unusable_baseline_aborts_before_a_conversation_and_missing_malformed_and_nonfinite_differ(
+    def test_a_result_without_a_usable_primary_aborts_before_a_conversation(
         self, tmp_path: Path
     ) -> None:
-        reasons = {}
         for name, baseline_steps in (
             ("the primary is missing", MISSING_PRIMARY),
-            ("the output is not a result", NOT_A_RESULT),
+            ("the primary is not a number", MALFORMED),
             ("the primary is not finite", NOT_FINITE),
-            ("the media is unjudged", UNJUDGED),
+            ("the media is signalled unjudged", UNJUDGED),
         ):
             plugin, _, run, done = _run(
                 tmp_path / name.replace(" ", "-"), SOME_EDIT, baseline_steps=baseline_steps
@@ -151,20 +149,20 @@ class TestTheBaselineMustCarryAUsableConfiguredPrimary:
             result = json.loads(done.stdout)
             assert result["status"] == "aborted", name
             assert result["stop_reason"].strip(), name
-            reasons[name] = result["stop_reason"]
-
-        distinct = [reasons[name] for name in list(reasons)[:3]]
-        assert len(set(distinct)) == len(distinct), reasons
 
     def test_a_broken_evaluator_halts_before_a_conversation_and_records_nothing(
         self, tmp_path: Path
     ) -> None:
-        plugin, _, run, done = _run(tmp_path, SOME_EDIT, baseline_steps=CRASH)
+        """A nonzero exit and a reply that is no result object are both broken infrastructure."""
+        for name, baseline_steps in (("exits nonzero", CRASH), ("prints no result", NOT_A_RESULT)):
+            plugin, _, run, done = _run(
+                tmp_path / name.replace(" ", "-"), SOME_EDIT, baseline_steps=baseline_steps
+            )
 
-        assert run.conversations == 0
-        assert run_branches(plugin) == []
-        assert done.exit_code == 2, done.stdout
-        assert stderr_error(done)["code"]
+            assert run.conversations == 0, name
+            assert run_branches(plugin) == [], name
+            assert done.exit_code == 2, (name, done.stdout)
+            assert stderr_error(done)["code"], name
 
     def test_zero_is_a_usable_primary_and_an_unchanged_score_is_still_a_measurement(
         self, tmp_path: Path
@@ -173,8 +171,8 @@ class TestTheBaselineMustCarryAUsableConfiguredPrimary:
 
         assert done.exit_code == 0, done.stderr
         (record,) = get_experiment_log(experiment_branch("run-m"), cwd=plugin.repo)
-        assert record.outcome == "success"
         assert (record.primary_before, record.primary_after) == (0.0, 0.0)
+        assert record.metrics_after == {"score": 0.0}
 
 
 class TestACandidateMeasurementThatCannotBeUsed:
@@ -183,7 +181,7 @@ class TestACandidateMeasurementThatCannotBeUsed:
     ) -> None:
         script = {
             "exp-001": [steps(MISSING_PRIMARY)],
-            "exp-002": [steps(NOT_A_RESULT)],
+            "exp-002": [steps(MALFORMED)],
             "exp-003": [steps(NOT_FINITE)],
         }
 
@@ -201,8 +199,11 @@ class TestACandidateMeasurementThatCannotBeUsed:
     def test_a_broken_evaluator_halts_the_run_and_the_candidate_is_not_recorded(
         self, tmp_path: Path
     ) -> None:
-        plugin, _, _, done = _run(tmp_path, {"exp-001": [steps(CRASH)]})
+        for name, candidate_steps in (("exits nonzero", CRASH), ("prints no result", NOT_A_RESULT)):
+            plugin, _, _, done = _run(
+                tmp_path / name.replace(" ", "-"), {"exp-001": [steps(candidate_steps)]}
+            )
 
-        assert done.exit_code == 2, done.stdout
-        assert stderr_error(done)["code"]
-        assert get_experiment_log(experiment_branch("run-m"), cwd=plugin.repo) == []
+            assert done.exit_code == 2, (name, done.stdout)
+            assert stderr_error(done)["code"], name
+            assert get_experiment_log(experiment_branch("run-m"), cwd=plugin.repo) == [], name

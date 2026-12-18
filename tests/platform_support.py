@@ -3,8 +3,11 @@
 The plugin is the seeded repository of ``tests/git_record_support.py`` (score ``1 - steps / 40``)
 with a recording runner and evaluator. Every execution appends one JSON line to a log: the
 directory it ran in, the output directory it was handed and whether that directory already held
-anything, the policy file it was handed and its whole environment. The tests read the log, so a
-claim about what a child received is observed in the child.
+anything, the policy file it was handed and which of a fixed sample of variable names it could see. The
+sample is the declared test secret (logged with its synthetic value), the credential names of
+``FORBIDDEN_IN_CHILDREN`` and ``PATH`` (logged as present or absent, never by value); nothing else
+in the environment is read, so a failing run never prints a developer's environment. The tests read
+the log, so a claim about what a child received is observed in the child.
 
 The evaluator also reacts to the sampler's step count so one plugin can play the measurement
 outcomes a platform can produce. The proposer's edit selects the outcome:
@@ -13,11 +16,13 @@ outcomes a platform can produce. The proposer's edit selects the outcome:
 steps  evaluator output
 ====== ==========================================================================
 0      none: the runner fails (a non-comparable run)
-11     metrics that omit the configured primary
-12     text that is not an evaluation result
-13     a primary of NaN
+11     a result whose metrics omit the configured primary
+12     text that is not an evaluation result (broken infrastructure, not a bad metric)
+13     a result whose primary is NaN
 14     a crash: nonzero exit
-15     no metrics and an evidence reference (unjudged media)
+15     no metrics, an evidence reference and ``judgment: "unjudged"`` (signalled unjudged media)
+16     a result whose primary is not a number
+17     no metrics and an evidence reference with no signal (an empty map that says nothing)
 other  the primary of ``tests/git_record_support.py`` (``0.0`` from 40 steps on)
 ====== ==========================================================================
 """
@@ -40,12 +45,27 @@ FORBIDDEN_IN_CHILDREN = frozenset(
 """The optimizer's credential and endpoint, and credentials a shell happens to carry. A plugin
 child that did not declare them must not see them."""
 
-MISSING_PRIMARY, NOT_A_RESULT, NOT_FINITE, CRASH, UNJUDGED = 11, 12, 13, 14, 15
+MISSING_PRIMARY, NOT_A_RESULT, NOT_FINITE, CRASH, UNJUDGED, MALFORMED, UNSIGNALLED = (
+    11, 12, 13, 14, 15, 16, 17
+)
+
+SAMPLED_NAMES = tuple(sorted({DECLARED_SECRET, *FORBIDDEN_IN_CHILDREN, "PATH"}))
+
+SAMPLE = '''\
+def sampled_env():
+    """Only the sampled names: the declared test value, and presence for everything else."""
+    return {
+        n: (os.environ[n] if n == __DECLARED__ else "present")
+        for n in __NAMES__
+        if n in os.environ
+    }
+'''
 
 RUNNER = '''\
 import argparse, json, os, sys
 from pathlib import Path
 
+__SAMPLE__
 p = argparse.ArgumentParser()
 for a in ("--plugin-dir", "--manifest", "--policy", "--trace-dir", "--output-dir"):
     p.add_argument(a, default=None)
@@ -63,7 +83,7 @@ entry = {
     "output_dir": args.output_dir,
     "leaf_at_start": sorted(c.name for c in out.iterdir()) if out.is_dir() else None,
     "policy": policy.read_text() if policy is not None and policy.exists() else None,
-    "env": dict(os.environ),
+    "env": sampled_env(),
     "steps": steps,
 }
 with open(__LOG__, "a") as fh:
@@ -79,6 +99,7 @@ print(json.dumps({"media": str(out / "media.txt")}))
 EVALUATOR = '''\
 import argparse, json, os, sys
 
+__SAMPLE__
 p = argparse.ArgumentParser()
 for a in ("--plugin-dir", "--manifest"):
     p.add_argument(a)
@@ -88,7 +109,7 @@ with open(__COUNTER__, "a") as fh:
     fh.write(args.plugin_dir + "\\n")
 with open(__LOG__, "a") as fh:
     fh.write(json.dumps({"role": "evaluator", "plugin_dir": args.plugin_dir,
-                         "env": dict(os.environ)}) + "\\n")
+                         "env": sampled_env()}) + "\\n")
 steps = 0
 for line in open(os.path.join(args.plugin_dir, "surfaces", "sampler.yaml")):
     if line.startswith("steps:"):
@@ -102,6 +123,11 @@ elif steps == 13:
 elif steps == 14:
     sys.exit(1)
 elif steps == 15:
+    media = json.loads(runner_output)["media"]
+    print(json.dumps({"judgment": "unjudged", "aggregate_metrics": {}, "evidence_ref": media}))
+elif steps == 16:
+    print(json.dumps({"aggregate_metrics": {"score": "high"}}))
+elif steps == 17:
     media = json.loads(runner_output)["media"]
     print(json.dumps({"aggregate_metrics": {}, "evidence_ref": media}))
 else:
@@ -178,11 +204,16 @@ def seed_recording_plugin(
     plugin = seed_plugin(tmp_path, max_iterations, max_abandoned)
     log = tmp_path / "executions.jsonl"
     clo = plugin.repo / "clo"
-    (clo / "runner.py").write_text(RUNNER.replace("__LOG__", repr(str(log))))
+    sample = SAMPLE.replace("__DECLARED__", repr(DECLARED_SECRET)).replace(
+        "__NAMES__", repr(SAMPLED_NAMES)
+    )
+    (clo / "runner.py").write_text(
+        RUNNER.replace("__SAMPLE__", sample).replace("__LOG__", repr(str(log)))
+    )
     (clo / "evaluator.py").write_text(
-        EVALUATOR.replace("__LOG__", repr(str(log))).replace(
-            "__COUNTER__", repr(str(plugin.evaluator_calls))
-        )
+        EVALUATOR.replace("__SAMPLE__", sample)
+        .replace("__LOG__", repr(str(log)))
+        .replace("__COUNTER__", repr(str(plugin.evaluator_calls)))
     )
     manifest_path = clo / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
