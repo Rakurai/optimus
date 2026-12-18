@@ -194,7 +194,7 @@ def optimize(config: RunConfig) -> RunResult:
     return asyncio.run(_optimize_async(config))
 
 
-def _resolve_baseline(
+async def _resolve_baseline(
     config: RunConfig,
     run_id: str,
     branch: str,
@@ -283,6 +283,9 @@ def _resolve_baseline(
             except PlatformFailure as exc:
                 failure = exc
             drifted = snapshot_surface(worktree, manifest.surface, parent=start) != start_tree
+    # The measurement ran without yielding, so an interrupt that arrived meanwhile is still pending
+    # on the task. Yield once, after cleanup and before any verdict or commit, so it is raised here.
+    await asyncio.sleep(0)
     if drifted:
         message = (
             "Integrity failure: the baseline changed the surface it was measured on, "
@@ -414,7 +417,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     )
 
     output_base = repo_path / "clo" / "output"
-    resolved = _resolve_baseline(config, run_id, branch, environments, progress)
+    resolved = await _resolve_baseline(config, run_id, branch, environments, progress)
     if isinstance(resolved, RunResult):
         return resolved
     baseline = resolved
