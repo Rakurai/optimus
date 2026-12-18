@@ -111,6 +111,10 @@ class Scratch:
         """Jobs the platform really took, whatever Optimus recorded."""
         return self._entries("submit")
 
+    def rejections(self) -> list[dict[str, object]]:
+        """Submissions the platform refused at the door: no job exists for them."""
+        return self._entries("reject")
+
     def lookups(self) -> list[dict[str, object]]:
         """Receipt lookups the platform answered or refused, whatever Optimus recorded."""
         return self._entries("lookup")
