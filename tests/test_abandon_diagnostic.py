@@ -54,9 +54,6 @@ class Scenario:
     script: dict[str, list[Edit]]
 
 
-# The malformed-Role scenarios (propose, evaluate_success, evaluate_failure) are retired: they
-# injected unparseable Role output through the old client, which the conversation does not have.
-# Slice 5 re-adds them as ``proposal_malformed`` and ``lesson_malformed`` through the stub gateway.
 SCENARIOS = {
     "check": Scenario(
         "check_burnout", "check", {"exp-001": [both(steps(5), REJECTED_FILES)]}

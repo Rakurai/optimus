@@ -49,7 +49,7 @@ def _how_to_continue(
 def optimize_cmd(
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
-    run_id: str = typer.Option("", help="Override run ID"),
+    run_id: str = typer.Option("", help="Name a new run or continue this one"),
     from_rev: str = typer.Option(
         "", "--from", help="Start a new run from the surface at this revision (default HEAD)"
     ),
@@ -57,7 +57,18 @@ def optimize_cmd(
         "", "--policy", help="Use this policy file for a new run instead of clo/policy.yaml"
     ),
 ) -> None:
-    """Run the optimization loop."""
+    """Run the optimization loop on a committed surface.
+
+    Needs the credential named by the policy's optimizer.api_key_env.
+
+    Exit 0 means the run ended. An aborted run also exits 0, so read status and stop_reason.
+
+    Exit 1 means the command refused to start. Nothing was measured.
+
+    Exit 2 means a halt and exit 130 an interrupt. Neither records the current iteration.
+
+    Continue either with --run-id.
+    """
     base = Path(get_plugin_dir(plugin_dir))
 
     try:

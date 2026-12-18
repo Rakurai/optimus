@@ -32,9 +32,9 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 **Halt kind.** What ended a conversation turn without a valid structured reply, when the ending is not a malformed reply: `api_error` (a failed API call after the CLI's own retries), `authentication_failed`, `deadline_exceeded`, `interrupted_stream` (the stream ended in error without an application cancel) and `unclassified`. Classification reads the result's `subtype`, `is_error`, the application's own cancel state and the tree, never `subtype` alone. Optimus adds no retry on top of the CLI's.
 
-**Abandon.** The iteration is recorded as `CLO-Outcome: abandoned`, its marker commit is written, the chain continues and the slot counts against `max_abandoned_iterations`. The loop abandons when the iteration cannot produce a comparable experiment by its own caps or replies, never for an infrastructure failure.
+**Abandon.** The iteration is recorded as `CLO-Outcome: abandoned`, its marker commit is written, the chain continues and the slot counts against `max_abandoned_iterations`. The loop abandons when the iteration cannot produce a measured experiment by its own caps, replies or an evaluation with no usable primary score, never for an infrastructure failure or an interrupt.
 
-**Abandon reason.** Why an iteration was abandoned. Current reasons: `proposer_malformed` and `lesson_malformed` (a missing or malformed structured reply, including a turn that reaches its turn limit or the CLI's structured-output retry limit without one), `check_burnout` and `repair_burnout`.
+**Abandon reason.** Why an iteration was abandoned. Current reasons: `proposal_malformed` and `lesson_malformed` (a missing or malformed structured reply, including a turn that reaches its turn limit or the CLI's structured-output retry limit without one), `check_burnout`, `repair_burnout`, and `primary_missing`, `primary_malformed` and `primary_nonfinite` (the evaluation has no usable primary score). A marker with any other reason is read as recorded, with no stage.
 
 **Interrupt.** The engineer stops a running `clo optimize` (Ctrl-C). It is neither a halt nor an abandon: exit 130, no `RunResult` is produced, nothing is committed for the attempt, and the slot is not consumed. The attempt's worktree and output are discarded and a restart with the same run id continues from the last completed experiment. On every exit the conversation's child process is ended and the worktree removed.
 
@@ -44,9 +44,11 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 **Measured parent.** The most recent eligible measured experiment, or the baseline when none exists. Its tree is the next iteration's starting tree, and its score and metric vector are the next `primary_before` and `metrics_before`. Each experiment records its full commit id, independent of Git ancestry. A regression and a `0.0` score are both carried forward; an ineligible result is not.
 
-**Constraint.** A named required condition an adapter reports with an evaluation, as a status of `passed`, `failed` or `unverified`. The adapter defines what a name means and how it is judged; `clo` carries and honors the status and never interprets the condition. A name is a non-empty token of letters, digits, `_`, `.` and `-`. This is distinct from `SurfaceConstraints`, which restrict what the proposer may edit and say nothing about evaluation results.
+**Constraint.** A named required condition an adapter reports with an evaluation, as a status of `passed`, `failed` or `unverified`. The adapter defines what a name means and how it is judged; `clo` carries and honors the status and never interprets the condition. A name is a non-empty token of letters, digits, `_`, `.` and `-`. This is distinct from `SurfaceConstraints`, which restrict what the conversation may edit and say nothing about evaluation results.
 
-**Eligible.** A result, experiment or baseline is eligible when every constraint is `passed`, and when it has no constraints. `failed` and `unverified` are both ineligible (infeasible). Constraints decide eligibility before score: an ineligible experiment is still a measured experiment that is committed with its metrics and shown by `clo history`, `clo show` and `clo runs`, but it is never a measured parent, a candidate for best or for `clo apply`, or progress toward a stop condition, whatever its score.
+**Measured.** The outcome of an iteration whose evaluation had a usable primary score, whether the score improved, stayed the same, regressed or is zero, and whether or not the result is eligible. The baseline is recorded separately and is never an experiment.
+
+**Eligible.** A result, experiment or baseline is eligible when every constraint is `passed`, and when it has no constraints. `failed` and `unverified` are both ineligible (infeasible). Eligibility is separate from comparison (score and direction), `clo apply` and the engineer's own choice of a commit. Constraints decide eligibility before score: an ineligible experiment is still a measured experiment that is committed with its metrics and shown by `clo history`, `clo show` and `clo runs`, but it is never a measured parent, a candidate for best or for `clo apply`, or progress toward a stop condition, whatever its score.
 
 **Evidence reference.** `evidence_ref`: an opaque, adapter-owned, single-line pointer to fuller evidence for an evaluation. `clo` records and shows it and never reads behind it; it only reports whether a relative reference exists in the checkout (evidence availability), which never changes a score.
 
@@ -54,6 +56,6 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 **Marker commit.** The empty commit for an abandoned iteration. It has its parent's tree, so the starting surface and score are unchanged.
 
-**Abandon stage.** Where an abandoned iteration stopped: `propose`, `check` (the Check stage), `evaluate_success` (the lesson turn) or `repair`. It is determined by the abandon reason, so it is derived, not stored.
+**Abandon stage.** Where an abandoned iteration stopped: `propose`, `check` (the Check stage), `evaluate` (the lesson turn or an unusable primary score) or `repair`. It is determined by the abandon reason, so it is derived, not stored.
 
 **Abandoned marker.** What an abandoned iteration records and the CLI shows: the experiment, the abandon reason and stage, the number of attempts that ran out, and the measured parent (commit and score). It holds no rejected edit, objection text, model output or diagnosis.

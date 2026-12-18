@@ -29,7 +29,14 @@ def evaluate(
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Run the evaluator against current plugin state (no git ops)."""
+    """Run the plugin and score it once, as the working tree is now.
+
+    Needs no optimizer settings or model credential, uses no Git and records nothing.
+
+    Exits nonzero when the runner or the evaluator fails.
+
+    A usable run the evaluator marks unjudged succeeds with its media and no score.
+    """
     base = Path(get_plugin_dir(plugin_dir))
 
     try:
