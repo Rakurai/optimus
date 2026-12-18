@@ -124,13 +124,16 @@ def prepared(
     one checkout. The candidate is described after the edit and again after the platform has
     prepared it; a platform that altered the files while doing so is refused, so the content that
     was checked is the content that is held. The checkout is removed on exit. The project's
-    checkout, refs and ignored files are untouched.
+    checkout, refs and ignored files are untouched. The base's declarations are checked against
+    its own policy before the platform is loaded, so a reserved credential name is refused before
+    any value is read or any platform code runs.
     """
     base = git_ops.resolve_commit(base_rev, cwd=project)
     if base is None:
         raise DirectedError("BASE_NOT_FOUND", f"No commit named '{base_rev}' in the project")
     with git_ops.detached_worktree(project, base) as directory:
         manifest = PluginContext.load_manifest_only(directory).manifest
+        check_declarations(manifest, policy_optimizer(PluginPaths.from_root(directory).policy))
         platform = load(manifest)
         if not (isinstance(platform, DomainPlatform) and isinstance(platform, RequestEditor)):
             raise DirectedError(
