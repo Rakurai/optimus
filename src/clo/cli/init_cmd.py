@@ -20,11 +20,18 @@ from clo.cli.plugin_templates import write_plugin_scripts
 
 @app.command()
 def init(
-    runtime: Annotated[str, typer.Option("--runtime", "-r", help="Runtime type")] = "cli",
+    runtime: Annotated[str, typer.Option("--runtime", "-r", help="Runtime label recorded in the manifest")] = "cli",
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Initialize clo/ directory for an existing plugin."""
+    """Initialize clo/ directory for an existing plugin.
+
+    Writes a manifest with an empty surface, a policy, a runner and an evaluator.
+
+    Keeps any file that already exists.
+
+    Declare the surface and replace the evaluator's placeholder score before you optimize.
+    """
     base = Path(get_plugin_dir(plugin_dir))
     clo_dir = base / "clo"
     clo_dir.mkdir(exist_ok=True)

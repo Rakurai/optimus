@@ -108,7 +108,6 @@ class TestResolveEffectiveSurface:
             id="test",
             name="Test",
             runtime={"type": "cli", "entrypoint": "run.py"},
-            evaluation={"evaluator": "eval.py"},
             surface=surface,
         )
         policy = Policy(objective={"primary_metric": "f1"})
@@ -121,7 +120,6 @@ class TestResolveEffectiveSurface:
             id="test",
             name="Test",
             runtime={"type": "cli", "entrypoint": "run.py"},
-            evaluation={"evaluator": "eval.py"},
             surface=surface,
         )
         policy = Policy(
@@ -138,7 +136,6 @@ class TestResolveEffectiveSurface:
             id="test",
             name="Test",
             runtime={"type": "cli", "entrypoint": "run.py"},
-            evaluation={"evaluator": "eval.py"},
             surface=surface,
         )
         policy = Policy(

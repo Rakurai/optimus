@@ -31,14 +31,17 @@ def _conflicts(base: Path, files: dict[str, str]) -> list[str]:
 @app.command()
 def scaffold(
     name: Annotated[str, typer.Argument(help="Plugin name")],
-    runtime: Annotated[str, typer.Option("--runtime", "-r", help="Runtime type")] = "cli",
+    runtime: Annotated[str, typer.Option("--runtime", "-r", help="Runtime label recorded in the manifest")] = "cli",
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Scaffold a CLI-subprocess plugin (``clo/runner.py`` + ``clo/evaluator.py``).
+    """Scaffold a new plugin in ./NAME with the built-in runner and evaluator layout.
 
-    Generates the plugin layout that :class:`~clo.adapters.cli_subprocess.CLISubprocessAdapter`
-    consumes, the built-in adapter used when ``manifest.platform`` is unset. Adapters with their
-    own plugin layout ship their own scaffolder.
+    Creates plugin code, a prompt and a config as the surface, plus the manifest, policy, runner
+    and evaluator.
+
+    The evaluator's accuracy is a placeholder echo check. Replace it with your own score.
+
+    Refuses and writes nothing when any destination path already exists.
     """
     base = Path.cwd() / name
     manifest = {
