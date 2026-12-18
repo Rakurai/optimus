@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections import defaultdict
 from pathlib import Path
 
 import pytest
@@ -47,19 +46,30 @@ def _setup_plugin_repo(tmp_path: Path) -> Path:
     return repo
 
 
-def _unchanged(_worktree: Path) -> None:
-    """The scripted proposer leaves the surface as it found it, as the canned patcher did."""
+MAX_SCRIPTED_EXPERIMENTS = 60
+
+
+def _reword(experiment_id: str) -> Edit:
+    """A distinct allowed edit to the real prompt text that leaves the score unchanged."""
+
+    def edit(worktree: Path) -> None:
+        prompt = worktree / "plugin" / "prompts" / "main.md"
+        prompt.write_text(prompt.read_text() + f"\nReview note for {experiment_id}.\n")
+
+    return edit
 
 
 def _run(repo: Path, ctx: PluginContext, run_id: str) -> RunResult:
-    """``optimize`` on the scripted conversation, whose proposer changes nothing."""
+    """``optimize`` on the scripted conversation, whose proposer rewords the prompt each time."""
     config = RunConfig(
         plugin_ctx=ctx,
         adapter=load_adapter(ctx.manifest, ctx.policy),
         run_id=run_id,
     )
     plugin = Plugin(repo=repo, evaluator_calls=repo.parent / "evaluator-calls.log")
-    steps: dict[str, list[Edit]] = defaultdict(lambda: [_unchanged])
+    steps: dict[str, list[Edit]] = {
+        f"exp-{n:03d}": [_reword(f"exp-{n:03d}")] for n in range(1, MAX_SCRIPTED_EXPERIMENTS + 1)
+    }
     with scripted_run(plugin, steps):
         return optimize(config)
 
