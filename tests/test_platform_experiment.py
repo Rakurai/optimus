@@ -15,7 +15,7 @@ import pytest
 
 from clo.core.git_ops import get_experiment_log
 from clo.models.experiment import ExperimentRecord
-from tests.fixtures.platform_adapter import FIRST, FRAGMENT, SECOND
+from tests.fixtures.platform_adapter import FIRST, FRAGMENT, SECOND, CountingCheckAdapter
 from tests.git_helpers import add_and_commit
 from tests.git_record_support import (
     SEVEN_STEPS_SCORE,
@@ -235,3 +235,58 @@ class TestOneRoundOfPlatformObjectionsIsOneRetry:
         assert SECOND in check
         (record,) = get_experiment_log(experiment_branch("run-round"), cwd=plugin.repo)
         assert record.primary_after == SEVEN_STEPS_SCORE
+
+
+def _use_platform(plugin: Plugin, adapter: str) -> None:
+    manifest_path = plugin.repo / "clo" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["platform"] = adapter
+    manifest_path.write_text(json.dumps(manifest, indent=2))
+    add_and_commit("explicit platform", cwd=plugin.repo)
+
+
+class TestAnUnchangedCandidateIsNeverCheckedByThePlatformOrRun:
+    def test_it_is_sent_back_within_the_cap_and_abandoned_without_reaching_either(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, executions = seed_recording_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
+        _use_platform(plugin, "tests.fixtures.platform_adapter:CountingCheckAdapter")
+        append_policy(plugin, "  check_retry_cap: 1\n")
+        CountingCheckAdapter.checked.clear()
+
+        with scripted_run(
+            plugin, {"exp-001": [lambda _wt: None]}, env={DECLARED_SECRET: DECLARED_VALUE}
+        ) as run:
+            done = optimize_cli(plugin, "--run-id", "run-same", "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
+        assert run.kinds("exp-001") == ["opening", "check"]
+        assert "changes nothing" in run.turns_of("exp-001")[1].text
+        (record,) = get_experiment_log(experiment_branch("run-same"), cwd=plugin.repo)
+        assert (record.outcome, record.abandon_reason, record.abandon_attempts) == (
+            "abandoned",
+            "check_burnout",
+            2,
+        )
+        assert CountingCheckAdapter.checked == []
+        assert {e.plugin_dir.name.rsplit("-", 1)[1] for e in executions.all()} == {"baseline"}
+
+
+class TestABaselineFailureNeverRemovesEvidenceItDidNotClaim:
+    @pytest.mark.parametrize("adapter", [None, "tests.fixtures.platform_adapter:RunnerRaisesAdapter"])
+    def test_a_preexisting_attempt_survives_a_runner_that_raises_before_claiming_or_conflicts(
+        self, tmp_path: Path, adapter: str | None
+    ) -> None:
+        plugin, _ = seed_recording_plugin(tmp_path / "p", max_iterations=1)
+        if adapter is not None:
+            _use_platform(plugin, adapter)
+        evidence = plugin.repo / "clo" / "output" / "run-keep" / "baseline" / "attempt-001"
+        evidence.mkdir(parents=True)
+        (evidence / "media.txt").write_text("earlier evidence")
+
+        with scripted_run(plugin, {"exp-001": [steps(7)]}, env={DECLARED_SECRET: DECLARED_VALUE}):
+            done = optimize_cli(plugin, "--run-id", "run-keep", "--output", "json")
+
+        assert done.exit_code != 0
+        assert (evidence / "media.txt").read_text() == "earlier evidence"
+        assert get_experiment_log(experiment_branch("run-keep"), cwd=plugin.repo) == []

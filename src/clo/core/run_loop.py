@@ -225,6 +225,8 @@ def _resolve_baseline(
         run_output, run_id, discard_run_worktrees(repo_path, run_id), recorded=set()
     )
     baseline_dir = run_output / "baseline"
+    leaf = baseline_dir / "attempt-001"
+    fresh = not leaf.exists()
     head = get_head_sha(cwd=repo_path)
     from_sha = resolve_commit(config.from_rev or "HEAD", cwd=repo_path)
     if from_sha is None:
@@ -242,7 +244,7 @@ def _resolve_baseline(
                 experiment_id="baseline",
                 attempt_id="attempt-001",
                 experiment_dir=baseline_dir,
-                output_dir=baseline_dir / "attempt-001",
+                output_dir=leaf,
                 env=environments.runner,
             )
             baseline_eval: EvaluationResult | None = None
@@ -264,8 +266,10 @@ def _resolve_baseline(
             except PlatformFailure as exc:
                 failure = exc
             drifted = snapshot_surface(worktree, manifest.surface, parent=start) != start_tree
+    # Only a leaf this attempt created is its to remove; an earlier one is evidence it never owned.
+    claimed = [leaf] if fresh and leaf.exists() else []
     if drifted:
-        _discard_claimed([baseline_dir / "attempt-001"], baseline_dir)
+        _discard_claimed(claimed, baseline_dir)
         message = (
             "Integrity failure: the baseline changed the surface it was measured on, "
             "so the measurement cannot be recorded"
@@ -279,7 +283,7 @@ def _resolve_baseline(
             completion_reason=CompletionReason.halted,
         )
     if failure is not None:
-        _discard_claimed([baseline_dir / "attempt-001"], baseline_dir)
+        _discard_claimed(claimed, baseline_dir)
         message = f"Infrastructure failure: {failure.message}"
         progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=message))
         return RunResult(
