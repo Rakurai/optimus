@@ -39,7 +39,7 @@ from tests.platform_support import (
     Executions,
     seed_recording_plugin,
 )
-from tests.scripted_run import ScriptedRun, append_policy, optimize_cli, scripted_run
+from tests.scripted_run import ScriptedRun, Steps, append_policy, optimize_cli, scripted_run
 
 RUN = "run-platform"
 STRAY = "plugin/stray.txt"
@@ -328,3 +328,96 @@ class TestABaselineFailureNeverRemovesEvidenceItDidNotClaim:
         assert done.exit_code != 0
         assert (evidence / "media.txt").read_text() == "earlier evidence"
         assert get_experiment_log(experiment_branch("run-keep"), cwd=plugin.repo) == []
+
+
+SAMPLER = "surfaces/sampler.yaml"
+FLAT_AS_BASELINE = write(SAMPLER, "steps: 20\n# same score as the baseline\n")
+
+
+def _no_edit(_wt: Path) -> None:
+    """A repair reply that leaves the candidate exactly as the failed execution had it."""
+
+
+def _leaves(plugin: Plugin, run_id: str) -> list[str]:
+    experiment_dir = plugin.repo / "clo" / "output" / run_id / "exp-001"
+    return sorted(p.name for p in experiment_dir.iterdir()) if experiment_dir.exists() else []
+
+
+class TestARepairThatChangesNothingSpendsNoExecution:
+    """#146 R1: the candidate a repair leaves identical to the immediately failed execution is not
+    run again, and every repair turn that was actually spent still counts."""
+
+    def test_an_unchanged_reply_is_answered_again_and_the_corrected_candidate_runs_once(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, executions = seed_recording_plugin(tmp_path / "p", max_iterations=1)
+        script: Steps = {"exp-001": [steps(0), _no_edit, steps(7)]}
+
+        with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}) as run:
+            done = optimize_cli(plugin, "--run-id", "run-twice", "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
+        assert run.kinds("exp-001") == ["opening", "repair", "repair", "evaluation"]
+        assert "sampler steps must be positive" in run.turns_of("exp-001")[2].text
+        assert [e.steps for e in executions.runners(within="-exp-001")] == [0, 7]
+        assert _leaves(plugin, "run-twice") == ["attempt-001", "attempt-002"]
+        (record,) = get_experiment_log(experiment_branch("run-twice"), cwd=plugin.repo)
+        assert (record.outcome, record.primary_after) == ("measured", SEVEN_STEPS_SCORE)
+        assert (record.check_retries, record.repairs) == (0, 2)
+
+    def test_an_unchanged_reply_with_no_repair_turn_left_abandons_once_without_a_second_run(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, executions = seed_recording_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
+        append_policy(plugin, "  repair_attempts_cap: 1\n")
+        script: Steps = {"exp-001": [steps(0), _no_edit, steps(7)]}
+
+        with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}) as run:
+            done = optimize_cli(plugin, "--run-id", "run-spent", "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
+        assert run.kinds("exp-001") == ["opening", "repair"]
+        assert [e.steps for e in executions.runners(within="-exp-001")] == [0]
+        (record,) = get_experiment_log(experiment_branch("run-spent"), cwd=plugin.repo)
+        assert (record.outcome, record.abandon_reason, record.abandon_attempts) == (
+            "abandoned",
+            "repair_burnout",
+            1,
+        )
+        assert (record.check_retries, record.repairs) == (0, 1)
+
+    def test_a_changed_candidate_after_an_unchanged_reply_is_measured_even_with_a_flat_score(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, executions = seed_recording_plugin(tmp_path / "p", max_iterations=1)
+        script: Steps = {"exp-001": [steps(0), _no_edit, FLAT_AS_BASELINE]}
+
+        with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}) as run:
+            done = optimize_cli(plugin, "--run-id", "run-flat", "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
+        assert run.kinds("exp-001") == ["opening", "repair", "repair", "evaluation"]
+        assert [e.steps for e in executions.runners(within="-exp-001")] == [0, 20]
+        (record,) = get_experiment_log(experiment_branch("run-flat"), cwd=plugin.repo)
+        assert record.outcome == "measured"
+        assert record.primary_after == record.primary_before
+
+    def test_only_the_immediately_failed_candidate_is_skipped_so_a_return_to_an_earlier_one_runs(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, executions = seed_recording_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
+        append_policy(plugin, "  repair_attempts_cap: 2\n")
+        script: Steps = {"exp-001": [steps(0), steps(-1), steps(0)]}
+
+        with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}) as run:
+            done = optimize_cli(plugin, "--run-id", "run-back", "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
+        assert run.kinds("exp-001") == ["opening", "repair", "repair"]
+        assert [e.steps for e in executions.runners(within="-exp-001")] == [0, -1, 0]
+        (record,) = get_experiment_log(experiment_branch("run-back"), cwd=plugin.repo)
+        assert (record.abandon_reason, record.abandon_attempts, record.repairs) == (
+            "repair_burnout",
+            2,
+            2,
+        )
