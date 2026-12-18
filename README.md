@@ -50,7 +50,6 @@ Edit `clo/manifest.json` to declare your optimization surface — the files the 
   "id": "my-plugin",
   "name": "My Plugin",
   "runtime": { "type": "cli", "entrypoint": "python plugin/run.py" },
-  "evaluation": { "evaluator": "clo/evaluator.py" },
   "surface": [
     { "id": "prompt.main", "kind": "prompt", "path": "plugin/prompts/main.md" },
     { "id": "config.runtime", "kind": "json_config", "path": "plugin/config/runtime.json" }

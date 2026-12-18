@@ -29,7 +29,7 @@ def _clo_imports(filepath: Path) -> list[str]:
             names.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
             names.append(node.module)
-    return [name for name in names if name.startswith("clo.")]
+    return [name for name in names if name == "clo" or name.startswith("clo.")]
 
 
 def test_no_layer_boundary_violations() -> None:

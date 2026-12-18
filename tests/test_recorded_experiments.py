@@ -238,7 +238,7 @@ class TestPrimaryBeforeIsTheMeasuredParentsScore:
         assert first.primary_after == 0.0
         assert second.primary_before == 0.0
 
-    def test_revise_marker_leaves_the_starting_surface_and_score_intact(
+    def test_abandoned_marker_leaves_the_starting_surface_and_score_intact(
         self, tmp_path: Path
     ) -> None:
         plugin = seed_plugin(tmp_path / "p", max_iterations=3)

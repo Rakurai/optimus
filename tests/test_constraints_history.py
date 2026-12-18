@@ -159,16 +159,6 @@ class TestTheMeasuredParentIsTheLatestFeasibleResult:
 
         assert parent == ("base", 0.8)
 
-    def test_a_revise_result_is_still_not_a_parent(self) -> None:
-        history = _log(
-            commit_message("exp-001", after=0.6, constraints=PASSED),
-            commit_message("exp-002", outcome="revise", after=None),
-        )
-
-        parent = derive_measured_parent(history, _baseline(0.4))
-
-        assert parent == ("sha0", 0.6)
-
 
 class TestApplyInstallsOnlyFeasibleExperiments:
     """R5."""
