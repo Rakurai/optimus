@@ -268,6 +268,8 @@ async def _drive(
 ) -> IterationTerminal | AgentStop:
     reply = await _send(conversation, release(_opening(inp, adapter)))
     attempt = 0
+    failed_tree: str | None = None
+    failure: str | None = None
     while True:
         hypothesis = _proposal(reply)
         if hypothesis is None:
@@ -287,38 +289,41 @@ async def _drive(
             if hypothesis is None:
                 return AgentStop()
 
-        attempt_id = tally.next()
         measured_tree = snapshot_surface(
             inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref
         )
-        leaf = inp.experiment_dir / attempt_id
-        config = ExecutionConfig(
-            policy_path=inp.worktree_path / "clo" / "policy.yaml",
-            trace_dir=inp.worktree_path / "clo" / "traces",
-            project_dir=inp.repo_path,
-            run_id=inp.run_id,
-            experiment_id=inp.experiment_id,
-            attempt_id=attempt_id,
-            experiment_dir=inp.experiment_dir,
-            output_dir=leaf,
-            env=inp.runner_env,
-        )
-        fresh = not leaf.exists()
-        try:
-            output = platform_call(
-                PlatformFailure, "runner", adapter.run, inp.worktree_path, inp.manifest, config
+        if failed_tree != measured_tree:
+            attempt_id = tally.next()
+            leaf = inp.experiment_dir / attempt_id
+            config = ExecutionConfig(
+                policy_path=inp.worktree_path / "clo" / "policy.yaml",
+                trace_dir=inp.worktree_path / "clo" / "traces",
+                project_dir=inp.repo_path,
+                run_id=inp.run_id,
+                experiment_id=inp.experiment_id,
+                attempt_id=attempt_id,
+                experiment_dir=inp.experiment_dir,
+                output_dir=leaf,
+                env=inp.runner_env,
             )
-        finally:
-            if fresh and leaf.exists():
-                inp.claimed.append(leaf)
-        if platform_call(PlatformFailure, "runner", adapter.has_comparable_output, output):
-            break
+            fresh = not leaf.exists()
+            try:
+                output = platform_call(
+                    PlatformFailure, "runner", adapter.run, inp.worktree_path, inp.manifest, config
+                )
+            finally:
+                if fresh and leaf.exists():
+                    inp.claimed.append(leaf)
+            if platform_call(PlatformFailure, "runner", adapter.has_comparable_output, output):
+                break
+            failed_tree, failure = measured_tree, None
         if tally.repairs >= repair_cap:
             return _abandon("repair_burnout", tally, attempts=tally.repairs)
         tally.repairs += 1
-        failure = platform_call(
-            PlatformFailure, "runner", adapter.describe_runner_output, output
-        )
+        if failure is None:
+            failure = platform_call(
+                PlatformFailure, "runner", adapter.describe_runner_output, output
+            )
         reply = await _send(conversation, release(RepairFeedback(runner_failure=failure)))
 
     evaluator_config = config.model_copy(update={"env": inp.evaluator_env})
