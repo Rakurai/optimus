@@ -1,13 +1,15 @@
 # Baseline evidence delivery
 
-**In progress** · [Story](../../docs/stories/baseline-evidence/story.md) · [Agreement](spec.md) · Base `1a11df3`
+[Story](../../docs/stories/baseline-evidence/story.md) · [Agreement](spec.md) · [Feature #160](https://github.com/Rakurai/optimus/issues/160)
 
-### 1. Reopen a halted baseline and retry safely
+## 1. Reopen a halted baseline and retry safely
 
-Authorized. Cover criteria 1–4 together. Retaining files alone would block a same-ID retry under the current fixed leaf. Reproduce the lost output with a failing evaluator and surface drift. Check an early failure, collision and interrupted retry. Preserve prior bytes and prove only a successful baseline enters history. Update the recovery contract alongside the behavior.
+[Slice #161](https://github.com/Rakurai/optimus/issues/161) covered criteria 1–4 together. Retention alone would have blocked the next attempt. The platform now records a successful exclusive claim before it executes. An explicit retry uses the next attempt without changing earlier files. Neither a directory nor a leftover checkout proves ownership.
 
-### 2. Verify the installed result
+[PR #165](https://github.com/Rakurai/optimus/pull/165) verified retention across evaluator failure, surface changes and interrupted retries. The tests check collisions and exact evidence on the successful baseline. An unusable primary still requires a new run ID.
 
-After the first slice, satisfy criterion 5 using a clean CLI installation and external adapter. Reject a stale package, verify output after checkout removal and compare the successful evidence reference against Git. Return the reviewed producer revision for the consumer check. Consumer verification uses the released revision and gates [comfy-opt #135](https://github.com/Rakurai/comfy-opt/issues/135), without requiring a consumer change to verify the producer.
+## 2. Verify the installed result
 
-Retain this plan beside the story in `docs/stories/baseline-evidence/` at completion.
+[Verification #166](https://github.com/Rakurai/optimus/issues/166) covers criterion 5. Check a clean CLI installation and a separate reference adapter against the feature revision. Verify output after checkout removal and compare the successful evidence reference against Git.
+
+The installed consumer check uses the released producer and gates [comfy-opt #135](https://github.com/Rakurai/comfy-opt/pull/135).
