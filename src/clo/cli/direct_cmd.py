@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from clo.adapters.base_adapter import PlatformFailure
+from clo.adapters.registry import AdapterLoadError, load_adapter
+from clo.cli.app import (
+    OutputFormat,
+    OutputOption,
+    PluginDirOption,
+    app,
+    get_plugin_dir,
+    output_error,
+    output_result,
+)
+from clo.core.directed import DirectedError, discover, reopen, review, run
+from clo.core.git_ops import GitError
+from clo.core.plugin_context import PluginError
+from clo.models.directed import DirectedReview, Iteration
+
+direct_app = typer.Typer(
+    name="direct", no_args_is_help=True, help="Review one exact change, then run it once."
+)
+app.add_typer(direct_app, name="direct")
+
+
+def render_review(doc: DirectedReview) -> str:
+    lines = [
+        f"Base: {doc.base.commit} (requested '{doc.base.requested}')",
+        f"Project head: {doc.project_head}",
+        f"Request: {json.dumps(doc.request, sort_keys=True)}",
+        "",
+        f"Actual change ({len(doc.difference.files)} file(s)):",
+        *(f"  {f.change} {f.path}" for f in doc.difference.files),
+        "",
+        doc.difference.diff,
+        "",
+        f"Protected files: {len(doc.protected)} outside the scope, each digest recorded",
+        "Allowed paths: " + (", ".join(doc.scope.allowed_paths) or "(none)"),
+        "Inputs:",
+        *(f"  {i.slot}: {i.path} sha256 {i.sha256}" for i in doc.inputs),
+        "Settings:",
+        *(f"  {name} = {value}" for name, value in sorted(doc.settings.items())),
+        "Seed: " + ", ".join(f"{k} {v}" for k, v in doc.seed.items()),
+        f"Expected work: {doc.expected_work.submissions} submission(s), "
+        f"{doc.expected_work.replicas} replica(s), {doc.expected_work.outputs} output(s)",
+        f"Candidate: {doc.candidate_digest}",
+        "",
+    ]
+    if doc.blockers:
+        lines.append("Blockers (this candidate cannot be authorized):")
+        lines.extend(f"  [{b.code}] {b.message}" for b in doc.blockers)
+    else:
+        lines.append("No blockers.")
+    lines.append("Nothing was submitted; the project was not changed.")
+    return "\n".join(lines)
+
+
+def render_iteration(doc: Iteration) -> str:
+    attempt = doc.attempts[-1]
+    banner = {
+        "succeeded": "SUCCEEDED",
+        "failed": "FAILED: the platform reported a failure; any partial output is kept",
+        "uncertain": "UNCERTAIN: the submission may have been accepted; it will not be resubmitted",
+        "not_submitted": "NOT SUBMITTED: nothing reached the platform",
+    }[doc.outcome]
+    lines = [
+        f"Outcome: {banner}",
+        f"Operation: {doc.operation_id}",
+        f"Iteration: {doc.iteration_id}",
+        f"Attempt: {attempt.attempt_id}",
+        f"Parent: {doc.parent.commit} (requested '{doc.parent.requested}')",
+        f"Request: {json.dumps(doc.requested, sort_keys=True)}",
+        f"Actual change: {len(doc.actual.files)} file(s)",
+        *(f"  {f.change} {f.path}" for f in doc.actual.files),
+        "Inputs:",
+        *(f"  {i.slot}: {i.path} sha256 {i.sha256}" for i in doc.inputs),
+        "Settings:",
+        *(f"  {name} = {value}" for name, value in sorted(doc.settings.items())),
+        "Seed: " + ", ".join(f"{k} {v}" for k, v in doc.seed.items()),
+        f"Submissions: {len(attempt.submissions)}",
+        *(f"  replica {s.replica}: {s.state} {s.reference or '(no reference)'}" for s in attempt.submissions),
+        "Files:",
+        *(f"  {f.path} sha256 {f.sha256 or '-'} {f.status}" for f in attempt.files),
+    ]
+    if attempt.detail:
+        lines.append(attempt.detail)
+    return "\n".join(lines)
+
+
+def _read_object(path: str, what: str) -> dict[str, object]:
+    try:
+        document = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as e:
+        raise ValueError(f"Cannot read the {what} file: {e}") from e
+    if not isinstance(document, dict):
+        raise ValueError(f"The {what} must be a JSON object")
+    return document
+
+
+@direct_app.command("review")
+def review_cmd(
+    base: Annotated[str, typer.Option("--base", help="Commit to start from, however old")],
+    request: Annotated[str, typer.Option("--request", help="JSON file describing the change")],
+    plugin_dir: PluginDirOption = "",
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Show the exact change a request makes on BASE and what executing it would do.
+
+    Nothing is submitted, and the checkout, refs and ignored files stay as they are.
+    """
+    project = Path(get_plugin_dir(plugin_dir))
+    try:
+        document = _read_object(request, "request")
+    except ValueError as e:
+        output_error("REQUEST_INVALID", str(e), output)
+        return
+    try:
+        result = review(project, base, document, load_adapter)
+    except (PluginError, DirectedError, PlatformFailure) as e:
+        output_error(e.code, e.message, output)
+        return
+    except AdapterLoadError as e:
+        output_error("ADAPTER_LOAD_FAILED", str(e), output)
+        return
+    except GitError as e:
+        output_error("GIT_FAILED", str(e), output)
+        return
+    if output == OutputFormat.json:
+        output_result(result, output)
+    else:
+        typer.echo(render_review(result))
+
+
+@direct_app.command("run")
+def run_cmd(
+    review_file: Annotated[str, typer.Option("--review", help="The review document to authorize")],
+    grant_file: Annotated[str, typer.Option("--grant", help="JSON file with the operator's grant")],
+    operation: Annotated[str, typer.Option("--operation", help="Identity of this operation")],
+    plugin_dir: PluginDirOption = "",
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Execute the reviewed change once if the grant allows exactly it.
+
+    Exit 0 means an iteration was returned; read its outcome, which may be failed or uncertain.
+    Repeating the same request recovers the retained iteration and submits nothing. Any refusal
+    exits 1 with nothing submitted. Search branches, the checkout and Main are untouched.
+    """
+    project = Path(get_plugin_dir(plugin_dir))
+    try:
+        review_doc = _read_object(review_file, "review")
+    except ValueError as e:
+        output_error("REVIEW_INVALID", str(e), output)
+        return
+    try:
+        grant_doc = _read_object(grant_file, "grant")
+    except ValueError as e:
+        output_error("GRANT_INVALID", str(e), output)
+        return
+    try:
+        result = run(project, review_doc, grant_doc, operation, load_adapter)
+    except (PluginError, DirectedError, PlatformFailure) as e:
+        output_error(e.code, e.message, output)
+        return
+    except AdapterLoadError as e:
+        output_error("ADAPTER_LOAD_FAILED", str(e), output)
+        return
+    except GitError as e:
+        output_error("GIT_FAILED", str(e), output)
+        return
+    if output == OutputFormat.json:
+        output_result(result, output)
+    else:
+        typer.echo(render_iteration(result))
+
+
+@direct_app.command("show")
+def show_cmd(
+    iteration: Annotated[str, typer.Option("--iteration", help="Stable identity of the iteration")],
+    plugin_dir: PluginDirOption = "",
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Read one retained iteration and check its files against their recorded digests.
+
+    Reads only refs already in the repository: nothing is fetched, submitted or written.
+    """
+    project = Path(get_plugin_dir(plugin_dir))
+    try:
+        result = reopen(project, iteration)
+    except DirectedError as e:
+        output_error(e.code, e.message, output)
+        return
+    except GitError as e:
+        output_error("GIT_FAILED", str(e), output)
+        return
+    if output == OutputFormat.json:
+        output_result(result, output)
+    else:
+        typer.echo(render_iteration(result))
+
+
+@direct_app.command("list")
+def list_cmd(
+    plugin_dir: PluginDirOption = "",
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """List retained iterations from local branches and already fetched remote-tracking refs."""
+    project = Path(get_plugin_dir(plugin_dir))
+    try:
+        found = discover(project)
+    except DirectedError as e:
+        output_error(e.code, e.message, output)
+        return
+    except GitError as e:
+        output_error("GIT_FAILED", str(e), output)
+        return
+    if output == OutputFormat.json:
+        output_result([s.model_dump(mode="json") for s in found], output)
+    elif not found:
+        typer.echo("No retained iterations.")
+    else:
+        for s in found:
+            typer.echo(f"{s.iteration_id} {s.outcome} operation {s.operation_id} parent {s.parent.commit}")

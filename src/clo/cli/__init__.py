@@ -1,4 +1,5 @@
 import clo.cli.apply_cmd
+import clo.cli.direct_cmd
 import clo.cli.evaluate_cmd
 import clo.cli.history_cmd
 import clo.cli.init_cmd

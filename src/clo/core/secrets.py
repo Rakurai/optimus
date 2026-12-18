@@ -115,6 +115,18 @@ def resolve_environments(manifest: Manifest, *, standalone: bool) -> RecipientEn
     )
 
 
+def runner_environment(manifest: Manifest) -> dict[str, str]:
+    """The runner's declared values alone, for an execution that starts no evaluator.
+
+    Raises :class:`SecretsError` when a required runner name is unset or empty.
+    """
+    s = manifest.secrets
+    missing = [n for n in s.required if not os.environ.get(n)]
+    if missing:
+        raise SecretsError(f"Missing required secrets: {', '.join(missing)}")
+    return _present([*s.required, *s.optional])
+
+
 def scaffold_environment(manifest: Manifest) -> dict[str, str]:
     """The declared values the scaffold probe receives; unset names are simply absent."""
     return _present(manifest.secrets.scaffold)
