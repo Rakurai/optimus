@@ -169,7 +169,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
             evaluator_path,
             ["--plugin-dir", str(plugin_dir), "--manifest", str(plugin_dir / "clo" / "manifest.json")],
             plugin_dir=plugin_dir,
-            env=config.evaluator_env,
+            env=config.env,
             stdin=output.stdout,
         )
         if result is None or result.returncode != 0:

@@ -34,6 +34,12 @@ RUNNER_STREAM_TRACE_LIMIT = 500
 class OutputClaimError(FileExistsError):
     """The output leaf of an execution was already claimed; nothing was changed."""
 
+    code = "OUTPUT_CLAIMED"
+
+    @property
+    def message(self) -> str:
+        return str(self)
+
 
 def claim_output_leaf(config: ExecutionConfig) -> Path | None:
     """Claim the fresh output leaf ``config.output_dir``; ``None`` when there is none (standalone).

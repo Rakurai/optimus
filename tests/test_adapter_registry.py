@@ -155,8 +155,8 @@ class TestBasePlatformAdapter:
     def _make_minimal(self) -> type[BasePlatformAdapter]:
         class _MinimalAdapter(BasePlatformAdapter):
             def scaffold_check(
-        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
-    ) -> list[ValidationError]:
+                self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
+            ) -> list[ValidationError]:
                 return []
 
             def run(

@@ -2,9 +2,9 @@
 
 A plugin declares names in ``manifest.secrets``; this module checks the declarations without
 reading any value (:func:`check_declarations`) and then resolves one environment for each
-recipient (:func:`resolve_environments`, :func:`scaffold_environment`). A name has one owner, so a
-value reaches exactly the recipient that declared it. A declaration of an optimizer credential is
-rejected, so one is never forwarded. The adapter adds only the ordinary runtime variables.
+recipient (:func:`resolve_environments`, :func:`scaffold_environment`). A value reaches only the
+recipient that declared it, and a declaration of an optimizer credential is rejected, so one is
+never forwarded. The adapter adds only the ordinary runtime variables.
 """
 
 from __future__ import annotations
@@ -18,8 +18,10 @@ from clo.models.manifest import Manifest
 from clo.models.policy import OptimizerConfig
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_OPTIMIZER_CREDENTIALS = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"})
-"""Names the optimizer's endpoint uses, whatever ``optimizer.api_key_env`` says."""
+_SDK_AUTH = frozenset(
+    {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK"}
+)
+"""Variables the optimizer's SDK conversation authenticates with, whatever the policy says."""
 
 
 class SecretsError(Exception):
@@ -34,7 +36,7 @@ class DeclarationError(PluginError):
 
 @dataclass(frozen=True)
 class RecipientEnvironments:
-    """The declared values each recipient receives, on top of :func:`runtime_environment`."""
+    """The declared values each recipient receives, on top of the ordinary runtime variables."""
 
     runner: dict[str, str]
     evaluator: dict[str, str]
@@ -43,56 +45,59 @@ class RecipientEnvironments:
 def check_declarations(manifest: Manifest, optimizer: OptimizerConfig | None = None) -> None:
     """Reject malformed or conflicting declarations; resolves no value.
 
-    Raises :class:`DeclarationError` naming every problem: an invalid name, a name repeated within
-    a list, a name owned by more than one recipient (including the same name required and
-    optional), or a name that is an optimizer credential.
+    ``optimizer`` adds the policy's configured credential name to the SDK's own. Raises
+    :class:`DeclarationError` naming every problem: an invalid name, a name repeated for one
+    recipient (including the same name required and optional), a name declared for different
+    recipients (the scaffold probe may share a runner name), or an optimizer credential.
     """
-    secrets = manifest.secrets
-    owners = {
-        "required": secrets.required,
-        "optional": secrets.optional,
-        "evaluator": secrets.evaluator,
-        "standalone_run_id": [secrets.standalone_run_id] if secrets.standalone_run_id else [],
+    s = manifest.secrets
+    recipients = {
+        "runner": [*s.required, *s.optional],
+        "scaffold": s.scaffold,
+        "evaluator": [*s.evaluator.required, *s.evaluator.optional],
+        "standalone_run_id": [s.standalone_run_id] if s.standalone_run_id else [],
     }
-    forbidden = _OPTIMIZER_CREDENTIALS | {(optimizer or OptimizerConfig()).api_key_env}
+    forbidden = _SDK_AUTH | ({optimizer.api_key_env} if optimizer else set())
     problems: list[str] = []
-    seen: dict[str, str] = {}
-    for owner, names in owners.items():
+    owner_of: dict[str, str] = {}
+    for recipient, names in recipients.items():
         for name in names:
+            first = owner_of.setdefault(name, recipient)
             if not _NAME.match(name):
-                problems.append(f"{owner}: {name!r} is not a valid environment variable name")
+                problems.append(f"{recipient}: {name!r} is not a valid environment variable name")
             elif name in forbidden:
-                problems.append(f"{owner}: {name} is the optimizer's credential")
-            elif name in seen:
-                where = owner if seen[name] == owner else f"{seen[name]} and {owner}"
-                problems.append(f"{name} is declared in {where}; a name has one owner")
-            else:
-                seen[name] = owner
+                problems.append(f"{recipient}: {name} is the optimizer's credential")
+            elif first == recipient and names.count(name) > 1:
+                problems.append(f"{recipient}: {name} is declared twice")
+            elif first != recipient and {first, recipient} != {"runner", "scaffold"}:
+                problems.append(f"{name} is declared for {first} and {recipient}")
     if problems:
-        raise DeclarationError(problems)
+        raise DeclarationError(sorted(set(problems)))
+
+
+def _present(names: list[str]) -> dict[str, str]:
+    return {n: os.environ[n] for n in names if n in os.environ}
 
 
 def resolve_environments(manifest: Manifest, *, standalone: bool) -> RecipientEnvironments:
     """Read the declared values from the process environment, one set per launching recipient.
 
-    The runner gets ``required`` and ``optional`` (and, standalone only, the declared run ID
-    variable); the evaluator gets only its own. Raises :class:`SecretsError` when a required name
-    is unset.
+    The runner gets its ``required`` and ``optional`` names and, standalone only, the declared run
+    ID variable; the evaluator gets its own. Raises :class:`SecretsError` when a required name of
+    either is unset; an empty value is a value.
     """
-    secrets = manifest.secrets
-    missing = [n for n in secrets.required if n not in os.environ]
+    s = manifest.secrets
+    missing = [n for n in (*s.required, *s.evaluator.required) if n not in os.environ]
     if missing:
         raise SecretsError(f"Missing required secrets: {', '.join(missing)}")
-    shared = {n: os.environ[n] for n in (*secrets.required, *secrets.optional) if n in os.environ}
-    runner = dict(shared)
-    run_id = secrets.standalone_run_id
-    if standalone and run_id and run_id in os.environ:
-        runner[run_id] = os.environ[run_id]
-    evaluator = {n: os.environ[n] for n in secrets.evaluator if n in os.environ}
-    return RecipientEnvironments(runner=runner, evaluator=evaluator)
+    runner = _present([*s.required, *s.optional])
+    if standalone and s.standalone_run_id:
+        runner |= _present([s.standalone_run_id])
+    return RecipientEnvironments(
+        runner=runner, evaluator=_present([*s.evaluator.required, *s.evaluator.optional])
+    )
 
 
 def scaffold_environment(manifest: Manifest) -> dict[str, str]:
     """The declared values the scaffold probe receives; unset names are simply absent."""
-    shared = (*manifest.secrets.required, *manifest.secrets.optional)
-    return {n: os.environ[n] for n in shared if n in os.environ}
+    return _present(manifest.secrets.scaffold)

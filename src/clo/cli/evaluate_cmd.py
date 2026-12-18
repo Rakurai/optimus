@@ -55,8 +55,9 @@ def evaluate(
         trace_dir=ctx.paths.trace_dir,
         project_dir=base,
         env=environments.runner,
-        evaluator_env=environments.evaluator,
     )
     runner_output = adapter.run(base, ctx.manifest, config)
-    result = adapter.evaluate(runner_output, base, ctx.manifest, config)
+    result = adapter.evaluate(
+        runner_output, base, ctx.manifest, config.model_copy(update={"env": environments.evaluator})
+    )
     output_result(result, output)

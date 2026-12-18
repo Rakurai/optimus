@@ -56,6 +56,8 @@ class IterationInput:
     """Stable evidence directory of the experiment; each execution claims a leaf inside it."""
     runner_env: dict[str, str] = field(default_factory=dict)
     evaluator_env: dict[str, str] = field(default_factory=dict)
+    claimed: list[Path] = field(default_factory=list)
+    """Output leaves this iteration created, so an abandoned iteration removes only those."""
     history: list[ExperimentRecord] = field(default_factory=list)
 
 
@@ -264,6 +266,7 @@ async def _drive(
                 return AgentStop()
 
         attempt_id = executions.next()
+        leaf = inp.experiment_dir / attempt_id
         config = ExecutionConfig(
             policy_path=inp.worktree_path / "clo" / "policy.yaml",
             trace_dir=inp.worktree_path / "clo" / "traces",
@@ -272,11 +275,15 @@ async def _drive(
             experiment_id=inp.experiment_id,
             attempt_id=attempt_id,
             experiment_dir=inp.experiment_dir,
-            output_dir=inp.experiment_dir / attempt_id,
+            output_dir=leaf,
             env=inp.runner_env,
-            evaluator_env=inp.evaluator_env,
         )
-        output = adapter.run(inp.worktree_path, inp.manifest, config)
+        fresh = not leaf.exists()
+        try:
+            output = adapter.run(inp.worktree_path, inp.manifest, config)
+        finally:
+            if fresh and leaf.exists():
+                inp.claimed.append(leaf)
         if adapter.has_comparable_output(output):
             break
         if repairs >= repair_cap:
@@ -285,7 +292,8 @@ async def _drive(
         failure = adapter.describe_runner_output(output)
         reply = await _send(conversation, release(RepairFeedback(runner_failure=failure)))
 
-    result = adapter.evaluate(output, inp.worktree_path, inp.manifest, config)
+    evaluator_config = config.model_copy(update={"env": inp.evaluator_env})
+    result = adapter.evaluate(output, inp.worktree_path, inp.manifest, evaluator_config)
     tree = snapshot_surface(inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref)
     lesson_reply = await _send(
         conversation,

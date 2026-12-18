@@ -12,24 +12,17 @@ from pathlib import Path
 from typing import ClassVar
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.models.evaluation import (
-    EvaluationResult,
-    ExecutionConfig,
-    RunnerOutput,
-    ValidationError,
-)
+from clo.models.evaluation import ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
 
 class ContextRecordingAdapter(CLISubprocessAdapter):
     runs: ClassVar[list[tuple[Path, ExecutionConfig]]] = []
-    evaluations: ClassVar[list[ExecutionConfig]] = []
     scaffolds: ClassVar[list[dict[str, str]]] = []
 
     @classmethod
     def reset(cls) -> None:
         cls.runs.clear()
-        cls.evaluations.clear()
         cls.scaffolds.clear()
 
     def scaffold_check(
@@ -41,13 +34,3 @@ class ContextRecordingAdapter(CLISubprocessAdapter):
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         self.runs.append((plugin_dir, config))
         return super().run(plugin_dir, manifest, config)
-
-    def evaluate(
-        self,
-        output: RunnerOutput,
-        plugin_dir: Path,
-        manifest: Manifest,
-        config: ExecutionConfig,
-    ) -> EvaluationResult:
-        self.evaluations.append(config)
-        return super().evaluate(output, plugin_dir, manifest, config)

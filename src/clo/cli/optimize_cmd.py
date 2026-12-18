@@ -4,6 +4,7 @@ from pathlib import Path
 
 import typer
 
+from clo.adapters.base_adapter import OutputClaimError
 from clo.cli.app import (
     OutputFormat,
     OutputOption,
@@ -81,7 +82,7 @@ def optimize_cmd(
     except DirtySurfaceError as e:
         output_error("DIRTY_SURFACE", str(e), output, {"paths": e.paths})
         return
-    except EndpointError as e:
+    except (EndpointError, OutputClaimError) as e:
         output_error(e.code, e.message, output)
         return
     except KeyboardInterrupt:

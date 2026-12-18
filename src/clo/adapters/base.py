@@ -40,9 +40,9 @@ class PlatformAdapter(Protocol):
     ) -> list[ValidationError]:
         """Static plugin-scaffold check (file existence, basic shape).
 
-        ``env`` holds the shared names the manifest declares (``secrets.required`` and
-        ``optional``) that are set, for a platform that probes its endpoint. Nothing else of the
-        caller's environment is passed; an unset name is absent, never a failure.
+        ``env`` holds the names the manifest lists under ``secrets.scaffold`` that are set, for a
+        platform that probes its endpoint. Nothing else of the caller's environment is passed; an
+        unset name is absent, never a failure.
 
         Run by the ``clo scaffold-check`` CLI subcommand on a plugin directory
         before any optimization run, and at run start. Distinct from the
@@ -98,6 +98,6 @@ class PlatformAdapter(Protocol):
     def evaluate(
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
     ) -> EvaluationResult:
-        """Score ``output``. ``config`` is the context of the execution that produced it;
-        ``config.evaluator_env`` is what the evaluator receives."""
+        """Score ``output``. ``config`` is the context of the execution that produced it, with
+        ``env`` holding what the evaluator declared."""
         ...
