@@ -417,8 +417,10 @@ adapter). Everything else under `clo/` is an adapter convention.
 unconditionally and passes into `adapter.run()` via `ExecutionConfig` —
 adapters inherit these whether they want to or not:
 
-- `policy_path = <worktree>/clo/policy.yaml` — the policy file location is
-  framework-driven (`core/iteration.py`), not adapter-derived; in a run
+- `policy_path` — a copy of the run's selected policy inside the execution
+  checkout (`<worktree>/clo/policy.yaml`; the baseline gets a temporary
+  snapshot of the same bytes). The location is framework-driven
+  (`core/iteration.py`), not adapter-derived; in a run
   started with `--policy` it holds that file's snapshot. Adapters
   that scaffold their own plugin layout MUST keep `policy.yaml` at this
   path. If a future external adapter wants policy elsewhere, this becomes
