@@ -19,11 +19,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from clo.adapters.base_adapter import claim_output_leaf
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from tests.git_helpers import add_and_commit, init_repo
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunResult
 from clo.models.evaluation import ExecutionConfig
+from tests.git_helpers import add_and_commit, init_repo
 
 SURFACE_DIR = "surfaces"
 BASELINE_SCORE = 0.55
@@ -368,5 +369,16 @@ def leave_killed_attempt(plugin: Plugin, run_id: str, experiment_id: str) -> Non
     git("worktree", "add", "--detach", str(worktree), branch, cwd=plugin.repo)
     steps(3)(worktree)
     output = plugin.repo / "clo" / "output" / run_id / experiment_id
-    output.mkdir(parents=True)
-    (output / "result.bin").write_bytes(b"partial")
+    leaf = claim_output_leaf(
+        ExecutionConfig(
+            policy_path=worktree / "clo" / "policy.yaml",
+            trace_dir=worktree / "clo" / "traces",
+            run_id=run_id,
+            experiment_id=experiment_id,
+            attempt_id="attempt-001",
+            experiment_dir=output,
+            output_dir=output / "attempt-001",
+        )
+    )
+    assert leaf is not None
+    (leaf / "result.bin").write_bytes(b"partial")
