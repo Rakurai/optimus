@@ -42,6 +42,7 @@ __all__ = [
     "generate_run_id",
     "get_branch_tip",
     "get_commit_diff",
+    "get_comparison_diff",
     "get_diff_stat",
     "get_diff_text",
     "get_experiment_log",
@@ -366,6 +367,28 @@ def get_commit_diff(sha: str, *, cwd: Path) -> str:
         return str(repo.git.show("--format=", "--patch", sha))
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
+
+
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def get_comparison_diff(parent: str, commit: str, *, cwd: Path) -> tuple[list[str], str] | None:
+    """Return ``(changed paths, patch)`` from the recorded comparison commit to ``commit``.
+
+    ``parent`` must be a full commit id that exists in this repository; anything else, or a
+    ``commit`` that is not present, gives ``None`` rather than a diff against a guessed revision.
+    """
+    if not _FULL_SHA.fullmatch(parent) or resolve_commit(parent, cwd=cwd) != parent:
+        return None
+    if not _FULL_SHA.fullmatch(commit) or resolve_commit(commit, cwd=cwd) != commit:
+        return None
+    repo = _repo(cwd)
+    try:
+        names = str(repo.git.diff("--name-only", "-z", parent, commit, strip_newline_in_stdout=False))
+        patch = str(repo.git.diff(parent, commit))
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    return [n for n in names.split("\0") if n], patch.rstrip("\n")
 
 
 def generate_run_id() -> str:
