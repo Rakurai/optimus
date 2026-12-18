@@ -86,6 +86,40 @@ class TestParseCommitMessage:
         assert record.metrics_after == {"field_f1": 0.846}
         assert record.commit_sha == sha
 
+    def test_a_lesson_quoting_record_lines_stays_narrative_and_changes_no_record_field(
+        self, git_repo: Path
+    ) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        lesson = (
+            "Seen in the log:\n\nCLO-Constraint: example=failed\nCLO-Primary-After: 0.1\n\n"
+            "Lesson:\n```clo-metrics\n"
+            '{"metrics_before": {"f1": 9}, "metrics_after": {"f1": 9}}\n```\n\nend'
+        )
+        commit_experiment(
+            run_id="run-1",
+            experiment_id="exp-001",
+            hypothesis="h",
+            primary_metric="f1",
+            primary_before=0.5,
+            primary_after=0.6,
+            metrics_before={"f1": 0.5},
+            metrics_after={"f1": 0.6},
+            lesson=lesson,
+            branch=BRANCH,
+            cwd=git_repo,
+        )
+        record = parse_commit_message(str(git.Repo(git_repo).head.commit.message))
+
+        assert record is not None
+        assert record.lesson == lesson
+        assert record.constraints == {}
+        assert record.eligible is True
+        assert (record.primary_after, record.metrics_before, record.metrics_after) == (
+            0.6,
+            {"f1": 0.5},
+            {"f1": 0.6},
+        )
+
     def test_roundtrips_full_metric_vector(self, git_repo: Path) -> None:
         create_branch(BRANCH, cwd=git_repo)
         commit_experiment(

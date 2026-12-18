@@ -50,8 +50,7 @@ def history(
                     f"measured parent {measured_parent_text(r, short=True)} — {format_detail(r)}"
                 )
                 continue
-            marker = "+" if r.outcome == "success" else "-"
             typer.echo(
-                f"[{marker}] {r.experiment_id}: {r.hypothesis} ({r.primary_metric}: {r.primary_before} → {r.primary_after})"
+                f"[+] {r.experiment_id}: {r.hypothesis} ({r.primary_metric}: {r.primary_before} → {r.primary_after})"
                 f"{constraints_suffix(r.constraints)}"
             )

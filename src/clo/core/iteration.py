@@ -17,6 +17,7 @@ from clo.adapters.base_adapter import PlatformFailure, evaluate_checked, platfor
 from clo.core.audit import AuditLog
 from clo.core.conversation import Conversation, TurnFailed, open_conversation
 from clo.core.endpoint import Endpoint
+from clo.core.experiment_history import Comparison
 from clo.core.git_ops import get_diff_stat, get_diff_text, snapshot_surface
 from clo.core.proposer_precheck import (
     check_surface_compliance,
@@ -34,7 +35,7 @@ from clo.core.release import (
     release,
 )
 from clo.models.conversation import CheckContext, CheckObjection, TurnReply
-from clo.models.evaluation import ConstraintStatus, EvaluationResult, ExecutionConfig
+from clo.models.evaluation import EvaluationResult, ExecutionConfig
 from clo.models.experiment import AbandonReason, ExperimentRecord, primary_problem
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
@@ -49,7 +50,8 @@ class IterationInput:
     manifest: Manifest
     policy: Policy
     adapter: PlatformAdapter
-    baseline_eval: EvaluationResult
+    comparison: Comparison
+    """The measurement the experiment starts from and is compared with."""
     run_id: str
     experiment_id: str
     baseline_ref: str
@@ -73,6 +75,8 @@ class SuccessEvalOutput:
     """The surface tree that entered the measured execution; the commit boundary compares it."""
     attempt_id: str
     """The attempt whose output earned the score."""
+    check_retries: int = 0
+    repairs: int = 0
 
 
 @dataclass(frozen=True)
@@ -80,14 +84,20 @@ class AbandonSignal:
     """Terminal of an iteration whose conversation could not produce an acceptable candidate.
 
     ``attempts`` counts the Check attempts or repairs that ran out; it is ``0`` for a malformed
-    reply or a measurement with no usable primary. A broken evaluator is not an abandonment:
-    :class:`~clo.adapters.base_adapter.PlatformFailure` propagates to the run loop, which halts.
+    reply or a measurement with no usable primary. ``check_retries`` and ``repairs`` count the
+    feedback rounds that actually ran before the abandonment, whatever its reason. A broken
+    evaluator is not an abandonment: :class:`~clo.adapters.base_adapter.PlatformFailure`
+    propagates to the run loop, which halts.
     """
 
     reason: AbandonReason
     attempts: int = 0
     attempt_id: str | None = None
     """The last attempt that executed, if any."""
+    check_retries: int = 0
+    repairs: int = 0
+    evidence_ref: str | None = None
+    """The evidence reference the evaluator supplied for the last attempt, if any."""
 
 
 IterationTerminal = SuccessEvalOutput | AbandonSignal
@@ -98,11 +108,17 @@ class AgentStop:
     """The conversation chose to stop: no further change is worth trying."""
 
 
-class _Executions:
-    """The executions of one experiment: each actual run gets the next attempt identity."""
+class _Tally:
+    """What actually happened in one experiment: executions, feedback rounds and evidence.
+
+    Each actual run gets the next attempt identity. Check retries are counted across repairs.
+    """
 
     def __init__(self) -> None:
         self.count = 0
+        self.check_retries = 0
+        self.repairs = 0
+        self.evidence_ref: str | None = None
 
     def next(self) -> str:
         self.count += 1
@@ -144,16 +160,6 @@ def _proposal(reply: TurnReply) -> str | None:
     return reply.hypothesis
 
 
-def _parent(
-    inp: IterationInput,
-) -> tuple[dict[str, float], dict[str, ConstraintStatus]]:
-    """Metrics and constraints of the measured parent the iteration starts from."""
-    for record in inp.history:
-        if record.commit_sha and record.commit_sha == inp.baseline_ref:
-            return record.metrics_after, record.constraints
-    return inp.baseline_eval.aggregate_metrics, dict(inp.baseline_eval.constraints)
-
-
 def _prior(record: ExperimentRecord) -> PriorExperiment:
     return PriorExperiment(
         hypothesis=record.hypothesis,
@@ -165,7 +171,6 @@ def _prior(record: ExperimentRecord) -> PriorExperiment:
 
 
 def _opening(inp: IterationInput, adapter: PlatformAdapter) -> OpeningFeedback:
-    metrics, constraints = _parent(inp)
     surface = [
         SurfaceItem(id=s.id, kind=s.kind, path=s.path, description=s.description)
         for s in resolve_effective_surface(inp.manifest, inp.policy)
@@ -173,10 +178,10 @@ def _opening(inp: IterationInput, adapter: PlatformAdapter) -> OpeningFeedback:
     return OpeningFeedback(
         primary_metric=inp.policy.objective.primary_metric,
         direction=inp.policy.objective.direction.value,
-        constraint_names=list(constraints),
+        constraint_names=list(inp.comparison.constraints),
         surface=surface,
-        parent_metrics=metrics,
-        parent_constraints=constraints,
+        parent_metrics=inp.comparison.metrics,
+        parent_constraints=inp.comparison.constraints,
         prior_experiments=[_prior(r) for r in inp.history],
         prompt_fragment=adapter.prompt_fragment(),
     )
@@ -214,13 +219,24 @@ def _check_stage(
     return list(adapter.check(diff, context))
 
 
+def _abandon(reason: AbandonReason, tally: _Tally, *, attempts: int = 0) -> AbandonSignal:
+    return AbandonSignal(
+        reason,
+        attempts=attempts,
+        attempt_id=tally.last,
+        check_retries=tally.check_retries,
+        repairs=tally.repairs,
+        evidence_ref=tally.evidence_ref,
+    )
+
+
 async def run_conversation_iteration(
     inp: IterationInput, *, endpoint: Endpoint, audit: AuditLog
 ) -> IterationTerminal | AgentStop:
     """Run one iteration as one conversation on the candidate worktree ``inp.worktree_path``."""
     adapter = inp.adapter
     stop = inp.policy.stop_conditions
-    executions = _Executions()
+    tally = _Tally()
     async with open_conversation(
         inp.worktree_path,
         endpoint=endpoint,
@@ -236,10 +252,10 @@ async def run_conversation_iteration(
                 adapter,
                 stop.check_retry_cap,
                 stop.repair_attempts_cap,
-                executions,
+                tally,
             )
         except _Malformed as exc:
-            return AbandonSignal(reason=exc.reason, attempt_id=executions.last)
+            return _abandon(exc.reason, tally)
 
 
 async def _drive(
@@ -248,11 +264,10 @@ async def _drive(
     adapter: PlatformAdapter,
     check_cap: int,
     repair_cap: int,
-    executions: _Executions,
+    tally: _Tally,
 ) -> IterationTerminal | AgentStop:
     reply = await _send(conversation, release(_opening(inp, adapter)))
     attempt = 0
-    repairs = 0
     while True:
         hypothesis = _proposal(reply)
         if hypothesis is None:
@@ -264,16 +279,15 @@ async def _drive(
             if not objections:
                 break
             if checks >= check_cap:
-                return AbandonSignal(
-                    "check_burnout", attempts=checks + 1, attempt_id=executions.last
-                )
+                return _abandon("check_burnout", tally, attempts=checks + 1)
             checks += 1
+            tally.check_retries += 1
             reply = await _send(conversation, release(CheckFeedback(objections=objections)))
             hypothesis = _proposal(reply)
             if hypothesis is None:
                 return AgentStop()
 
-        attempt_id = executions.next()
+        attempt_id = tally.next()
         measured_tree = snapshot_surface(
             inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref
         )
@@ -299,9 +313,9 @@ async def _drive(
                 inp.claimed.append(leaf)
         if platform_call(PlatformFailure, "runner", adapter.has_comparable_output, output):
             break
-        if repairs >= repair_cap:
-            return AbandonSignal("repair_burnout", attempts=repairs, attempt_id=attempt_id)
-        repairs += 1
+        if tally.repairs >= repair_cap:
+            return _abandon("repair_burnout", tally, attempts=tally.repairs)
+        tally.repairs += 1
         failure = platform_call(
             PlatformFailure, "runner", adapter.describe_runner_output, output
         )
@@ -309,9 +323,10 @@ async def _drive(
 
     evaluator_config = config.model_copy(update={"env": inp.evaluator_env})
     result = evaluate_checked(adapter, output, inp.worktree_path, inp.manifest, evaluator_config)
+    tally.evidence_ref = result.evidence_ref
     unusable = primary_problem(result, inp.policy.objective.primary_metric)
     if unusable is not None:
-        return AbandonSignal(unusable, attempt_id=attempt_id)
+        return _abandon(unusable, tally)
     lesson_reply = await _send(
         conversation,
         release(
@@ -331,4 +346,6 @@ async def _drive(
         evaluation_result=result,
         surface_tree=measured_tree,
         attempt_id=attempt_id,
+        check_retries=tally.check_retries,
+        repairs=tally.repairs,
     )

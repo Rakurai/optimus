@@ -418,6 +418,12 @@ def _constraint_trailers(constraints: Mapping[str, str] | None, evidence_ref: st
     return lines
 
 
+def _count_trailers(check_retries: int | None, repairs: int | None) -> list[str]:
+    """The ``CLO-Check-Retries`` and ``CLO-Repairs`` trailers for each count that is known."""
+    counts = {"CLO-Check-Retries": check_retries, "CLO-Repairs": repairs}
+    return [f"{name}: {count}" for name, count in counts.items() if count is not None]
+
+
 def commit_baseline(
     *,
     run_id: str,
@@ -482,6 +488,9 @@ def commit_experiment(
     primary_after: float | None,
     metrics_before: dict[str, float] | None = None,
     metrics_after: dict[str, float] | None = None,
+    measured_parent: str | None = None,
+    check_retries: int | None = None,
+    repairs: int | None = None,
     constraints: Mapping[str, str] | None = None,
     evidence_ref: str | None = None,
     lesson: str = "",
@@ -490,11 +499,14 @@ def commit_experiment(
     tree: str | None = None,
     cwd: Path,
 ) -> str:
-    """Record a successful experiment on ``branch`` and return the new commit sha.
+    """Record a measured experiment on ``branch`` and return the new commit sha.
 
-    ``tree`` is the evaluated surface tree; omit it for a marker commit that keeps the tip's tree.
+    ``measured_parent``, ``primary_before`` and ``metrics_before`` describe the one measurement the
+    experiment was compared with. ``tree`` is the evaluated surface tree; omit it for a marker
+    commit that keeps the tip's tree. Narrative sections are written only when supplied.
     """
-    subject = f"clo-exp: {hypothesis[:60]}"
+    first_line = hypothesis.splitlines()[0] if hypothesis.strip() else ""
+    subject = f"clo-exp: {first_line[:60]}"
 
     result_lines = []
     if metrics_before and metrics_after:
@@ -509,20 +521,23 @@ def commit_experiment(
     primary_after_str = str(primary_after) if primary_after is not None else "N/A"
     primary_before_str = str(primary_before) if primary_before is not None else "N/A"
 
-    body_parts = [
-        f"Hypothesis:\n{hypothesis}",
-        "Result:\n" + ("\n".join(result_lines) if result_lines else "No metrics."),
-    ]
+    body_parts = []
+    if hypothesis.strip():
+        body_parts.append(f"Hypothesis:\n{hypothesis}")
+    if result_lines:
+        body_parts.append("Result:\n" + "\n".join(result_lines))
     if lesson:
         body_parts.append(f"Lesson:\n{lesson}")
 
     trailer_lines = [
         f"CLO-Run: {run_id}",
         f"CLO-Experiment: {experiment_id}",
-        "CLO-Outcome: success",
+        "CLO-Outcome: measured",
         f"CLO-Primary-Metric: {primary_metric}",
         f"CLO-Primary-Before: {primary_before_str}",
         f"CLO-Primary-After: {primary_after_str}",
+        *([f"CLO-Measured-Parent: {measured_parent}"] if measured_parent else []),
+        *_count_trailers(check_retries, repairs),
         *_constraint_trailers(constraints, evidence_ref),
         f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
@@ -530,13 +545,11 @@ def commit_experiment(
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
     trailers = "\n".join(trailer_lines)
 
-    # The fenced metrics block lives past the trailers; trailers reset the
-    # parser's section state, so the block never pollutes the prose sections.
+    # The fenced metrics block follows the trailers, which end the narrative, so the block is
+    # never read as prose.
     metrics_block = write_metrics_envelope(metrics_before, metrics_after)
 
-    message = (
-        f"{subject}\n\n" + "\n\n".join(body_parts) + "\n\n" + trailers + "\n\n" + metrics_block
-    )
+    message = "\n\n".join([subject, *body_parts, trailers, metrics_block])
     return _commit_on_branch(message=message, branch=branch, tree=tree, cwd=cwd)
 
 
@@ -546,19 +559,24 @@ def commit_abandoned(
     experiment_id: str,
     reason: str,
     attempts: int = 0,
+    check_retries: int | None = None,
+    repairs: int | None = None,
     measured_parent: str | None = None,
     primary_metric: str = "",
     primary_before: float | None = None,
+    evidence_ref: str | None = None,
     output_subpath: str = "",
     branch: str,
     cwd: Path,
 ) -> str:
     """Empty marker commit for an abandoned iteration; it keeps the tip's tree.
 
-    The trailers carry the outcome, the ``reason`` and, when an attempt budget ran out, the
-    ``attempts`` made. ``CLO-Output-Dir`` (when set) lets tooling locate iteration artifacts after
-    the worktree is torn down. ``CLO-Measured-Parent``, ``CLO-Primary-Metric`` and
-    ``CLO-Primary-Before`` record the measured parent. No model output is committed.
+    The trailers carry the outcome, the ``reason``, the ``attempts`` that ran out and the Check
+    retries and repairs that actually ran. ``CLO-Output-Dir`` (when set) lets tooling locate
+    iteration artifacts after the worktree is torn down. ``CLO-Measured-Parent``,
+    ``CLO-Primary-Metric`` and ``CLO-Primary-Before`` record the comparison measurement, and
+    ``CLO-Evidence`` the evidence reference when the evaluator supplied one. No model output is
+    committed.
     """
     trailer_lines = [
         f"CLO-Run: {run_id}",
@@ -569,12 +587,14 @@ def commit_abandoned(
     ]
     if attempts:
         trailer_lines.append(f"CLO-Attempts: {attempts}")
+    trailer_lines.extend(_count_trailers(check_retries, repairs))
     if measured_parent:
         trailer_lines.append(f"CLO-Measured-Parent: {measured_parent}")
     if primary_metric:
         trailer_lines.append(f"CLO-Primary-Metric: {primary_metric}")
         before = "N/A" if primary_before is None else str(primary_before)
         trailer_lines.append(f"CLO-Primary-Before: {before}")
+    trailer_lines.extend(_constraint_trailers(None, evidence_ref))
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
     message = f"clo-abandoned: {experiment_id} ({reason})\n\n" + "\n".join(trailer_lines)

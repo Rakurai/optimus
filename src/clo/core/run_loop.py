@@ -20,11 +20,12 @@ from clo.core.endpoint import Endpoint, choose_endpoint
 from clo.core.experiment_history import (
     derive_baseline,
     derive_best_experiment,
-    derive_measured_parent,
+    derive_comparison,
     derive_stall_count,
 )
 from clo.core.git_ops import (
     DirtySurfaceError,
+    GitError,
     baseline_worktree_name,
     branch_exists,
     cleanup_orphaned_worktrees,
@@ -35,7 +36,6 @@ from clo.core.git_ops import (
     discard_run_worktrees,
     experiment_branch_name,
     generate_run_id,
-    get_branch_tip,
     get_experiment_log,
     get_head_sha,
     get_raw_experiment_commits,
@@ -121,7 +121,8 @@ def build_record(
     """Construct an :class:`ExperimentRecord` from an iteration terminal.
 
     Pure function: no git I/O, no commit. The caller stamps ``commit_sha`` and ``output_subpath``
-    after committing.
+    after committing. ``measured_parent``, ``primary_before`` and ``baseline_metrics`` are the
+    revision, score and complete vector of the one measurement the experiment is compared with.
     """
     if isinstance(terminal, AbandonSignal):
         return ExperimentRecord(
@@ -130,15 +131,18 @@ def build_record(
             outcome="abandoned",
             abandon_reason=terminal.reason,
             abandon_attempts=terminal.attempts,
+            check_retries=terminal.check_retries,
+            repairs=terminal.repairs,
             measured_parent=measured_parent,
             primary_metric=primary_metric,
             primary_before=primary_before,
+            evidence_ref=terminal.evidence_ref,
         )
     metrics = terminal.evaluation_result.aggregate_metrics
     return ExperimentRecord(
         run_id=run_id,
         experiment_id=experiment_id,
-        outcome="success",
+        outcome="measured",
         hypothesis=terminal.hypothesis,
         lesson=terminal.lesson,
         primary_metric=primary_metric,
@@ -146,6 +150,9 @@ def build_record(
         primary_after=metrics.get(primary_metric),
         metrics_before=baseline_metrics,
         metrics_after=metrics,
+        check_retries=terminal.check_retries,
+        repairs=terminal.repairs,
+        measured_parent=measured_parent,
         constraints=dict(terminal.evaluation_result.constraints),
         evidence_ref=terminal.evaluation_result.evidence_ref,
     )
@@ -185,7 +192,7 @@ def _resolve_baseline(
     branch: str,
     environments: RecipientEnvironments,
     progress: ProgressEmitter,
-) -> tuple[BaselineRecord | None, EvaluationResult] | RunResult:
+) -> BaselineRecord | RunResult:
     """Read the run branch's baseline record, or measure and record it on a new branch.
 
     Returns an aborted :class:`RunResult` when the branch has no baseline
@@ -210,11 +217,7 @@ def _resolve_baseline(
                     "it cannot be continued. Use a new run id."
                 ),
             )
-        return recorded, EvaluationResult(
-            aggregate_metrics=recorded.metrics,
-            constraints=recorded.constraints,
-            evidence_ref=recorded.evidence_ref,
-        )
+        return recorded
 
     adapter = config.adapter
     policy_bytes = config.plugin_ctx.policy_bytes
@@ -330,7 +333,10 @@ def _resolve_baseline(
         branch=branch,
         cwd=repo_path,
     )
-    return derive_baseline(get_raw_experiment_commits(branch, cwd=repo_path)), baseline_eval
+    recorded = derive_baseline(get_raw_experiment_commits(branch, cwd=repo_path))
+    if recorded is None:
+        raise GitError(f"The baseline just recorded on {branch} cannot be read back")
+    return recorded
 
 
 def _discard_interrupted_output(
@@ -394,7 +400,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     resolved = _resolve_baseline(config, run_id, branch, environments, progress)
     if isinstance(resolved, RunResult):
         return resolved
-    baseline, baseline_eval = resolved
+    baseline = resolved
 
     history = get_experiment_log(branch, cwd=repo_path)
     _discard_interrupted_output(
@@ -425,10 +431,10 @@ async def _optimize_async(config: RunConfig) -> RunResult:
             break
 
         exp_id = f"exp-{experiment_count + abandoned_count + 1:03d}"
-        parent = derive_measured_parent(history, baseline)
-        # The iteration starts from the measured parent's tree, so an infeasible result is never
-        # carried forward. Before any parent is known it starts from the branch tip.
-        baseline_ref = parent[0] if parent is not None else get_branch_tip(branch, cwd=repo_path)
+        # The iteration starts from the comparison measurement's tree, so an ineligible result is
+        # never carried forward.
+        comparison = derive_comparison(history, baseline)
+        baseline_ref = comparison.commit_sha
 
         experiment_dir = output_base / run_id / exp_id
         claimed: list[Path] = []
@@ -441,7 +447,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     policy=policy,
                     adapter=adapter,
                     history=history,
-                    baseline_eval=baseline_eval,
+                    comparison=comparison,
                     run_id=run_id,
                     experiment_id=exp_id,
                     baseline_ref=baseline_ref,
@@ -496,17 +502,14 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         output_subpath = f"{run_id}/{exp_id}"
         if terminal.attempt_id is not None:
             output_subpath += f"/{terminal.attempt_id}"
-        measured_parent = parent[0] if parent is not None else None
-        primary_before = parent[1] if parent is not None else None
-
         record = build_record(
             terminal,
             run_id=run_id,
             experiment_id=exp_id,
             primary_metric=primary_metric,
-            primary_before=primary_before,
-            baseline_metrics=baseline_eval.aggregate_metrics,
-            measured_parent=measured_parent,
+            primary_before=comparison.primary,
+            baseline_metrics=comparison.metrics,
+            measured_parent=comparison.commit_sha,
         )
 
         if isinstance(terminal, AbandonSignal):
@@ -516,9 +519,12 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                 experiment_id=exp_id,
                 reason=terminal.reason,
                 attempts=terminal.attempts,
-                measured_parent=measured_parent,
+                check_retries=record.check_retries,
+                repairs=record.repairs,
+                measured_parent=record.measured_parent,
                 primary_metric=primary_metric,
-                primary_before=primary_before,
+                primary_before=record.primary_before,
+                evidence_ref=record.evidence_ref,
                 output_subpath=output_subpath,
                 branch=branch,
                 cwd=repo_path,
@@ -548,6 +554,9 @@ async def _optimize_async(config: RunConfig) -> RunResult:
             primary_after=record.primary_after,
             metrics_before=record.metrics_before,
             metrics_after=record.metrics_after,
+            measured_parent=record.measured_parent,
+            check_retries=record.check_retries,
+            repairs=record.repairs,
             constraints=record.constraints,
             evidence_ref=record.evidence_ref,
             lesson=record.lesson,

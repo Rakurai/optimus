@@ -41,7 +41,7 @@ def primary_problem(result: EvaluationResult, primary_metric: str) -> AbandonRea
 class ExperimentRecord(BaseModel):
     run_id: str
     experiment_id: str
-    outcome: Literal["success", "abandoned"] = "success"
+    outcome: Literal["measured", "abandoned"] = "measured"
     hypothesis: str = ""
     metrics_before: dict[str, float] = Field(default_factory=dict)
     metrics_after: dict[str, float] = Field(default_factory=dict)
@@ -52,6 +52,8 @@ class ExperimentRecord(BaseModel):
     commit_sha: str = ""
     abandon_reason: str = ""
     abandon_attempts: int = 0
+    check_retries: int | None = None
+    repairs: int | None = None
     measured_parent: str | None = None
     output_subpath: str = ""
     schema_version: int | None = None
@@ -64,10 +66,11 @@ class ExperimentRecord(BaseModel):
         """The stage an abandoned iteration stopped at; ``None`` for a committed experiment."""
         return _STAGE_BY_REASON.get(self.abandon_reason)
 
+    @computed_field  # type: ignore[prop-decorator]
     @property
-    def feasible(self) -> bool:
-        """True when every recorded constraint passed; no constraints is feasible."""
-        return is_feasible(self.constraints)
+    def eligible(self) -> bool:
+        """True for a measurement whose recorded constraints all passed (none is eligible)."""
+        return self.outcome == "measured" and is_feasible(self.constraints)
 
 
 class BaselineRecord(BaseModel):
@@ -81,9 +84,10 @@ class BaselineRecord(BaseModel):
     constraints: dict[str, ConstraintStatus] = Field(default_factory=dict)
     evidence_ref: str | None = None
 
+    @computed_field  # type: ignore[prop-decorator]
     @property
-    def feasible(self) -> bool:
-        """True when every recorded constraint passed; no constraints is feasible."""
+    def eligible(self) -> bool:
+        """True when every recorded constraint passed; no constraints is eligible."""
         return is_feasible(self.constraints)
 
 

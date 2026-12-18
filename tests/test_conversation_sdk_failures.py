@@ -420,7 +420,7 @@ class TestARunWhoseConversationFailsHalts:
         records = get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo)
 
         assert [(r.experiment_id, r.outcome) for r in records] == [
-            (f"exp-00{n}", "success") for n in range(1, committed + 1)
+            (f"exp-00{n}", "measured") for n in range(1, committed + 1)
         ]
         assert ending.finished().total_experiments == committed
 
@@ -459,7 +459,7 @@ class TestAHaltedRunContinuesWithTheSameSlot:
 
         records = get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo)
         assert result.status is RunStatus.completed
-        assert [(r.experiment_id, r.outcome) for r in records][:1] == [("exp-001", "success")]
+        assert [(r.experiment_id, r.outcome) for r in records][:1] == [("exp-001", "measured")]
 
 
 class TestTheCommandShowsAnSdkFailureWithoutItsText:
