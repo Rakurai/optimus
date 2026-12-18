@@ -13,6 +13,7 @@ from clo.cli.app import (
     output_error,
     output_result,
 )
+from clo.core import domain
 from clo.core.plugin_context import PluginContext, PluginError
 from clo.core.secrets import (
     DeclarationError,
@@ -68,9 +69,22 @@ def evaluate(
         env=environments.runner,
     )
     try:
-        runner_output = platform_call(
-            PlatformFailure, "runner", adapter.run, base, ctx.manifest, config
-        )
+        if isinstance(adapter, domain.DomainExecutor):
+            executed = domain.run_standalone(adapter, base, ctx.manifest, config)
+            if executed.outcome != "succeeded" or executed.output is None:
+                details: dict[str, object] = {
+                    "outcome": executed.outcome,
+                    "facts": executed.facts.model_dump(mode="json") if executed.facts else None,
+                    "files": [f.model_dump(mode="json") for f in executed.files],
+                }
+                code = "RUN_FAILED" if executed.outcome == "failed" else "PLATFORM_FAILED"
+                output_error(code, executed.detail or "The execution did not succeed", output, details)
+                return
+            runner_output = executed.output
+        else:
+            runner_output = platform_call(
+                PlatformFailure, "runner", adapter.run, base, ctx.manifest, config
+            )
         comparable = platform_call(
             PlatformFailure, "runner", adapter.has_comparable_output, runner_output
         )
@@ -83,7 +97,7 @@ def evaluate(
             ctx.manifest,
             config.model_copy(update={"env": environments.evaluator}),
         )
-    except PlatformFailure as e:
+    except (PlatformFailure, domain.Refused) as e:
         output_error(e.code, e.message, output)
     if result.judgment is None and not result.aggregate_metrics:
         output_error(

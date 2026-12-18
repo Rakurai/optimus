@@ -14,6 +14,7 @@ import stat
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Protocol, runtime_checkable
 
 from clo.adapters.base import DomainPlatform, ExecutablePlatform
 from clo.adapters.base_adapter import PlatformFailure, platform_call
@@ -248,11 +249,16 @@ def _contradiction(
         return "The platform reported success with settings other than the reviewed ones"
     if any(r.state == "rejected" for r in facts.submissions):
         return "The platform reported success although it rejected a submission"
-    slots = [o.slot for o in facts.outputs]
-    if len(slots) != context.limits.outputs or len(set(slots)) != len(slots):
+    slots = [(o.replica, o.slot) for o in facts.outputs]
+    if (
+        len(slots) != context.limits.outputs
+        or len(set(slots)) != len(slots)
+        or any(not 0 <= replica < context.limits.replicas for replica, _ in slots)
+    ):
         return (
             f"The platform reported success with {len(slots)} output slot(s) "
-            f"where {context.limits.outputs} distinct ones were authorized"
+            f"where {context.limits.outputs} distinct ones on the {context.limits.replicas} "
+            "authorized replica(s) were authorized"
         )
     present = {f.path for f in files if f.status == "verified"}
     gaps = [o.slot for o in facts.outputs if o.file not in present]
@@ -266,6 +272,7 @@ def _settle(
     context: DomainContext,
     files: list[FileEvidence],
     outside: int,
+    relocated: bool,
     reason: str,
 ) -> tuple[Outcome, str | None]:
     """An unreliable receipt set, or the platform's own uncertainty, is ``uncertain``: a retry
@@ -280,6 +287,8 @@ def _settle(
         problem = problem or _missing_receipts(facts.submissions, context.limits)
     if problem:
         return "uncertain", f"{problem}. {UNANSWERED}"
+    if relocated:
+        return "failed", "The platform named its own output location where Optimus assigned one"
     if outside:
         return "failed", f"The platform reported {outside} file(s) outside its output location"
     if facts.outcome == "failed":
@@ -304,7 +313,9 @@ def execute(
     output slots, the reviewed settings and the authorized work. A raised exception, a report
     that is not a :class:`RunnerOutput` with execution facts and a lost reply all end
     ``uncertain``; none of them is retried. Whatever the attempt's ``leaf`` holds is kept, or only
-    the files the platform reports under ``root`` when it owns its output location.
+    the files the platform reports under ``root`` when it owns its output location, or under its
+    own ``standalone_root`` when it names one. A report that names one where ``leaf`` is assigned
+    fails: only a standalone execution may choose its location.
     :class:`OutputClaimError` propagates: nothing was submitted.
     """
     reason = ""
@@ -326,6 +337,66 @@ def execute(
         reason = "its report was not a valid execution result"
     slots = [o.file for o in facts.outputs if o.file] if facts else []
     reported = list(dict.fromkeys([*facts.files, *slots])) if facts else []
-    files, outside = retained_files(root, leaf, reported)
-    outcome, detail = _settle(facts, context, files, outside, reason)
+    chosen = facts.standalone_root if facts else None
+    files, outside = retained_files(chosen if chosen and leaf is None else root, leaf, reported)
+    outcome, detail = _settle(facts, context, files, outside, bool(chosen and leaf), reason)
     return Executed(outcome=outcome, detail=detail, output=report, facts=facts, files=files)
+
+
+@runtime_checkable
+class DomainExecutor(DomainPlatform, ExecutablePlatform, Protocol):
+    """A platform that can both prepare a candidate and execute it."""
+
+
+class Refused(Exception):  # noqa: N818 -- a refusal, not an error: nothing was submitted
+    """The caller's own checks refused a standalone execution before anything was submitted."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def surface_digest(project: Path, surface: list[SurfaceEntry]) -> str:
+    """Identifies the working files of ``surface`` as they are now, with no Git involved."""
+    root = project.resolve()
+    digest = hashlib.sha256()
+    for entry in sorted(surface, key=lambda e: e.path):
+        found = (root / entry.path).rglob("*") if entry.directory else [root / entry.path]
+        for path in sorted(p for p in found if p.is_file()):
+            digest.update(f"{path.relative_to(root).as_posix()}\0{file_sha256(path)}\n".encode())
+    return digest.hexdigest()
+
+
+def run_standalone(
+    platform: DomainExecutor, project: Path, manifest: Manifest, config: ExecutionConfig
+) -> Executed:
+    """Prepare the working files of ``project`` and execute them once, with no base to compare.
+
+    The platform's preparation, the project's input bytes and the declared work are checked as for
+    any other caller, and nothing is submitted when a blocker or an effect remains: with no base
+    there is no change, so a platform that names a target is refused. What the platform prepared is
+    what it receives to execute, and what it reports is settled by :func:`execute`.
+    """
+    prepared = prepare(platform, project, preparation_context(project, None, manifest))
+    inputs, input_blockers = input_identities(project, prepared.inputs)
+    blockers = [*input_blockers, *prepared.blockers]
+    if blockers:
+        raise Refused("BLOCKED", "; ".join(f"[{b.code}] {b.message}" for b in blockers))
+    effects = ungranted_targets(prepared.targets, [])
+    if effects:
+        raise Refused(
+            "TARGET_NOT_GRANTED",
+            "Standalone evaluation has no change, but the platform named: " + ", ".join(effects),
+        )
+    context = DomainContext(
+        base_commit=None,
+        candidate_digest=surface_digest(project, manifest.surface),
+        inputs=inputs,
+        targets=prepared.targets,
+        settings=prepared.settings,
+        seed=prepared.seed,
+        facts=prepared.facts,
+        limits=prepared.expected_work,
+    )
+    return execute(project, None, platform, project, manifest, config, context)

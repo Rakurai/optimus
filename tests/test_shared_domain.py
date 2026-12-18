@@ -428,16 +428,21 @@ class TestReopenAndRepeat:
         assert second["outcome"] == "succeeded"
 
 
-def test_standalone_evaluation_runs_the_working_files_without_git_or_optimizer_settings(
-    tmp_path: Path,
-) -> None:
+def _plain_copy(tmp_path: Path) -> tuple[Cli, Scratch, Path]:
     project, scratch, _ = make_project(tmp_path / "source")
     copy = tmp_path / "plain"
     shutil.copytree(project.root, copy, ignore=shutil.ignore_patterns(".git"))
     (copy / "clo" / "policy.yaml").unlink()
     working = (copy / PIPELINE).read_bytes().replace(UNTINTED, TINTED)
     (copy / PIPELINE).write_bytes(working)
-    standalone = Cli(ReferenceProject(copy, "", ""), scratch)
+    return Cli(ReferenceProject(copy, "", ""), scratch), scratch, copy
+
+
+def test_standalone_evaluation_runs_the_working_files_without_git_or_optimizer_settings(
+    tmp_path: Path,
+) -> None:
+    standalone, scratch, copy = _plain_copy(tmp_path)
+    working = (copy / PIPELINE).read_bytes()
 
     done = standalone("evaluate", "-o", "json")
 
@@ -450,3 +455,17 @@ def test_standalone_evaluation_runs_the_working_files_without_git_or_optimizer_s
     assert not (copy / ".git").exists()
     [out] = sorted((copy / "clo" / "output").rglob("out.txt"))
     assert out.read_bytes() == render_bytes(working, INPUT_BYTES)
+
+
+@pytest.mark.parametrize("fault", ["gap_in_last_output", "fail_with_partial"])
+def test_standalone_evaluation_is_not_scored_after_a_report_that_is_not_a_success(
+    tmp_path: Path, fault: str
+) -> None:
+    standalone, scratch, copy = _plain_copy(tmp_path)
+
+    done = standalone("evaluate", "-o", "json", fault=fault)
+
+    assert done.refusal()["code"] == "RUN_FAILED"
+    assert len(scratch.submissions()) == 1
+    assert scratch.evaluations() == []
+    assert sorted((copy / "clo" / "output").rglob("settings.json"))

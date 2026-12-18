@@ -49,6 +49,8 @@ def report(
     replicas: int = 1,
     gap: bool = False,
     settings: dict[str, object] | None = None,
+    root: Path | None = None,
+    files: list[str] | None = None,
 ) -> RunnerOutput:
     slots = [
         OutputSlot(
@@ -65,9 +67,23 @@ def report(
         submissions=receipts,
         seeds=[RealizedSeed(replica=r, location="sampler.seed", value=0) for r in range(replicas)],
         outputs=slots,
-        files=[],
+        files=files or [],
+        standalone_root=root,
     )
     return RunnerOutput(exit_code=0, stdout="", stderr="", execution=facts)
+
+
+def approved(jobs: int = 1, replicas: int = 1) -> DomainContext:
+    return DomainContext(
+        base_commit=None,
+        candidate_digest="digest",
+        inputs=[],
+        targets=[],
+        settings=SETTINGS,
+        seed=SEED,
+        facts={},
+        limits=Work(submissions=jobs, replicas=replicas, outputs=replicas),
+    )
 
 
 def settled(
@@ -82,21 +98,17 @@ def settled(
     for r in range(replicas):
         (tmp_path / "out").mkdir(exist_ok=True)
         (tmp_path / "out" / f"{r}.txt").write_text(f"bytes {r}")
-    context = DomainContext(
-        base_commit=None,
-        candidate_digest="digest",
-        inputs=[],
-        targets=[],
-        settings=SETTINGS,
-        seed=SEED,
-        facts={},
-        limits=Work(submissions=jobs, replicas=replicas, outputs=replicas),
-    )
     stub = Stub(output)
     manifest = Manifest.model_validate(manifest_data)
     config = ExecutionConfig(policy_path=tmp_path / "policy.yaml", trace_dir=tmp_path / "traces")
     done = domain.execute(
-        tmp_path, tmp_path / "out" if leaf else None, stub, tmp_path, manifest, config, context
+        tmp_path,
+        tmp_path / "out" if leaf else None,
+        stub,
+        tmp_path,
+        manifest,
+        config,
+        approved(jobs, replicas),
     )
     return done, stub
 
@@ -178,3 +190,111 @@ def test_a_platform_that_owns_its_output_location_is_retained_without_an_engine_
 
     assert done.outcome == "succeeded"
     assert [(f.path, f.status) for f in done.files] == [("out/0.txt", "verified")]
+
+
+def _slots(*named: tuple[int, str, str]) -> RunnerOutput:
+    output = report([receipt(0), receipt(1)], replicas=2)
+    assert output.execution is not None
+    outputs = [OutputSlot(slot=s, replica=r, file=f) for r, s, f in named]
+    return _facts_with(output, outputs)
+
+
+def _facts_with(output: RunnerOutput, outputs: list[OutputSlot]) -> RunnerOutput:
+    assert output.execution is not None
+    return output.model_copy(
+        update={"execution": output.execution.model_copy(update={"outputs": outputs})}
+    )
+
+
+@pytest.mark.parametrize(
+    ("output", "outcome"),
+    [
+        pytest.param(
+            _slots((0, "image", "out/0.txt"), (1, "image", "out/1.txt")),
+            "succeeded",
+            id="one_name_on_distinct_replicas",
+        ),
+        pytest.param(
+            _slots((0, "image", "out/0.txt"), (0, "mask", "out/1.txt")),
+            "succeeded",
+            id="two_named_outputs_on_one_replica",
+        ),
+        pytest.param(
+            _slots((0, "image", "out/0.txt"), (0, "image", "out/1.txt")),
+            "failed",
+            id="one_slot_twice_on_a_replica",
+        ),
+        pytest.param(
+            _slots((0, "image", "out/0.txt"), (5, "image", "out/1.txt")),
+            "failed",
+            id="replica_beyond_the_authorized",
+        ),
+    ],
+)
+def test_output_slots_are_unique_per_replica_and_within_the_authorized_replicas(
+    tmp_path: Path, sample_manifest_data: dict[str, object], output: RunnerOutput, outcome: str
+) -> None:
+    done, _ = settled(tmp_path, sample_manifest_data, output, jobs=1, replicas=2)
+
+    assert done.outcome == outcome
+    assert done.facts == output.execution
+
+
+class TestStandaloneRoot:
+    def _execute(
+        self,
+        tmp_path: Path,
+        manifest_data: dict[str, object],
+        output: RunnerOutput,
+        leaf: Path | None,
+    ) -> domain.Executed:
+        project = tmp_path / "project"
+        project.mkdir(exist_ok=True)
+        config = ExecutionConfig(policy_path=project / "policy.yaml", trace_dir=project / "traces")
+        manifest = Manifest.model_validate(manifest_data)
+        return domain.execute(project, leaf, Stub(output), project, manifest, config, approved())
+
+    def test_files_are_retained_relative_to_the_root_the_platform_chose_outside_the_project(
+        self, tmp_path: Path, sample_manifest_data: dict[str, object]
+    ) -> None:
+        elsewhere = tmp_path / "elsewhere"
+        (elsewhere / "out").mkdir(parents=True)
+        (elsewhere / "out" / "0.txt").write_text("bytes")
+
+        done = self._execute(
+            tmp_path, sample_manifest_data, report([receipt(0)], root=elsewhere), None
+        )
+
+        assert (done.outcome, done.detail) == ("succeeded", None)
+        assert [(f.path, f.status) for f in done.files] == [("out/0.txt", "verified")]
+
+    def test_a_reported_file_that_leaves_the_chosen_root_is_not_followed(
+        self, tmp_path: Path, sample_manifest_data: dict[str, object]
+    ) -> None:
+        elsewhere = tmp_path / "elsewhere"
+        (elsewhere / "out").mkdir(parents=True)
+        (elsewhere / "out" / "0.txt").write_text("bytes")
+        (tmp_path / "unrelated.txt").write_text("not the platform's evidence")
+        output = report([receipt(0)], root=elsewhere, files=["../unrelated.txt"])
+
+        done = self._execute(tmp_path, sample_manifest_data, output, None)
+
+        assert done.outcome == "failed"
+        assert [f.path for f in done.files] == ["out/0.txt"]
+
+    def test_a_directed_attempt_cannot_relocate_its_output(
+        self, tmp_path: Path, sample_manifest_data: dict[str, object]
+    ) -> None:
+        elsewhere = tmp_path / "elsewhere"
+        (elsewhere / "out").mkdir(parents=True)
+        (elsewhere / "out" / "0.txt").write_text("bytes")
+        leaf = tmp_path / "project" / "leaf"
+        leaf.mkdir(parents=True)
+
+        done = self._execute(
+            tmp_path, sample_manifest_data, report([receipt(0)], root=elsewhere), leaf
+        )
+
+        assert done.outcome == "failed"
+        assert done.detail is not None and "output location" in done.detail
+        assert not any(f.path.startswith("out/") for f in done.files)
