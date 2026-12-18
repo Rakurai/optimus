@@ -56,7 +56,7 @@ class Scenario:
 
 # The malformed-Role scenarios (propose, evaluate_success, evaluate_failure) are retired: they
 # injected unparseable Role output through the old client, which the conversation does not have.
-# Slice 5 re-adds them as ``proposal_malformed`` and ``lesson_malformed`` through the stub gateway.
+# Slice 5 re-adds them as ``proposer_malformed`` and ``lesson_malformed`` through the stub gateway.
 SCENARIOS = {
     "check": Scenario(
         "check_burnout", "check", {"exp-001": [both(steps(5), REJECTED_FILES)]}
@@ -201,12 +201,12 @@ class TestMarkersWrittenBeforeTheDiagnosticStayReadable:
         run_optimization(plugin, "run-old", {"exp-001": [steps(7)]})
         branch = experiment_branch("run-old")
         tip = git("rev-parse", branch, cwd=plugin.repo)
-        envelope = {"reason": "proposal_malformed", "last_raw_output": RAW, "retry_count": 3}
+        envelope = {"reason": "proposer_malformed", "last_raw_output": RAW, "retry_count": 3}
         message = (
-            "clo-abandoned: exp-002 (proposal_malformed)\n\n"
+            "clo-abandoned: exp-002 (proposer_malformed)\n\n"
             f"```clo-abandon-envelope\n{json.dumps(envelope, indent=2)}\n```\n\n"
             "CLO-Run: run-old\nCLO-Experiment: exp-002\nCLO-Outcome: abandoned\n"
-            "CLO-Abandoned: proposal_malformed\nCLO-Schema: 1"
+            "CLO-Abandoned: proposer_malformed\nCLO-Schema: 1"
         )
         tree = git("rev-parse", f"{tip}^{{tree}}", cwd=plugin.repo)
         marker = git("commit-tree", tree, "-p", tip, "-m", message, cwd=plugin.repo)
@@ -217,7 +217,7 @@ class TestMarkersWrittenBeforeTheDiagnosticStayReadable:
         listed = _cli(plugin.repo, "history").output
 
         assert "Stage: propose" in shown
-        assert "Reason: proposal_malformed" in shown
+        assert "Reason: proposer_malformed" in shown
         assert "Measured parent: not recorded" in shown
         assert shown_json["measured_parent"] is None
         assert shown_json["abandon_stage"] == "propose"

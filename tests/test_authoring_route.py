@@ -130,6 +130,23 @@ class TestTheGeneratedPluginIsMeasuredForReal:
         assert str(stderr_error(done)["message"]).strip()
 
 
+class TestAnInvalidLayoutIsNonzeroInEveryFormat:
+    def test_scaffold_check_with_a_missing_runner_exits_nonzero_in_json(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        plugin = _scaffold(tmp_path, monkeypatch)
+        (plugin / "clo" / "runner.py").unlink()
+
+        done = cli.invoke(
+            app, ["scaffold-check", "--plugin-dir", str(plugin), "--output", "json"]
+        )
+
+        error = stderr_error(done)
+        assert done.exit_code == 1
+        assert json.loads(done.stdout)["valid"] is False
+        assert "runner.py" in str(error["message"])
+
+
 class TestTheInvoiceExampleRunsAsShipped:
     @pytest.mark.parametrize("how", ["absolute", "relative"])
     def test_it_scores_without_the_credential_it_never_uses(
