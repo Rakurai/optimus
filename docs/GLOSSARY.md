@@ -40,17 +40,17 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 ## Experiment record
 
-**Evaluated tree.** The declared-surface snapshot the adapter scored, taken right after `adapter.evaluate`. A success experiment's commit holds exactly this surface.
+**Evaluated tree.** The declared-surface snapshot the adapter scored, taken right after `adapter.evaluate`. A measured experiment's commit holds exactly this surface.
 
-**Measured parent.** The most recent feasible `success` experiment, or the baseline when none exists. Its tree is the next iteration's starting tree and its score is the next `primary_before`. A comparable regression and a `0.0` score are both carried forward; an infeasible result is not.
+**Measured parent.** The most recent eligible measured experiment, or the baseline when none exists. Its tree is the next iteration's starting tree, and its score and metric vector are the next `primary_before` and `metrics_before`. Each experiment records its full commit id, independent of Git ancestry. A regression and a `0.0` score are both carried forward; an ineligible result is not.
 
 **Constraint.** A named required condition an adapter reports with an evaluation, as a status of `passed`, `failed` or `unverified`. The adapter defines what a name means and how it is judged; `clo` carries and honors the status and never interprets the condition. A name is a non-empty token of letters, digits, `_`, `.` and `-`. This is distinct from `SurfaceConstraints`, which restrict what the proposer may edit and say nothing about evaluation results.
 
-**Feasible.** A result, experiment or baseline is feasible when every constraint is `passed`, and when it has no constraints. `failed` and `unverified` are both infeasible. Constraints decide eligibility before score: an infeasible experiment is still a completed, comparable experiment that is committed with its metrics, but it is never a measured parent, a candidate for best or for `clo apply`, or progress toward a stop condition, whatever its score.
+**Eligible.** A result, experiment or baseline is eligible when every constraint is `passed`, and when it has no constraints. `failed` and `unverified` are both ineligible (infeasible). Constraints decide eligibility before score: an ineligible experiment is still a measured experiment that is committed with its metrics and shown by `clo history`, `clo show` and `clo runs`, but it is never a measured parent, a candidate for best or for `clo apply`, or progress toward a stop condition, whatever its score.
 
-**Evidence reference.** `evidence_ref`: an opaque, adapter-owned, single-line pointer to fuller evidence for an evaluation. `clo` records and shows it and never reads behind it.
+**Evidence reference.** `evidence_ref`: an opaque, adapter-owned, single-line pointer to fuller evidence for an evaluation. `clo` records and shows it and never reads behind it; it only reports whether a relative reference exists in the checkout (evidence availability), which never changes a score.
 
-**Baseline record.** The first commit on a run branch, carrying `CLO-Baseline: measured`, the baseline's primary score and its metrics block. It is not an experiment and is never a candidate for best among experiments.
+**Baseline record.** The first commit on a run branch, carrying `CLO-Baseline: measured`, the baseline's primary score, its metrics block, constraints and evidence reference. It is not an experiment and is never a candidate for best among experiments. `clo runs` shows it for each run, or says the run has no baseline record and shows no values for it.
 
 **Marker commit.** The empty commit for an abandoned iteration. It has its parent's tree, so the starting surface and score are unchanged.
 

@@ -125,7 +125,7 @@ class TestTheOpeningTurnCarriesWhatTheConversationNeeds:
     def test_the_second_opening_turn_projects_the_first_experiment(self, tmp_path: Path) -> None:
         opening = self._two_iterations(tmp_path).turns_of("exp-002")[0]
 
-        for expected in ("first hypothesis", "first lesson", "success", "0.9"):
+        for expected in ("first hypothesis", "first lesson", "measured", "0.9"):
             assert expected in opening.text
 
     def test_each_iteration_opens_a_fresh_conversation_and_none_has_a_history_tool(
@@ -313,5 +313,5 @@ class TestAnAdapterBuiltOnlyAgainstThePublishedContractRuns:
 
         assert done.exit_code == 0, done.stderr
         (record,) = get_experiment_log(experiment_branch("run-contract"), cwd=plugin.repo)
-        assert (record.outcome, record.primary_after) == ("success", SEVEN_STEPS_SCORE)
+        assert (record.outcome, record.primary_after) == ("measured", SEVEN_STEPS_SCORE)
         assert run.kinds("exp-001") == ["opening", "evaluation"]

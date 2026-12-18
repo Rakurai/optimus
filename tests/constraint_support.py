@@ -12,6 +12,7 @@ an adapter built before constraints existed.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from tests.git_helpers import add_and_commit
@@ -26,6 +27,7 @@ for a in ("--plugin-dir", "--manifest"):
     p.add_argument(a)
 args = p.parse_args()
 score = 0.0
+metrics = {}
 constraints = {}
 evidence = None
 state = Path(args.plugin_dir) / "surfaces" / "state.yaml"
@@ -34,11 +36,13 @@ for line in state.read_text().splitlines():
     key, value = key.strip(), value.strip()
     if key == "score":
         score = float(value)
+    elif key.startswith("metric."):
+        metrics[key.removeprefix("metric.")] = float(value)
     elif key.startswith("constraint."):
         constraints[key.removeprefix("constraint.")] = value
     elif key == "evidence":
         evidence = value
-result = {"aggregate_metrics": {"score": score}}
+result = {"aggregate_metrics": {"score": score, **metrics}}
 if constraints:
     result["constraints"] = constraints
 if evidence is not None:
@@ -47,17 +51,33 @@ print(json.dumps(result))
 '''
 
 
-def state_text(score: float, evidence: str | None = None, **constraints: str) -> str:
+def state_text(
+    score: float,
+    evidence: str | None = None,
+    *,
+    metrics: Mapping[str, float] | None = None,
+    **constraints: str,
+) -> str:
+    """The verdict file; ``metrics`` adds secondary metrics beside the primary ``score``."""
     lines = [f"score: {score}"]
+    lines += [f"metric.{name}: {value}" for name, value in (metrics or {}).items()]
     lines += [f"constraint.{name}: {status}" for name, status in constraints.items()]
     if evidence is not None:
         lines.append(f"evidence: {evidence}")
     return "\n".join(lines) + "\n"
 
 
-def state(score: float, evidence: str | None = None, **constraints: str) -> Edit:
+def state(
+    score: float,
+    evidence: str | None = None,
+    *,
+    metrics: Mapping[str, float] | None = None,
+    **constraints: str,
+) -> Edit:
     """A proposer edit that sets the candidate's verdict."""
-    return write("surfaces/state.yaml", state_text(score, evidence, **constraints))
+    return write(
+        "surfaces/state.yaml", state_text(score, evidence, metrics=metrics, **constraints)
+    )
 
 
 def observing(seen: list[str], edit: Edit) -> Edit:
@@ -101,7 +121,7 @@ def message_of(plugin: Plugin, rev: str) -> str:
 def commit_message(
     experiment_id: str,
     *,
-    outcome: str = "success",
+    outcome: str = "measured",
     after: float | None,
     constraints: dict[str, str] | None = None,
     evidence: str | None = None,

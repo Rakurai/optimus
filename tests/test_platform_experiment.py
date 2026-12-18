@@ -268,8 +268,46 @@ class TestAnUnchangedCandidateIsNeverCheckedByThePlatformOrRun:
             "check_burnout",
             2,
         )
+        assert (record.check_retries, record.repairs) == (1, 0)
         assert CountingCheckAdapter.checked == []
         assert {e.plugin_dir.name.rsplit("-", 1)[1] for e in executions.all()} == {"baseline"}
+
+
+class TestAnAbandonmentCountsWhatRanAndKeepsTheEvidenceItHas:
+    def test_a_repair_before_check_exhaustion_is_counted_with_the_retries(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, _ = seed_recording_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
+        append_policy(plugin, "  check_retry_cap: 1\n")
+        script = {"exp-001": [steps(0), write(STRAY, "outside the surface\n")]}
+
+        with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}) as run:
+            done = optimize_cli(plugin, "--run-id", "run-late", "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
+        assert run.kinds("exp-001") == ["opening", "repair", "check"]
+        (record,) = get_experiment_log(experiment_branch("run-late"), cwd=plugin.repo)
+        assert (record.abandon_reason, record.abandon_attempts) == ("check_burnout", 2)
+        assert (record.check_retries, record.repairs) == (1, 1)
+
+    def test_exhausted_repairs_are_counted_and_an_unusable_score_keeps_its_evidence(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, _ = seed_recording_plugin(tmp_path / "p", max_iterations=3, max_abandoned=2)
+        append_policy(plugin, "  repair_attempts_cap: 1\n")
+        script = {"exp-001": [steps(0)], "exp-002": [steps(17)]}
+
+        with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}):
+            done = optimize_cli(plugin, "--run-id", "run-gone", "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
+        exhausted, unscored = get_experiment_log(experiment_branch("run-gone"), cwd=plugin.repo)
+        assert (exhausted.abandon_reason, exhausted.abandon_attempts) == ("repair_burnout", 1)
+        assert (exhausted.check_retries, exhausted.repairs, exhausted.evidence_ref) == (0, 1, None)
+        assert unscored.abandon_reason == "primary_missing"
+        assert (unscored.check_retries, unscored.repairs) == (0, 0)
+        assert unscored.evidence_ref is not None
+        assert Path(unscored.evidence_ref).read_text() == "steps=17"
 
 
 class TestABaselineFailureNeverRemovesEvidenceItDidNotClaim:

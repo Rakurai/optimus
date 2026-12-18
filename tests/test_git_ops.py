@@ -16,7 +16,7 @@ from clo.core.git_ops import (
     commit_experiment,
     experiment_branch_name,
     generate_run_id,
-    get_commit_diff,
+    get_comparison_diff,
     get_diff_stat,
     get_experiment_log,
     get_head_sha,
@@ -60,12 +60,18 @@ class TestDiff:
         changed = get_diff_stat(cwd=git_repo, baseline=baseline)
         assert changed == []
 
-    def test_get_commit_diff(self, git_repo: Path) -> None:
+    def test_comparison_diff_lists_paths_and_hunks_from_the_comparison_commit(
+        self, git_repo: Path
+    ) -> None:
+        parent = get_head_sha(cwd=git_repo)
         (git_repo / "file.txt").write_text("content")
         add_and_commit("add file", cwd=git_repo)
-        sha = get_head_sha(cwd=git_repo)
-        diff = get_commit_diff(sha, cwd=git_repo)
-        assert "+content" in diff
+        commit = get_head_sha(cwd=git_repo)
+        found = get_comparison_diff(parent, commit, cwd=git_repo)
+        assert found is not None
+        paths, patch = found
+        assert paths == ["file.txt"]
+        assert "+content" in patch
 
 
 class TestCommitExperiment:
@@ -90,12 +96,33 @@ class TestCommitExperiment:
         message = git.Repo(git_repo).head.commit.message
         assert "CLO-Run: run-20260511-143022" in message
         assert "CLO-Experiment: exp-001" in message
-        assert "CLO-Outcome: success" in message
+        assert "CLO-Outcome: measured" in message
         assert "CLO-Primary-Metric: field_f1" in message
         assert "CLO-Primary-Before: 0.812" in message
         assert "CLO-Primary-After: 0.846" in message
         assert "Hypothesis:" in message
         assert "Preserve table row order" in message
+
+    def test_section_like_narrative_lines_round_trip_exactly(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        hypothesis = "Result:\nkeep rows ordered\n\nLesson:\n\\Lesson:\nHypothesis:  \nend"
+        lesson = "Lesson:\nfirst\n\n\\Result:\nlast line"
+        commit_experiment(
+            run_id="run-1",
+            experiment_id="exp-001",
+            hypothesis=hypothesis,
+            primary_metric="field_f1",
+            primary_before=0.5,
+            primary_after=0.6,
+            metrics_before={"field_f1": 0.5},
+            metrics_after={"field_f1": 0.6},
+            lesson=lesson,
+            branch=BRANCH,
+            cwd=git_repo,
+        )
+        (record,) = get_experiment_log(BRANCH, cwd=git_repo)
+        assert record.hypothesis == hypothesis
+        assert record.lesson == lesson
 
     def test_unscored_experiment_records_na_after(self, git_repo: Path) -> None:
         create_branch(BRANCH, cwd=git_repo)
@@ -227,7 +254,7 @@ class TestExperimentLog:
         records = get_experiment_log(branch, cwd=git_repo)
         assert len(records) == 2
         assert records[0].experiment_id == "exp-001"
-        assert records[0].outcome == "success"
+        assert records[0].outcome == "measured"
         assert records[1].experiment_id == "exp-002"
         assert (records[1].outcome, records[1].abandon_reason) == (
             "abandoned",

@@ -145,6 +145,12 @@ def _run_candidates(cwd: Path) -> dict[str, tuple[tuple[int, int, str], str]]:
     return candidates
 
 
+def list_run_refs(cwd: Path) -> dict[str, str]:
+    """Map each run id, in run-id order, to the ref ``resolve_run_branch`` reads for it."""
+    candidates = _run_candidates(cwd)
+    return {run_id: candidates[run_id][1] for run_id in sorted(candidates)}
+
+
 def find_latest_experiment_branch(cwd: Path) -> str:
     """Return the ref of the most recent run branch, local or remote-tracking.
 

@@ -278,7 +278,7 @@ class TestAHaltedRunContinuesWithTheSameSlot:
 
         records = get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo)
         assert result.status is RunStatus.completed
-        assert [(r.experiment_id, r.outcome) for r in records] == [("exp-001", "success")]
+        assert [(r.experiment_id, r.outcome) for r in records] == [("exp-001", "measured")]
 
 
 class TestAnApplicationCancel:
