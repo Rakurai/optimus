@@ -23,6 +23,7 @@ Python 3.12+, Ruff lint with line length 100 (no `ruff format`), `mypy --strict`
 
 - `docs/intent.md` owns durable product purpose, users, behavior, and boundaries across features.
 - `docs/architecture.md` owns approved engineering structure and architectural constraints: the optimization loop, layer boundaries, the SDK conversation, halt versus abandon semantics, the CLI output contract, and non-goals.
+- `docs/adapter-interface.md` owns what an external platform adapter must do: hooks, discovery, environment scoping, execution identity, output claims and failure behavior.
 - `docs/GLOSSARY.md` owns the canonical terms (Check stage, halt, abandon, conversation, terminal). Use them exactly in code, comments, ADRs and plans.
 - `docs/adr/` records consequential decisions and rationale. Operative rules live in their owning documents; superseded decisions are history.
 - `docs/stories/<slug>/story.md` owns a feature's outcome, behavior and acceptance criteria. This project keeps stories in the repository.
