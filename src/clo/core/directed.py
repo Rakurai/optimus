@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
 import pydantic
 
@@ -270,12 +271,20 @@ def _branch(iteration_id: str) -> str:
 def load_iteration(project: Path, iteration_id: str) -> Iteration | None:
     """The retained iteration ``iteration_id`` names, or ``None`` when there is none.
 
-    The identifier is matched against its own shape before it names any ref.
+    The identifier is matched against its own shape before it names any ref. A record that exists
+    but cannot be read is an error, never ``None``, so it is not mistaken for a new operation.
     """
     if not _ITERATION_ID.fullmatch(iteration_id):
         return None
     raw = git_ops.read_record(_branch(iteration_id), _RECORD, cwd=project)
-    return None if raw is None else Iteration.model_validate_json(raw)
+    if raw is None:
+        return None
+    try:
+        return Iteration.model_validate_json(raw)
+    except pydantic.ValidationError:
+        raise DirectedError(
+            "RECORD_INVALID", f"The retained record of {iteration_id} is not a valid iteration"
+        ) from None
 
 
 def _retain(project: Path, record: Iteration, tip: str | None) -> str:
@@ -447,6 +456,22 @@ _PENDING = (
 )
 
 
+def _refuse_claimed(project: Path, claim: Iteration, tip: str, leaf: Path) -> NoReturn:
+    """Retain that nothing was submitted because ``leaf`` belongs to someone else, then refuse.
+
+    The occupant's files are never listed, hashed, followed or removed: only an attempt that
+    claimed its own leaf has output to retain.
+    """
+    detail = "The attempt's output location was already claimed; nothing was submitted"
+    refused = claim.attempts[-1].model_copy(update={"outcome": "not_submitted", "detail": detail})
+    _retain(project, claim.model_copy(update={"attempts": [refused]}), tip)
+    raise DirectedError(
+        "OUTPUT_CLAIMED",
+        f"{detail} (kept as {claim.iteration_id}); the occupant of "
+        f"{leaf.relative_to(project).as_posix()} was left as found",
+    )
+
+
 def _dispatch(
     project: Path, executor: DirectedExecutor, prep: Prepared, claim: Iteration, tip: str, env: dict[str, str]
 ) -> Iteration:
@@ -459,6 +484,8 @@ def _dispatch(
             "NOT_SUBMITTED", f"{drift}; nothing was submitted (kept as {claim.iteration_id})"
         )
     leaf = project / "clo" / "output" / claim.iteration_id / attempt.attempt_id
+    if os.path.lexists(leaf):
+        _refuse_claimed(project, claim, tip, leaf)
     paths = PluginPaths.from_root(prep.candidate.directory)
     config = ExecutionConfig(
         policy_path=paths.policy,
@@ -481,7 +508,7 @@ def _dispatch(
     except PlatformFailure as exc:
         reason = exc.message
     except OutputClaimError:
-        reason = "the output location was already claimed"
+        _refuse_claimed(project, claim, tip, leaf)
     except pydantic.ValidationError:
         reason = "its report was not a valid execution result"
     files, outside = _retained_files(project, leaf, result.files if result else [])

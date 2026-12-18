@@ -59,6 +59,7 @@ __all__ = [
     "list_branches",
     "list_remote_tracking_branches",
     "read_record",
+    "remote_rank",
     "remove_worktree",
     "resolve_commit",
     "snapshot_surface",
@@ -505,17 +506,41 @@ def commit_record(
     return sha
 
 
+def remote_rank(remote: str) -> tuple[int, str]:
+    """Order remotes for reading: ``origin`` first, then alphabetical."""
+    return (0 if remote == "origin" else 1, remote)
+
+
 def read_record(branch: str, name: str, *, cwd: Path) -> bytes | None:
-    """The bytes of ``name`` at the tip of ``branch``; ``None`` when the branch does not exist."""
+    """The bytes of ``name`` at the tip of ``branch``; ``None`` when no ref holds the branch.
+
+    A local head wins over a remote-tracking ref, and among remotes ``origin`` comes first, then
+    alphabetical. Only refs already present are read: nothing is fetched or written. A ref that
+    exists but cannot be read is an error, never an absent record.
+    """
     repo = _repo(cwd)
+    remotes = sorted(
+        (r for r, b in list_remote_tracking_branches(branch, cwd=cwd) if b == branch),
+        key=remote_rank,
+    )
     try:
-        tip = _sha(repo, f"refs/heads/{branch}^{{commit}}")
-    except git.GitCommandError:
-        return None
-    try:
-        return bytes(repo.git.cat_file("blob", f"{tip}:{name}", stdout_as_string=False))
+        for ref in [f"refs/heads/{branch}", *(f"refs/remotes/{r}/{branch}" for r in remotes)]:
+            if _has_ref(repo, ref):
+                tip = _sha(repo, f"{ref}^{{commit}}")
+                return bytes(repo.git.cat_file("blob", f"{tip}:{name}", stdout_as_string=False))
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
+    return None
+
+
+def _has_ref(repo: git.Repo, ref: str) -> bool:
+    try:
+        repo.git.show_ref("--verify", "--quiet", ref)
+    except git.GitCommandError as exc:
+        if exc.status == 1:
+            return False
+        raise
+    return True
 
 
 def _constraint_trailers(constraints: Mapping[str, str] | None, evidence_ref: str | None) -> list[str]:
