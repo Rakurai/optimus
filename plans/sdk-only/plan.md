@@ -26,13 +26,13 @@ The [reader](https://github.com/Rakurai/optimus/blob/39e2d435060dcf3fb953ae16ef4
 
 ## 4. Verify failure and interruption
 
-**[#130](https://github.com/Rakurai/optimus/issues/130) · In progress · Agreement §§1, 5**
+**[#130](https://github.com/Rakurai/optimus/issues/130) · Integrated by [#134](https://github.com/Rakurai/optimus/pull/134) · Agreement §§1, 5**
 
-Check typed command outcomes and released diagnostics at their existing boundaries. Include an interrupted SDK stream, a good reply followed by disconnect, a changed measured input and an operator interrupt. A failed conversation or uncertain integrity must not yield a scored commit. Verify retention and restart after an interrupted attempt. Keep only cases protecting distinct failures.
+Verified a failed SDK disconnect, typed abort reasons, halt and interrupt recovery, marker boundaries and retained evidence. The [command outcomes](https://github.com/Rakurai/optimus/blob/9f2398d3992e5e0803bf9d39d1c89247776f2c53/docs/architecture.md) distinguish a stopped run from a completed one even at exit zero.
 
 ## 5. Verify the supported authoring route
 
-**After 2–4 · Agreement §§2, 6–7**
+**[#135](https://github.com/Rakurai/optimus/issues/135) · In progress · Agreement §§2, 6–7**
 
 Check the current generator and invoice example against the installed CLI. Reuse the checks from #111 where still applicable. Verify that active controls and examples match runtime behavior. Account for remaining mechanisms and tests by the current caller and the specific defect each prevents. Reconcile the durable docs when implementation settles.
 
