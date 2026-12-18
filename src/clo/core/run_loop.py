@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import shutil
 import tempfile
 from collections.abc import Sequence
@@ -13,7 +14,12 @@ from pydantic import BaseModel
 from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
-from clo.adapters.base_adapter import PlatformFailure, evaluate_checked, platform_call
+from clo.adapters.base_adapter import (
+    OutputClaimError,
+    PlatformFailure,
+    evaluate_checked,
+    platform_call,
+)
 from clo.core.audit import AuditLog
 from clo.core.conversation import HaltKind, TurnFailed
 from clo.core.endpoint import Endpoint, choose_endpoint
@@ -233,11 +239,14 @@ def _resolve_baseline(
     if policy_bytes is None:
         raise ValueError("RunConfig requires a PluginContext loaded with PluginContext.load")
     run_output = repo_path / "clo" / "output" / run_id
-    _discard_interrupted_output(
-        run_output, run_id, discard_run_worktrees(repo_path, run_id), recorded=set()
-    )
+    orphans = discard_run_worktrees(repo_path, run_id)
+    _discard_interrupted_output(run_output, run_id, orphans, recorded={"baseline"})
     baseline_dir = run_output / "baseline"
-    leaf = baseline_dir / "attempt-001"
+    if any(w.name == baseline_worktree_name(run_id) for w in orphans):
+        # A killed baseline execution left its worktree: the leaf it was allocated is its own.
+        _retain_attempt(baseline_dir, _next_attempt(baseline_dir))
+    attempt_id = _next_attempt(baseline_dir)
+    leaf = baseline_dir / attempt_id
     fresh = not leaf.exists()
     head = get_head_sha(cwd=repo_path)
     from_sha = resolve_commit(config.from_rev or "HEAD", cwd=repo_path)
@@ -247,41 +256,48 @@ def _resolve_baseline(
     with tempfile.TemporaryDirectory(prefix="clo-policy-") as snapshot_dir:
         snapshot = Path(snapshot_dir) / "policy.yaml"
         snapshot.write_bytes(policy_bytes)
-        with worktree_context(repo_path, start, baseline_worktree_name(run_id)) as worktree:
-            exec_config = ExecutionConfig(
-                policy_path=snapshot,
-                trace_dir=worktree / "clo" / "traces",
-                project_dir=repo_path,
-                run_id=run_id,
-                experiment_id="baseline",
-                attempt_id="attempt-001",
-                experiment_dir=baseline_dir,
-                output_dir=leaf,
-                env=environments.runner,
-            )
-            baseline_eval: EvaluationResult | None = None
-            failure: PlatformFailure | None = None
-            try:
-                runner_output = platform_call(
-                    PlatformFailure, "runner", adapter.run, worktree, manifest, exec_config
+        try:
+            with worktree_context(repo_path, start, baseline_worktree_name(run_id)) as worktree:
+                exec_config = ExecutionConfig(
+                    policy_path=snapshot,
+                    trace_dir=worktree / "clo" / "traces",
+                    project_dir=repo_path,
+                    run_id=run_id,
+                    experiment_id="baseline",
+                    attempt_id=attempt_id,
+                    experiment_dir=baseline_dir,
+                    output_dir=leaf,
+                    env=environments.runner,
                 )
-                if platform_call(
-                    PlatformFailure, "runner", adapter.has_comparable_output, runner_output
-                ):
-                    baseline_eval = evaluate_checked(
-                        adapter,
-                        runner_output,
-                        worktree,
-                        manifest,
-                        exec_config.model_copy(update={"env": environments.evaluator}),
+                baseline_eval: EvaluationResult | None = None
+                failure: PlatformFailure | None = None
+                try:
+                    runner_output = platform_call(
+                        PlatformFailure, "runner", adapter.run, worktree, manifest, exec_config
                     )
-            except PlatformFailure as exc:
-                failure = exc
-            drifted = snapshot_surface(worktree, manifest.surface, parent=start) != start_tree
-    # Only a leaf this attempt created is its to remove; an earlier one is evidence it never owned.
-    claimed = [leaf] if fresh and leaf.exists() else []
+                    if platform_call(
+                        PlatformFailure, "runner", adapter.has_comparable_output, runner_output
+                    ):
+                        baseline_eval = evaluate_checked(
+                            adapter,
+                            runner_output,
+                            worktree,
+                            manifest,
+                            exec_config.model_copy(update={"env": environments.evaluator}),
+                        )
+                except PlatformFailure as exc:
+                    failure = exc
+                drifted = snapshot_surface(worktree, manifest.surface, parent=start) != start_tree
+        except OutputClaimError:
+            raise
+        except BaseException:
+            if fresh:
+                _retain_attempt(baseline_dir, attempt_id)
+            raise
+    # A leaf this execution created is its own; an earlier one is evidence it never owned.
     if drifted:
-        _discard_claimed(claimed, baseline_dir)
+        if fresh:
+            _retain_attempt(baseline_dir, attempt_id)
         message = (
             "Integrity failure: the baseline changed the surface it was measured on, "
             "so the measurement cannot be recorded"
@@ -295,7 +311,8 @@ def _resolve_baseline(
             completion_reason=CompletionReason.halted,
         )
     if failure is not None:
-        _discard_claimed(claimed, baseline_dir)
+        if fresh:
+            _retain_attempt(baseline_dir, attempt_id)
         message = f"Infrastructure failure: {failure.message}"
         progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=message))
         return RunResult(
@@ -361,6 +378,47 @@ def _discard_interrupted_output(
         experiment_id = worktree.name.removeprefix(f"wt-{run_id}-")
         if experiment_id not in recorded:
             shutil.rmtree(run_output / experiment_id, ignore_errors=True)
+
+
+ATTEMPT_LEDGER = ".retained-attempts"
+"""Producer-owned list of the baseline attempts kept as evidence, one attempt id per line."""
+_ATTEMPT_ID = re.compile(r"attempt-(\d{3,})")
+
+
+def _retained_attempts(baseline_dir: Path) -> list[str]:
+    try:
+        lines = (baseline_dir / ATTEMPT_LEDGER).read_text().splitlines()
+    except OSError:
+        return []
+    return [line for line in lines if _ATTEMPT_ID.fullmatch(line)]
+
+
+def _next_attempt(baseline_dir: Path) -> str:
+    """The attempt after the highest one this producer retained; the first is ``attempt-001``.
+
+    Only the ledger authorizes advancing. A directory that merely exists is never skipped: its
+    claim is refused.
+    """
+    kept = [int(m.group(1)) for a in _retained_attempts(baseline_dir) if (m := _ATTEMPT_ID.fullmatch(a))]
+    return f"attempt-{max(kept, default=0) + 1:03d}"
+
+
+def _retain_attempt(baseline_dir: Path, attempt_id: str) -> None:
+    """Keep the output a baseline execution claimed and record it as retained.
+
+    A leaf that holds no file is removed instead: there is no evidence to keep and none is
+    invented. An absent leaf (the adapter failed before claiming) records nothing.
+    """
+    leaf = baseline_dir / attempt_id
+    if not leaf.is_dir():
+        return
+    if any(not p.is_dir() or p.is_symlink() for p in leaf.rglob("*")):
+        with (baseline_dir / ATTEMPT_LEDGER).open("a") as ledger:
+            ledger.write(f"{attempt_id}\n")
+        return
+    shutil.rmtree(leaf, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        baseline_dir.rmdir()
 
 
 def _discard_claimed(claimed: Sequence[Path], experiment_dir: Path) -> None:
