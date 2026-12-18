@@ -18,6 +18,7 @@ from clo.adapters.base_adapter import (
     claimed_attempts,
     evaluate_checked,
     platform_call,
+    revoke_baseline_claim,
 )
 from clo.core.audit import AuditLog
 from clo.core.conversation import HaltKind, TurnFailed
@@ -311,6 +312,7 @@ def _resolve_baseline(
         else primary_problem(baseline_eval, primary_metric)
     )
     if baseline_eval is None or unusable is not None:
+        revoke_baseline_claim(baseline_dir, attempt_id)
         progress.emit(
             ProgressEvent(run_id=run_id, phase="baseline", message=f"Baseline unusable: {unusable}")
         )

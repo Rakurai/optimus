@@ -123,6 +123,17 @@ def _record_baseline_claim(experiment_dir: Path, attempt_id: str) -> None:
     os.close(os.open(claims / f"baseline.{attempt_id}", flags, 0o600))
 
 
+def revoke_baseline_claim(experiment_dir: Path, attempt_id: str) -> None:
+    """Forget an attempt's claim, keeping its output, so a repeat refuses on that leaf.
+
+    Only the empty record is removed; the next attempt then numbers from the earlier claims and
+    meets the retained leaf, which is never skipped without a claim.
+    """
+    claims = experiment_dir.parent / CLAIMS_DIR
+    if not claims.is_symlink():
+        (claims / f"baseline.{attempt_id}").unlink(missing_ok=True)
+
+
 def claim_output_leaf(config: ExecutionConfig) -> Path | None:
     """Claim the fresh output leaf ``config.output_dir``; ``None`` when there is none (standalone).
 
