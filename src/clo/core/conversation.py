@@ -270,11 +270,11 @@ async def open_conversation(
                     _end_child(client)
                     log.warning("the CLI did not close within the grace period; killed it")
                 except Exception as exc:
-                    if not in_flight:
-                        raise
                     _end_child(client)
                     log.warning(
                         "the CLI did not disconnect cleanly (%s); killed it", type(exc).__name__
                     )
+                    if not in_flight:
+                        raise TurnFailed("sdk_disconnect_failed", True, "unclassified") from None
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
