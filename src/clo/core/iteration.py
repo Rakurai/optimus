@@ -12,13 +12,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from clo.adapters.base import PlatformAdapter
+from clo.adapters.base import DomainPlatform, PlatformAdapter
 from clo.adapters.base_adapter import (
     PlatformFailure,
     claimed_attempts,
     evaluate_checked,
     platform_call,
 )
+from clo.core import domain_search
 from clo.core.audit import AuditLog
 from clo.core.conversation import Conversation, TurnFailed, open_conversation
 from clo.core.endpoint import Endpoint
@@ -40,7 +41,7 @@ from clo.core.release import (
     release,
 )
 from clo.models.conversation import CheckContext, CheckObjection, TurnReply
-from clo.models.evaluation import EvaluationResult, ExecutionConfig
+from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput
 from clo.models.experiment import AbandonReason, ExperimentRecord, primary_problem
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
@@ -199,8 +200,13 @@ def _opening(inp: IterationInput, adapter: PlatformAdapter) -> OpeningFeedback:
 
 def _check_stage(
     inp: IterationInput, adapter: PlatformAdapter, attempt: int
-) -> list[CheckObjection]:
-    """The framework floor on the effective surface, then the adapter's ``check``, on the diff."""
+) -> tuple[list[CheckObjection], domain_search.Checked | None]:
+    """The framework floor on the effective surface, then the platform's checks, on the diff.
+
+    A platform that offers domain preparation prepares the candidate once the floor passes and its
+    actual effects are compared with the caller's grant; its ``check`` still runs, and every
+    objection of the round goes back together. The prepared candidate is returned with them.
+    """
     worktree = inp.worktree_path
     changed = get_diff_stat(cwd=worktree, baseline=inp.baseline_ref)
     if not changed:
@@ -208,7 +214,7 @@ def _check_stage(
             CheckObjection(
                 severity="high", message="The candidate changes nothing; make an edit."
             )
-        ]
+        ], None
     floor = [
         f"{e.path}: {e.message}"
         for e in check_surface_compliance(changed, resolve_effective_surface(inp.manifest, inp.policy))
@@ -216,7 +222,19 @@ def _check_stage(
     for rel in changed:
         floor.extend(f"{rel}: {e.message}" for e in check_syntax(worktree / rel))
     if floor:
-        return [CheckObjection(severity="high", message=m) for m in floor]
+        return [CheckObjection(severity="high", message=m) for m in floor], None
+    checked: domain_search.Checked | None = None
+    objections: list[CheckObjection] = []
+    if isinstance(adapter, DomainPlatform):
+        checked = domain_search.check(
+            adapter,
+            worktree,
+            project=inp.repo_path,
+            base=inp.baseline_ref,
+            manifest=inp.manifest,
+            policy=inp.policy,
+        )
+        objections = [CheckObjection(severity="high", message=m) for m in checked.objections]
     context = CheckContext(
         worktree_path=worktree,
         manifest=inp.manifest,
@@ -226,7 +244,37 @@ def _check_stage(
         attempt=attempt,
     )
     diff = get_diff_text(cwd=worktree, baseline=inp.baseline_ref)
-    return list(adapter.check(diff, context))
+    return objections + list(adapter.check(diff, context)), checked
+
+
+def _execute(
+    inp: IterationInput,
+    adapter: PlatformAdapter,
+    checked: domain_search.Checked | None,
+    config: ExecutionConfig,
+) -> tuple[RunnerOutput, str | None]:
+    """One execution of the checked candidate and, when it is a known failure, its description.
+
+    A platform that offers domain preparation runs through the shared domain steps, so an outcome
+    that is not known halts instead of reaching scoring. Any other platform runs as before.
+    """
+    if checked is None:
+        output = platform_call(PlatformFailure, "runner", adapter.run, inp.worktree_path, inp.manifest, config)
+        return output, None
+    if checked.context is None:
+        raise RuntimeError("a candidate with objections reached execution")
+    ran = domain_search.run(
+        adapter,
+        checked.context,
+        inp.worktree_path,
+        project=inp.repo_path,
+        manifest=inp.manifest,
+        config=config,
+    )
+    if not ran.failed:
+        return ran.output, None
+    described = platform_call(PlatformFailure, "runner", adapter.describe_runner_output, ran.output)
+    return ran.output, f"{described}\n{ran.detail}" if ran.detail else described
 
 
 def _abandon(reason: AbandonReason, tally: _Tally, *, attempts: int = 0) -> AbandonSignal:
@@ -287,7 +335,7 @@ async def _drive(
         checks = 0
         while True:
             attempt += 1
-            objections = _check_stage(inp, adapter, attempt)
+            objections, checked = _check_stage(inp, adapter, attempt)
             if not objections:
                 break
             if checks >= check_cap:
@@ -299,8 +347,10 @@ async def _drive(
             if hypothesis is None:
                 return AgentStop()
 
-        measured_tree = snapshot_surface(
-            inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref
+        measured_tree = (
+            checked.tree
+            if checked is not None
+            else snapshot_surface(inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref)
         )
         if failed_tree != measured_tree:
             attempt_id = tally.next()
@@ -318,15 +368,15 @@ async def _drive(
             )
             fresh = not leaf.exists()
             try:
-                output = platform_call(
-                    PlatformFailure, "runner", adapter.run, inp.worktree_path, inp.manifest, config
-                )
+                output, failure = _execute(inp, adapter, checked, config)
             finally:
                 if fresh and leaf.exists():
                     inp.claimed.append(leaf)
-            if platform_call(PlatformFailure, "runner", adapter.has_comparable_output, output):
+            if failure is None and platform_call(
+                PlatformFailure, "runner", adapter.has_comparable_output, output
+            ):
                 break
-            failed_tree, failure = measured_tree, None
+            failed_tree = measured_tree
         if tally.repairs >= repair_cap:
             return _abandon("repair_burnout", tally, attempts=tally.repairs)
         tally.repairs += 1
