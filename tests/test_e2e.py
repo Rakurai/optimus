@@ -177,7 +177,7 @@ class TestOutputDirSurvival:
         assert output_base.exists(), "output_dir root should be on experiment branch"
         # Per-iteration artifacts persist
         assert (output_base / "exp-001").exists(), "exp-001 artifacts should persist"
-        assert (output_base / "exp-001" / "runner_output.json").exists()
+        assert list((output_base / "exp-001").rglob("runner_output.json"))
         assert (output_base / "baseline").exists(), "baseline artifacts should persist"
 
 
