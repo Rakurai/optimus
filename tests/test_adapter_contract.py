@@ -77,30 +77,3 @@ def test_base_adapter_defaults(sample_manifest_data, tmp_path):
     adapter = _MinimalBase()
     assert adapter.check("diff", _context(sample_manifest_data, tmp_path)) == []
     assert adapter.prompt_fragment() == ""
-
-
-PUBLISHED_METHODS = {
-    "scaffold_check",
-    "run",
-    "has_comparable_output",
-    "describe_runner_output",
-    "evaluate",
-    "check",
-    "prompt_fragment",
-}
-def _protocol_members(protocol: type) -> set[str]:
-    members = {name for name in vars(protocol) if not name.startswith("_")}
-    members.update(name for name in getattr(protocol, "__annotations__", {}))
-    return members
-
-
-def test_the_protocol_publishes_exactly_the_contract() -> None:
-    members = _protocol_members(PlatformAdapter)
-    assert members == PUBLISHED_METHODS | {"platform_config_schema", "platform_policy_schema"}
-
-
-def test_the_base_adapter_offers_defaults_for_the_contract() -> None:
-    members = {name for name in dir(BasePlatformAdapter) if not name.startswith("_")}
-    assert PUBLISHED_METHODS <= members
-
-

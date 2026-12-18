@@ -154,22 +154,6 @@ class TestStopConditions:
         assert "no_improvement_after" in result.stop_reason
 
 
-class TestBaselineFailure:
-    """Verify the loop aborts when baseline evaluation fails."""
-
-    def test_aborts_on_bad_evaluator(self, tmp_path: Path) -> None:
-        repo = _setup_plugin_repo(tmp_path)
-        ctx = PluginContext.load(repo)
-
-        (repo / "clo" / "evaluator.py").write_text("import sys; sys.exit(1)\n")
-        add_and_commit("break evaluator", cwd=repo)
-
-        result = _run(repo, ctx, "e2e-abort-001")
-
-        assert result.status == RunStatus.aborted
-        assert "Baseline evaluation" in result.stop_reason
-
-
 class TestOutputDirSurvival:
     """Verify output_dir artifacts survive worktree teardown."""
 

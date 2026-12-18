@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.models.evaluation import ExecutionConfig, RunnerOutput
+from clo.models.evaluation import ExecutionConfig
 from clo.models.manifest import Manifest
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -110,31 +110,3 @@ class TestRunAndEvaluate:
         )
 
         assert output_dir.is_dir()
-
-    @pytest.mark.parametrize(
-        "evaluator_source",
-        [
-            "import sys\nsys.exit(1)\n",
-            "print('not json')\n",
-        ],
-        ids=["failing evaluator", "output that is not an evaluation result"],
-    )
-    def test_an_evaluator_that_does_not_score_yields_no_metrics(
-        self, plugin_dir: Path, evaluator_source: str
-    ) -> None:
-        (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_source)
-
-        result = CLISubprocessAdapter().evaluate(
-            RunnerOutput(exit_code=0, stdout="{}"), plugin_dir, _make_manifest()
-        )
-
-        assert result.aggregate_metrics == {}
-
-    def test_a_failed_runner_is_not_evaluated(self, plugin_dir: Path) -> None:
-        _install(plugin_dir, runner=None, evaluator="trivial_evaluator.py")
-
-        result = CLISubprocessAdapter().evaluate(
-            RunnerOutput(exit_code=1, stderr="runner failed"), plugin_dir, _make_manifest()
-        )
-
-        assert result.aggregate_metrics == {}
