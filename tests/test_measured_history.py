@@ -404,6 +404,8 @@ class TestContinuingTheRunStartsFromTheLatestEligibleMeasurement:
         """Covers: C (not B or the best A) is the start, the record's comparison, both full
         metric vectors, the exact hunks from C, and no rewriting of the remote history."""
         clone = Plugin(fresh_clone(history.plugin, tmp_path), history.plugin.evaluator_calls)
+        git("config", "--local", "user.name", "CLO", cwd=clone.repo)
+        git("config", "--local", "user.email", "clo@local", cwd=clone.repo)
         branch = f"clo/experiments/{RUN}"
         git("branch", branch, _remote(), cwd=clone.repo)
         (clone.repo / "clo" / "policy.yaml").write_text(
