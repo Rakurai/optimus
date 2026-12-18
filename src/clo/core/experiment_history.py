@@ -159,6 +159,22 @@ def _parse_int(value: str | None) -> int | None:
         return None
 
 
+def _is_baseline(commit: RawCommit) -> bool:
+    return _trailer_values(_split(commit.message).trailers).get("CLO-Baseline") == "measured"
+
+
+def own_run_commits(raw_commits: list[RawCommit]) -> list[RawCommit]:
+    """The commits from the run's own baseline to the tip, oldest first.
+
+    A run starts from a checkout that may descend from other runs, so commits below its baseline
+    belong to them. A history cut inside the run has no baseline and is returned whole.
+    """
+    for index in range(len(raw_commits) - 1, -1, -1):
+        if _is_baseline(raw_commits[index]):
+            return raw_commits[index:]
+    return raw_commits
+
+
 def derive_baseline(raw_commits: list[RawCommit]) -> BaselineRecord | None:
     """Read the ``CLO-Baseline: measured`` commit, or None when the branch has none."""
     for commit in raw_commits:

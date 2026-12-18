@@ -17,6 +17,7 @@ from clo.core.experiment_history import (
     RawCommit,
     derive_experiment_log,
     escape_narrative,
+    own_run_commits,
 )
 from clo.core.metrics_envelope import write as write_metrics_envelope
 from clo.models.experiment import ExperimentRecord
@@ -637,6 +638,7 @@ def list_remote_tracking_branches(pattern: str, *, cwd: Path) -> list[tuple[str,
 
 
 def get_raw_experiment_commits(branch: str, *, cwd: Path) -> list[RawCommit]:
+    """The commits of the run ``branch`` records, oldest first, without those it descends from."""
     repo = _repo(cwd)
     try:
         commits = list(repo.iter_commits(branch))
@@ -644,7 +646,7 @@ def get_raw_experiment_commits(branch: str, *, cwd: Path) -> list[RawCommit]:
         return []
 
     commits.reverse()
-    return [RawCommit(sha=c.hexsha, message=str(c.message)) for c in commits]
+    return own_run_commits([RawCommit(sha=c.hexsha, message=str(c.message)) for c in commits])
 
 
 def get_experiment_log(branch: str, *, cwd: Path) -> list[ExperimentRecord]:
