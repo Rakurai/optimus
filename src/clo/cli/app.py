@@ -29,7 +29,7 @@ PluginDirOption = Annotated[
 def get_plugin_dir(plugin_dir: str | None) -> str:
     import os
 
-    return plugin_dir or os.getcwd()
+    return os.path.abspath(plugin_dir or os.getcwd())
 
 
 def output_result(data: object, fmt: OutputFormat) -> None:

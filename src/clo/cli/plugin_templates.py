@@ -7,6 +7,7 @@ evaluator reads that object from stdin and prints an ``EvaluationResult`` JSON o
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 _RUNNER = '''"""Runner: executes the plugin and prints a RunnerOutput JSON object to stdout."""
@@ -66,9 +67,12 @@ if __name__ == "__main__":
 '''
 
 
+PLUGIN_SCRIPTS = {"runner.py": _RUNNER, "evaluator.py": _EVALUATOR}
+
+
 def write_plugin_scripts(clo_dir: Path) -> None:
     """Write ``runner.py`` and ``evaluator.py`` into ``clo_dir``, keeping any that exist."""
-    for name, content in (("runner.py", _RUNNER), ("evaluator.py", _EVALUATOR)):
+    for name, content in PLUGIN_SCRIPTS.items():
         path = clo_dir / name
-        if not path.exists():
+        if not os.path.lexists(path):
             path.write_text(content)

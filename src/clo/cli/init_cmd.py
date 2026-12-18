@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -37,11 +38,11 @@ def init(
     }
 
     manifest_path = clo_dir / "manifest.json"
-    if not manifest_path.exists():
+    if not os.path.lexists(manifest_path):
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
     policy_path = clo_dir / "policy.yaml"
-    if not policy_path.exists():
+    if not os.path.lexists(policy_path):
         policy_path.write_text(
             "objective:\n  primary_metric: accuracy\n  direction: maximize\n\n"
             "stop_conditions:\n  max_iterations: 20\n"

@@ -101,6 +101,21 @@ class TestScaffoldNeverOverwritesAnAuthorsFiles:
         assert {rel: (plugin / rel).read_text() for rel in mine} == mine
 
 
+    def test_a_dangling_link_at_a_destination_is_a_conflict_and_nothing_is_written(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "demo" / "clo").mkdir(parents=True)
+        (tmp_path / "demo" / "clo" / "policy.yaml").symlink_to(tmp_path / "missing.yaml")
+        monkeypatch.chdir(tmp_path)
+
+        done = cli.invoke(app, ["scaffold", "demo", "--output", "json"])
+
+        assert done.exit_code == 1
+        assert "clo/policy.yaml" in str(stderr_error(done)["message"])
+        assert not (tmp_path / "missing.yaml").exists()
+        assert not (tmp_path / "demo" / "plugin").exists()
+
+
 class TestTheGeneratedPluginIsMeasuredForReal:
     """A generated plugin must give a score that follows its output, a real zero included, and a
     plugin that fails must not pass as a score."""

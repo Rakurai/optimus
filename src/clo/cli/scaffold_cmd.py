@@ -1,13 +1,31 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from clo.cli.app import OutputFormat, OutputOption, app, output_result
-from clo.cli.plugin_templates import write_plugin_scripts
+from clo.cli.app import OutputFormat, OutputOption, app, output_error, output_result
+from clo.cli.plugin_templates import PLUGIN_SCRIPTS
+
+
+def _conflicts(base: Path, files: dict[str, str]) -> list[str]:
+    """Paths a scaffold would clobber or cannot create, dangling symlinks included."""
+    found: list[str] = []
+    for rel in files:
+        target = base / rel
+        if os.path.lexists(target):
+            found.append(rel)
+            continue
+        for parent in target.parents:
+            if parent == base.parent:
+                break
+            if os.path.lexists(parent) and not parent.is_dir():
+                found.append(str(parent.relative_to(base.parent)))
+                break
+    return list(dict.fromkeys(found))
 
 
 @app.command()
@@ -23,29 +41,6 @@ def scaffold(
     own plugin layout ship their own scaffolder.
     """
     base = Path.cwd() / name
-    base.mkdir(exist_ok=True)
-
-    plugin_dir = base / "plugin"
-    plugin_dir.mkdir(exist_ok=True)
-    (plugin_dir / "prompts").mkdir(exist_ok=True)
-    (plugin_dir / "config").mkdir(exist_ok=True)
-
-    (plugin_dir / "run.py").write_text(
-        '"""Example plugin entrypoint."""\nimport json\nimport sys\n\n\n'
-        "def main() -> None:\n"
-        "    data = json.load(sys.stdin)\n"
-        "    # TODO: implement plugin logic\n"
-        "    print(json.dumps(data))\n\n\n"
-        'if __name__ == "__main__":\n    main()\n'
-    )
-    (plugin_dir / "prompts" / "main.md").write_text(
-        "# Main Prompt\n\nExtract fields from the input.\n"
-    )
-    (plugin_dir / "config" / "runtime.json").write_text('{"temperature": 0.7}\n')
-
-    clo_dir = base / "clo"
-    clo_dir.mkdir(exist_ok=True)
-
     manifest = {
         "id": name,
         "name": name,
@@ -66,14 +61,38 @@ def scaffold(
         ],
         "secrets": {"required": [], "optional": []},
     }
-    (clo_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    files = {
+        "plugin/run.py": (
+            '"""Example plugin entrypoint."""\nimport json\nimport sys\n\n\n'
+            "def main() -> None:\n"
+            "    data = json.load(sys.stdin)\n"
+            "    # TODO: implement plugin logic\n"
+            "    print(json.dumps(data))\n\n\n"
+            'if __name__ == "__main__":\n    main()\n'
+        ),
+        "plugin/prompts/main.md": "# Main Prompt\n\nExtract fields from the input.\n",
+        "plugin/config/runtime.json": '{"temperature": 0.7}\n',
+        "clo/manifest.json": json.dumps(manifest, indent=2) + "\n",
+        "clo/policy.yaml": (
+            "objective:\n  primary_metric: accuracy\n  direction: maximize\n\n"
+            "stop_conditions:\n  max_iterations: 20\n"
+        ),
+        **{f"clo/{script}": text for script, text in PLUGIN_SCRIPTS.items()},
+    }
 
-    (clo_dir / "policy.yaml").write_text(
-        "objective:\n  primary_metric: accuracy\n  direction: maximize\n\n"
-        "stop_conditions:\n  max_iterations: 20\n"
-    )
+    conflicts = _conflicts(base, files)
+    if conflicts:
+        output_error(
+            "SCAFFOLD_CONFLICT",
+            f"Refusing to scaffold over existing paths, nothing written: {', '.join(conflicts)}",
+            output,
+            {"paths": conflicts},
+        )
 
-    write_plugin_scripts(clo_dir)
+    for rel, text in files.items():
+        target = base / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
 
     if output == OutputFormat.json:
         output_result({"scaffolded": True, "path": str(base)}, output)
