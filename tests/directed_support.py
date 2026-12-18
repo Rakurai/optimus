@@ -23,8 +23,9 @@ Grant (written by the operator, never by the proposal)::
 Run (``clo direct run --review FILE --grant FILE --operation ID -o json``) and show
 (``clo direct show --iteration ID -o json``) answer with the iteration document::
 
-    operation_id  iteration_id  parent{commit}  requested  actual{files, diff}  inputs  settings
-    seed  outcome  attempts[{attempt_id, outcome, submissions[{replica, reference, state}],
+    operation_id  iteration_id  parent{commit}  requested  actual{files, diff}  inputs
+    reviewed_settings  reviewed_seed  outcome  attempts[{attempt_id, outcome, reported_settings,
+    reported_seed, submissions[{replica, reference, state}],
     seeds[{replica, location, value}], outputs[{slot, replica, file}], files[{path, sha256,
     status}]}]
 

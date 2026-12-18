@@ -572,14 +572,15 @@ def _dispatch(
     final = Attempt(
         attempt_id=attempt.attempt_id,
         outcome=executed.outcome,
+        reported_settings=facts.settings if facts else None,
+        reported_seed=facts.seed if facts else None,
         submissions=facts.submissions if facts else [],
         seeds=facts.seeds if facts else [],
         outputs=facts.outputs if facts else [],
         files=executed.files,
         detail=executed.detail,
     )
-    actual = {"settings": facts.settings, "seed": facts.seed} if facts else {}
-    done = claim.model_copy(update={"attempts": [*claim.attempts[:-1], final], **actual})
+    done = claim.model_copy(update={"attempts": [*claim.attempts[:-1], final]})
     _retain(project, done, tip)
     return done
 
@@ -589,6 +590,8 @@ def pending_attempt(iteration_id: str, number: int) -> Attempt:
     return Attempt(
         attempt_id=f"{iteration_id}-attempt-{number:03d}",
         outcome="uncertain",
+        reported_settings=None,
+        reported_seed=None,
         submissions=[],
         seeds=[],
         outputs=[],
@@ -677,8 +680,8 @@ def run(
             requested=reviewed.request,
             actual=now.difference,
             inputs=now.inputs,
-            settings=now.settings,
-            seed=now.seed,
+            reviewed_settings=now.settings,
+            reviewed_seed=now.seed,
             grant=grant,
             request_digest=digest,
             attempts=[pending_attempt(iteration_id, 1)],

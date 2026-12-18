@@ -22,7 +22,7 @@ from clo.core.directed_recovery import recover
 from clo.core.directed_retry import retry
 from clo.core.git_ops import GitError
 from clo.core.plugin_context import PluginError
-from clo.models.directed import DirectedReview, Iteration
+from clo.models.directed import Attempt, DirectedReview, Iteration
 
 direct_app = typer.Typer(
     name="direct", no_args_is_help=True, help="Review one exact change, then run it once."
@@ -65,6 +65,15 @@ def render_review(doc: DirectedReview) -> str:
     return "\n".join(lines)
 
 
+def _reported_differently(doc: Iteration, attempt: Attempt) -> bool:
+    if attempt.reported_settings is None:
+        return False
+    return (attempt.reported_settings, attempt.reported_seed) != (
+        doc.reviewed_settings,
+        doc.reviewed_seed,
+    )
+
+
 def render_iteration(doc: Iteration) -> str:
     attempt = doc.attempts[-1]
     banner = {
@@ -92,9 +101,19 @@ def render_iteration(doc: Iteration) -> str:
         *(f"  {f.change} {f.path}" for f in doc.actual.files),
         "Inputs:",
         *(f"  {i.slot}: {i.path} sha256 {i.sha256}" for i in doc.inputs),
-        "Settings:",
-        *(f"  {name} = {value}" for name, value in sorted(doc.settings.items())),
-        "Seed: " + ", ".join(f"{k} {v}" for k, v in doc.seed.items()),
+        "Reviewed settings:",
+        *(f"  {name} = {value}" for name, value in sorted(doc.reviewed_settings.items())),
+        "Reviewed seed: " + ", ".join(f"{k} {v}" for k, v in doc.reviewed_seed.items()),
+        *(
+            [
+                "Reported settings (differ from the reviewed ones):",
+                *(f"  {n} = {v}" for n, v in sorted((attempt.reported_settings or {}).items())),
+                "Reported seed: "
+                + ", ".join(f"{k} {v}" for k, v in (attempt.reported_seed or {}).items()),
+            ]
+            if _reported_differently(doc, attempt)
+            else []
+        ),
         f"Submissions: {len(attempt.submissions)}",
         *(f"  replica {s.replica}: {s.state} {s.reference or '(no reference)'}" for s in attempt.submissions),
         "Realized seeds:",

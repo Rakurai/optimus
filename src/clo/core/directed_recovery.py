@@ -98,6 +98,8 @@ def _concluded(pending: Attempt, executed: domain.Executed, conflict: str | None
         return Attempt(
             attempt_id=pending.attempt_id,
             outcome="uncertain",
+            reported_settings=pending.reported_settings,
+            reported_seed=pending.reported_seed,
             submissions=both,
             seeds=pending.seeds,
             outputs=pending.outputs,
@@ -107,6 +109,8 @@ def _concluded(pending: Attempt, executed: domain.Executed, conflict: str | None
     return Attempt(
         attempt_id=pending.attempt_id,
         outcome=executed.outcome,
+        reported_settings=facts.settings if facts else None,
+        reported_seed=facts.seed if facts else None,
         submissions=reported,
         seeds=facts.seeds if facts else [],
         outputs=facts.outputs if facts else [],
@@ -172,8 +176,8 @@ def recover(project: Path, iteration_id: str, load: AdapterLoader) -> Iteration:
         candidate_digest=record.grant.candidate_digest,
         inputs=record.inputs,
         targets=record.grant.targets,
-        settings=record.settings,
-        seed=record.seed,
+        settings=record.reviewed_settings,
+        seed=record.reviewed_seed,
         facts={},
         limits=record.grant.work,
     )
@@ -188,8 +192,7 @@ def recover(project: Path, iteration_id: str, load: AdapterLoader) -> Iteration:
     final = _concluded(pending, executed, conflict)
     if final == pending:
         return _rechecked(project, record)
-    actual = {"settings": facts.settings, "seed": facts.seed} if facts and not conflict else {}
-    done = record.model_copy(update={"attempts": [*record.attempts[:-1], final], **actual})
+    done = record.model_copy(update={"attempts": [*record.attempts[:-1], final]})
     try:
         _retain(project, done, tip)
     except git_ops.RecordConflictError:
