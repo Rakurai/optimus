@@ -196,8 +196,8 @@ class TestRunOnce:
             {"replica": 0, "reference": job["job"], "state": "accepted"}
         ]
         assert ran["parent"]["commit"] == world.project.base
-        assert ran["settings"] == review["settings"]
-        assert ran["seed"] == review["seed"]
+        assert ran["reviewed_settings"] == review["settings"]
+        assert ran["reviewed_seed"] == review["seed"]
         edited = blob(world.root, world.project.base, PIPELINE).replace(UNTINTED, TINTED)
         expected = render_bytes(edited, INPUT_BYTES)
         [out] = [f for f in attempt["files"] if f["path"].endswith("out.txt")]
@@ -316,8 +316,8 @@ class TestReopen:
         assert opened["parent"]["commit"] == world.project.base
         assert opened["requested"] == REQUEST
         assert opened["actual"] == review["difference"]
-        assert opened["settings"] == review["settings"]
-        assert opened["seed"] == review["seed"]
+        assert opened["reviewed_settings"] == review["settings"]
+        assert opened["reviewed_seed"] == review["seed"]
         assert opened["attempts"] == ran["attempts"]
         assert {f["status"] for f in opened["attempts"][0]["files"]} == {"verified"}
         reopened_failure = world.cli.show(failed["iteration_id"]).json()

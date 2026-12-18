@@ -278,7 +278,7 @@ class TestEffectsAndWork:
         [job] = world.scratch.submissions()
         [attempt] = ran["attempts"]
         assert ran["outcome"] == "succeeded"
-        assert ran["seed"] == policy
+        assert ran["reviewed_seed"] == policy
         assert attempt["seeds"] == job["seeds"]
         assert [(s["replica"], s["location"]) for s in attempt["seeds"]] == [
             (0, "sampler.seed"),
@@ -411,6 +411,7 @@ class TestReopenAndRepeat:
         replay = world.cli.run(review_doc, grant, "op-1").json()
 
         statuses = {Path(f["path"]).name: f["status"] for f in replay["attempts"][0]["files"]}
+        statuses.pop(".reference-journal.json")
         assert statuses == {"out.txt": "missing", "settings.json": "verified", "trace.txt": "verified"}
         assert replay["outcome"] == "succeeded"
         assert world.jobs() == 1

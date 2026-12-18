@@ -24,6 +24,25 @@ baseline and fault on its first experiment:
                        platform's own validation still reports the candidate valid
 ``resource_blocked``   the platform reports its render pool unavailable in the plan
 ``pinned_control``     the project pins ``tint.strength``, so the editor declines to change it
+``die_after_ack``      the job is in the ledger and the platform's own journal, then the process
+                       ends before it can answer (a lost reply after a known job)
+=====================  ====================================================================
+
+Every execution journals into the output leaf it claimed, in ``.reference-journal.json``: first its
+intent (the attempt identity), and the job reference only once the platform has acknowledged the
+job. The platform keeps each job's result in its own store beside the ledger. ``recover`` reports a
+journaled job from that store without a candidate checkout and never submits; each lookup it makes
+is a ``lookup`` ledger entry. A lookup refuses a stored job that is not the one acknowledged to the
+attempt and writes each file once: bytes identical to what the leaf holds are reused and different
+bytes are refused, so overlapping or interrupted recoveries never replace retained evidence.
+``REFERENCE_FAULT`` also selects a recovery fault, only for ``recover``:
+
+=====================  ====================================================================
+``lookup_unreachable`` the platform cannot be reached for the lookup (raises)
+``lookup_conflict``    the platform reports two different accepted jobs for the attempt
+``lookup_foreign``     the report claims success and names a file outside the attempt's leaf
+``lookup_incomplete``  the report claims success but one output slot has no file
+``lookup_failed``      the job is known to have failed and left partial output
 =====================  ====================================================================
 
 The pipeline's ``sampler.replicas`` (default 1) is the requested work: one output slot per
@@ -67,6 +86,7 @@ from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutpu
 PIPELINE = "workflow/pipeline.json"
 BINDINGS = "workflow/bindings.json"
 SEED_LOCATION = "sampler.seed"
+JOURNAL = ".reference-journal.json"
 
 
 def dump(document: Mapping[str, object]) -> str:
@@ -106,6 +126,54 @@ def _jobs() -> int:
         return 0
     lines = (json.loads(line) for line in ledger.read_text().splitlines())
     return sum(1 for entry in lines if entry["kind"] == "submit")
+
+
+def _jobs_dir() -> Path:
+    path = _ledger().parent / "platform-jobs"
+    path.mkdir(exist_ok=True)
+    return path
+
+
+def _journal(leaf: Path, entry: dict[str, object]) -> None:
+    (leaf / JOURNAL).write_text(json.dumps(entry, sort_keys=True) + "\n")
+
+
+def _stored_job(job: object, token: str | None) -> dict[str, Any]:
+    """The platform's record of ``job``, only when it is the job ``token`` was acknowledged.
+
+    Every file name it holds must be a bare name other than the journal, so materializing it
+    cannot reach outside the attempt's leaf or replace the journal.
+    """
+    try:
+        record: dict[str, Any] = json.loads((_jobs_dir() / f"{job}.json").read_text())
+    except (OSError, ValueError):
+        raise PlatformFailure("the platform has no readable record of the journaled job") from None
+    if record.get("job") != job or record.get("token") != token:
+        raise PlatformFailure("the stored job belongs to another attempt")
+    if any(Path(name).name != name or name == JOURNAL for name in record["files"]):
+        raise PlatformFailure("the stored job names output outside the attempt's leaf")
+    return record
+
+
+def _write_once(leaf: Path, name: str, data: bytes) -> None:
+    """Put ``data`` in ``leaf/name`` unless the file exists; identical bytes already there are reused.
+
+    The file appears whole or not at all (a hard link of a finished temporary file), so
+    overlapping recoveries never see or replace each other's half-written bytes. Different bytes
+    already there are evidence and are refused, never overwritten.
+    """
+    descriptor, temporary = tempfile.mkstemp(dir=leaf, prefix=".incoming-")
+    try:
+        with os.fdopen(descriptor, "wb") as fh:
+            fh.write(data)
+        try:
+            os.link(temporary, leaf / name)
+        except FileExistsError:
+            target = leaf / name
+            if target.is_symlink() or not target.is_file() or target.read_bytes() != data:
+                raise PlatformFailure(f"'{name}' already holds different content") from None
+    finally:
+        os.unlink(temporary)
 
 
 def _retained(project: Path, candidate_dir: Path, identities: list[str]) -> bool:
@@ -214,6 +282,50 @@ def _targets(candidate: Path, base_commit: str | None) -> list[str]:
     return sorted(found)
 
 
+def _results(
+    pipeline_bytes: bytes, source: bytes, job: str, failing: bool, gap: bool
+) -> tuple[dict[str, bytes], list[tuple[int, str | None]]]:
+    """The files one job produces and the output slot each replica fills, by file name."""
+    pipeline = json.loads(pipeline_bytes)
+    rendered = render_bytes(pipeline_bytes, source)
+    contents = {
+        "settings.json": dump(_flat_settings(pipeline)).encode(),
+        "trace.txt": f"{job} replica 0\n".encode(),
+    }
+    slots: list[tuple[int, str | None]] = []
+    replicas = _replicas(pipeline)
+    for replica in range(replicas):
+        if gap and replica == replicas - 1:
+            slots.append((replica, None))
+            continue
+        contents[_output_name(replica)] = b"partial " + rendered[:12] if failing else rendered
+        slots.append((replica, _output_name(replica)))
+    return contents, slots
+
+
+def _store_job(
+    job: str,
+    token: str | None,
+    failing: bool,
+    contents: dict[str, bytes],
+    slots: list[tuple[int, str | None]],
+    pipeline: dict[str, dict[str, dict[str, object]]],
+    realized: list[RealizedSeed],
+) -> None:
+    """The platform's own record of a job, kept outside the project and readable by its reference."""
+    record = {
+        "job": job,
+        "token": token,
+        "state": "failed" if failing else "done",
+        "files": {name: data.hex() for name, data in contents.items()},
+        "slots": slots,
+        "settings": _flat_settings(pipeline),
+        "seed": _seed(pipeline),
+        "seeds": [seed.model_dump() for seed in realized],
+    }
+    (_jobs_dir() / f"{job}.json").write_text(json.dumps(record))
+
+
 def _domain_identity(candidate_dir: Path) -> str:
     content = (candidate_dir / PIPELINE).read_bytes() + b"\0" + (candidate_dir / BINDINGS).read_bytes()
     return hashlib.sha256(content).hexdigest()
@@ -289,41 +401,43 @@ class ReferenceAdapter:
         pipeline = json.loads(pipeline_bytes)
         source = (project_dir / _inputs(plugin_dir)["source"]).read_bytes()
         realized = _realized(pipeline, config.run_id, config.experiment_id)
+        retained = _retained(project_dir, plugin_dir, identities)
+        _journal(leaf, {"token": config.attempt_id})
         log_entry(
             {
                 "kind": "submit",
                 "token": config.attempt_id,
                 "job": job,
-                "retained_at_submit": _retained(project_dir, plugin_dir, identities),
+                "retained_at_submit": retained,
                 "pipeline_sha256": hashlib.sha256(pipeline_bytes).hexdigest(),
                 "source_sha256": hashlib.sha256(source).hexdigest(),
                 "seeds": [seed.model_dump() for seed in realized],
                 "env": _declared_names(config.env),
             }
         )
+        failing = fault == "fail_with_partial"
+        contents, slots = _results(
+            pipeline_bytes, source, job, failing, fault == "gap_in_last_output"
+        )
+        _store_job(job, config.attempt_id, failing, contents, slots, pipeline, realized)
         if fault == "die_after_submit":
             os._exit(75)
         if fault == "raise_after_submit":
             raise RuntimeError("the render pool dropped the connection")
-        rendered = render_bytes(pipeline_bytes, source)
-        (leaf / "settings.json").write_text(dump(_flat_settings(pipeline)))
-        (leaf / "trace.txt").write_text(f"{job} replica 0\n")
-        failing = fault == "fail_with_partial"
+        _journal(leaf, {"token": config.attempt_id, "job": job})
+        if fault == "die_after_ack":
+            os._exit(75)
+        for name, data in contents.items():
+            (leaf / name).write_bytes(data)
         replicas = _replicas(pipeline)
-        outputs: list[OutputSlot] = []
-        for replica in range(replicas):
-            path = leaf / _output_name(replica)
-            gap = fault == "gap_in_last_output" and replica == replicas - 1
-            if not gap:
-                path.write_bytes(b"partial " + rendered[:12] if failing else rendered)
-            outputs.append(
-                OutputSlot(
-                    slot=f"replica-{replica}",
-                    replica=replica,
-                    file=None if gap else path.relative_to(project_dir).as_posix(),
-                )
+        outputs = [
+            OutputSlot(
+                slot=f"replica-{replica}",
+                replica=replica,
+                file=None if name is None else (leaf / name).relative_to(project_dir).as_posix(),
             )
-        names = [*(_output_name(r) for r in range(replicas)), "settings.json", "trace.txt"]
+            for replica, name in slots
+        ]
         facts = ExecutionFacts(
             outcome="failed" if failing else "succeeded",
             settings=_flat_settings(pipeline),
@@ -336,9 +450,82 @@ class ReferenceAdapter:
             outputs=outputs,
             files=[
                 (leaf / name).relative_to(project_dir).as_posix()
-                for name in names
-                if (leaf / name).exists()
+                for name in [*contents, JOURNAL]
             ],
+        )
+        return RunnerOutput(exit_code=1 if failing else 0, stdout="", stderr="", execution=facts)
+
+    def recover(self, _manifest: object, config: ExecutionConfig) -> RunnerOutput:
+        """Report what the platform recorded for the attempt's journaled job.
+
+        Needs no candidate checkout and submits nothing. A missing journal or one that belongs to
+        another attempt is refused. A journal without a job reference means the acknowledgement
+        never arrived, so the job cannot be established and the report stays uncertain.
+        """
+        assert config.output_dir is not None and config.project_dir is not None
+        assert config.domain is not None
+        leaf, project = config.output_dir, config.project_dir
+        try:
+            journal = json.loads((leaf / JOURNAL).read_text())
+        except (OSError, ValueError):
+            raise PlatformFailure("the attempt has no readable journal") from None
+        if journal.get("token") != config.attempt_id:
+            raise PlatformFailure("the journal belongs to another attempt")
+        journaled = project_relative(leaf / JOURNAL, project)
+        context = config.domain
+        job = journal.get("job")
+        if job is None:
+            return RunnerOutput(
+                exit_code=1,
+                stdout="",
+                stderr="",
+                execution=ExecutionFacts(
+                    outcome="uncertain",
+                    settings=context.settings,
+                    seed=context.seed,
+                    submissions=[Submission(replica=0, reference=None, state="unknown")],
+                    seeds=[],
+                    outputs=[],
+                    files=[journaled],
+                ),
+            )
+        fault = _fault()
+        log_entry(
+            {"kind": "lookup", "job": job, "token": config.attempt_id, "env": sorted(config.env)}
+        )
+        if fault == "lookup_unreachable":
+            raise PlatformFailure("the render pool is unreachable")
+        record = _stored_job(job, config.attempt_id)
+        failing = fault == "lookup_failed" or record["state"] == "failed"
+        for name, hexed in record["files"].items():
+            data = bytes.fromhex(hexed)
+            if failing and name.startswith("out") and record["state"] != "failed":
+                data = b"partial " + data[:12]
+            _write_once(leaf, name, data)
+        slots = [
+            OutputSlot(
+                slot=f"replica-{replica}",
+                replica=replica,
+                file=None
+                if name is None or (fault == "lookup_incomplete" and replica == len(record["slots"]) - 1)
+                else project_relative(leaf / name, project),
+            )
+            for replica, name in record["slots"]
+        ]
+        receipts = [Submission(replica=0, reference=job, state="accepted")]
+        if fault == "lookup_conflict":
+            receipts.append(Submission(replica=0, reference="job-9999", state="accepted"))
+        files = [project_relative(leaf / name, project) for name in [*record["files"], JOURNAL]]
+        if fault == "lookup_foreign":
+            files.append("NOTES.md")
+        facts = ExecutionFacts(
+            outcome="failed" if failing else "succeeded",
+            settings=record["settings"],
+            seed=record["seed"],
+            submissions=receipts,
+            seeds=[RealizedSeed(**seed) for seed in record["seeds"]],
+            outputs=slots,
+            files=files,
         )
         return RunnerOutput(exit_code=1 if failing else 0, stdout="", stderr="", execution=facts)
 
@@ -367,6 +554,10 @@ class ReferenceAdapter:
         log_entry({"kind": "evaluate", "env": _declared_names(config.env)})
         strength = json.loads((plugin_dir / PIPELINE).read_text())["nodes"]["tint"]["strength"]
         return EvaluationResult(aggregate_metrics={"score": round(1.0 - float(strength), 4)})
+
+
+def project_relative(path: Path, project: Path) -> str:
+    return path.relative_to(project).as_posix()
 
 
 def _standalone_root(project_dir: Path) -> Path:

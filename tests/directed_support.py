@@ -23,10 +23,20 @@ Grant (written by the operator, never by the proposal)::
 Run (``clo direct run --review FILE --grant FILE --operation ID -o json``) and show
 (``clo direct show --iteration ID -o json``) answer with the iteration document::
 
-    operation_id  iteration_id  parent{commit}  requested  actual{files, diff}  inputs  settings
-    seed  outcome  attempts[{attempt_id, outcome, submissions[{replica, reference, state}],
+    operation_id  iteration_id  parent{commit}  requested  actual{files, diff}  inputs
+    reviewed_settings  reviewed_seed  outcome  attempts[{attempt_id, outcome, reported_settings,
+    reported_seed, submissions[{replica, reference, state}],
     seeds[{replica, location, value}], outputs[{slot, replica, file}], files[{path, sha256,
     status}]}]
+
+Recovery, retry and an unchanged repeat (spelling provisional like the rest)::
+
+    clo direct recover --iteration ID -o json
+    clo direct retry --iteration ID --attempt ATTEMPT --review FILE --grant FILE -o json
+    clo direct review --base REV --unchanged -o json
+
+``recover`` answers with the iteration document, as does ``retry``. ``--unchanged`` reviews the
+base as it is, with no request and no edit.
 
 ``seeds`` are the values the platform realized, one per replica and seed location, whatever the
 policy asked for. ``outputs`` has one entry per expected slot; a slot with no file has
@@ -100,6 +110,15 @@ class Scratch:
     def submissions(self) -> list[dict[str, object]]:
         """Jobs the platform really took, whatever Optimus recorded."""
         return self._entries("submit")
+
+    def lookups(self) -> list[dict[str, object]]:
+        """Receipt lookups the platform answered or refused, whatever Optimus recorded."""
+        return self._entries("lookup")
+
+    def journal(self, project: Path, iteration_id: str) -> Path:
+        """The platform's own journal in an attempt's claimed leaf (the first attempt)."""
+        leaf = project / "clo" / "output" / iteration_id / f"{iteration_id}-attempt-001"
+        return leaf / ".reference-journal.json"
 
     def validations(self) -> int:
         return len(self._entries("validate"))
@@ -178,6 +197,40 @@ class Cli:
             "--operation", operation, "-o", "json", fault=fault, extra_env=extra_env,
         )  # fmt: skip
 
+    def review_unchanged(
+        self, *, base: str | None = None, extra_env: dict[str, str] | None = None
+    ) -> Completed:
+        return self(
+            "direct", "review", "--base", base or self.project.base, "--unchanged", "-o", "json",
+            extra_env=extra_env,
+        )  # fmt: skip
+
+    def recover(
+        self, iteration_id: str, *, fault: str = "", extra_env: dict[str, str] | None = None
+    ) -> Completed:
+        return self(
+            "direct", "recover", "--iteration", iteration_id, "-o", "json",
+            fault=fault, extra_env=extra_env,
+        )  # fmt: skip
+
+    def retry(
+        self,
+        iteration_id: str,
+        attempt_id: str,
+        review: dict[str, object],
+        grant: dict[str, object],
+        *,
+        fault: str = "",
+    ) -> Completed:
+        review_file = self.scratch.root / "review.json"
+        grant_file = self.scratch.root / "grant.json"
+        review_file.write_text(json.dumps(review))
+        grant_file.write_text(json.dumps(grant))
+        return self(
+            "direct", "retry", "--iteration", iteration_id, "--attempt", attempt_id,
+            "--review", str(review_file), "--grant", str(grant_file), "-o", "json", fault=fault,
+        )  # fmt: skip
+
     def show(self, iteration_id: str) -> Completed:
         return self("direct", "show", "--iteration", iteration_id, "-o", "json")
 
@@ -246,3 +299,29 @@ def blob(root: Path, rev: str, path: str) -> bytes:
     return subprocess.run(
         ["git", "-C", str(root), "show", f"{rev}:{path}"], capture_output=True, check=True
     ).stdout
+
+
+@dataclass
+class World:
+    """One project, scratch storage and the installed CLI, with the common authorized review."""
+
+    project: ReferenceProject
+    scratch: Scratch
+    cli: Cli
+
+    @property
+    def root(self) -> Path:
+        return self.project.root
+
+    def authorized(self, request: dict[str, object]) -> tuple[dict, dict]:
+        review = self.cli.review(request).json()
+        return review, grant_for(review)
+
+    def jobs(self) -> int:
+        return len(self.scratch.submissions())
+
+    def only_iteration(self) -> str:
+        """The identity of the one iteration the project retains, found with ``direct list``."""
+        listed = json.loads(self.cli("direct", "list", "-o", "json").stdout)
+        [found] = listed
+        return str(found["iteration_id"])
