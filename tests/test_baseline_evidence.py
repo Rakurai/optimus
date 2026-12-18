@@ -40,7 +40,6 @@ RUN = "run-evidence"
 EXIT_REFUSED = 1
 EXIT_HALTED = 2
 EXIT_INTERRUPTED = 130
-SEED_AND_BASELINE = 2
 FOREIGN = b"somebody else's output"
 STANDALONE = b"standalone media"
 OTHER_RUN = b"another run's media"
@@ -245,6 +244,7 @@ class TestTheSameRunIdCanBeRetriedAfterTheCauseIsFixed:
         scenario.run_dir().mkdir(parents=True)
         (scenario.run_dir() / "standalone.bin").write_bytes(STANDALONE)
         before = caller_state(scenario.plugin)
+        starting = branch_commits(scenario.plugin, "main")
 
         first = scenario.command("evaluator-fails")
         after_first = scenario.attempts()
@@ -272,7 +272,11 @@ class TestTheSameRunIdCanBeRetriedAfterTheCauseIsFixed:
         ref = _recorded_evidence(scenario)
         assert (repo / ref).read_bytes() == after_third[new_leaf]["result.bin"]
         assert Path(ref).parent == Path("clo/output") / RUN / new_leaf / Path("result.bin").parent
-        assert len(branch_commits(scenario.plugin, experiment_branch(RUN))) == SEED_AND_BASELINE
+        history = branch_commits(scenario.plugin, experiment_branch(RUN))
+        assert history[: len(starting)] == starting
+        messages = [commit_message(scenario.plugin, sha) for sha in history[len(starting) :]]
+        assert [m for m in messages if "CLO-Baseline:" in m] == [messages[0]]
+        assert [m for m in messages if "CLO-Evidence:" in m] == [messages[0]]
         assert (repo / "clo" / "output" / "other" / "keep.bin").read_bytes() == OTHER_RUN
         assert (scenario.run_dir() / "standalone.bin").read_bytes() == STANDALONE
         assert caller_state(scenario.plugin).files == before.files
