@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from clo.adapters.base_adapter import EvaluatorFailure, evaluate_checked
+from clo.adapters.base_adapter import PlatformFailure, evaluate_checked, platform_call
 from clo.adapters.registry import AdapterLoadError, load_adapter
 from clo.cli.app import (
     OutputFormat,
@@ -58,10 +58,15 @@ def evaluate(
         project_dir=base,
         env=environments.runner,
     )
-    runner_output = adapter.run(base, ctx.manifest, config)
-    if not adapter.has_comparable_output(runner_output):
-        output_error("RUN_FAILED", "The runner produced no comparable output", output)
     try:
+        runner_output = platform_call(
+            PlatformFailure, "runner", adapter.run, base, ctx.manifest, config
+        )
+        comparable = platform_call(
+            PlatformFailure, "runner", adapter.has_comparable_output, runner_output
+        )
+        if not comparable:
+            output_error("RUN_FAILED", "The runner produced no comparable output", output)
         result = evaluate_checked(
             adapter,
             runner_output,
@@ -69,7 +74,7 @@ def evaluate(
             ctx.manifest,
             config.model_copy(update={"env": environments.evaluator}),
         )
-    except EvaluatorFailure as e:
+    except PlatformFailure as e:
         output_error(e.code, e.message, output)
     if result.judgment is None and not result.aggregate_metrics:
         output_error(

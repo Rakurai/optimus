@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
-from clo.adapters.base_adapter import EvaluatorFailure, evaluate_checked
+from clo.adapters.base_adapter import PlatformFailure, evaluate_checked, platform_call
 from clo.core.audit import AuditLog
 from clo.core.conversation import HaltKind, TurnFailed
 from clo.core.endpoint import Endpoint, choose_endpoint
@@ -245,12 +245,15 @@ def _resolve_baseline(
                 output_dir=baseline_dir / "attempt-001",
                 env=environments.runner,
             )
-            runner_output = adapter.run(worktree, manifest, exec_config)
-            comparable = adapter.has_comparable_output(runner_output)
             baseline_eval: EvaluationResult | None = None
-            failure: EvaluatorFailure | None = None
-            if comparable:
-                try:
+            failure: PlatformFailure | None = None
+            try:
+                runner_output = platform_call(
+                    PlatformFailure, "runner", adapter.run, worktree, manifest, exec_config
+                )
+                if platform_call(
+                    PlatformFailure, "runner", adapter.has_comparable_output, runner_output
+                ):
                     baseline_eval = evaluate_checked(
                         adapter,
                         runner_output,
@@ -258,8 +261,8 @@ def _resolve_baseline(
                         manifest,
                         exec_config.model_copy(update={"env": environments.evaluator}),
                     )
-                except EvaluatorFailure as exc:
-                    failure = exc
+            except PlatformFailure as exc:
+                failure = exc
             drifted = snapshot_surface(worktree, manifest.surface, parent=start) != start_tree
     if drifted:
         _discard_claimed([baseline_dir / "attempt-001"], baseline_dir)
@@ -473,7 +476,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
             # (``worktree_context``); remove its output and let the interrupt pass.
             _discard_claimed(claimed, experiment_dir)
             raise
-        except EvaluatorFailure as exc:
+        except PlatformFailure as exc:
             _discard_claimed(claimed, experiment_dir)
             abort_message = f"Infrastructure failure: {exc.message}"
             infrastructure_failure = True

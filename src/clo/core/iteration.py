@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from clo.adapters.base import PlatformAdapter
-from clo.adapters.base_adapter import evaluate_checked
+from clo.adapters.base_adapter import PlatformFailure, evaluate_checked, platform_call
 from clo.core.audit import AuditLog
 from clo.core.conversation import Conversation, TurnFailed, open_conversation
 from clo.core.endpoint import Endpoint
@@ -81,7 +81,7 @@ class AbandonSignal:
 
     ``attempts`` counts the Check attempts or repairs that ran out; it is ``0`` for a malformed
     reply or a measurement with no usable primary. A broken evaluator is not an abandonment:
-    :class:`~clo.adapters.base_adapter.EvaluatorFailure` propagates to the run loop, which halts.
+    :class:`~clo.adapters.base_adapter.PlatformFailure` propagates to the run loop, which halts.
     """
 
     reason: AbandonReason
@@ -291,16 +291,20 @@ async def _drive(
         )
         fresh = not leaf.exists()
         try:
-            output = adapter.run(inp.worktree_path, inp.manifest, config)
+            output = platform_call(
+                PlatformFailure, "runner", adapter.run, inp.worktree_path, inp.manifest, config
+            )
         finally:
             if fresh and leaf.exists():
                 inp.claimed.append(leaf)
-        if adapter.has_comparable_output(output):
+        if platform_call(PlatformFailure, "runner", adapter.has_comparable_output, output):
             break
         if repairs >= repair_cap:
             return AbandonSignal("repair_burnout", attempts=repairs, attempt_id=attempt_id)
         repairs += 1
-        failure = adapter.describe_runner_output(output)
+        failure = platform_call(
+            PlatformFailure, "runner", adapter.describe_runner_output, output
+        )
         reply = await _send(conversation, release(RepairFeedback(runner_failure=failure)))
 
     evaluator_config = config.model_copy(update={"env": inp.evaluator_env})

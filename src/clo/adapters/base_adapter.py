@@ -19,7 +19,7 @@ is one concrete subclass; an external adapter targeting another platform
 from __future__ import annotations
 
 import abc
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -42,18 +42,41 @@ class OutputClaimError(FileExistsError):
         return str(self)
 
 
-class EvaluatorFailure(Exception):  # noqa: N818 -- named for the infrastructure it reports
-    """The evaluator itself is broken: it did not run, exited abnormally or answered with no
-    evaluation result. Raise it with a fixed message that holds no process output.
+class PlatformFailure(Exception):  # noqa: N818 -- named for the infrastructure it reports
+    """The platform's runner or evaluator is broken, not the candidate. Raise it with a fixed
+    message that holds no process output or credential.
 
-    A result with an unusable metric is not this failure; it is a valid response.
+    A result with an unusable metric or a non-comparable run is not this failure.
     """
 
-    code = "EVALUATOR_FAILED"
+    code = "PLATFORM_FAILED"
 
     @property
     def message(self) -> str:
         return str(self)
+
+
+class EvaluatorFailure(PlatformFailure):
+    """The evaluator did not run, exited abnormally or answered with no evaluation result."""
+
+    code = "EVALUATOR_FAILED"
+
+
+def platform_call[**P, R](
+    failure: type[PlatformFailure], what: str, call: Callable[P, R], *args: P.args, **kwargs: P.kwargs
+) -> R:
+    """Call an adapter method, reporting any exception as ``failure``.
+
+    An exception other than a :class:`PlatformFailure` or :class:`OutputClaimError` is reduced to
+    its type name: its text may carry process output or a credential and must not reach a log or
+    a diagnostic. An interrupt or cancellation is not an ``Exception`` and passes through.
+    """
+    try:
+        return call(*args, **kwargs)
+    except (PlatformFailure, OutputClaimError):
+        raise
+    except Exception as exc:
+        raise failure(f"the {what} raised {type(exc).__name__}") from None
 
 
 def evaluate_checked(
@@ -63,17 +86,9 @@ def evaluate_checked(
     manifest: Manifest,
     config: ExecutionConfig,
 ) -> EvaluationResult:
-    """``adapter.evaluate``, with any failure reported as :class:`EvaluatorFailure`.
-
-    An exception that is not already one is reduced to its type name: its text may carry process
-    output or a credential and must not reach a log or a diagnostic.
-    """
-    try:
-        return adapter.evaluate(output, plugin_dir, manifest, config)
-    except EvaluatorFailure:
-        raise
-    except Exception as exc:
-        raise EvaluatorFailure(f"the evaluator raised {type(exc).__name__}") from None
+    return platform_call(
+        EvaluatorFailure, "evaluator", adapter.evaluate, output, plugin_dir, manifest, config
+    )
 
 
 def claim_output_leaf(config: ExecutionConfig) -> Path | None:
