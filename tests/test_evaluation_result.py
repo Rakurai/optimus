@@ -151,7 +151,11 @@ class TestATypedAdapterIsHeldToTheSameDispositions:
 
         assert (run.conversations, run_branches(plugin)) == (0, [])
         assert done.exit_code == 2
-        assert not (plugin.repo / "clo" / "output" / "run-m" / "baseline").exists()
+        retained = {
+            path.relative_to(plugin.repo / "clo" / "output" / "run-m").as_posix(): path.read_text()
+            for path in (plugin.repo / "clo" / "output" / "run-m" / "baseline").rglob("media.txt")
+        }
+        assert retained == {"baseline/attempt-001/media.txt": f"steps={FAILS}"}
 
 
 class TestAStandaloneRunnerOrEvaluatorFailure:

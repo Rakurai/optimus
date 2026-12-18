@@ -13,7 +13,7 @@ from pathlib import Path
 from clo.adapters.base_adapter import claim_output_leaf
 from clo.models.evaluation import ExecutionConfig
 from tests import test_baseline_evidence as evidence
-from tests.git_record_support import branch_commits, caller_state, commit_message, experiment_branch
+from tests.git_record_support import caller_state
 from tests.run_start_support import run_branches, stderr_error
 
 scenario = evidence.scenario
@@ -21,21 +21,6 @@ Scenario = evidence.Scenario
 
 PREEXISTING = b"already here"
 INTERRUPTED = b"what a killed baseline wrote"
-
-
-def _baseline_evidence(scenario: Scenario) -> str:
-    """The evidence reference on the baseline commit, whatever experiments follow it."""
-    (baseline,) = [
-        sha
-        for sha in branch_commits(scenario.plugin, experiment_branch(evidence.RUN))
-        if "CLO-Baseline: measured" in commit_message(scenario.plugin, sha)
-    ]
-    (ref,) = [
-        line.removeprefix("CLO-Evidence: ")
-        for line in commit_message(scenario.plugin, baseline).splitlines()
-        if line.startswith("CLO-Evidence: ")
-    ]
-    return ref
 
 
 def _occupy(scenario: Scenario, attempt: str, name: str = "media.bin") -> Path:
@@ -179,7 +164,7 @@ class TestAnOrphanedBaselineExecutionIsRetainedAndRetried:
         assert attempts["baseline/attempt-002"] == {"partial.bin": INTERRUPTED}
         (new_leaf,) = set(attempts) - set(earlier) - {"baseline/attempt-002"}
         assert new_leaf == "baseline/attempt-003"
-        ref = _baseline_evidence(scenario)
+        ref = evidence._recorded_evidence(scenario)
         assert ref.endswith("baseline/attempt-003/result.bin")
         assert (scenario.plugin.repo / ref).read_bytes() == attempts[new_leaf]["result.bin"]
 
@@ -216,14 +201,3 @@ class TestEachExecutionKeepsItsOwnIdentity:
         assert list(elsewhere.iterdir()) == []
         assert not (scenario.run_dir() / "baseline" / "attempt-001").exists()
         assert scenario.baseline_executions() == []
-
-    def test_the_recorded_evidence_names_the_attempt_that_succeeded(
-        self, scenario: Scenario
-    ) -> None:
-        scenario.command("evaluator-fails")
-        scenario.command("drift")
-
-        done = scenario.command("ok")
-
-        assert done.exit_code == 0, done.stderr
-        assert _baseline_evidence(scenario).endswith("baseline/attempt-003/result.bin")
