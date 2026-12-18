@@ -1,6 +1,45 @@
 # Architecture
 
-This document describes the runtime architecture of `clo` — a closed-loop plugin optimizer that autonomously improves LLM-based plugins using Git-backed experiment lineage.
+## MVP2 target architecture
+
+Optimus owns project history. It is the sole writer of iteration records, branch ancestry and Main revisions, including first acceptance and Integration. A client such as Trellis holds drafts, conversation and operator approval, requests operations and presents records. The platform owns domain behavior and local artifacts. Neither client nor platform writes project history.
+
+### Two drivers, one set of operations
+
+A directed client supplies a chosen change, starting revision and properties to preserve. A search driver supplies the same decision from an approved objective and released evidence. It alone owns hypotheses, ranking, lesson requests, budgets for further choices and stopping rules. Establish a decision before enabling edits. One SDK conversation can submit the choice and continue with scoped tools. An exact control change can bypass the model. The editor can ask for clarification but cannot change the goal or grant itself permission.
+
+Both drivers use the same domain operations. Search calls them in process. The CLI exposes them independently for clients. These responsibilities define a target, with command names and data formats still open.
+
+| Operation | What Optimus must make possible |
+| --- | --- |
+| Discover and inspect | Query the platform for capabilities and inspect a revision, its controls, dependencies and input requirements. |
+| Prepare and validate | Start from an exact version or an empty project. Create or modify through platform capabilities. Return a reviewable candidate, actual diff, required inputs, validation results and any blocking question. Explain an ineffective edit before spending compute. |
+| Execute | Bind the reviewed candidate to exact inputs, seed policy, permitted effects, limits and authority. Check scope, cost, resources and expected revision independently before submission. An intentional rerun can reuse the candidate. |
+| Inspect and recover | Resolve an operation after reconnect. Read an iteration by stable identity, including status, attempts, ancestry, actual diff, resolved values, outputs and unavailable evidence. Browsing has no write effect. |
+| Measure | Request a separate assessment of a retained execution. Append the result or explicit gap with its criteria and provenance. Never silently execute again. |
+| Publish | Verify the authorized result and expected Main head, then advance Main once. No editing, rendering or evaluation occurs during publication. |
+
+### Recording an execution
+
+Persist operation identity before submitting work. Associate each actual attempt with the iteration and its resolved inputs, including realized random values when available. Keep the plugin's submission reference and evidence location. An unknown submission outcome requires reconciliation with the platform. A reconnect or timeout never authorizes a second job. A bounded repair within an approved experiment consumes its allowance and adds an attempt to that iteration. A deliberate new run of the same workflow is a new iteration with its own authority. A repair that changes a human-approved candidate requires fresh review.
+
+Verify the exact executed version against its prepared inputs. Persist execution status and available evidence before requesting any assessment. Keep failed and unverifiable attempts inspectable without treating them as successful or publishing them. Local media can be absent in a clone. An unavailable file is distinct from a missing measurement. A search lacking a required score cannot use that execution for a comparison requiring the score. Establishing a search baseline on unscored material needs disclosed authorization and creates no extra Main iteration.
+
+### Publication and recovery
+
+| Authority | Effect |
+| --- | --- |
+| First execution | Record the result. Separate acceptance of that exact result establishes Main 1 only if Main is still absent. |
+| Apply and run on established Main | A successful verified execution advances the approved Main head automatically. Each deliberate rerun gets a distinct commit, even with an empty workflow diff. |
+| Approve exploration | Branch at the selected revision and append only within that run. Preserve its own baseline, budgets and comparison ancestry. |
+| Approve adaptation | Start a new Integration session on current Main. Keep the selected source revision and requested effect separate from the edit base. Record candidates in that session. |
+| Accept Integration candidate | Publish the exact selected candidate against the reviewed Main head. Retain links to the source idea and candidate and preserve Main ancestry. |
+
+Check Main before launch and compare and swap at publication. If Main moves after execution, retain the result and expose its old base and the current head for review. A moved head cannot inherit an earlier approval. After a lost response, reconcile the stored operation and published revision before returning or retrying. The operation must resolve to at most one publication. Preserve the actual comparison revision separately from chronological order. Installing a search result in a checkout with `clo apply` conveys no publication authority.
+
+## Released runtime
+
+The sections below describe the shipped search implementation. Its mandatory baseline scoring, combined edit and proposal turn, terminal experiment records and unrecorded-output cleanup are specific to that implementation. MVP2 requires the boundaries above before directed publication can ship.
 
 ---
 
