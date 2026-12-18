@@ -17,6 +17,7 @@ __all__ = [
     "DomainPlatform",
     "ExecutablePlatform",
     "PlatformAdapter",
+    "RecoverablePlatform",
     "RequestEditor",
 ]
 
@@ -61,6 +62,22 @@ class ExecutablePlatform(Protocol):
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         """Execute the plugin; see :meth:`PlatformAdapter.run`."""
+        ...
+
+
+@runtime_checkable
+class RecoverablePlatform(Protocol):
+    """Optional capability to report what the platform recorded for an attempt whose reply was lost.
+    Provisional like :class:`DomainPlatform`."""
+
+    def recover(self, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
+        """Report the attempt ``config.attempt_id`` claimed in ``config.output_dir``. Never submits.
+
+        There is no candidate checkout. Establish the platform's job from what the attempt itself
+        recorded in its leaf and look it up. Raise a :class:`PlatformFailure` when the job cannot
+        be established or the platform cannot be asked, and report ``uncertain`` when the attempt
+        recorded an intent to submit but never a job. ``config.domain`` holds what was approved.
+        """
         ...
 
 

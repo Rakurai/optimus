@@ -85,9 +85,17 @@ def policy_optimizer(path: Path) -> OptimizerConfig | None:
     still reserves that name. A missing or unreadable file reserves nothing.
     """
     try:
-        section = (yaml.safe_load(path.read_text()) or {}).get("optimizer")
+        return optimizer_in_policy(path.read_text())
+    except OSError:
+        return None
+
+
+def optimizer_in_policy(text: str) -> OptimizerConfig | None:
+    """The credential name policy ``text`` configures, or ``None`` when it names none or is unreadable."""
+    try:
+        section = (yaml.safe_load(text) or {}).get("optimizer")
         name = section.get("api_key_env") if isinstance(section, dict) else None
-    except (OSError, yaml.YAMLError, AttributeError):
+    except (yaml.YAMLError, AttributeError):
         return None
     return OptimizerConfig(api_key_env=name) if isinstance(name, str) else None
 

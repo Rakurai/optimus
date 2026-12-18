@@ -13,8 +13,15 @@ from pathlib import Path
 
 import pytest
 
-from tests.directed_support import Repo, World, blob, make_project, sha256
-from tests.reference_platform.project import INPUT_BYTES, REQUEST
+from clo.adapters.base import PlatformAdapter
+from clo.adapters.registry import load_adapter
+from clo.core import git_ops
+from clo.core.directed import AdapterLoader
+from clo.core.directed_recovery import recover
+from clo.models.directed import Iteration
+from clo.models.manifest import Manifest
+from tests.directed_support import PLATFORM_DIR, Repo, World, blob, make_project, sha256
+from tests.reference_platform.project import INPUT_BYTES, REQUEST, git
 from tests.reference_platform.refplatform import PIPELINE, render_bytes
 
 JOURNAL = ".reference-journal.json"
@@ -200,3 +207,67 @@ class TestReportsThatCannotBecomeSuccess:
         assert world.jobs() == 1
         assert len(world.scratch.lookups()) == 1
         assert world.cli.show(iteration).json() == recovered
+
+
+class TestConcurrentRecovery:
+    """A second ``clo`` process settles the attempt while the first reader is part-way through."""
+
+    @staticmethod
+    def _reader(
+        world: World, monkeypatch: pytest.MonkeyPatch, iteration: str, loader: AdapterLoader
+    ) -> Iteration:
+        monkeypatch.syspath_prepend(str(PLATFORM_DIR))
+        for name, value in {
+            "PYTHONPATH": str(PLATFORM_DIR),
+            "REFERENCE_LEDGER": str(world.scratch.ledger),
+            "REFERENCE_FAULT": "lookup_failed",
+            "REF_RUNNER_KEY": "runner-value",
+        }.items():
+            monkeypatch.setenv(name, value)
+        return recover(world.root, iteration, loader)
+
+    def _assert_second_result_stands(
+        self, world: World, iteration: str, settled: dict, returned: Iteration
+    ) -> None:
+        assert settled["outcome"] == "succeeded"
+        assert returned.outcome == "succeeded"
+        assert world.cli.show(iteration).json() == settled
+        assert {f["status"] for f in settled["attempts"][0]["files"]} == {"verified"}
+        [out] = [f for f in settled["attempts"][0]["files"] if f["path"].endswith("out.txt")]
+        assert (world.root / out["path"]).read_bytes() == _expected_render(world)
+        assert world.jobs() == 1
+        assert len(world.scratch.lookups()) == 1
+        count = git(world.root, "rev-list", "--count", f"clo/directed/{iteration}")
+        assert count == "2"
+
+    def test_a_reader_of_the_pending_record_cannot_overwrite_a_recovery_that_settled_first(
+        self, world: World, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, _, iteration = _lost(world, "die_after_ack")
+        settled: dict = {}
+        resolve = git_ops.resolve_commit
+
+        def second_process_first(rev: str, *, cwd: Path) -> str | None:
+            monkeypatch.setattr(git_ops, "resolve_commit", resolve)
+            settled.update(world.cli.recover(iteration, extra_env=CREDENTIALS).json())
+            return resolve(rev, cwd=cwd)
+
+        monkeypatch.setattr(git_ops, "resolve_commit", second_process_first)
+
+        returned = self._reader(world, monkeypatch, iteration, load_adapter)
+
+        self._assert_second_result_stands(world, iteration, settled, returned)
+
+    def test_a_reader_whose_platform_call_follows_a_settlement_leaves_its_files_alone(
+        self, world: World, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, _, iteration = _lost(world, "die_after_ack")
+        settled: dict = {}
+
+        def second_process_first(manifest: Manifest) -> PlatformAdapter:
+            settled.update(world.cli.recover(iteration, extra_env=CREDENTIALS).json())
+            return load_adapter(manifest)
+
+        returned = self._reader(world, monkeypatch, iteration, second_process_first)
+
+        self._assert_second_result_stands(world, iteration, settled, returned)

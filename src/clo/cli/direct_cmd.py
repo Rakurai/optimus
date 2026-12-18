@@ -18,6 +18,7 @@ from clo.cli.app import (
     output_result,
 )
 from clo.core.directed import DirectedError, discover, reopen, review, run
+from clo.core.directed_recovery import recover
 from clo.core.git_ops import GitError
 from clo.core.plugin_context import PluginError
 from clo.models.directed import DirectedReview, Iteration
@@ -242,3 +243,34 @@ def list_cmd(
     else:
         for s in found:
             typer.echo(f"{s.iteration_id} {s.outcome} operation {s.operation_id} parent {s.parent.commit}")
+
+
+@direct_app.command("recover")
+def recover_cmd(
+    iteration: Annotated[str, typer.Option("--iteration", help="Stable identity of the iteration")],
+    plugin_dir: PluginDirOption = "",
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Resolve an uncertain attempt from the platform's own record of its job.
+
+    Asks the platform about the job the attempt journaled, never submits and needs no candidate
+    checkout. Exit 0 means the iteration is returned with whatever outcome the platform's report
+    supports, still uncertain when no job was acknowledged. A refusal exits 1 and leaves the
+    record as it was.
+    """
+    project = Path(get_plugin_dir(plugin_dir))
+    try:
+        result = recover(project, iteration, load_adapter)
+    except (PluginError, DirectedError, PlatformFailure) as e:
+        output_error(e.code, e.message, output)
+        return
+    except AdapterLoadError as e:
+        output_error("ADAPTER_LOAD_FAILED", str(e), output)
+        return
+    except GitError as e:
+        output_error("GIT_FAILED", str(e), output)
+        return
+    if output == OutputFormat.json:
+        output_result(result, output)
+    else:
+        typer.echo(render_iteration(result))
