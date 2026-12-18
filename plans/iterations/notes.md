@@ -14,3 +14,11 @@ The adapter needs to finalize execution even when the evaluator is disabled. A s
 - **Before agreeing a transport** compare the first CLI proof and an adapter-only scripted execution at both sides of acknowledgement. Resolve how an exact candidate is supplied, how the caller recovers the receipt after interruption and how evidence survives checkout removal. Verify execution-only authority first. Expected Main publication in the consumer plan requires the subsequent guarded publication capability.
 
 The consumer can independently prove finalization, exact-graph submission and receipt recovery with temporary local identities and a scripted service under a separate agreement. A joint installed proof needs the reviewed producer operations. Keep signatures, command spelling, storage layout and serialization open until those examples have been compared.
+
+## What the offline comparison established
+
+The installed reference platform reopened an older tint edit and could report missing local media from a clone. The graph adapter prepared identical candidates for a literal control edit and the corresponding file edit, preserving a seed of zero. An unchanged graph also prepared successfully. These observations support one domain operation for preparing a candidate and one for running it.
+
+- Compare the actual changed files and domain targets with separate permissions. Recheck approved bindings against their bytes. Keep the selected checkout distinct from the original project.
+- Carry resolved seeds by replica and location. A draw and an explicit zero have different meanings. Standalone evaluation may use working files without a committed base.
+- Keep the platform receipt alongside the attempt. Do not infer success from a report that contradicts its receipts or exceeds the grant. Test an exception, malformed report and lost reply. Reading a record verifies current media. Explicit recovery can reconcile a known job.
