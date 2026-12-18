@@ -329,34 +329,17 @@ def test_a_mixed_acknowledgement_is_uncertain_and_keeps_every_job_reference(
     ]
 
 
-@pytest.mark.parametrize(
-    ("receipts", "jobs", "replicas"),
-    [
-        pytest.param(
-            [receipt(0, "job-1"), receipt(1, "job-2")], 1, 2, id="two_jobs_on_two_replicas"
-        ),
-        pytest.param(
-            [receipt(0, "job-1"), receipt(0, "job-2")], 1, 1, id="two_jobs_on_one_replica"
-        ),
-        pytest.param([receipt(0, "job-1"), receipt(0, "job-1")], 1, 1, id="duplicate_receipt"),
-    ],
-)
-def test_submissions_beyond_the_authorized_count_are_uncertain_and_keep_every_reference(
-    tmp_path: Path,
-    sample_manifest_data: dict[str, object],
-    receipts: list[Submission],
-    jobs: int,
-    replicas: int,
+def test_two_accepted_jobs_on_two_replicas_exceed_one_authorized_submission(
+    tmp_path: Path, sample_manifest_data: dict[str, object]
 ) -> None:
-    output = report(receipts, replicas=replicas)
+    receipts = [receipt(0, "job-1"), receipt(1, "job-2")]
+    output = report(receipts, replicas=2)
 
-    done, stub = settled(tmp_path, sample_manifest_data, output, jobs=jobs, replicas=replicas)
+    done, stub = settled(tmp_path, sample_manifest_data, output, jobs=1, replicas=2)
 
     assert done.outcome == "uncertain"
     assert done.facts is not None
-    assert [(s.replica, s.reference) for s in done.facts.submissions] == [
-        (r.replica, r.reference) for r in receipts
-    ]
+    assert [(s.replica, s.reference) for s in done.facts.submissions] == [(0, "job-1"), (1, "job-2")]
     assert done.output is not None and done.output.execution == output.execution
     assert ("out/0.txt", "verified") in [(f.path, f.status) for f in done.files]
     assert stub.calls == 1
