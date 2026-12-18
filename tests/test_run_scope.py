@@ -29,19 +29,16 @@ from tests.git_record_support import (
     BASELINE_SCORE,
     SEVEN_STEPS_SCORE,
     Plugin,
-    branch_commits,
     commit_message,
     experiment_branch,
     file_at,
     fresh_clone,
     git,
-    interrupt,
     run_optimization,
     seed_plugin,
     steps,
 )
 from tests.run_start_support import read_cli
-from tests.scripted_run import scripted_run
 
 PARENT = "run-a"
 CHILD = "run-b"
@@ -52,7 +49,7 @@ CHILD_BRANCH = experiment_branch(CHILD)
 Checkout = Callable[[Plugin, Path], Plugin]
 
 
-def _detached(plugin: Plugin, scratch: Path) -> Plugin:
+def _detached(plugin: Plugin, _scratch: Path) -> Plugin:
     """The plugin's own checkout, detached at the parent run's measured tip."""
     git("checkout", "--quiet", "--detach", PARENT_BRANCH, cwd=plugin.repo)
     return plugin
@@ -316,7 +313,7 @@ class TestARunReadFromAFreshCloneIsScopedToo:
         git(
             "clone", "--quiet", "--depth", "1", "--no-single-branch",
             f"file://{child.plugin.repo}", str(shallow), cwd=scratch,
-        )  # fmt: skip
+        )
 
         history = _json(child.plugin, "history", "--run", CHILD, cwd=shallow)
         runs = _runs(child.plugin, cwd=shallow)
@@ -338,21 +335,21 @@ class TestOtherRunsMarkersMetricsAndBudgetsAreNotInherited:
         commit_baseline(
             run_id="run-p", primary_metric="f1", metrics={"f1": 0.1, "aux": 1.0}, start=start,
             parent=start, policy=b"p: 1\n", branch=parent, cwd=git_repo,
-        )  # fmt: skip
+        )
         commit_experiment(
             run_id="run-p", experiment_id="exp-001", hypothesis="parent win",
             primary_metric="f1", primary_before=0.1, primary_after=0.9,
             metrics_before={"f1": 0.1}, metrics_after={"f1": 0.9}, branch=parent, cwd=git_repo,
-        )  # fmt: skip
+        )
         commit_abandoned(
             run_id="run-p", experiment_id="exp-002", reason="check_burnout", attempts=3,
             branch=parent, cwd=git_repo,
-        )  # fmt: skip
+        )
         parent_tip = git("rev-parse", parent, cwd=git_repo)
         commit_baseline(
             run_id="run-c", primary_metric="f1", metrics={"f1": 0.4}, start=parent_tip,
             parent=parent_tip, policy=b"p: 1\n", branch=child, cwd=git_repo,
-        )  # fmt: skip
+        )
 
         baseline_only = get_raw_experiment_commits(child, cwd=git_repo)
         assert get_experiment_log(child, cwd=git_repo) == []
@@ -364,7 +361,7 @@ class TestOtherRunsMarkersMetricsAndBudgetsAreNotInherited:
             run_id="run-c", experiment_id="exp-001", hypothesis="child try",
             primary_metric="f1", primary_before=0.4, primary_after=0.5,
             metrics_before={"f1": 0.4}, metrics_after={"f1": 0.5}, branch=child, cwd=git_repo,
-        )  # fmt: skip
+        )
 
         records = get_experiment_log(child, cwd=git_repo)
         assert [(r.run_id, r.experiment_id, r.outcome) for r in records] == [
