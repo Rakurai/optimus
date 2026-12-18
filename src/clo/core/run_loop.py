@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import BaseModel
 from pydantic import Field as PydField
 
-from clo.adapters.base import PlatformAdapter
+from clo.adapters.base import DomainPlatform, PlatformAdapter
 from clo.adapters.base_adapter import (
     OutputClaimError,
     PlatformFailure,
@@ -23,6 +23,7 @@ from clo.adapters.base_adapter import (
     retain_attempt,
     revoke_attempt_claim,
 )
+from clo.core import domain_search
 from clo.core.audit import AuditLog
 from clo.core.conversation import HaltKind, TurnFailed
 from clo.core.endpoint import Endpoint, choose_endpoint
@@ -197,6 +198,61 @@ def optimize(config: RunConfig) -> RunResult:
     return asyncio.run(_optimize_async(config))
 
 
+def _measure_baseline(
+    config: RunConfig,
+    worktree: Path,
+    start: str,
+    environments: RecipientEnvironments,
+    exec_config: ExecutionConfig,
+) -> tuple[EvaluationResult | None, list[str]]:
+    """Run and score the baseline at ``start``; ``None`` scores mean no comparable output.
+
+    A platform that offers domain preparation prepares the unchanged start version and takes it
+    through the shared domain steps, exactly as every candidate is. Whatever keeps it from being
+    submitted comes back as the second value with nothing submitted; an outcome that is not known
+    raises :class:`PlatformFailure`.
+    """
+    adapter = config.adapter
+    manifest = config.plugin_ctx.manifest
+    policy = config.plugin_ctx.policy
+    if policy is None:
+        raise ValueError("RunConfig requires a PluginContext with policy loaded")
+    if isinstance(adapter, DomainPlatform):
+        checked = domain_search.check(
+            adapter,
+            worktree,
+            project=config.plugin_ctx.paths.root,
+            base=start,
+            manifest=manifest,
+            policy=policy,
+        )
+        if checked.context is None:
+            return None, checked.objections
+        ran = domain_search.run(
+            adapter,
+            checked.context,
+            worktree,
+            project=config.plugin_ctx.paths.root,
+            manifest=manifest,
+            config=exec_config,
+        )
+        runner_output = None if ran.failed else ran.output
+    else:
+        runner_output = platform_call(PlatformFailure, "runner", adapter.run, worktree, manifest, exec_config)
+    if runner_output is None or not platform_call(
+        PlatformFailure, "runner", adapter.has_comparable_output, runner_output
+    ):
+        return None, []
+    evaluated = evaluate_checked(
+        adapter,
+        runner_output,
+        worktree,
+        manifest,
+        exec_config.model_copy(update={"env": environments.evaluator}),
+    )
+    return evaluated, []
+
+
 async def _resolve_baseline(
     config: RunConfig,
     run_id: str,
@@ -237,7 +293,6 @@ async def _resolve_baseline(
             )
         return recorded
 
-    adapter = config.adapter
     policy_bytes = config.plugin_ctx.policy_bytes
     if policy_bytes is None:
         raise ValueError("RunConfig requires a PluginContext loaded with PluginContext.load")
@@ -269,20 +324,11 @@ async def _resolve_baseline(
             )
             baseline_eval: EvaluationResult | None = None
             failure: PlatformFailure | None = None
+            blocked: list[str] = []
             try:
-                runner_output = platform_call(
-                    PlatformFailure, "runner", adapter.run, worktree, manifest, exec_config
+                baseline_eval, blocked = _measure_baseline(
+                    config, worktree, start, environments, exec_config
                 )
-                if platform_call(
-                    PlatformFailure, "runner", adapter.has_comparable_output, runner_output
-                ):
-                    baseline_eval = evaluate_checked(
-                        adapter,
-                        runner_output,
-                        worktree,
-                        manifest,
-                        exec_config.model_copy(update={"env": environments.evaluator}),
-                    )
             except PlatformFailure as exc:
                 failure = exc
             drifted = snapshot_surface(worktree, manifest.surface, parent=start) != start_tree
@@ -313,7 +359,9 @@ async def _resolve_baseline(
             completion_reason=CompletionReason.halted,
         )
     unusable = (
-        "the run produced no comparable output"
+        f"it was not submitted: {'; '.join(blocked)}"
+        if blocked
+        else "the run produced no comparable output"
         if baseline_eval is None
         else primary_problem(baseline_eval, primary_metric)
     )
@@ -397,6 +445,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     adapter = config.adapter
 
     check_declarations(manifest, policy.optimizer)
+    domain_search.require_supported(adapter, policy)
     dirty = dirty_surface_paths(manifest.surface, cwd=repo_path)
     if dirty:
         raise DirtySurfaceError(dirty)
