@@ -35,12 +35,14 @@ __all__ = [
     "DirtySurfaceError",
     "GitError",
     "RawCommit",
+    "RecordConflictError",
     "branch_exists",
     "candidate_changes",
     "cleanup_orphaned_worktrees",
     "commit_abandoned",
     "commit_baseline",
     "commit_experiment",
+    "commit_record",
     "committed_file_digests",
     "create_worktree",
     "detached_worktree",
@@ -56,6 +58,7 @@ __all__ = [
     "install_surface",
     "list_branches",
     "list_remote_tracking_branches",
+    "read_record",
     "remove_worktree",
     "resolve_commit",
     "snapshot_surface",
@@ -463,6 +466,56 @@ def _commit_on_branch(*, message: str, branch: str, tree: str | None, cwd: Path)
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
     return sha
+
+
+class RecordConflictError(GitError):
+    """The record branch was not at the tip the caller expected, or already existed."""
+
+
+def commit_record(
+    *, branch: str, files: Mapping[str, bytes], message: str, tip: str | None, cwd: Path
+) -> str:
+    """Make ``files`` the whole tree of a new commit on ``branch`` and return its sha.
+
+    ``tip`` is the commit the branch must still be at, or ``None`` when it must not exist yet;
+    otherwise :class:`RecordConflictError` is raised and nothing changes. The commit parents ``tip``.
+    The checkout's HEAD, index and working tree are never touched.
+    """
+    repo = _repo(cwd)
+    try:
+        with (
+            tempfile.TemporaryDirectory(prefix="clo-index-") as tmp,
+            repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
+        ):
+            repo.git.read_tree("--empty")
+            for number, (name, data) in enumerate(sorted(files.items())):
+                staged = Path(tmp) / f"file-{number}"
+                staged.write_bytes(data)
+                blob = str(repo.git.hash_object("-w", "--", str(staged))).strip()
+                repo.git.update_index("--add", "--cacheinfo", f"100644,{blob},{name}")
+            tree = str(repo.git.write_tree()).strip()
+        parents = ["-p", tip] if tip else []
+        sha = str(repo.git.commit_tree(tree, *parents, "-m", message)).strip()
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    try:
+        repo.git.update_ref(f"refs/heads/{branch}", sha, tip or "0" * 40)
+    except git.GitCommandError as exc:
+        raise RecordConflictError(f"Record branch '{branch}' is not at the expected tip") from exc
+    return sha
+
+
+def read_record(branch: str, name: str, *, cwd: Path) -> bytes | None:
+    """The bytes of ``name`` at the tip of ``branch``; ``None`` when the branch does not exist."""
+    repo = _repo(cwd)
+    try:
+        tip = _sha(repo, f"refs/heads/{branch}^{{commit}}")
+    except git.GitCommandError:
+        return None
+    try:
+        return bytes(repo.git.cat_file("blob", f"{tip}:{name}", stdout_as_string=False))
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
 
 
 def _constraint_trailers(constraints: Mapping[str, str] | None, evidence_ref: str | None) -> list[str]:

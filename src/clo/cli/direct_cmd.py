@@ -17,12 +17,14 @@ from clo.cli.app import (
     output_error,
     output_result,
 )
-from clo.core.directed import DirectedError, review
+from clo.core.directed import DirectedError, review, run
 from clo.core.git_ops import GitError
 from clo.core.plugin_context import PluginError
-from clo.models.directed import DirectedReview
+from clo.models.directed import DirectedReview, Iteration
 
-direct_app = typer.Typer(name="direct", no_args_is_help=True, help="Review one exact change.")
+direct_app = typer.Typer(
+    name="direct", no_args_is_help=True, help="Review one exact change, then run it once."
+)
 app.add_typer(direct_app, name="direct")
 
 
@@ -58,6 +60,48 @@ def render_review(doc: DirectedReview) -> str:
     return "\n".join(lines)
 
 
+def render_iteration(doc: Iteration) -> str:
+    attempt = doc.attempts[-1]
+    banner = {
+        "succeeded": "SUCCEEDED",
+        "failed": "FAILED: the platform reported a failure; any partial output is kept",
+        "uncertain": "UNCERTAIN: the submission may have been accepted; it will not be resubmitted",
+        "not_submitted": "NOT SUBMITTED: nothing reached the platform",
+    }[doc.outcome]
+    lines = [
+        f"Outcome: {banner}",
+        f"Operation: {doc.operation_id}",
+        f"Iteration: {doc.iteration_id}",
+        f"Attempt: {attempt.attempt_id}",
+        f"Parent: {doc.parent.commit} (requested '{doc.parent.requested}')",
+        f"Request: {json.dumps(doc.requested, sort_keys=True)}",
+        f"Actual change: {len(doc.actual.files)} file(s)",
+        *(f"  {f.change} {f.path}" for f in doc.actual.files),
+        "Inputs:",
+        *(f"  {i.slot}: {i.path} sha256 {i.sha256}" for i in doc.inputs),
+        "Settings:",
+        *(f"  {name} = {value}" for name, value in sorted(doc.settings.items())),
+        "Seed: " + ", ".join(f"{k} {v}" for k, v in doc.seed.items()),
+        f"Submissions: {len(attempt.submissions)}",
+        *(f"  replica {s.replica}: {s.state} {s.reference or '(no reference)'}" for s in attempt.submissions),
+        "Files:",
+        *(f"  {f.path} sha256 {f.sha256 or '-'} {f.status}" for f in attempt.files),
+    ]
+    if attempt.detail:
+        lines.append(attempt.detail)
+    return "\n".join(lines)
+
+
+def _read_object(path: str, what: str) -> dict[str, object]:
+    try:
+        document = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as e:
+        raise ValueError(f"Cannot read the {what} file: {e}") from e
+    if not isinstance(document, dict):
+        raise ValueError(f"The {what} must be a JSON object")
+    return document
+
+
 @direct_app.command("review")
 def review_cmd(
     base: Annotated[str, typer.Option("--base", help="Commit to start from, however old")],
@@ -71,12 +115,9 @@ def review_cmd(
     """
     project = Path(get_plugin_dir(plugin_dir))
     try:
-        document = json.loads(Path(request).read_text())
-    except (OSError, ValueError) as e:
-        output_error("REQUEST_INVALID", f"Cannot read the request file: {e}", output)
-        return
-    if not isinstance(document, dict):
-        output_error("REQUEST_INVALID", "The request must be a JSON object", output)
+        document = _read_object(request, "request")
+    except ValueError as e:
+        output_error("REQUEST_INVALID", str(e), output)
         return
     try:
         result = review(project, base, document, load_adapter)
@@ -93,3 +134,45 @@ def review_cmd(
         output_result(result, output)
     else:
         typer.echo(render_review(result))
+
+
+@direct_app.command("run")
+def run_cmd(
+    review_file: Annotated[str, typer.Option("--review", help="The review document to authorize")],
+    grant_file: Annotated[str, typer.Option("--grant", help="JSON file with the operator's grant")],
+    operation: Annotated[str, typer.Option("--operation", help="Identity of this operation")],
+    plugin_dir: PluginDirOption = "",
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Execute the reviewed change once if the grant allows exactly it.
+
+    Exit 0 means an iteration was returned; read its outcome, which may be failed or uncertain.
+    Repeating the same request recovers the retained iteration and submits nothing. Any refusal
+    exits 1 with nothing submitted. Search branches, the checkout and Main are untouched.
+    """
+    project = Path(get_plugin_dir(plugin_dir))
+    try:
+        review_doc = _read_object(review_file, "review")
+    except ValueError as e:
+        output_error("REVIEW_INVALID", str(e), output)
+        return
+    try:
+        grant_doc = _read_object(grant_file, "grant")
+    except ValueError as e:
+        output_error("GRANT_INVALID", str(e), output)
+        return
+    try:
+        result = run(project, review_doc, grant_doc, operation, load_adapter)
+    except (PluginError, DirectedError, PlatformFailure) as e:
+        output_error(e.code, e.message, output)
+        return
+    except AdapterLoadError as e:
+        output_error("ADAPTER_LOAD_FAILED", str(e), output)
+        return
+    except GitError as e:
+        output_error("GIT_FAILED", str(e), output)
+        return
+    if output == OutputFormat.json:
+        output_result(result, output)
+    else:
+        typer.echo(render_iteration(result))

@@ -13,6 +13,7 @@ from clo.models.manifest import Manifest
 __all__ = [
     "CheckContext",
     "CheckObjection",
+    "DirectedExecutor",
     "DirectedPlatform",
     "PlatformAdapter",
 ]
@@ -35,6 +36,25 @@ class DirectedPlatform(Protocol):
     def plan_execution(self, candidate_dir: Path) -> dict[str, object]:
         """Report ``inputs`` (slot to project-relative path), ``settings``, ``seed``,
         ``expected_work`` and ``blockers`` for executing the candidate. Runs nothing."""
+        ...
+
+
+@runtime_checkable
+class DirectedExecutor(Protocol):
+    """Optional capability to execute a reviewed candidate once. Separate from
+    :class:`DirectedPlatform` so a platform that only reviews stays valid. Name and shape are
+    provisional until the consumer comparison settles the boundary."""
+
+    def execute(
+        self, candidate_dir: Path, project_dir: Path, config: ExecutionConfig
+    ) -> dict[str, object]:
+        """Submit the candidate in ``candidate_dir`` and report ``outcome``, ``settings``,
+        ``seed``, ``submissions`` and project-relative ``files``.
+
+        ``config`` carries the retained operation (``run_id``), iteration (``experiment_id``) and
+        attempt identities and the output leaf to claim with ``claim_output_leaf``. Never
+        resubmit: Optimus never calls this twice for one attempt.
+        """
         ...
 
 
