@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable
 from contextlib import AbstractContextManager
@@ -636,3 +637,16 @@ class TestTheCommandShowsAnSdkFailureWithoutItsText:
         assert SECRET not in shown
         assert "Traceback" not in shown
         assert get_experiment_log(experiment_branch(RUN), cwd=plugin.repo) == []
+
+    def test_a_failed_disconnect_does_not_say_the_reply_was_missing(self, tmp_path: Path) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
+        with (
+            scripted_run(plugin, {"exp-001": [steps(7)]}, watchdog_seconds=WATCHDOG),
+            _faulty(1, "disconnect", _process_error),
+        ):
+            result = optimize_cli(plugin, "--run-id", RUN, "--output", "json")
+
+        message = str(json.loads(result.stderr.strip().splitlines()[-1])["message"])
+        assert result.exit_code == 2  # noqa: PLR2004
+        assert re.search(r"disconnect|clos", message, re.IGNORECASE)
+        assert not re.search(r"(no|without|missing)[^.]*\breply", message, re.IGNORECASE)

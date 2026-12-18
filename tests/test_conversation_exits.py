@@ -133,13 +133,13 @@ def _nothing_left_behind(ending: Ending) -> None:
 ABANDONS = [
     Scenario(
         "turn_limit_without_a_proposal",
-        "proposer_malformed",
+        "proposal_malformed",
         optimizer=("turn_max_turns: 2",),
         never_structured=True,
     ),
     Scenario(
         "invalid_proposal_until_the_retry_limit",
-        "proposer_malformed",
+        "proposal_malformed",
         invalid_kinds=frozenset({"opening"}),
     ),
     Scenario(
