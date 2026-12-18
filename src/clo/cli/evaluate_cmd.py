@@ -31,7 +31,9 @@ def evaluate(
 ) -> None:
     """Run the plugin and score it once, as the working tree is now.
 
-    Needs no optimizer settings or model credential, uses no Git and records nothing.
+    Needs no optimizer credential or experiment commit. The plugin may need its own values.
+
+    Any media the plugin writes stays.
 
     Exits nonzero when the runner or the evaluator fails.
 

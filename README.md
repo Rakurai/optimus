@@ -102,7 +102,7 @@ clo scaffold-check    # check manifest, surface, runner, evaluator and secrets d
 clo evaluate          # run the plugin and score it once
 ```
 
-`clo scaffold-check` exits 1 and lists the problems it found when the layout is invalid, in text and in JSON. It loads the manifest's adapter and calls the adapter's own scaffold check, which a platform adapter can use to probe its platform, so it may need that platform's endpoint access. The built-in adapter probes nothing. `clo evaluate` needs no optimizer setting and no model credential, but it runs your plugin, which can need its own credentials and can produce media that `clo evaluate` reports with the score. It uses no Git and records nothing. The sample plugin and the invoice example run offline. A runner or evaluator that fails makes `clo evaluate` exit nonzero with the reason, and it never turns a failure into a score. Relative and absolute `--plugin-dir` values name the same plugin.
+`clo scaffold-check` exits 1 and lists the problems it found when the layout is invalid, in text and in JSON. It loads the manifest's adapter and calls the adapter's own scaffold check, which a platform adapter can use to probe its platform, so it may need that platform's endpoint access. The built-in adapter probes nothing. `clo evaluate` needs no optimizer credential or experiment commit, but it runs your plugin, which can need its own values and can produce media that `clo evaluate` reports with the score and leaves in place. The sample plugin and the invoice example run offline. A runner or evaluator that fails makes `clo evaluate` exit nonzero with the reason, and it never turns a failure into a score. Relative and absolute `--plugin-dir` values name the same plugin.
 
 ### 4. Optimize
 
@@ -187,7 +187,7 @@ The log holds identifiers, outcome and timing only, never prompt, response or fi
 | `clo init` | Add `clo/` metadata to an **existing** plugin repo. Keeps files that exist |
 | `clo scaffold` | Generate a **new** complete example plugin (code + `clo/` metadata) from scratch. Refuses to overwrite |
 | `clo scaffold-check` | Plugin-scaffold check: manifest, surface, runner, evaluator, secrets. Loads the adapter and calls its scaffold check, which may probe its platform. Exits 1 when invalid |
-| `clo evaluate` | Run the plugin and score it once. Needs no optimizer credential and records nothing. Exits nonzero on a failed runner or evaluator |
+| `clo evaluate` | Run the plugin and score it once. Needs no optimizer credential or experiment commit. Exits nonzero on a failed runner or evaluator |
 | `clo optimize` | Run the optimization loop. Refuses to start while the surface has uncommitted changes (`DIRTY_SURFACE`). `--run-id <id>` names or continues a run; `--from <rev>` starts a new run from the surface at that revision (default `HEAD`); `--policy <file>` starts a new run under that policy file instead of `clo/policy.yaml`. `--from` and `--policy` on an existing run id fail with `RUN_EXISTS` |
 | `clo apply` | Install the best eligible experiment's surface into the working tree when it strictly beats an eligible baseline, or whatever its score when the baseline is ineligible; otherwise report that nothing improved and change nothing. Refuses a run branch that has no baseline record |
 | `clo runs` | List every run with its recorded baseline |

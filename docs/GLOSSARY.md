@@ -28,7 +28,7 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 **Terminal.** An iteration ends in exactly one of two terminal types: `SuccessEvalOutput` or `AbandonSignal`. (A conversation's stop decision ends the run and is not a terminal.) The run loop builds the `ExperimentRecord` and commits from the terminal.
 
-**Halt.** A classified ending that stops the run: exit 2 with a structured stderr payload on `RunResult.halt`, nothing recorded for the attempt, and no abandoned slot consumed. A halt carries a halt kind. Halt is distinct from abandon and from interrupt.
+**Halt.** A classified ending that stops the run: the loop returns a typed `RunResult.halt`, and the CLI reports it as an error on stderr at exit 2 without printing the `RunResult`. Nothing is recorded for the attempt, and no abandoned slot consumed. A halt carries a halt kind. Halt is distinct from abandon and from interrupt.
 
 **Halt kind.** What ended a conversation turn without a valid structured reply, when the ending is not a malformed reply: `api_error` (a failed API call after the CLI's own retries), `authentication_failed`, `deadline_exceeded`, `interrupted_stream` (the stream ended in error without an application cancel) and `unclassified`. Classification reads the result's `subtype`, `is_error`, the application's own cancel state and the tree, never `subtype` alone. Optimus adds no retry on top of the CLI's.
 
@@ -40,7 +40,7 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 ## Experiment record
 
-**Evaluated tree.** The declared-surface snapshot the adapter scored, taken right after `adapter.evaluate`. A measured experiment's commit holds exactly this surface.
+**Measured tree.** The declared-surface snapshot taken after the Check stage passes, immediately before each `adapter.run`. A measured experiment's commit holds exactly this surface. The run loop snapshots the worktree again before committing and halts if the two differ, so a change made during run, evaluation or the lesson turn is never recorded.
 
 **Measured parent.** The most recent eligible measured experiment, or the baseline when none exists. Its tree is the next iteration's starting tree, and its score and metric vector are the next `primary_before` and `metrics_before`. Each experiment records its full commit id, independent of Git ancestry. A regression and a `0.0` score are both carried forward; an ineligible result is not.
 
