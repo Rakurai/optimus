@@ -22,7 +22,7 @@
 <section class="outcome" id="outcome">
   <h2>Project outcome</h2>
   <p class="goal">Direct one workflow change or delegate an exploration. Reopen any iteration, understand what ran and choose what reaches Main.</p>
-  <p>The released SDK loop records measurements and isolates child runs. MVP2 starts with a directed edit that works without a score. Product direction is agreed. Delivery and interface choices still need review.</p>
+  <p>The released SDK loop records measurements and isolates child runs. First protect baseline evidence so the installed consumer can ship. The first MVP2 authoring proof is a directed edit without scoring. Product direction is agreed. Delivery and interface choices still need review.</p>
 </section>
 
 <section class="route" id="route">
@@ -57,13 +57,24 @@
       </aside>
     </li>
 
+    <li class="slice" id="s-baseline-evidence" data-state="proposed" data-next>
+      <h3>Keep evidence when a baseline halts</h3>
+      <p class="why">An unavailable evaluator or a change to the measured files can cause Optimus to delete output the platform already produced. This blocks the consumer release.</p>
+      <p>Optimus must preserve available evidence and report the halt without recording a measurement or seeding a comparison. Verify both platform failure and surface drift. After correcting the cause, retry with authorization and the same run ID. Distinguish the new attempt and retain the earlier evidence. Refuse a conflicting claim without moving, replacing or deleting another attempt’s files or unrelated media.</p>
+      <p>Prove recovery with an installed adapter before releasing the consumer. Leave storage layout and interface details open. The decisions about <a href="#d-restart">interrupted work</a> and <a href="#d-failed-edits">failed edits</a> do not decide retention of an output whose baseline could not be recorded.</p>
+      <aside>
+        <p class="requires"><a href="#s-sdk-only">Released SDK contract</a></p>
+        <p class="links"><a href="https://github.com/Rakurai/comfy-opt/issues/126#issuecomment-7844929738">Consumer report and release dependency</a></p>
+      </aside>
+    </li>
+
     <li class="slice" id="s-consumer" data-state="active">
       <h3>Verify the installed consumer</h3>
       <p><a href="https://github.com/Rakurai/comfy-opt/issues/135">comfy-opt #135</a> owns the installed port and its evidence. Verify an unjudged output, measurement of retained media and a bounded exploration against the released producer. Recheck run isolation with the installed pair. This does not settle the MVP2 interface.</p>
-      <aside><p class="requires"><a href="#s-sdk-only">Released SDK contract and child run isolation</a></p></aside>
+      <aside><p class="requires"><a href="#s-sdk-only">Released SDK contract and child run isolation</a>, plus <a href="#s-baseline-evidence">baseline evidence retention</a> before release.</p></aside>
     </li>
 
-    <li class="slice" id="s-iterations" data-state="proposed" data-next>
+    <li class="slice" id="s-iterations" data-state="proposed">
       <h3>Direct one iteration without scoring</h3>
       <p class="why">Prove the smallest useful path first. A directed tint must survive reopening even when no analyst is available.</p>
       <p>Agree the domain operations and evidence boundary with comfy-opt before fixing API shapes. Prove preparation, authorization, durable execution and independent assessment with the same change under directed and search drivers.</p>
