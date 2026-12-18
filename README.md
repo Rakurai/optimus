@@ -134,6 +134,36 @@ clo apply             # install the best eligible experiment's surface (see Read
 - **Application.** `clo apply` installs the best eligible experiment only when it strictly beats an eligible baseline. When the baseline is ineligible it installs the best eligible experiment whatever its score. Otherwise it reports that nothing improved and changes nothing.
 - **Your choice.** `clo apply` takes no experiment argument. To use a different experiment, including an ineligible one, inspect it with `clo show` and take its commit with Git. Clo never selects it for you.
 
+## Review and run one exact change (provisional)
+
+`clo direct` reviews one exact edit on a starting revision you choose, runs it once under a grant you write, and reopens the retained result later from another process. It makes no model call, scores nothing and starts no search. It never writes Main or the checked-out branch. The command spelling, JSON field names and the platform hooks behind them are provisional. No external API is settled, and only the offline reference platform exercises them. A platform that does not offer directed execution is refused with `DIRECTED_UNSUPPORTED`.
+
+- **Review.** `clo direct review --base REV --request FILE` re-creates the candidate from `REV` in temporary storage, however old `REV` is, and shows the requested change beside the actual difference, the protected files, input digests, resolved settings, seed policy, expected work and blockers. It submits nothing and leaves the checkout, refs and ignored files as they were. `-o json` prints the review document.
+- **Grant.** You write the grant yourself, outside the proposal: candidate digest, base commit, expected project head, allowed paths, input digests, replicas and outputs, and the submission budget. An unknown field is refused.
+- **Run.** `clo direct run --review FILE --grant FILE --operation ID` derives the candidate again from the base and request and checks it against the grant. A changed base, project head, candidate, input bytes, scope, resources or a blocker exits 1 with nothing submitted. Otherwise it commits the operation, iteration and attempt identities to the branch `clo/directed/<iteration id>`, then dispatches once. Exit 0 returns an iteration whose outcome is `succeeded`, `failed` or `uncertain`. An `uncertain` outcome means the platform may have accepted the submission, and it is never resubmitted. Repeating the same request returns the retained iteration and submits nothing. A different request under the same operation is refused with `OPERATION_REUSED`.
+- **Reopen.** `clo direct list` and `clo direct show --iteration ID` read refs already in the repository. `show` checks each retained file against its recorded digest and reports it as `verified`, `missing` or `changed` without losing the other facts. Neither command starts work or writes a record. A repeated `run` returns the iteration as it was retained and does not re-check files, so use `show` to verify them.
+
+To try it offline, work from a checkout of this repository. The reference platform and project builder live under `tests/reference_platform/`. `jq` writes the grant here only to keep the steps short; the grant is yours to author.
+
+```bash
+uv tool install .                                           # puts clo on PATH
+uv run python -m tests.reference_platform.project ../ref-project
+export PYTHONPATH="$PWD/tests/reference_platform"           # lets clo import the reference platform
+export REFERENCE_LEDGER="$PWD/../ref-ledger.jsonl"          # the platform's own count of submitted jobs
+cd ../ref-project                                           # a project outside the checkout; HEAD~1 is the older base
+echo '{"set": {"tint.strength": 0.2}}' > ../request.json
+clo direct review --base HEAD~1 --request ../request.json -o json > ../review.json
+jq '{candidate_digest, base_commit: .base.commit, expected_head: .project_head,
+     allowed_paths: .scope.allowed_paths, inputs: (.inputs | map({(.slot): .sha256}) | add),
+     resources: {replicas: 1, outputs: 1}, budget: {submissions: 1}}' ../review.json > ../grant.json
+clo direct run --review ../review.json --grant ../grant.json --operation op-1 -o json > ../run.json
+clo direct list
+clo direct show --iteration "$(jq -r .iteration_id ../run.json)"
+grep -c '"kind": "submit"' "$REFERENCE_LEDGER"              # 1 job submitted; repeating the run command adds none
+```
+
+Set `REFERENCE_FAULT` for one `run` to `die_after_submit` (the job is submitted, then the process ends: `uncertain`), `fail_with_partial` (a partial file is kept: `failed`), `widen_scope` (the edit also touches a protected file: refused) or `resource_blocked` (a blocker: refused). Reopening works after the temporary storage is removed and the checked-out branch has moved on.
+
 ## Optimizer settings
 
 `clo optimize` runs each iteration as one conversation with a model, which edits the candidate worktree with file tools. The `optimizer` section of `clo/policy.yaml` selects the endpoint and bounds each turn. Every key is optional:
@@ -207,6 +237,7 @@ The log holds identifiers, outcome and timing only, never prompt, response or fi
 | `clo status` | Current run state, best metrics, experiment count |
 | `clo history` | List all experiments on a run's branch; `--run <id>` selects a run (default: the latest), including one still in progress |
 | `clo show` | Full details + diff for one experiment; `--run <id>` selects the run (default: the latest). An unknown run is `RUN_NOT_FOUND` |
+| `clo direct` | Provisional. `review`, `run`, `show` and `list` one exact change on a chosen starting revision, with no search or scoring. See [Review and run one exact change](#review-and-run-one-exact-change-provisional) |
 
 All commands support `--output json`. Exit 0 = success with bare typed JSON on stdout; non-zero exit = `CLIError` JSON on stderr.
 
