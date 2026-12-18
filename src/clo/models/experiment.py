@@ -5,10 +5,16 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, computed_field
 
-from clo.models.evaluation import ConstraintStatus, is_feasible
+from clo.models.evaluation import ConstraintStatus, EvaluationResult, is_feasible
 
 AbandonReason = Literal[
-    "proposer_malformed", "lesson_malformed", "check_burnout", "repair_burnout"
+    "proposer_malformed",
+    "lesson_malformed",
+    "check_burnout",
+    "repair_burnout",
+    "primary_missing",
+    "primary_malformed",
+    "primary_nonfinite",
 ]
 
 AbandonStage = Literal["propose", "check", "evaluate_success", "repair"]
@@ -18,7 +24,18 @@ _STAGE_BY_REASON: dict[str, AbandonStage] = {
     "check_burnout": "check",
     "lesson_malformed": "evaluate_success",
     "repair_burnout": "repair",
+    "primary_missing": "evaluate_success",
+    "primary_malformed": "evaluate_success",
+    "primary_nonfinite": "evaluate_success",
 }
+
+
+def primary_problem(result: EvaluationResult, primary_metric: str) -> AbandonReason | None:
+    """Why ``result`` has no usable configured primary, or ``None`` when it has one (zero is one)."""
+    if primary_metric in result.aggregate_metrics:
+        return None
+    problem = result.unusable_metrics.get(primary_metric)
+    return f"primary_{problem}" if problem else "primary_missing"  # type: ignore[return-value]
 
 
 class ExperimentRecord(BaseModel):

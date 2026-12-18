@@ -24,6 +24,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from clo.adapters.base import PlatformAdapter
 from clo.models.conversation import CheckContext, CheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
@@ -39,6 +40,40 @@ class OutputClaimError(FileExistsError):
     @property
     def message(self) -> str:
         return str(self)
+
+
+class EvaluatorFailure(Exception):  # noqa: N818 -- named for the infrastructure it reports
+    """The evaluator itself is broken: it did not run, exited abnormally or answered with no
+    evaluation result. Raise it with a fixed message that holds no process output.
+
+    A result with an unusable metric is not this failure; it is a valid response.
+    """
+
+    code = "EVALUATOR_FAILED"
+
+    @property
+    def message(self) -> str:
+        return str(self)
+
+
+def evaluate_checked(
+    adapter: PlatformAdapter,
+    output: RunnerOutput,
+    plugin_dir: Path,
+    manifest: Manifest,
+    config: ExecutionConfig,
+) -> EvaluationResult:
+    """``adapter.evaluate``, with any failure reported as :class:`EvaluatorFailure`.
+
+    An exception that is not already one is reduced to its type name: its text may carry process
+    output or a credential and must not reach a log or a diagnostic.
+    """
+    try:
+        return adapter.evaluate(output, plugin_dir, manifest, config)
+    except EvaluatorFailure:
+        raise
+    except Exception as exc:
+        raise EvaluatorFailure(f"the evaluator raised {type(exc).__name__}") from None
 
 
 def claim_output_leaf(config: ExecutionConfig) -> Path | None:
@@ -143,5 +178,10 @@ class BasePlatformAdapter(abc.ABC):
     def evaluate(
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
     ) -> EvaluationResult:
-        """Score a run's output. Called only on the success path."""
+        """Score a run's output. Called only on the success path.
+
+        Report a result with an unusable metric as a result (see
+        :class:`~clo.models.evaluation.EvaluationResult`). Raise :class:`EvaluatorFailure` when
+        the evaluator is broken; never return an empty result for that.
+        """
         ...

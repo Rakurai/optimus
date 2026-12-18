@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from clo.adapters.base_adapter import EvaluatorFailure, evaluate_checked
 from clo.adapters.registry import AdapterLoadError, load_adapter
 from clo.cli.app import (
     OutputFormat,
@@ -58,7 +59,23 @@ def evaluate(
         env=environments.runner,
     )
     runner_output = adapter.run(base, ctx.manifest, config)
-    result = adapter.evaluate(
-        runner_output, base, ctx.manifest, config.model_copy(update={"env": environments.evaluator})
-    )
+    if not adapter.has_comparable_output(runner_output):
+        output_error("RUN_FAILED", "The runner produced no comparable output", output)
+    try:
+        result = evaluate_checked(
+            adapter,
+            runner_output,
+            base,
+            ctx.manifest,
+            config.model_copy(update={"env": environments.evaluator}),
+        )
+    except EvaluatorFailure as e:
+        output_error(e.code, e.message, output)
+    if result.judgment is None and not result.aggregate_metrics:
+        output_error(
+            "NO_MEASUREMENT",
+            "The evaluator reported no usable metric and did not mark the output unjudged",
+            output,
+            {"unusable_metrics": result.unusable_metrics},
+        )
     output_result(result, output)

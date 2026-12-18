@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
+from clo.adapters.base_adapter import EvaluatorFailure, evaluate_checked
 from clo.core.audit import AuditLog
 from clo.core.conversation import HaltKind, TurnFailed
 from clo.core.endpoint import Endpoint, choose_endpoint
@@ -67,6 +68,7 @@ from clo.models.experiment import (
     ExperimentRecord,
     RunState,
     RunStatus,
+    primary_problem,
 )
 from clo.models.policy import Policy
 
@@ -92,6 +94,17 @@ class IntegrityHalt(BaseModel):
     """
 
     kind: Literal["integrity"] = "integrity"
+    message: str
+
+
+class InfrastructureHalt(BaseModel):
+    """Typed signal that the evaluator is broken, so nothing could be scored.
+
+    A halt does not consume an abandoned-iteration slot, and nothing is recorded for it. The
+    message is fixed text; it holds no process output and no exception text.
+    """
+
+    kind: Literal["infrastructure"] = "infrastructure"
     message: str
 
 
@@ -146,7 +159,9 @@ class RunResult(BaseModel):
     best_experiment: ExperimentRecord | None = None
     best_metrics: dict[str, float] = PydField(default_factory=dict)
     experiments: list[ExperimentRecord] = PydField(default_factory=list)
-    halt: ConversationHalt | IntegrityHalt | None = PydField(default=None, discriminator="kind")
+    halt: ConversationHalt | IntegrityHalt | InfrastructureHalt | None = PydField(
+        default=None, discriminator="kind"
+    )
     completion_reason: CompletionReason | None = None
 
 
@@ -231,12 +246,20 @@ def _resolve_baseline(
                 env=environments.runner,
             )
             runner_output = adapter.run(worktree, manifest, exec_config)
-            baseline_eval = adapter.evaluate(
-                runner_output,
-                worktree,
-                manifest,
-                exec_config.model_copy(update={"env": environments.evaluator}),
-            )
+            comparable = adapter.has_comparable_output(runner_output)
+            baseline_eval: EvaluationResult | None = None
+            failure: EvaluatorFailure | None = None
+            if comparable:
+                try:
+                    baseline_eval = evaluate_checked(
+                        adapter,
+                        runner_output,
+                        worktree,
+                        manifest,
+                        exec_config.model_copy(update={"env": environments.evaluator}),
+                    )
+                except EvaluatorFailure as exc:
+                    failure = exc
             drifted = snapshot_surface(worktree, manifest.surface, parent=start) != start_tree
     if drifted:
         _discard_claimed([baseline_dir / "attempt-001"], baseline_dir)
@@ -252,6 +275,34 @@ def _resolve_baseline(
             halt=IntegrityHalt(message=message),
             completion_reason=CompletionReason.halted,
         )
+    if failure is not None:
+        _discard_claimed([baseline_dir / "attempt-001"], baseline_dir)
+        message = f"Infrastructure failure: {failure.message}"
+        progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=message))
+        return RunResult(
+            run_id=run_id,
+            status=RunStatus.aborted,
+            stop_reason=message,
+            halt=InfrastructureHalt(message=message),
+            completion_reason=CompletionReason.halted,
+        )
+    unusable = (
+        "the run produced no comparable output"
+        if baseline_eval is None
+        else primary_problem(baseline_eval, primary_metric)
+    )
+    if baseline_eval is None or unusable is not None:
+        progress.emit(
+            ProgressEvent(run_id=run_id, phase="baseline", message=f"Baseline unusable: {unusable}")
+        )
+        return RunResult(
+            run_id=run_id,
+            status=RunStatus.aborted,
+            stop_reason=(
+                f"Baseline has no usable primary metric {primary_metric!r} ({unusable}); "
+                "nothing was recorded. Fix the plugin and use a new run id."
+            ),
+        )
     progress.emit(
         ProgressEvent(
             run_id=run_id,
@@ -259,12 +310,6 @@ def _resolve_baseline(
             message=f"Baseline evaluation: metrics={baseline_eval.aggregate_metrics}",
         )
     )
-    if not baseline_eval.aggregate_metrics:
-        return RunResult(
-            run_id=run_id,
-            status=RunStatus.aborted,
-            stop_reason="Baseline evaluation returned no metrics",
-        )
     commit_baseline(
         run_id=run_id,
         primary_metric=primary_metric,
@@ -360,6 +405,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     abort_message: str | None = None
     turn_failure: TurnFailed | None = None
     integrity_failure = False
+    infrastructure_failure = False
 
     while True:
         reason = check_stop(history, policy, best_experiment)
@@ -427,6 +473,11 @@ async def _optimize_async(config: RunConfig) -> RunResult:
             # (``worktree_context``); remove its output and let the interrupt pass.
             _discard_claimed(claimed, experiment_dir)
             raise
+        except EvaluatorFailure as exc:
+            _discard_claimed(claimed, experiment_dir)
+            abort_message = f"Infrastructure failure: {exc.message}"
+            infrastructure_failure = True
+            break
         except TurnFailed as exc:
             # An experimenter turn ended without a structured reply: halt without consuming an
             # abandoned-iteration slot; nothing is recorded for this iteration.
@@ -505,9 +556,11 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     if abort_message is not None:
         # A halt (a turn failed) or an infrastructure failure (the evaluated surface changed,
         # ADR-0012): nothing is recorded for the experiment in flight.
-        halt: ConversationHalt | IntegrityHalt | None = None
+        halt: ConversationHalt | IntegrityHalt | InfrastructureHalt | None = None
         if integrity_failure:
             halt = IntegrityHalt(message=abort_message)
+        elif infrastructure_failure:
+            halt = InfrastructureHalt(message=abort_message)
         elif turn_failure is not None:
             halt = ConversationHalt(
                 subtype=turn_failure.subtype,

@@ -17,7 +17,7 @@ from clo.cli.app import (
 from clo.core.endpoint import EndpointError
 from clo.core.git_ops import DirtySurfaceError
 from clo.core.plugin_context import PluginContext, PluginError
-from clo.core.run_loop import IntegrityHalt, RunConfig, optimize
+from clo.core.run_loop import InfrastructureHalt, IntegrityHalt, RunConfig, optimize
 from clo.core.secrets import DeclarationError
 
 
@@ -104,6 +104,8 @@ def optimize_cmd(
         halt = result.halt
         if isinstance(halt, IntegrityHalt):
             code, message, details = "integrity_halt", halt.message, None
+        elif isinstance(halt, InfrastructureHalt):
+            code, message, details = "infrastructure_halt", halt.message, None
         else:
             code = "conversation_halt"
             message = f"{halt.message} (halt kind: {halt.halt_kind})"

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from clo.adapters.base import PlatformAdapter
+from clo.adapters.base_adapter import evaluate_checked
 from clo.core.audit import AuditLog
 from clo.core.conversation import Conversation, TurnFailed, open_conversation
 from clo.core.endpoint import Endpoint
@@ -34,7 +35,7 @@ from clo.core.release import (
 )
 from clo.models.conversation import CheckContext, CheckObjection, TurnReply
 from clo.models.evaluation import ConstraintStatus, EvaluationResult, ExecutionConfig
-from clo.models.experiment import AbandonReason, ExperimentRecord
+from clo.models.experiment import AbandonReason, ExperimentRecord, primary_problem
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 
@@ -79,7 +80,8 @@ class AbandonSignal:
     """Terminal of an iteration whose conversation could not produce an acceptable candidate.
 
     ``attempts`` counts the Check attempts or repairs that ran out; it is ``0`` for a malformed
-    reply.
+    reply or a measurement with no usable primary. A broken evaluator is not an abandonment:
+    :class:`~clo.adapters.base_adapter.EvaluatorFailure` propagates to the run loop, which halts.
     """
 
     reason: AbandonReason
@@ -302,7 +304,10 @@ async def _drive(
         reply = await _send(conversation, release(RepairFeedback(runner_failure=failure)))
 
     evaluator_config = config.model_copy(update={"env": inp.evaluator_env})
-    result = adapter.evaluate(output, inp.worktree_path, inp.manifest, evaluator_config)
+    result = evaluate_checked(adapter, output, inp.worktree_path, inp.manifest, evaluator_config)
+    unusable = primary_problem(result, inp.policy.objective.primary_metric)
+    if unusable is not None:
+        return AbandonSignal(unusable, attempt_id=attempt_id)
     lesson_reply = await _send(
         conversation,
         release(

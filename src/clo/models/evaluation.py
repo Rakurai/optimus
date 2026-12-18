@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 ConstraintStatus = Literal["passed", "failed", "unverified"]
 """A required constraint's verdict. Only ``passed`` satisfies it."""
@@ -26,12 +27,64 @@ class ValidationError(BaseModel):
     category: str = "general"
 
 
+MetricProblem = Literal["malformed", "nonfinite"]
+"""Why a reported metric is not a usable number."""
+
+
+def _metric_problem(value: object) -> MetricProblem | None:
+    """``None`` for a finite real number; a bool or a numeric-looking string is malformed."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return "malformed"
+    try:
+        return None if math.isfinite(value) else "nonfinite"
+    except OverflowError:
+        return "nonfinite"
+
+
 class EvaluationResult(BaseModel):
+    """What an evaluator reports for one execution.
+
+    ``aggregate_metrics`` holds the usable metrics: finite real numbers, zero included. A reported
+    value that is not one is kept out of it and named in ``unusable_metrics``, whether it arrives
+    from an evaluator's JSON or from a Python adapter, so one bad metric neither hides the others
+    nor passes as a number. A response that is not an object with an ``aggregate_metrics`` object
+    is invalid as a whole.
+
+    ``judgment="unjudged"`` is the explicit signal that the output is media with no score; it
+    carries no metrics and names its media in ``evidence_ref``. An empty ``aggregate_metrics``
+    without it says nothing.
+    """
+
     aggregate_metrics: dict[str, float]
+    unusable_metrics: dict[str, MetricProblem] = Field(default_factory=dict)
+    judgment: Literal["unjudged"] | None = None
     constraints: dict[ConstraintName, ConstraintStatus] = Field(default_factory=dict)
     evidence_ref: EvidenceRef | None = None
     evaluator_version: str | None = None
     details: dict[str, object] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _separate_unusable_metrics(cls, data: object) -> object:
+        if not isinstance(data, dict) or not isinstance(data.get("aggregate_metrics"), dict):
+            return data
+        usable: dict[str, object] = {}
+        unusable: dict[str, MetricProblem] = dict(data.get("unusable_metrics") or {})
+        for name, value in data["aggregate_metrics"].items():
+            problem = _metric_problem(value)
+            if problem is None:
+                usable[name] = value
+            else:
+                unusable[name] = problem
+        return {**data, "aggregate_metrics": usable, "unusable_metrics": unusable}
+
+    @model_validator(mode="after")
+    def _unjudged_is_media_alone(self) -> EvaluationResult:
+        if self.judgment == "unjudged" and (
+            self.aggregate_metrics or self.unusable_metrics or self.evidence_ref is None
+        ):
+            raise ValueError("an unjudged result carries its media and no metrics")
+        return self
 
     @property
     def feasible(self) -> bool:

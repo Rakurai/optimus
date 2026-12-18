@@ -9,12 +9,18 @@ The registry resolves to this adapter when ``manifest.platform`` is unset.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
-from clo.adapters.base_adapter import BasePlatformAdapter, claim_output_leaf, format_runner_stream
+from clo.adapters.base_adapter import (
+    BasePlatformAdapter,
+    EvaluatorFailure,
+    claim_output_leaf,
+    format_runner_stream,
+)
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
@@ -158,12 +164,13 @@ class CLISubprocessAdapter(BasePlatformAdapter):
     ) -> EvaluationResult:
         """Score ``output`` with ``clo/evaluator.py``, which reads the runner's stdout.
 
-        A runner failure, a missing or failing evaluator, or output that is not an
-        :class:`EvaluationResult` yields an empty result with no metrics.
+        A missing evaluator, a timeout, a nonzero exit or a reply that is not an
+        :class:`EvaluationResult` raises :class:`EvaluatorFailure`. A valid reply is returned as
+        it is, an unusable metric included.
         """
         evaluator_path = plugin_dir / "clo" / "evaluator.py"
-        if output.exit_code != 0 or not evaluator_path.exists():
-            return EvaluationResult(aggregate_metrics={})
+        if not evaluator_path.exists():
+            raise EvaluatorFailure("the evaluator script is missing")
 
         result = _run_script(
             evaluator_path,
@@ -172,9 +179,11 @@ class CLISubprocessAdapter(BasePlatformAdapter):
             env=config.env,
             stdin=output.stdout,
         )
-        if result is None or result.returncode != 0:
-            return EvaluationResult(aggregate_metrics={})
+        if result is None:
+            raise EvaluatorFailure(f"the evaluator timed out after {_TIMEOUT_SECONDS}s")
+        if result.returncode != 0:
+            raise EvaluatorFailure(f"the evaluator exited with status {result.returncode}")
         try:
-            return EvaluationResult.model_validate_json(result.stdout.strip())
+            return EvaluationResult.model_validate(json.loads(result.stdout))
         except ValueError:
-            return EvaluationResult(aggregate_metrics={})
+            raise EvaluatorFailure("the evaluator printed no valid evaluation result") from None
