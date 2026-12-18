@@ -13,7 +13,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from clo.adapters.base import PlatformAdapter
-from clo.adapters.base_adapter import PlatformFailure, evaluate_checked, platform_call
+from clo.adapters.base_adapter import (
+    PlatformFailure,
+    claimed_attempts,
+    evaluate_checked,
+    platform_call,
+)
 from clo.core.audit import AuditLog
 from clo.core.conversation import Conversation, TurnFailed, open_conversation
 from clo.core.endpoint import Endpoint
@@ -111,22 +116,27 @@ class AgentStop:
 class _Tally:
     """What actually happened in one experiment: executions, feedback rounds and evidence.
 
-    Each actual run gets the next attempt identity. Check retries are counted across repairs.
+    Each actual run gets the next attempt identity: after the highest attempt any earlier
+    command of this experiment claimed, and after this iteration's own. Check retries are
+    counted across repairs.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, experiment_dir: Path) -> None:
+        self.experiment_dir = experiment_dir
         self.count = 0
+        self.number = 0
         self.check_retries = 0
         self.repairs = 0
         self.evidence_ref: str | None = None
 
     def next(self) -> str:
         self.count += 1
-        return f"attempt-{self.count:03d}"
+        self.number = max([self.number, *claimed_attempts(self.experiment_dir)]) + 1
+        return f"attempt-{self.number:03d}"
 
     @property
     def last(self) -> str | None:
-        return f"attempt-{self.count:03d}" if self.count else None
+        return f"attempt-{self.number:03d}" if self.count else None
 
 
 class _Malformed(Exception):  # noqa: N818 - internal control flow
@@ -236,7 +246,7 @@ async def run_conversation_iteration(
     """Run one iteration as one conversation on the candidate worktree ``inp.worktree_path``."""
     adapter = inp.adapter
     stop = inp.policy.stop_conditions
-    tally = _Tally()
+    tally = _Tally(inp.experiment_dir)
     async with open_conversation(
         inp.worktree_path,
         endpoint=endpoint,
