@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Protocol, runtime_checkable
 
-from clo.adapters.base import DomainPlatform, ExecutablePlatform
+from clo.adapters.base import DomainPlatform, ExecutablePlatform, RecoverablePlatform
 from clo.adapters.base_adapter import PlatformFailure, platform_call
 from clo.core.secrets import scaffold_environment
 from clo.models.domain import (
@@ -353,6 +353,12 @@ def execute(
         )
     except PlatformFailure as exc:
         reason = exc.message
+    return _concluded(root, leaf, output, reason, context)
+
+
+def _concluded(
+    root: Path, leaf: Path | None, output: object, reason: str, context: DomainContext
+) -> Executed:
     report = output if isinstance(output, RunnerOutput) else None
     facts = report.execution if report else None
     if facts is None and not reason:
@@ -363,6 +369,33 @@ def execute(
     files, outside = retained_files(chosen if chosen and leaf is None else root, leaf, reported)
     outcome, detail = _settle(facts, context, files, outside, bool(chosen and leaf), reason)
     return Executed(outcome=outcome, detail=detail, output=report, facts=facts, files=files)
+
+
+def recover(
+    root: Path,
+    leaf: Path,
+    platform: RecoverablePlatform,
+    manifest: Manifest,
+    config: ExecutionConfig,
+    context: DomainContext,
+) -> Executed:
+    """Ask the platform what it recorded for the attempt that claimed ``leaf`` and settle it as
+    :func:`execute` settles a run, with the same receipt, slot and file checks. Submits nothing.
+
+    Unlike a run, a failed lookup is not an outcome: the platform's refusal, an exception or a
+    report that is not an execution result raises :class:`PlatformFailure`, so the attempt keeps
+    what it already recorded.
+    """
+    output = platform_call(
+        PlatformFailure,
+        "recoverer",
+        platform.recover,
+        manifest,
+        config.model_copy(update={"domain": context.model_copy(deep=True)}),
+    )
+    if not isinstance(output, RunnerOutput) or output.execution is None:
+        raise PlatformFailure("the recoverer's report was not a valid execution result")
+    return _concluded(root, leaf, output, "", context)
 
 
 @runtime_checkable

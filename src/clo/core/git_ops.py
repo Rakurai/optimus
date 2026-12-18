@@ -390,6 +390,20 @@ def committed_file_digests(rev: str, *, cwd: Path) -> dict[str, str]:
         raise GitError(f"Cannot read the files of {rev}: {exc}") from exc
 
 
+def read_committed_file(rev: str, path: str, *, cwd: Path) -> bytes | None:
+    """The bytes of ``path`` at commit ``rev``, or ``None`` when that commit has no such file.
+
+    No checkout is made. An unreadable commit is an error, never an absent file.
+    """
+    repo = _repo(cwd)
+    try:
+        return bytes(repo.commit(rev).tree[path].data_stream.read())
+    except KeyError:
+        return None
+    except (git.GitCommandError, git.BadName, ValueError, AttributeError) as exc:
+        raise GitError(f"Cannot read {path} at {rev}: {exc}") from exc
+
+
 def get_diff_stat(*, cwd: Path, baseline: str | None = None) -> list[str]:
     """Return changed paths against ``baseline`` (or HEAD), including added files."""
     repo = _repo(cwd)
