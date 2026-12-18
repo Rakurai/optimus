@@ -140,7 +140,7 @@ class _Malformed(Exception):  # noqa: N818 - internal control flow
 async def _send(
     conversation: Conversation,
     feedback: Released,
-    reason: AbandonReason = "proposer_malformed",
+    reason: AbandonReason = "proposal_malformed",
 ) -> TurnReply:
     """Send a turn; a missing or malformed reply becomes :class:`_Malformed`, a halt propagates."""
     try:
@@ -156,7 +156,7 @@ def _proposal(reply: TurnReply) -> str | None:
     if reply.stop:
         return None
     if not reply.hypothesis.strip():
-        raise _Malformed("proposer_malformed", "the reply has an empty hypothesis")
+        raise _Malformed("proposal_malformed", "the reply has an empty hypothesis")
     return reply.hypothesis
 
 

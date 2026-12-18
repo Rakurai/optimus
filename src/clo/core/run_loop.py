@@ -75,7 +75,7 @@ from clo.models.policy import Policy
 
 
 class ConversationHalt(BaseModel):
-    """Typed signal that an experimenter turn ended without a structured reply.
+    """Typed signal that an experimenter turn failed: no usable reply, or a failed disconnect after one.
 
     Attached to :attr:`RunResult.halt`. A halt does not consume an abandoned-iteration slot.
     ``halt_kind`` names the classified ending.
