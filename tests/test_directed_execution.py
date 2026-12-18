@@ -100,7 +100,6 @@ class TestReview:
         assert {f["path"] for f in review["difference"]["files"]} == {PIPELINE, BINDINGS}
         assert world.jobs() == 0
 
-
     def test_names_the_pinned_control_and_neither_prepares_nor_submits(self, world: World) -> None:
         review = world.cli.review(REQUEST, fault="pinned_control").json()
 

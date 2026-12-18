@@ -266,7 +266,12 @@ class ReferenceAdapter:
             facts={"domain_sha256": _domain_identity(candidate_dir)},
         )
 
-    def run(self, plugin_dir: Path, manifest: object, config: ExecutionConfig) -> RunnerOutput:
+    def run(
+        self,
+        plugin_dir: Path,
+        manifest: object,  # noqa: ARG002 -- required by PlatformAdapter Protocol
+        config: ExecutionConfig,
+    ) -> RunnerOutput:
         project_dir = config.project_dir or plugin_dir
         if config.domain is not None:
             _verify_approval(config.domain, plugin_dir, project_dir)
