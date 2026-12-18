@@ -7,8 +7,8 @@
 An optimization run creates a dedicated branch (`clo/experiments/{run-id}`) and records one experiment per iteration. Each iteration is one conversation with a model, which edits a candidate copy of the plugin (an isolated git worktree) with file tools:
 
 1. **Propose** — the model reads the plugin's surface and the results of earlier experiments, edits the candidate, and replies with a hypothesis. It can instead reply that no further change is worth trying.
-2. **Check** — `clo` checks the candidate's diff: first the framework's own checks (surface compliance, syntax), then the adapter's `check`. Objections go back to the model for another attempt, within a bounded retry budget.
-3. **Run** — the adapter runs the candidate. Only output the adapter reports as not comparable (a timeout or a nonzero exit, for example) goes back to the model as a repair turn, within a bounded budget. Any other runner or evaluator failure halts the run.
+2. **Check** — `clo` checks the candidate's diff: first the framework's own checks (surface compliance, syntax), then the adapter's `check`. Objections go back to the model for another attempt, within a bounded retry budget. A first candidate with no edits is also an objection.
+3. **Run** — the adapter runs the candidate. Only output the adapter reports as not comparable (a timeout or a nonzero exit, for example) goes back to the model as a repair turn, within a bounded budget. Each repair turn counts against the budget and passes through Check again. A repair that leaves the candidate identical to the execution that just failed does not run again, so it takes a changed candidate to spend a new execution. The last repair turn can still produce a changed candidate that executes. When no repair turns are left after a failure, or after an unchanged reply, the iteration is abandoned once with `repair_burnout`. Any other runner or evaluator failure halts the run.
 4. **Evaluate** — the adapter scores the run, and the model replies with a lesson.
 5. **Commit** — `clo` commits the experiment with structured `CLO-*` git trailers.
 
@@ -23,6 +23,7 @@ See [docs/architecture.md](docs/architecture.md) for diagrams and detailed layer
 - Python 3.12+
 - [uv](https://docs.astral.sh/uv/)
 - Git
+- A `python` executable on the `PATH` of the shell that runs `clo`. The built-in adapter starts `clo/runner.py` and `clo/evaluator.py` with the first `python` it finds there, which can be a different interpreter from the one `clo` runs on
 - A model endpoint for `clo optimize` only: an Anthropic-compatible API reachable with the credential in the environment variable named by `optimizer.api_key_env` (default `ANTHROPIC_API_KEY`). See [Optimizer settings](#optimizer-settings). `clo evaluate` needs no optimizer credential, but a plugin can need its own credentials, which its manifest declares.
 
 ## Installation
@@ -180,6 +181,15 @@ The log holds identifiers, outcome and timing only, never prompt, response or fi
 - **Interrupt.** Ctrl-C exits 130, records nothing for the iteration in flight and uses no slot.
 - **Before the baseline is recorded.** A halt or an interrupt then leaves no run branch. When you gave `--from` or `--policy`, the message says to start the run again with them, because they apply only to a new run.
 
+### Continuing a run
+
+`clo optimize --run-id <id>` continues a run from its committed history. Four things are worth knowing before you do.
+
+- **Which policy applies.** A new run uses one policy for everything: the selected file, `clo/policy.yaml` or the `--policy` file, sets the criteria and is read by the runner, and its bytes are stored in the baseline commit. A continuation takes its criteria (objective, stop conditions, retry caps, surface constraints, optimizer settings) from the `clo/policy.yaml` in the current checkout, and `clo apply` reads the same file. The runner still reads the `clo/policy.yaml` inside each candidate checkout, which holds the policy stored when the run began. The two differ when the checkout's file changed after the run began or the run began with `--policy`. `--policy` cannot be given on a continuation.
+- **Keeping the same objective.** The commands below use `run-123` as an example run id; substitute the real one. `git diff clo/experiments/run-123 -- clo/policy.yaml` shows how the checkout's policy differs from the stored one, and `git show clo/experiments/run-123:clo/policy.yaml` prints the stored file. Changing only the direction of the primary metric changes how experiments rank, not their units. Changing the primary metric can mix units: the recorded previous score comes from the measured parent under the original objective, so a continuation pairs it with the new metric. For example, changing the primary from `score` (0.7) to `latency` (5) can record the continued experiment as latency 0.7 to 6, not 5 to 6. `clo` does not refuse either change. Start a new run for any changed objective.
+- **Cleanup after an interruption.** On an interrupt, the iteration in flight removes its worktree and the output leaf it claimed. A start also removes what an unrecorded attempt of the same run id left behind: output leaves that no commit names, and any registered worktree of an interrupted experiment with its output. Recorded experiments and their output stay. If the process was lost abruptly after its worktree was removed and before its commit, no worktree identifies the attempt, so its output directory stays and the restarted experiment's claim of the same leaf is refused with `OUTPUT_CLAIMED` (exit 1). Nothing is deleted. Keep that output and continue under a new run id.
+- **When a new run id is needed.** A run branch with no usable baseline record cannot be continued and ends `aborted` with `run_not_continuable`. Use a new run id there, and also to start over with a different `--from` or `--policy`.
+
 ## CLI reference
 
 | Command | Purpose |
@@ -188,7 +198,7 @@ The log holds identifiers, outcome and timing only, never prompt, response or fi
 | `clo scaffold` | Generate a **new** complete example plugin (code + `clo/` metadata) from scratch. Refuses to overwrite |
 | `clo scaffold-check` | Plugin-scaffold check: manifest, surface, runner, evaluator, secrets. Loads the adapter and calls its scaffold check, which may probe its platform. Exits 1 when invalid |
 | `clo evaluate` | Run the plugin and score it once. Needs no optimizer credential or experiment commit. Exits nonzero on a failed runner or evaluator |
-| `clo optimize` | Run the optimization loop. Refuses to start while the surface has uncommitted changes (`DIRTY_SURFACE`). `--run-id <id>` names or continues a run; `--from <rev>` starts a new run from the surface at that revision (default `HEAD`); `--policy <file>` starts a new run under that policy file instead of `clo/policy.yaml`. `--from` and `--policy` on an existing run id fail with `RUN_EXISTS` |
+| `clo optimize` | Run the optimization loop. Refuses to start while the surface has uncommitted changes (`DIRTY_SURFACE`). `--run-id <id>` names or continues a run; `--from <rev>` starts a new run from the surface at that revision (default `HEAD`); `--policy <file>` starts a new run under that policy file instead of `clo/policy.yaml`. `--from` and `--policy` on an existing run id fail with `RUN_EXISTS`. See [Continuing a run](#continuing-a-run) for the policy a continuation uses |
 | `clo apply` | Install the best eligible experiment's surface into the working tree when it strictly beats an eligible baseline, or whatever its score when the baseline is ineligible; otherwise report that nothing improved and change nothing. Refuses a run branch that has no baseline record |
 | `clo runs` | List every run with its recorded baseline |
 | `clo status` | Current run state, best metrics, experiment count |
@@ -201,8 +211,8 @@ All commands support `--output json`. Exit 0 = success with bare typed JSON on s
 
 | Exit | Meaning |
 |------|---------|
-| 0 | The run ended. `status: completed` means a stop condition was met or the model chose to stop. `status: aborted` means it stopped before iterating (`missing_inputs`, `baseline_unusable` or `run_not_continuable`) with the reason in `stop_reason`. Check `status` even at exit 0 |
-| 1 | The command refused to start (for example `DIRTY_SURFACE`, `RUN_EXISTS` or `ENDPOINT_UNCONFIGURED`); nothing was measured or recorded |
+| 0 | The run ended. `status: completed` means a stop condition was met or the model chose to stop. `status: aborted` means it stopped before iterating (`missing_inputs`, `baseline_unusable` or `run_not_continuable`) with the reason in `stop_reason`. `missing_inputs` means a value the manifest declares as required for the runner or the evaluator is unset or empty, which `clo` finds after the declaration, dirty-surface and endpoint refusals and before any measurement. Check `status` even at exit 0 |
+| 1 | The command refused to start (for example `DIRTY_SURFACE`, `RUN_EXISTS`, `DECLARATION_CONFLICT` or `ENDPOINT_UNCONFIGURED`), or an adapter refused an output leaf already claimed (`OUTPUT_CLAIMED`). Nothing was measured or recorded for the refused step |
 | 2 | **Halted**: the run stopped on a conversation, integrity or infrastructure failure, with nothing recorded for that iteration. This is not the exit-0 `aborted` status. Fix the cause and continue with `--run-id` |
 | 130 | **Interrupted** with Ctrl-C, which is neither aborted nor halted. Nothing is recorded for the iteration in progress. Continue with `--run-id` |
 
