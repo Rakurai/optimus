@@ -278,7 +278,7 @@ class TestEffectsAndWork:
         [job] = world.scratch.submissions()
         [attempt] = ran["attempts"]
         assert ran["outcome"] == "succeeded"
-        assert ran["seed"] == policy
+        assert ran["reviewed_seed"] == policy
         assert attempt["seeds"] == job["seeds"]
         assert [(s["replica"], s["location"]) for s in attempt["seeds"]] == [
             (0, "sampler.seed"),

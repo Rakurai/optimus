@@ -143,6 +143,8 @@ def _keep(config: ExecutionConfig, context: DomainContext, executed: domain.Exec
     attempt = Attempt(
         attempt_id=config.attempt_id,
         outcome=executed.outcome,
+        reported_settings=facts.settings if facts else None,
+        reported_seed=facts.seed if facts else None,
         submissions=facts.submissions if facts else [],
         seeds=facts.seeds if facts else [],
         outputs=facts.outputs if facts else [],

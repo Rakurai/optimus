@@ -110,10 +110,17 @@ class Grant(_Strict):
 
 class Attempt(DomainDocument):
     """One dispatch: the platform's receipts, the seeds it realized, one entry per output slot
-    and the files Optimus found in the attempt's output location."""
+    and the files Optimus found in the attempt's output location.
+
+    ``reported_settings`` and ``reported_seed`` are what the platform said it ran with, kept as
+    observed even when they differ from the iteration's reviewed values. ``None`` means the
+    platform reported nothing.
+    """
 
     attempt_id: str
     outcome: Outcome
+    reported_settings: dict[str, object] | None
+    reported_seed: SeedPolicy | None
     submissions: list[Submission]
     seeds: list[RealizedSeed]
     outputs: list[OutputSlot]
@@ -123,7 +130,11 @@ class Attempt(DomainDocument):
 
 class Iteration(DomainDocument):
     """One directed iteration as retained in Git: the identities, the authorized request and what
-    each attempt did."""
+    each attempt did.
+
+    The grant, inputs and reviewed settings and seed are the approval, written with the first
+    claim before dispatch. No attempt's report ever changes them.
+    """
 
     operation_id: str
     iteration_id: str
@@ -131,8 +142,8 @@ class Iteration(DomainDocument):
     requested: dict[str, object]
     actual: Difference
     inputs: list[InputIdentity]
-    settings: dict[str, object]
-    seed: SeedPolicy
+    reviewed_settings: dict[str, object]
+    reviewed_seed: SeedPolicy
     grant: Grant
     request_digest: str
     attempts: list[Attempt]
