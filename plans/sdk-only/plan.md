@@ -12,21 +12,13 @@ Keep [directed feedback](../../docs/stories/sdk-only/story.md#feedback-decision)
 
 ## 2. Prove what reaches the platform
 
-**In progress · Depends on 1 · Agreement §§1–3**
+**[#108](https://github.com/Rakurai/optimus/issues/108) · Integrated by [#121](https://github.com/Rakurai/optimus/pull/121) · Agreement §§1–3**
 
-Reopen the platform work in [#108](https://github.com/Rakurai/optimus/issues/108) with a fresh design. First recover the behavior from [#101](https://github.com/Rakurai/optimus/issues/101) and [#105](https://github.com/Rakurai/optimus/issues/105) that the current SDK loop still lacks. Use typed hooks, role-free Check, bounded corrections and actual execution identities. Bind the commit to the pre-run files. Prove a real edit, refused edit, changed input and retained result. Use one comparison for each distinct integrity decision.
-
-Then exercise recipient inputs, unjudged media and unusable measurements against the same platform. Verify configuration validation independently of a platform's explicit scaffold probe. Exercise runner and evaluator through distinct child processes. Document the contract and available evidence in one place. Avoid speculative extension points and duplicate test matrices.
-
-### Freeze the adapter interface for parallel development
-
-Verify the standalone and failure cases in [agreement §3](spec.md#3-what-constitutes-a-measurement--r2-r5) before moving to reader changes. Document the adapter interface, hook signatures, identity, output ownership, environment, metrics, constraints, evidence and error behavior together. Install the producer and a separate reference platform in a clean environment. Check real discovery, standalone output and failure, a correction, repair and the resulting measurement with the scripted SDK and offline workload. Verify actual child inputs and a stale-install rejection.
-
-After independent review and green checks, publish the exact tested feature revision with the adapter contract. Consumer development can then proceed against that revision. Coordinate any further breaking change. Keep full producer verification and release ahead of the consumer merge.
+Use the [adapter contract at 78e16a7](https://github.com/Rakurai/optimus/blob/78e16a739aa4a9ee17df3054425ce88c9a62fae9/docs/adapter-interface.md) for parallel development. Independent review and [installed verification](https://github.com/Rakurai/optimus/issues/99#issuecomment-7831109421) covered role-free Check, recipient inputs, correction, repair, retained attempts, standalone media and failure handling. Coordinate any breaking change. The producer release and installed consumer check still precede consumer integration.
 
 ## 3. Follow one measurement into Git and back
 
-**After 2 · Agreement §§3–4**
+**[#122](https://github.com/Rakurai/optimus/issues/122) · In progress · Agreement §§3–4**
 
 Use current-format records. Make a run and its baseline discoverable. Verify actual repair counts on a successful measurement and on exhaustion. Record the full comparison revision and the complete prior metric vector from the same measurement. Show the actual diff from that revision. Verify the A → C case after a clone, continuation and apply, in both CLI formats. Keep an ineligible result visible and an absent artifact distinguishable from a missing score. Retain the hypothesis and lesson when supplied. Drop any placeholder explanations.
 
