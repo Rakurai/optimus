@@ -1,9 +1,9 @@
 """Harness for the directed-execution proofs: the installed ``clo`` in its own process, the
 reference platform and a real Git project.
 
-The command spelling (``clo direct review|run|show``) and the JSON field names below are
-provisional: no external contract is settled. They are spelled only in this module and in the
-assertions' field names, so settling them changes this file and the field names a test reads.
+The command spelling (``clo direct review|run|show``) and the JSON field names are provisional:
+no external contract is settled. They are spelled in this module and in the field names the
+tests read, so settling them changes those places only.
 
 Review document (``clo direct review --base REV --request FILE -o json``)::
 
@@ -33,7 +33,6 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -41,16 +40,6 @@ from tests.reference_platform.project import ReferenceProject, build, git
 
 PLATFORM_DIR = Path(__file__).parent / "reference_platform"
 CLO = Path(sys.executable).parent / "clo"
-
-REFUSALS = {
-    "base_changed": "BASE_CHANGED",
-    "head_moved": "HEAD_MOVED",
-    "candidate_changed": "CANDIDATE_CHANGED",
-    "input_replaced": "INPUT_CHANGED",
-    "grant_widened": "GRANT_WIDENED",
-    "resource_blocked": "RESOURCE_BLOCKED",
-    "candidate_blocked": "CANDIDATE_BLOCKED",
-}
 
 
 @dataclass(frozen=True)
@@ -65,9 +54,12 @@ class Completed:
         assert isinstance(document, dict)
         return document
 
-    def error_code(self) -> str:
+    def refusal(self) -> dict[str, object]:
+        """The ``CLIError`` of a refused command: exit 1 with a JSON object on stderr."""
         assert self.code == 1, f"exit {self.code}: {self.stderr}"
-        return str(json.loads(self.stderr)["code"])
+        error = json.loads(self.stderr)
+        assert isinstance(error, dict) and isinstance(error["code"], str)
+        return error
 
 
 @dataclass
@@ -84,22 +76,26 @@ class Scratch:
         self.tmp.mkdir(parents=True, exist_ok=True)
         (self.root / "home").mkdir(exist_ok=True)
 
-    def submissions(self) -> list[dict[str, object]]:
-        """Jobs the platform really took, whatever Optimus recorded."""
+    def _entries(self, kind: str) -> list[dict[str, object]]:
         if not self.ledger.exists():
             return []
         entries = [json.loads(line) for line in self.ledger.read_text().splitlines()]
-        return [e for e in entries if e["kind"] == "submit"]
+        return [e for e in entries if e["kind"] == kind]
+
+    def submissions(self) -> list[dict[str, object]]:
+        """Jobs the platform really took, whatever Optimus recorded."""
+        return self._entries("submit")
 
     def validations(self) -> int:
-        if not self.ledger.exists():
-            return 0
-        entries = [json.loads(line) for line in self.ledger.read_text().splitlines()]
-        return sum(1 for e in entries if e["kind"] == "validate")
+        return len(self._entries("validate"))
 
     def discard_temporary_storage(self, project: Path) -> None:
+        """Remove ``TMPDIR`` and every linked worktree, wherever Optimus put it."""
         shutil.rmtree(self.tmp)
-        shutil.rmtree(project / ".clo-worktrees", ignore_errors=True)
+        listing = git(project, "worktree", "list", "--porcelain")
+        for line in listing.splitlines():
+            if line.startswith("worktree ") and Path(line[9:]) != project:
+                git(project, "worktree", "remove", "--force", line[9:])
 
 
 class Cli:
@@ -110,7 +106,9 @@ class Cli:
         self.project = project
         self.scratch = scratch
 
-    def __call__(self, *args: str, fault: str = "") -> Completed:
+    def __call__(
+        self, *args: str, fault: str = "", extra_env: dict[str, str] | None = None
+    ) -> Completed:
         env = {
             "PATH": os.environ["PATH"],
             "HOME": str(self.scratch.root / "home"),
@@ -118,6 +116,7 @@ class Cli:
             "PYTHONPATH": str(PLATFORM_DIR),
             "REFERENCE_LEDGER": str(self.scratch.ledger),
             "GIT_CONFIG_GLOBAL": os.devnull,
+            **(extra_env or {}),
         }
         if fault:
             env["REFERENCE_FAULT"] = fault
@@ -132,25 +131,36 @@ class Cli:
         return Completed(done.returncode, done.stdout, done.stderr)
 
     def review(
-        self, request: dict[str, object], *, base: str | None = None, fault: str = ""
+        self,
+        request: dict[str, object],
+        *,
+        base: str | None = None,
+        fault: str = "",
+        extra_env: dict[str, str] | None = None,
     ) -> Completed:
         request_file = self.scratch.root / "request.json"
         request_file.write_text(json.dumps(request))
         return self(
             "direct", "review", "--base", base or self.project.base,
-            "--request", str(request_file), "-o", "json", fault=fault,
+            "--request", str(request_file), "-o", "json", fault=fault, extra_env=extra_env,
         )  # fmt: skip
 
     def run(
-        self, review: dict[str, object], grant: dict[str, object], operation: str, *, fault: str = ""
+        self,
+        review: dict[str, object],
+        grant: dict[str, object],
+        operation: str,
+        *,
+        fault: str = "",
+        extra_env: dict[str, str] | None = None,
     ) -> Completed:
-        review_file = self.scratch.root / f"review-{operation}.json"
-        grant_file = self.scratch.root / f"grant-{operation}.json"
+        review_file = self.scratch.root / "review.json"
+        grant_file = self.scratch.root / "grant.json"
         review_file.write_text(json.dumps(review))
         grant_file.write_text(json.dumps(grant))
         return self(
             "direct", "run", "--review", str(review_file), "--grant", str(grant_file),
-            "--operation", operation, "-o", "json", fault=fault,
+            "--operation", operation, "-o", "json", fault=fault, extra_env=extra_env,
         )  # fmt: skip
 
     def show(self, iteration_id: str) -> Completed:
@@ -192,38 +202,19 @@ class Repo:
     @classmethod
     def capture(cls, root: Path) -> Repo:
         listing = git(root, "for-each-ref", "--format=%(refname) %(objectname)")
-        refs = dict(line.split(" ") for line in listing.splitlines())
         return cls(
             head=git(root, "rev-parse", "HEAD"),
-            refs=refs,
+            refs=dict(line.split(" ") for line in listing.splitlines()),
             status=git(root, "status", "--porcelain=v1", "--ignored=no"),
             worktrees=git(root, "worktree", "list", "--porcelain").count("worktree "),
         )
 
     def undisturbed_by(self, later: Repo) -> bool:
-        """Head, files and every ref that existed are as they were; new refs are allowed."""
+        """Head, files, worktrees and every ref that existed are as they were; new refs may exist."""
         kept = all(later.refs.get(name) == sha for name, sha in self.refs.items())
-        return kept and later.head == self.head and later.status == self.status
-
-
-def reviewed(cli: Cli, request: dict[str, object], *, fault: str = "") -> dict[str, object]:
-    return cli.review(request, fault=fault).json()
-
-
-def _leave_alone(*_: object) -> None:
-    return None
-
-
-@dataclass
-class Case:
-    """One way a reviewed execution becomes unauthorized between review and dispatch."""
-
-    refusal: str
-    review_fault: str = ""
-    run_fault: str = ""
-    edit_grant: Callable[[dict[str, object], ReferenceProject], None] = _leave_alone
-    edit_review: Callable[[dict[str, object]], None] = _leave_alone
-    before_run: Callable[[ReferenceProject], None] = _leave_alone
+        return kept and (later.head, later.status) == (self.head, self.status) and (
+            later.worktrees == self.worktrees
+        )
 
 
 def make_project(tmp_path: Path) -> tuple[ReferenceProject, Scratch, Cli]:
@@ -236,14 +227,3 @@ def blob(root: Path, rev: str, path: str) -> bytes:
     return subprocess.run(
         ["git", "-C", str(root), "show", f"{rev}:{path}"], capture_output=True, check=True
     ).stdout
-
-
-def expected_render(base_pipeline: bytes, changes: dict[bytes, bytes], source: bytes) -> bytes:
-    """What the reference platform renders: a digest of the executed pipeline bytes, the input
-    bytes and the seed, so only the reviewed base plus the exact edit produces these bytes."""
-    pipeline = base_pipeline
-    for old, new in changes.items():
-        assert old in pipeline
-        pipeline = pipeline.replace(old, new)
-    seed = repr({"policy": "fixed", "value": 1234}).encode()
-    return f"render {sha256(pipeline + source + seed)}\n".encode()
