@@ -73,7 +73,7 @@ def search_policy(
     """The caller's grant for a search, written outside the worktree the editor can reach."""
     path.write_text(
         "objective:\n  primary_metric: score\n"
-        "stop_conditions:\n  max_iterations: 1\n  check_retry_cap: 1\n"
+        "stop_conditions:\n  max_iterations: 1\n  max_abandoned_iterations: 1\n  check_retry_cap: 1\n"
         f"grant:\n  targets: [{', '.join(targets)}]\n"
         f"  work: {{submissions: 1, replicas: {replicas}, outputs: {replicas}}}\n"
     )
@@ -262,7 +262,7 @@ class TestEffectsAndWork:
 
     @pytest.mark.parametrize(
         ("seed", "policy"),
-        [("fixed:0", {"policy": "fixed", "value": 0}), ("random", {"policy": "random"})],
+        [("fixed:0", {"sampler.seed": 0}), ("random", {"sampler.seed": "draw"})],
         ids=["explicit_zero", "requested_draw"],
     )
     def test_realized_seeds_are_recorded_per_replica_and_location_beside_the_policy(

@@ -24,7 +24,7 @@ from clo.models.evaluation import ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
 
 SETTINGS: dict[str, object] = {"tint.strength": 0.2}
-SEED: dict[str, str | int] = {"policy": "fixed", "value": 0}
+SEED: dict[str, str | int] = {"sampler.seed": 0}
 
 
 class Stub:
@@ -42,6 +42,10 @@ def receipt(replica: int, reference: str | None = "job-1", state: str = "accepte
     return Submission(replica=replica, reference=reference, state=state)  # type: ignore[arg-type]
 
 
+def realized(replica: int, location: str, value: int) -> RealizedSeed:
+    return RealizedSeed(replica=replica, location=location, value=value)
+
+
 def report(
     receipts: list[Submission],
     *,
@@ -51,6 +55,8 @@ def report(
     settings: dict[str, object] | None = None,
     root: Path | None = None,
     files: list[str] | None = None,
+    seed: dict[str, str | int] | None = None,
+    seeds: list[RealizedSeed] | None = None,
 ) -> RunnerOutput:
     slots = [
         OutputSlot(
@@ -63,9 +69,9 @@ def report(
     facts = ExecutionFacts(
         outcome=outcome,  # type: ignore[arg-type]
         settings=SETTINGS if settings is None else settings,
-        seed=SEED,
+        seed=SEED if seed is None else seed,
         submissions=receipts,
-        seeds=[RealizedSeed(replica=r, location="sampler.seed", value=0) for r in range(replicas)],
+        seeds=[realized(r, "sampler.seed", 0) for r in range(replicas)] if seeds is None else seeds,
         outputs=slots,
         files=files or [],
         standalone_root=root,
@@ -73,14 +79,20 @@ def report(
     return RunnerOutput(exit_code=0, stdout="", stderr="", execution=facts)
 
 
-def approved(jobs: int = 1, replicas: int = 1) -> DomainContext:
+def approved(
+    jobs: int = 1,
+    replicas: int = 1,
+    *,
+    settings: dict[str, object] | None = None,
+    seed: dict[str, str | int] | None = None,
+) -> DomainContext:
     return DomainContext(
         base_commit=None,
         candidate_digest="digest",
         inputs=[],
         targets=[],
-        settings=SETTINGS,
-        seed=SEED,
+        settings=SETTINGS if settings is None else settings,
+        seed=SEED if seed is None else seed,
         facts={},
         limits=Work(submissions=jobs, replicas=replicas, outputs=replicas),
     )
@@ -94,6 +106,8 @@ def settled(
     jobs: int = 1,
     replicas: int = 1,
     leaf: bool = True,
+    settings: dict[str, object] | None = None,
+    seed: dict[str, str | int] | None = None,
 ) -> tuple[domain.Executed, Stub]:
     for r in range(replicas):
         (tmp_path / "out").mkdir(exist_ok=True)
@@ -108,7 +122,7 @@ def settled(
         tmp_path,
         manifest,
         config,
-        approved(jobs, replicas),
+        approved(jobs, replicas, settings=settings, seed=seed),
     )
     return done, stub
 
@@ -166,6 +180,99 @@ def test_a_report_that_contradicts_its_receipts_never_succeeds(
         assert any(word in done.detail for word in mentions.split("|"))
     assert done.facts == output.execution
     assert stub.calls == 1
+
+
+FIXED, DRAW = {"sampler.seed": 0}, {"sampler.seed": "draw"}
+MIXED = {"sampler.seed": 0, "noise.seed": "draw"}
+
+
+@pytest.mark.parametrize(
+    ("policy", "output", "replicas"),
+    [
+        pytest.param(FIXED, report([receipt(0)], seeds=[]), 1, id="no_seed_reported"),
+        pytest.param(FIXED, report([receipt(0)], seeds=[realized(0, "sampler.seed", 7)]), 1, id="fixed_zero_changed"),
+        pytest.param(FIXED, report([receipt(0)], seeds=[realized(4, "sampler.seed", 0)]), 1, id="only_replica_4"),
+        pytest.param(
+            DRAW,
+            report([receipt(0), receipt(1)], replicas=2, seeds=[realized(0, "sampler.seed", 5)]),
+            2,
+            id="draw_missing_for_a_replica",
+        ),
+        pytest.param(
+            DRAW,
+            report([receipt(0)], seeds=[realized(0, "sampler.seed", 5), realized(0, "sampler.seed", 5)]),
+            1,
+            id="duplicated",
+        ),
+        pytest.param(
+            DRAW,
+            report([receipt(0)], seeds=[realized(0, "sampler.seed", 5), realized(0, "sampler.seed", 6)]),
+            1,
+            id="contradictory",
+        ),
+        pytest.param(
+            FIXED,
+            report([receipt(0)], seeds=[realized(0, "sampler.seed", 0), realized(0, "other.seed", 1)]),
+            1,
+            id="undeclared_location",
+        ),
+    ],
+)  # fmt: skip
+def test_a_report_with_missing_duplicated_or_contradictory_seeds_never_succeeds(
+    tmp_path: Path,
+    sample_manifest_data: dict[str, object],
+    policy: dict[str, str | int],
+    output: RunnerOutput,
+    replicas: int,
+) -> None:
+    done, stub = settled(
+        tmp_path, sample_manifest_data, output, jobs=1, replicas=replicas, seed=policy
+    )
+
+    assert done.outcome in ("failed", "uncertain")
+    assert done.facts == output.execution
+    assert stub.calls == 1
+
+
+@pytest.mark.parametrize(
+    ("policy", "seeds", "replicas"),
+    [
+        pytest.param(
+            MIXED,
+            [realized(r, "sampler.seed", 0) for r in (0, 1)]
+            + [realized(r, "noise.seed", 9) for r in (0, 1)],
+            2,
+            id="explicit_zero_beside_agreeing_draws",
+        ),
+        pytest.param({}, [], 1, id="empty_policy_needs_no_seed"),
+    ],
+)
+def test_realized_seeds_that_match_the_policy_succeed(
+    tmp_path: Path,
+    sample_manifest_data: dict[str, object],
+    policy: dict[str, str | int],
+    seeds: list[RealizedSeed],
+    replicas: int,
+) -> None:
+    output = report(
+        [receipt(r) for r in range(replicas)], replicas=replicas, seed=policy, seeds=seeds
+    )
+
+    done, _ = settled(tmp_path, sample_manifest_data, output, replicas=replicas, seed=policy)
+
+    assert (done.outcome, done.detail) == ("succeeded", None)
+
+
+def test_a_changed_typed_setting_is_not_the_approved_value(
+    tmp_path: Path, sample_manifest_data: dict[str, object]
+) -> None:
+    output = report([receipt(0)], settings={"sampler.steps": True})
+
+    done, _ = settled(tmp_path, sample_manifest_data, output, settings={"sampler.steps": 1})
+
+    assert done.outcome == "failed"
+    assert done.detail is not None and "settings" in done.detail
+    assert done.facts == output.execution
 
 
 def test_a_mixed_acknowledgement_is_uncertain_and_keeps_every_job_reference(

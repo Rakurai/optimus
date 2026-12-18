@@ -83,7 +83,7 @@ class TestReview:
             {"slot": "source", "path": "inputs/source.txt", "sha256": sha256(INPUT_BYTES)}
         ]
         assert review["settings"] == {"sampler.cfg": 7.0, "sampler.steps": 20, "tint.strength": 0.2}
-        assert review["seed"] == {"policy": "fixed", "value": 1234}
+        assert review["seed"] == {"sampler.seed": 1234}
         assert review["scope"]["allowed_paths"] == [PIPELINE]
         assert review["blockers"] == []
         assert review["expected_work"] == {"submissions": 1, "replicas": 1, "outputs": 1}
