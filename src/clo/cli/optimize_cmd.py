@@ -17,7 +17,7 @@ from clo.cli.app import (
 from clo.core.endpoint import EndpointError
 from clo.core.git_ops import DirtySurfaceError
 from clo.core.plugin_context import PluginContext, PluginError
-from clo.core.run_loop import RunConfig, optimize
+from clo.core.run_loop import IntegrityHalt, RunConfig, optimize
 from clo.core.secrets import DeclarationError
 
 
@@ -98,19 +98,22 @@ def optimize_cmd(
             typer.echo(message, err=True)
         raise typer.Exit(code=130) from None
     if result.halt is not None:
-        # The conversation halted the chain. Exit 2 so orchestration layers (cron, CI, runbooks)
+        # The run halted (conversation or integrity). Exit 2 so orchestration layers (cron, CI, runbooks)
         # can tell a halt from model-output quality failures (which surface as
         # ``max_abandoned_iterations reached``).
         halt = result.halt
-        message = f"{halt.message} (halt kind: {halt.halt_kind})"
+        if isinstance(halt, IntegrityHalt):
+            code, message, details = "integrity_halt", halt.message, None
+        else:
+            code = "conversation_halt"
+            message = f"{halt.message} (halt kind: {halt.halt_kind})"
+            details = {"halt_kind": halt.halt_kind}
         if output == OutputFormat.json:
             from clo.models.cli import CLIError
 
-            err = CLIError(
-                code="conversation_halt", message=message, details={"halt_kind": halt.halt_kind}
-            )
+            err = CLIError(code=code, message=message, details=details)
             typer.echo(err.model_dump_json(), err=True)
         else:
-            typer.echo(f"Error: conversation_halt: {message}", err=True)
+            typer.echo(f"Error: {code}: {message}", err=True)
         raise typer.Exit(code=2)
     output_result(result, output)

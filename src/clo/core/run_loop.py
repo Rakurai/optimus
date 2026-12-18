@@ -85,6 +85,16 @@ class ConversationHalt(BaseModel):
     message: str
 
 
+class IntegrityHalt(BaseModel):
+    """Typed signal that the files that entered a measurement differ from the ones to record.
+
+    A halt does not consume an abandoned-iteration slot, and nothing is recorded for it.
+    """
+
+    kind: Literal["integrity"] = "integrity"
+    message: str
+
+
 def build_record(
     terminal: IterationTerminal,
     *,
@@ -136,7 +146,7 @@ class RunResult(BaseModel):
     best_experiment: ExperimentRecord | None = None
     best_metrics: dict[str, float] = PydField(default_factory=dict)
     experiments: list[ExperimentRecord] = PydField(default_factory=list)
-    halt: ConversationHalt | None = None
+    halt: ConversationHalt | IntegrityHalt | None = PydField(default=None, discriminator="kind")
     completion_reason: CompletionReason | None = None
 
 
@@ -204,7 +214,7 @@ def _resolve_baseline(
     from_sha = resolve_commit(config.from_rev or "HEAD", cwd=repo_path)
     if from_sha is None:
         raise ValueError(f"Revision {config.from_rev!r} names no commit")
-    start, _ = starting_tree_commit(manifest.surface, rev=from_sha, parent=head, cwd=repo_path)
+    start, start_tree = starting_tree_commit(manifest.surface, rev=from_sha, parent=head, cwd=repo_path)
     with tempfile.TemporaryDirectory(prefix="clo-policy-") as snapshot_dir:
         snapshot = Path(snapshot_dir) / "policy.yaml"
         snapshot.write_bytes(policy_bytes)
@@ -227,6 +237,21 @@ def _resolve_baseline(
                 manifest,
                 exec_config.model_copy(update={"env": environments.evaluator}),
             )
+            drifted = snapshot_surface(worktree, manifest.surface, parent=start) != start_tree
+    if drifted:
+        shutil.rmtree(baseline_dir, ignore_errors=True)
+        message = (
+            "Integrity failure: the baseline changed the surface it was measured on, "
+            "so the measurement cannot be recorded"
+        )
+        progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=message))
+        return RunResult(
+            run_id=run_id,
+            status=RunStatus.aborted,
+            stop_reason=message,
+            halt=IntegrityHalt(message=message),
+            completion_reason=CompletionReason.halted,
+        )
     progress.emit(
         ProgressEvent(
             run_id=run_id,
@@ -334,6 +359,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     completion_reason: CompletionReason | None = None
     abort_message: str | None = None
     turn_failure: TurnFailed | None = None
+    integrity_failure = False
 
     while True:
         reason = check_stop(history, policy, best_experiment)
@@ -384,18 +410,18 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     _discard_claimed(claimed, experiment_dir)
                     break
                 terminal: IterationTerminal = conversation_result
-                if isinstance(terminal, SuccessEvalOutput):
-                    # The evaluated tree must still be the worktree's tree (ADR-0012):
-                    # re-snapshot before teardown and compare.
-                    final_tree = snapshot_surface(
-                        worktree, manifest.surface, parent=baseline_ref
+                if (
+                    isinstance(terminal, SuccessEvalOutput)
+                    and snapshot_surface(worktree, manifest.surface, parent=baseline_ref)
+                    != terminal.surface_tree
+                ):
+                    _discard_claimed(claimed, experiment_dir)
+                    integrity_failure = True
+                    abort_message = (
+                        f"Integrity failure: the surface of {exp_id} differs from the one that "
+                        "entered its measurement, so the measured tree cannot be recorded"
                     )
-                    if final_tree != terminal.surface_tree:
-                        abort_message = (
-                            f"Infrastructure failure: the surface of {exp_id} changed after it "
-                            "was evaluated, so the evaluated tree cannot be recorded"
-                        )
-                        break
+                    break
         except (KeyboardInterrupt, asyncio.CancelledError):
             # An interrupt discards the attempt: the worktree is already gone
             # (``worktree_context``); remove its output and let the interrupt pass.
@@ -479,8 +505,10 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     if abort_message is not None:
         # A halt (a turn failed) or an infrastructure failure (the evaluated surface changed,
         # ADR-0012): nothing is recorded for the experiment in flight.
-        halt: ConversationHalt | None = None
-        if turn_failure is not None:
+        halt: ConversationHalt | IntegrityHalt | None = None
+        if integrity_failure:
+            halt = IntegrityHalt(message=abort_message)
+        elif turn_failure is not None:
             halt = ConversationHalt(
                 subtype=turn_failure.subtype,
                 is_error=turn_failure.is_error,

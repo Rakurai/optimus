@@ -69,6 +69,7 @@ class SuccessEvalOutput:
     lesson: str
     evaluation_result: EvaluationResult
     surface_tree: str
+    """The surface tree that entered the measured execution; the commit boundary compares it."""
     attempt_id: str
     """The attempt whose output earned the score."""
 
@@ -182,18 +183,23 @@ def _opening(inp: IterationInput, adapter: PlatformAdapter) -> OpeningFeedback:
 def _check_stage(
     inp: IterationInput, adapter: PlatformAdapter, attempt: int
 ) -> list[ProposerCheckObjection]:
-    """The framework floor, then the adapter's ``check``, on the candidate diff."""
+    """The framework floor on the effective surface, then the adapter's ``check``, on the diff."""
     worktree = inp.worktree_path
     changed = get_diff_stat(cwd=worktree, baseline=inp.baseline_ref)
+    if not changed:
+        return [
+            ProposerCheckObjection(
+                severity="high", message="The candidate changes nothing; make an edit."
+            )
+        ]
     floor = [
-        f"{e.path}: {e.message}" for e in check_surface_compliance(changed, inp.manifest.surface)
+        f"{e.path}: {e.message}"
+        for e in check_surface_compliance(changed, resolve_effective_surface(inp.manifest, inp.policy))
     ]
     for rel in changed:
         floor.extend(f"{rel}: {e.message}" for e in check_syntax(worktree / rel))
     if floor:
         return [ProposerCheckObjection(severity="high", message=m) for m in floor]
-    if not changed:
-        return []
     context = CheckContext(
         worktree_path=worktree,
         manifest=inp.manifest,
@@ -266,6 +272,9 @@ async def _drive(
                 return AgentStop()
 
         attempt_id = executions.next()
+        measured_tree = snapshot_surface(
+            inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref
+        )
         leaf = inp.experiment_dir / attempt_id
         config = ExecutionConfig(
             policy_path=inp.worktree_path / "clo" / "policy.yaml",
@@ -294,7 +303,6 @@ async def _drive(
 
     evaluator_config = config.model_copy(update={"env": inp.evaluator_env})
     result = adapter.evaluate(output, inp.worktree_path, inp.manifest, evaluator_config)
-    tree = snapshot_surface(inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref)
     lesson_reply = await _send(
         conversation,
         release(
@@ -312,6 +320,6 @@ async def _drive(
         hypothesis=hypothesis,
         lesson=lesson_reply.lesson,
         evaluation_result=result,
-        surface_tree=tree,
+        surface_tree=measured_tree,
         attempt_id=attempt_id,
     )
