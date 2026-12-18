@@ -10,13 +10,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, StrictInt, field_validator
 
 from clo.models.manifest import Manifest
 
-SeedPolicy = dict[str, str | int]
-"""What the platform was asked to do about a seed, for example a literal value (zero included) or
-a draw. The realized values are :class:`RealizedSeed`."""
+SeedPolicy = dict[str, StrictInt | Literal["draw"]]
+"""What the platform was asked to do about each opaque seed location: a literal integer (zero
+included) or ``"draw"``. The realized values are :class:`RealizedSeed`."""
 
 
 class DomainDocument(BaseModel):
@@ -94,7 +94,7 @@ class RealizedSeed(DomainDocument):
 
     replica: int
     location: str
-    value: int
+    value: StrictInt
 
 
 class OutputSlot(DomainDocument):

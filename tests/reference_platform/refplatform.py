@@ -28,7 +28,8 @@ baseline and fault on its first experiment:
 
 The pipeline's ``sampler.replicas`` (default 1) is the requested work: one output slot per
 replica. ``sampler.seed`` is ``fixed:<n>`` (an explicit value, zero included) or ``random`` (a
-draw the platform makes per replica and reports as realized).
+draw the platform makes per replica and reports as realized). The seed policy keys that location
+to ``<n>`` or ``"draw"``.
 
 A search reaches ``run`` through the same domain steps as a directed run; ``evaluate`` exists so a
 search can score and so a test can see that a directed run never asked for a score.
@@ -65,6 +66,7 @@ from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutpu
 
 PIPELINE = "workflow/pipeline.json"
 BINDINGS = "workflow/bindings.json"
+SEED_LOCATION = "sampler.seed"
 
 
 def dump(document: Mapping[str, object]) -> str:
@@ -136,8 +138,8 @@ def _flat_settings(pipeline: dict[str, dict[str, dict[str, object]]]) -> dict[st
 
 
 def _seed(pipeline: dict[str, dict[str, dict[str, object]]]) -> SeedPolicy:
-    policy, _, value = str(pipeline["nodes"]["sampler"]["seed"]).partition(":")
-    return {"policy": policy, "value": int(value)} if value else {"policy": policy}
+    _, _, value = str(pipeline["nodes"]["sampler"]["seed"]).partition(":")
+    return {SEED_LOCATION: int(value) if value else "draw"}
 
 
 def _replicas(pipeline: dict[str, dict[str, dict[str, object]]]) -> int:
@@ -147,15 +149,16 @@ def _replicas(pipeline: dict[str, dict[str, dict[str, object]]]) -> int:
 
 
 def _realized(
-    pipeline: dict[str, dict[str, dict[str, object]]], token: str | None
+    pipeline: dict[str, dict[str, dict[str, object]]], run_id: str | None, experiment_id: str | None
 ) -> list[RealizedSeed]:
-    """One realized seed per replica and location: ``fixed:<n>`` as asked, ``random`` drawn."""
-    policy, _, value = str(pipeline["nodes"]["sampler"]["seed"]).partition(":")
+    """One realized seed per replica and location: a literal as asked, a draw derived from the run
+    and experiment so a repair of the same experiment draws the same."""
+    asked = _seed(pipeline)[SEED_LOCATION]
     realized: list[RealizedSeed] = []
     for replica in range(_replicas(pipeline)):
-        drawn = hashlib.sha256(f"{token}:{replica}".encode()).digest()[:4]
-        number = int(value) if policy == "fixed" else int.from_bytes(drawn, "big")
-        realized.append(RealizedSeed(replica=replica, location="sampler.seed", value=number))
+        drawn = hashlib.sha256(f"{run_id}:{experiment_id}:{replica}".encode()).digest()[:4]
+        number = int.from_bytes(drawn, "big") if asked == "draw" else asked
+        realized.append(RealizedSeed(replica=replica, location=SEED_LOCATION, value=number))
     return realized
 
 
@@ -285,7 +288,7 @@ class ReferenceAdapter:
         pipeline_bytes = (plugin_dir / PIPELINE).read_bytes()
         pipeline = json.loads(pipeline_bytes)
         source = (project_dir / _inputs(plugin_dir)["source"]).read_bytes()
-        realized = _realized(pipeline, config.attempt_id)
+        realized = _realized(pipeline, config.run_id, config.experiment_id)
         log_entry(
             {
                 "kind": "submit",

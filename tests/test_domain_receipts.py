@@ -194,19 +194,19 @@ MIXED = {"sampler.seed": 0, "noise.seed": "draw"}
         pytest.param(FIXED, report([receipt(0)], seeds=[realized(4, "sampler.seed", 0)]), 1, id="only_replica_4"),
         pytest.param(
             DRAW,
-            report([receipt(0), receipt(1)], replicas=2, seeds=[realized(0, "sampler.seed", 5)]),
+            report([receipt(0), receipt(1)], replicas=2, seed=DRAW, seeds=[realized(0, "sampler.seed", 5)]),
             2,
             id="draw_missing_for_a_replica",
         ),
         pytest.param(
             DRAW,
-            report([receipt(0)], seeds=[realized(0, "sampler.seed", 5), realized(0, "sampler.seed", 5)]),
+            report([receipt(0)], seed=DRAW, seeds=[realized(0, "sampler.seed", 5), realized(0, "sampler.seed", 5)]),
             1,
             id="duplicated",
         ),
         pytest.param(
             DRAW,
-            report([receipt(0)], seeds=[realized(0, "sampler.seed", 5), realized(0, "sampler.seed", 6)]),
+            report([receipt(0)], seed=DRAW, seeds=[realized(0, "sampler.seed", 5), realized(0, "sampler.seed", 6)]),
             1,
             id="contradictory",
         ),

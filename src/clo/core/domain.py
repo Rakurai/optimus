@@ -9,8 +9,10 @@ A caller's checks never depend on the platform's own validation, and no step her
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import stat
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -242,11 +244,31 @@ def _missing_receipts(receipts: list[Submission], limits: Work) -> str | None:
     return None
 
 
+def _typed(settings: dict[str, object]) -> str:
+    """``settings`` as JSON data, in which ``true``, ``1`` and ``1.0`` are three different values."""
+    return json.dumps(settings, sort_keys=True)
+
+
+def _unrealized_seeds(facts: ExecutionFacts, context: DomainContext) -> str | None:
+    """Why the realized seeds are not the policy's, or ``None``. Each replica must report each
+    declared location once: a literal exactly, a draw as any integer."""
+    expected = {(r, location) for r in range(context.limits.replicas) for location in context.seed}
+    reported = Counter((s.replica, s.location) for s in facts.seeds)
+    if reported.keys() != expected or any(n > 1 for n in reported.values()):
+        return "The platform reported success without one realized seed per replica and location"
+    for seed in facts.seeds:
+        if context.seed[seed.location] not in ("draw", seed.value):
+            return f"The platform reported success with another value for fixed seed {seed.location}"
+    return None
+
+
 def _contradiction(
     facts: ExecutionFacts, context: DomainContext, files: list[FileEvidence]
 ) -> str | None:
-    if facts.settings != context.settings or facts.seed != context.seed:
+    if _typed(facts.settings) != _typed(context.settings) or facts.seed != context.seed:
         return "The platform reported success with settings other than the reviewed ones"
+    if unrealized := _unrealized_seeds(facts, context):
+        return unrealized
     if any(r.state == "rejected" for r in facts.submissions):
         return "The platform reported success although it rejected a submission"
     slots = [(o.replica, o.slot) for o in facts.outputs]
