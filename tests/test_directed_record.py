@@ -197,6 +197,21 @@ def _clone(project: ReferenceProject, target: Path) -> ReferenceProject:
     return ReferenceProject(root=target, base=project.base, tip=project.tip)
 
 
+def _statuses(document: dict) -> set[str]:
+    return {f["status"] for attempt in document["attempts"] for f in attempt["files"]}
+
+
+def _without_file_status(document: dict) -> dict:
+    """The record with only each retained file's currently-verified status removed."""
+    def stripped(files: list[dict]) -> list[dict]:
+        return [{k: v for k, v in f.items() if k != "status"} for f in files]
+
+    return {
+        **document,
+        "attempts": [{**a, "files": stripped(a["files"])} for a in document["attempts"]],
+    }
+
+
 class TestRecordsFromOtherRefs:
     def test_a_fresh_clone_replays_a_recorded_operation_without_submitting_or_writing(
         self, world: tuple[ReferenceProject, Scratch, Cli], tmp_path: Path
@@ -210,7 +225,9 @@ class TestRecordsFromOtherRefs:
 
         again = Cli(clone, scratch).run(review_doc, grant, "op-clone").json()
 
-        assert again == first
+        assert _statuses(first) == {"verified"}
+        assert _statuses(again) == {"missing"}
+        assert _without_file_status(again) == _without_file_status(first)
         assert len(scratch.submissions()) == 1
         after = Repo.capture(clone.root)
         assert before.undisturbed_by(after)
