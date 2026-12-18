@@ -13,7 +13,13 @@ from pydantic import BaseModel
 from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
-from clo.adapters.base_adapter import PlatformFailure, evaluate_checked, platform_call
+from clo.adapters.base_adapter import (
+    PlatformFailure,
+    claimed_attempts,
+    evaluate_checked,
+    platform_call,
+    revoke_baseline_claim,
+)
 from clo.core.audit import AuditLog
 from clo.core.conversation import HaltKind, TurnFailed
 from clo.core.endpoint import Endpoint, choose_endpoint
@@ -233,12 +239,11 @@ def _resolve_baseline(
     if policy_bytes is None:
         raise ValueError("RunConfig requires a PluginContext loaded with PluginContext.load")
     run_output = repo_path / "clo" / "output" / run_id
-    _discard_interrupted_output(
-        run_output, run_id, discard_run_worktrees(repo_path, run_id), recorded=set()
-    )
+    orphans = discard_run_worktrees(repo_path, run_id)
+    _discard_interrupted_output(run_output, run_id, orphans, recorded={"baseline"})
     baseline_dir = run_output / "baseline"
-    leaf = baseline_dir / "attempt-001"
-    fresh = not leaf.exists()
+    attempt_id = f"attempt-{max(claimed_attempts(baseline_dir), default=0) + 1:03d}"
+    leaf = baseline_dir / attempt_id
     head = get_head_sha(cwd=repo_path)
     from_sha = resolve_commit(config.from_rev or "HEAD", cwd=repo_path)
     if from_sha is None:
@@ -254,7 +259,7 @@ def _resolve_baseline(
                 project_dir=repo_path,
                 run_id=run_id,
                 experiment_id="baseline",
-                attempt_id="attempt-001",
+                attempt_id=attempt_id,
                 experiment_dir=baseline_dir,
                 output_dir=leaf,
                 env=environments.runner,
@@ -278,10 +283,7 @@ def _resolve_baseline(
             except PlatformFailure as exc:
                 failure = exc
             drifted = snapshot_surface(worktree, manifest.surface, parent=start) != start_tree
-    # Only a leaf this attempt created is its to remove; an earlier one is evidence it never owned.
-    claimed = [leaf] if fresh and leaf.exists() else []
     if drifted:
-        _discard_claimed(claimed, baseline_dir)
         message = (
             "Integrity failure: the baseline changed the surface it was measured on, "
             "so the measurement cannot be recorded"
@@ -295,7 +297,6 @@ def _resolve_baseline(
             completion_reason=CompletionReason.halted,
         )
     if failure is not None:
-        _discard_claimed(claimed, baseline_dir)
         message = f"Infrastructure failure: {failure.message}"
         progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=message))
         return RunResult(
@@ -311,6 +312,7 @@ def _resolve_baseline(
         else primary_problem(baseline_eval, primary_metric)
     )
     if baseline_eval is None or unusable is not None:
+        revoke_baseline_claim(baseline_dir, attempt_id)
         progress.emit(
             ProgressEvent(run_id=run_id, phase="baseline", message=f"Baseline unusable: {unusable}")
         )
