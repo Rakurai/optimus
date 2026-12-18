@@ -411,6 +411,7 @@ class TestReopenAndRepeat:
         replay = world.cli.run(review_doc, grant, "op-1").json()
 
         statuses = {Path(f["path"]).name: f["status"] for f in replay["attempts"][0]["files"]}
+        statuses.pop(".reference-journal.json")
         assert statuses == {"out.txt": "missing", "settings.json": "verified", "trace.txt": "verified"}
         assert replay["outcome"] == "succeeded"
         assert world.jobs() == 1

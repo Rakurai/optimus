@@ -145,7 +145,9 @@ class TestOutputOutsideTheLeaf:
         [attempt] = done.attempts
         assert done.outcome == attempt.outcome == "failed"
         assert attempt.detail is not None and "outside" in attempt.detail
-        assert {Path(f.path).name for f in attempt.files} == {"out.txt", "settings.json", "trace.txt"}
+        assert {Path(f.path).name for f in attempt.files} == {
+            "out.txt", "settings.json", "trace.txt", ".reference-journal.json"
+        }
         assert len(scratch.submissions()) == 1
 
 
