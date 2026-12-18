@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from clo.core.git_ops import branch_exists, get_experiment_log
 from clo.models.policy import Policy
 from tests.directed_support import PLATFORM_DIR, Scratch, blob, sha256
-from tests.git_record_support import Plugin, experiment_branch, interrupt, seed_plugin
+from tests.git_record_support import Plugin, experiment_branch, git, interrupt, seed_plugin
 from tests.reference_platform.project import INPUT_BYTES, ReferenceProject, build
 from tests.reference_platform.refplatform import PIPELINE
 from tests.scripted_run import append_policy, optimize_cli, scripted_run
@@ -185,6 +185,10 @@ def test_an_interrupt_after_a_settled_execution_keeps_its_output_and_a_continuat
     [first] = search.leaf_files("out.txt")
     output, record = first.read_bytes(), (first.parent / ".clo-attempt.json").read_bytes()
     assert output and record
+    orphan = search.project.root / ".clo-worktrees" / f"wt-{RUN_ID}-exp-001"
+    orphan.parent.mkdir(exist_ok=True)
+    git("worktree", "add", "--detach", str(orphan), experiment_branch(RUN_ID), cwd=search.project.root)
+    assert orphan.is_dir()
 
     with scripted_run(
         search.plugin, {"exp-001": [edit], "exp-002": [edit]}, stop_on=frozenset({"exp-002"})
@@ -192,6 +196,8 @@ def test_an_interrupt_after_a_settled_execution_keeps_its_output_and_a_continuat
         continued = optimize_cli(search.plugin, "--run-id", RUN_ID, "--output", "json")
 
     assert continued.exit_code == 0, continued.stderr
+    assert not orphan.exists()
+    assert str(orphan) not in git("worktree", "list", "--porcelain", cwd=search.project.root)
     assert [leaf.parent.name for leaf in search.leaf_files("out.txt")] == ["attempt-001", "attempt-002"]
     assert first.read_bytes() == output
     assert (first.parent / ".clo-attempt.json").read_bytes() == record
