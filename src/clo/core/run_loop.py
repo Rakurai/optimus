@@ -14,11 +14,14 @@ from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
 from clo.adapters.base_adapter import (
+    OutputClaimError,
     PlatformFailure,
     claimed_attempts,
+    discard_unretained_attempts,
     evaluate_checked,
     platform_call,
-    revoke_baseline_claim,
+    retain_attempt,
+    revoke_attempt_claim,
 )
 from clo.core.audit import AuditLog
 from clo.core.conversation import HaltKind, TurnFailed
@@ -315,7 +318,7 @@ async def _resolve_baseline(
         else primary_problem(baseline_eval, primary_metric)
     )
     if baseline_eval is None or unusable is not None:
-        revoke_baseline_claim(baseline_dir, attempt_id)
+        revoke_attempt_claim(baseline_dir, attempt_id)
         progress.emit(
             ProgressEvent(run_id=run_id, phase="baseline", message=f"Baseline unusable: {unusable}")
         )
@@ -357,23 +360,31 @@ async def _resolve_baseline(
 def _discard_interrupted_output(
     run_output: Path, run_id: str, worktrees: Sequence[Path], *, recorded: set[str]
 ) -> None:
-    """Remove the output of each unrecorded experiment a killed process left a worktree for.
+    """Remove the leaves of each unrecorded experiment a killed process left a worktree for.
 
     A registered orphaned worktree ``wt-<run>-<experiment>`` is the only evidence of interrupted
-    work; any other directory under ``run_output`` is never touched.
+    work. Only leaves a claim recorded and no halt retained go; any other directory under
+    ``run_output`` is never touched.
     """
     for worktree in worktrees:
         experiment_id = worktree.name.removeprefix(f"wt-{run_id}-")
         if experiment_id not in recorded:
-            shutil.rmtree(run_output / experiment_id, ignore_errors=True)
+            discard_unretained_attempts(run_output / experiment_id)
 
 
 def _discard_claimed(claimed: Sequence[Path], experiment_dir: Path) -> None:
     """Remove the leaves an unrecorded iteration claimed, and its directory if that leaves it empty."""
     for leaf in claimed:
         shutil.rmtree(leaf, ignore_errors=True)
+        revoke_attempt_claim(experiment_dir, leaf.name)
     with contextlib.suppress(OSError):
         experiment_dir.rmdir()
+
+
+def _retain_claimed(claimed: Sequence[Path]) -> None:
+    """Keep the leaves a halted iteration claimed, partial files included, as evidence."""
+    for leaf in claimed:
+        retain_attempt(leaf)
 
 
 async def _optimize_async(config: RunConfig) -> RunResult:
@@ -494,7 +505,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     and snapshot_surface(worktree, manifest.surface, parent=baseline_ref)
                     != terminal.surface_tree
                 ):
-                    _discard_claimed(claimed, experiment_dir)
+                    _retain_claimed(claimed)
                     integrity_failure = True
                     abort_message = (
                         f"Integrity failure: the surface of {exp_id} differs from the one that "
@@ -506,8 +517,11 @@ async def _optimize_async(config: RunConfig) -> RunResult:
             # (``worktree_context``); remove its output and let the interrupt pass.
             _discard_claimed(claimed, experiment_dir)
             raise
+        except OutputClaimError:
+            _retain_claimed(claimed)
+            raise
         except PlatformFailure as exc:
-            _discard_claimed(claimed, experiment_dir)
+            _retain_claimed(claimed)
             abort_message = f"Infrastructure failure: {exc.message}"
             infrastructure_failure = True
             break
