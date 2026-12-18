@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from clo.core.git_ops import add_and_commit, init_repo
+from tests.git_helpers import add_and_commit, init_repo
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -21,11 +21,6 @@ def sample_manifest_data() -> dict:
         "id": "test-plugin",
         "name": "Test Plugin",
         "runtime": {"type": "cli", "entrypoint": "python plugin/run.py"},
-        "contracts": {
-            "input_schema": "plugin/schemas/input.schema.json",
-            "output_schema": "plugin/schemas/output.schema.json",
-        },
-        "evaluation": {"evaluator": "clo/evaluator.py"},
         "surface": [
             {
                 "id": "prompt.main",
@@ -53,15 +48,7 @@ def sample_manifest_data() -> dict:
 
 @pytest.fixture
 def sample_policy_data() -> dict:
-    # 'constraints' is deprecated; kept here to test the deprecation warning path
     return {
         "objective": {"primary_metric": "field_f1", "direction": "maximize"},
-        "constraints": {"max_cost_per_case_usd": 0.10, "max_latency_p95_ms": 5000},
         "stop_conditions": {"max_iterations": 20},
-        "optimizer": {
-            "deployment": "gpt-4o",
-            "temperature": 0.2,
-            "log_llm_content": False,
-        },
-        "secrets": {"provider": "env", "redact_in_logs": True},
     }

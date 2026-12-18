@@ -64,7 +64,6 @@ def show(
             typer.echo(f"Detail: {format_detail(record)}")
         else:
             typer.echo(f"Hypothesis: {record.hypothesis}")
-            typer.echo(f"Change: {record.change_description}")
             typer.echo(
                 f"Primary: {record.primary_metric} {record.primary_before} → {record.primary_after}"
             )

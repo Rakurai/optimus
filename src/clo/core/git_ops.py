@@ -13,8 +13,6 @@ from pathlib import Path
 
 import git
 
-from clo.core.abandon_envelope import AbandonedEnvelope
-from clo.core.abandon_envelope import write as write_abandon_envelope
 from clo.core.experiment_history import (
     RawCommit,
     derive_experiment_log,
@@ -27,22 +25,18 @@ from clo.models.manifest import SurfaceEntry
 # when fields are added; absence means a pre-versioning commit.
 CLO_SCHEMA_VERSION = 1
 
+_POLICY_PATH = "clo/policy.yaml"
+
 __all__ = [
     "DirtySurfaceError",
     "GitError",
     "RawCommit",
-    "add_and_commit",
     "branch_exists",
-    "checkout_branch",
     "cleanup_orphaned_worktrees",
     "commit_abandoned",
     "commit_baseline",
     "commit_experiment",
-    "commit_tree_to_branch",
-    "create_branch",
-    "create_branch_ref",
     "create_worktree",
-    "current_branch",
     "dirty_surface_paths",
     "experiment_branch_name",
     "generate_run_id",
@@ -53,7 +47,6 @@ __all__ = [
     "get_experiment_log",
     "get_head_sha",
     "get_raw_experiment_commits",
-    "init_repo",
     "install_surface",
     "list_branches",
     "list_remote_tracking_branches",
@@ -101,21 +94,6 @@ def _repo(cwd: Path) -> git.Repo:
 # ---------------------------------------------------------------------------
 # Git plumbing
 # ---------------------------------------------------------------------------
-
-
-def init_repo(path: Path) -> None:
-    repo = git.Repo.init(path)
-    with repo.config_writer() as cw:
-        cw.set_value("user", "email", "clo@local")
-        cw.set_value("user", "name", "CLO")
-
-
-def create_branch(branch: str, *, cwd: Path) -> None:
-    repo = _repo(cwd)
-    try:
-        repo.create_head(branch).checkout()
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
 
 
 def _add_surface_path(repo: git.Repo, rel: str) -> None:
@@ -329,54 +307,6 @@ def install_surface(
     return sorted(written), sorted(deleted)
 
 
-def create_branch_ref(branch: str, *, at: str, cwd: Path) -> None:
-    """Create ``branch`` at commit ``at`` without checking it out.
-
-    Fails if the branch already exists.
-    """
-    repo = _repo(cwd)
-    try:
-        repo.git.update_ref(f"refs/heads/{branch}", at, "0" * 40)
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-
-
-def commit_tree_to_branch(
-    *, tree: str, message: str, branch: str, parent: str, cwd: Path
-) -> str:
-    """Commit ``tree`` on ``branch`` as a child of ``parent`` and advance the branch.
-
-    The ref moves with a compare-and-swap against ``parent``, so the call fails
-    with ``GitError`` when the branch has moved since ``parent`` was read. HEAD,
-    the index and the working tree of the checkout are never touched.
-    """
-    repo = _repo(cwd)
-    try:
-        sha = str(repo.git.commit_tree(tree, "-p", parent, "-m", message)).strip()
-        repo.git.update_ref(f"refs/heads/{branch}", sha, parent)
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-    return sha
-
-
-def checkout_branch(branch: str, *, cwd: Path) -> None:
-    repo = _repo(cwd)
-    try:
-        repo.heads[branch].checkout()
-    except (git.GitCommandError, IndexError) as exc:
-        if isinstance(exc, IndexError):
-            raise GitError(f"Branch not found: {branch}") from exc
-        raise _wrap_git_error(exc) from exc
-
-
-def current_branch(*, cwd: Path) -> str:
-    repo = _repo(cwd)
-    try:
-        return repo.active_branch.name
-    except TypeError as exc:
-        raise GitError("HEAD is detached") from exc
-
-
 def branch_exists(branch: str, *, cwd: Path) -> bool:
     repo = _repo(cwd)
     return any(h.name == branch for h in repo.heads)
@@ -460,22 +390,24 @@ def get_branch_tip(branch: str, *, cwd: Path) -> str:
         raise _wrap_git_error(exc) from exc
 
 
-def _commit_on_branch(
-    *, message: str, branch: str, tree: str | None, cwd: Path
-) -> str:
+def _commit_on_branch(*, message: str, branch: str, tree: str | None, cwd: Path) -> str:
     """Commit ``tree`` (default: the tip's own tree) on top of ``branch``'s tip.
 
     No checkout, index or ``git add`` is involved: what is committed is exactly
-    ``tree``, or an empty marker when ``tree`` is omitted.
+    ``tree``, or an empty marker when ``tree`` is omitted. HEAD, the index and the working
+    tree of the checkout are never touched.
     """
     repo = _repo(cwd)
     try:
         tip = _sha(repo, f"refs/heads/{branch}^{{commit}}")
         if tree is None:
             tree = _sha(repo, f"{tip}^{{tree}}")
+        sha = str(repo.git.commit_tree(tree, "-p", tip, "-m", message)).strip()
+        # Compare-and-swap: fails when the branch has moved since ``tip`` was read.
+        repo.git.update_ref(f"refs/heads/{branch}", sha, tip)
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
-    return commit_tree_to_branch(tree=tree, message=message, branch=branch, parent=tip, cwd=cwd)
+    return sha
 
 
 def _constraint_trailers(constraints: Mapping[str, str] | None, evidence_ref: str | None) -> list[str]:
@@ -494,20 +426,17 @@ def commit_baseline(
     constraints: Mapping[str, str] | None = None,
     evidence_ref: str | None = None,
     start: str,
-    policy_path: Path | None,
+    policy: bytes,
     branch: str,
     cwd: Path,
     parent: str | None = None,
     from_sha: str | None = None,
-    policy_snapshot_as: str | None = None,
 ) -> str:
     """Create ``branch`` with the measured baseline as its first commit.
 
-    The commit's parent is ``parent`` (default ``start``); its tree is ``start``'s tree plus a
-    snapshot of the policy file, stored at ``policy_snapshot_as`` (default: the file's
-    repo-relative path). The file's bytes are written with ``hash-object``, so it may lie
-    outside the repository. ``from_sha`` is recorded as ``CLO-From``. The primary checkout is
-    not touched.
+    The commit's parent is ``parent`` (default ``start``); its tree is ``start``'s tree plus the
+    ``policy`` bytes stored as ``clo/policy.yaml``. ``from_sha`` is recorded as ``CLO-From``. The
+    primary checkout is not touched.
     """
     score = metrics.get(primary_metric)
     trailers = "\n".join(
@@ -531,13 +460,10 @@ def commit_baseline(
             repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
         ):
             repo.git.read_tree(start)
-            if policy_path is not None and policy_path.exists():
-                dest = policy_snapshot_as
-                if dest is None:
-                    root = Path(repo.working_tree_dir or cwd).resolve()
-                    dest = policy_path.resolve().relative_to(root).as_posix()
-                blob = str(repo.git.hash_object("-w", "--", str(policy_path))).strip()
-                repo.git.update_index("--add", "--cacheinfo", f"100644,{blob},{dest}")
+            staged = Path(tmp) / "policy.yaml"
+            staged.write_bytes(policy)
+            blob = str(repo.git.hash_object("-w", "--", str(staged))).strip()
+            repo.git.update_index("--add", "--cacheinfo", f"100644,{blob},{_POLICY_PATH}")
             tree = str(repo.git.write_tree()).strip()
         sha = str(repo.git.commit_tree(tree, "-p", parent or start, "-m", message)).strip()
         repo.git.update_ref(f"refs/heads/{branch}", sha, "0" * 40)
@@ -550,9 +476,7 @@ def commit_experiment(
     *,
     run_id: str,
     experiment_id: str,
-    outcome: str,
     hypothesis: str,
-    change_description: str,
     primary_metric: str,
     primary_before: float | None,
     primary_after: float | None,
@@ -566,10 +490,9 @@ def commit_experiment(
     tree: str | None = None,
     cwd: Path,
 ) -> str:
-    """Record an experiment on ``branch`` and return the new commit sha.
+    """Record a successful experiment on ``branch`` and return the new commit sha.
 
-    ``tree`` is the evaluated surface tree for a success; omit it for an empty
-    marker commit that keeps the tip's tree.
+    ``tree`` is the evaluated surface tree; omit it for a marker commit that keeps the tip's tree.
     """
     subject = f"clo-exp: {hypothesis[:60]}"
 
@@ -588,7 +511,6 @@ def commit_experiment(
 
     body_parts = [
         f"Hypothesis:\n{hypothesis}",
-        f"Change:\n{change_description}",
         "Result:\n" + ("\n".join(result_lines) if result_lines else "No metrics."),
     ]
     if lesson:
@@ -597,7 +519,7 @@ def commit_experiment(
     trailer_lines = [
         f"CLO-Run: {run_id}",
         f"CLO-Experiment: {experiment_id}",
-        f"CLO-Outcome: {outcome}",
+        "CLO-Outcome: success",
         f"CLO-Primary-Metric: {primary_metric}",
         f"CLO-Primary-Before: {primary_before_str}",
         f"CLO-Primary-After: {primary_after_str}",
@@ -608,9 +530,8 @@ def commit_experiment(
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
     trailers = "\n".join(trailer_lines)
 
-    # The fenced metrics block lives past the trailers (parallel to the
-    # adapter-private clo-envelope block); trailers reset the parser's
-    # section state, so the block never pollutes the prose sections.
+    # The fenced metrics block lives past the trailers; trailers reset the
+    # parser's section state, so the block never pollutes the prose sections.
     metrics_block = write_metrics_envelope(metrics_before, metrics_after)
 
     message = (
@@ -623,7 +544,8 @@ def commit_abandoned(
     *,
     run_id: str,
     experiment_id: str,
-    envelope: AbandonedEnvelope,
+    reason: str,
+    attempts: int = 0,
     measured_parent: str | None = None,
     primary_metric: str = "",
     primary_before: float | None = None,
@@ -631,21 +553,13 @@ def commit_abandoned(
     branch: str,
     cwd: Path,
 ) -> str:
-    """Empty marker commit for an abandoned iteration (PRD #16 Slice 5).
+    """Empty marker commit for an abandoned iteration; it keeps the tip's tree.
 
-    The marker keeps the tip's tree. The body is a fenced JSON block produced
-    by ``abandon_envelope.write``; the ``CLO-Outcome: abandoned`` and
-    ``CLO-Abandoned: <reason>`` trailers survive for cheap routing.
-    ``CLO-Output-Dir`` (when set) lets forensic tooling locate iteration
-    artifacts after the worktree is torn down. ``CLO-Measured-Parent``,
-    ``CLO-Primary-Metric`` and ``CLO-Primary-Before`` record the measured
-    parent. The caller passes the released envelope.
+    The trailers carry the outcome, the ``reason`` and, when an attempt budget ran out, the
+    ``attempts`` made. ``CLO-Output-Dir`` (when set) lets tooling locate iteration artifacts after
+    the worktree is torn down. ``CLO-Measured-Parent``, ``CLO-Primary-Metric`` and
+    ``CLO-Primary-Before`` record the measured parent. No model output is committed.
     """
-    reason = envelope.reason
-    subject = f"clo-abandoned: {experiment_id} ({reason})"
-
-    body = write_abandon_envelope(envelope)
-
     trailer_lines = [
         f"CLO-Run: {run_id}",
         f"CLO-Experiment: {experiment_id}",
@@ -653,6 +567,8 @@ def commit_abandoned(
         f"CLO-Abandoned: {reason}",
         f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
+    if attempts:
+        trailer_lines.append(f"CLO-Attempts: {attempts}")
     if measured_parent:
         trailer_lines.append(f"CLO-Measured-Parent: {measured_parent}")
     if primary_metric:
@@ -661,26 +577,13 @@ def commit_abandoned(
         trailer_lines.append(f"CLO-Primary-Before: {before}")
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
-    message = f"{subject}\n\n{body}\n\n" + "\n".join(trailer_lines)
+    message = f"clo-abandoned: {experiment_id} ({reason})\n\n" + "\n".join(trailer_lines)
     return _commit_on_branch(message=message, branch=branch, tree=None, cwd=cwd)
 
 
 # ---------------------------------------------------------------------------
 # Higher-level helpers (replace direct run_git calls in callers)
 # ---------------------------------------------------------------------------
-
-
-def add_and_commit(message: str, *, cwd: Path, paths: list[str] | None = None) -> str:
-    repo = _repo(cwd)
-    try:
-        if paths:
-            repo.git.add(*paths)
-        else:
-            repo.git.add("-A")
-        repo.git.commit(allow_empty=True, m=message)
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-    return repo.head.commit.hexsha
 
 
 def list_branches(pattern: str, *, cwd: Path) -> list[str]:

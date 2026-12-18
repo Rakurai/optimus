@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.core.git_ops import add_and_commit, init_repo
+from tests.git_helpers import add_and_commit, init_repo
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunResult
 from clo.models.evaluation import ExecutionConfig

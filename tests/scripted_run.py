@@ -29,7 +29,7 @@ import os
 import re
 import subprocess
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,11 +40,10 @@ from typer.testing import CliRunner
 
 from clo.adapters.registry import load_adapter
 from clo.cli.app import app
-from clo.core.git_ops import add_and_commit
+from tests.git_helpers import add_and_commit
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, RunResult, optimize
 from tests.git_record_support import Edit, Plugin
-from clo.messages import IterationObserver
 from tests.stub_gateway import Block, Body, EgressTrap, Fault, StubGateway
 
 SYNTHETIC_KEY = "stub-key-not-a-secret"
@@ -494,9 +493,7 @@ def child_pids() -> set[str]:
     return found
 
 
-def optimize_api(
-    plugin: Plugin, run_id: str, observers: Sequence[IterationObserver] = ()
-) -> RunResult:
+def optimize_api(plugin: Plugin, run_id: str) -> RunResult:
     """``optimize`` through the Python API on the conversation loop, inside a surrounding
     :func:`scripted_run`."""
     ctx = PluginContext.load(plugin.repo)
@@ -505,4 +502,4 @@ def optimize_api(
         adapter=load_adapter(ctx.manifest, ctx.policy),
         run_id=run_id,
     )
-    return optimize(config, iteration_observers=observers)
+    return optimize(config)

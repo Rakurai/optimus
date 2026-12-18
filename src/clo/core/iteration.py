@@ -3,17 +3,16 @@
 The conversation edits the candidate worktree with file tools; this module drives the turns around
 it: opening, the Check stage and its ``check`` turns, the runner and its ``repair`` turns, then
 evaluation and the ``evaluation`` turn. Every piece of feedback the conversation receives is built
-by :func:`~clo.core.release.release`. The terminal is one of the existing run-loop terminal types
-or an :class:`AgentStop`. :class:`~clo.core.conversation.TurnFailed` propagates to the run loop.
+by :func:`~clo.core.release.release`. The result is a terminal (``SuccessEvalOutput`` or
+``AbandonSignal``) or an :class:`AgentStop`. :class:`~clo.core.conversation.TurnFailed` propagates to the run loop.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import cast
+from dataclasses import dataclass, field
+from pathlib import Path
 
 from clo.adapters.base import PlatformAdapter
-from clo.core.abandon_envelope import ProposerCheckBurnoutPayload, RepairBurnoutPayload
 from clo.core.audit import AuditLog
 from clo.core.conversation import Conversation, TurnFailed, open_conversation
 from clo.core.endpoint import Endpoint
@@ -33,16 +32,53 @@ from clo.core.release import (
     SurfaceItem,
     release,
 )
-from clo.messages import AbandonSignal, IterationInput, IterationTerminal, SuccessEvalOutput
-from clo.models.abandon_envelope import (
-    ProposerCheckObjection,
-    RoleMalformedPayload,
-    RoleMalformedReason,
-)
-from clo.models.agents import ExperimentPlan, FailureAnalysis, ProposerResult, SuccessAnalysis
-from clo.models.conversation import CheckContext, TurnReply
-from clo.models.evaluation import ConstraintStatus, ExecutionConfig
-from clo.models.experiment import ExperimentRecord
+from clo.models.conversation import CheckContext, ProposerCheckObjection, TurnReply
+from clo.models.evaluation import ConstraintStatus, EvaluationResult, ExecutionConfig
+from clo.models.experiment import AbandonReason, ExperimentRecord
+from clo.models.manifest import Manifest
+from clo.models.policy import Policy
+
+
+@dataclass
+class IterationInput:
+    """The run loop's input to one iteration."""
+
+    repo_path: Path
+    worktree_path: Path
+    manifest: Manifest
+    policy: Policy
+    adapter: PlatformAdapter
+    baseline_eval: EvaluationResult
+    run_id: str
+    experiment_id: str
+    baseline_ref: str
+    output_dir: Path
+    history: list[ExperimentRecord] = field(default_factory=list)
+
+
+@dataclass
+class SuccessEvalOutput:
+    """Terminal of an iteration that produced a scored, comparable result."""
+
+    hypothesis: str
+    lesson: str
+    evaluation_result: EvaluationResult
+    surface_tree: str
+
+
+@dataclass(frozen=True)
+class AbandonSignal:
+    """Terminal of an iteration whose conversation could not produce an acceptable candidate.
+
+    ``attempts`` counts the Check attempts or repairs that ran out; it is ``0`` for a malformed
+    reply.
+    """
+
+    reason: AbandonReason
+    attempts: int = 0
+
+
+IterationTerminal = SuccessEvalOutput | AbandonSignal
 
 
 @dataclass(frozen=True)
@@ -53,16 +89,15 @@ class AgentStop:
 class _Malformed(Exception):  # noqa: N818 - internal control flow
     """The turn ended without a usable reply; the iteration abandons."""
 
-    def __init__(self, reason: RoleMalformedReason, detail: str) -> None:
+    def __init__(self, reason: AbandonReason, detail: str) -> None:
         super().__init__(detail)
-        self.reason: RoleMalformedReason = reason
-        self.detail = detail
+        self.reason: AbandonReason = reason
 
 
 async def _send(
     conversation: Conversation,
     feedback: Released,
-    reason: RoleMalformedReason = "proposer_malformed",
+    reason: AbandonReason = "proposer_malformed",
 ) -> TurnReply:
     """Send a turn; a missing or malformed reply becomes :class:`_Malformed`, a halt propagates."""
     try:
@@ -147,22 +182,11 @@ def _check_stage(
     return list(adapter.check(diff, context))
 
 
-def _check_burnout(objections: list[ProposerCheckObjection], attempts: int) -> AbandonSignal:
-    counts: dict[str, int] = {}
-    for objection in objections:
-        counts[objection.severity] = counts.get(objection.severity, 0) + 1
-    return AbandonSignal(
-        envelope=ProposerCheckBurnoutPayload(
-            objections=objections, objection_counts=counts, proposer_attempts=attempts
-        )
-    )
-
-
 async def run_conversation_iteration(
     inp: IterationInput, *, endpoint: Endpoint, audit: AuditLog
 ) -> IterationTerminal | AgentStop:
     """Run one iteration as one conversation on the candidate worktree ``inp.worktree_path``."""
-    adapter = cast(PlatformAdapter, inp.adapter)
+    adapter = inp.adapter
     stop = inp.policy.stop_conditions
     async with open_conversation(
         inp.worktree_path,
@@ -177,9 +201,7 @@ async def run_conversation_iteration(
                 conversation, inp, adapter, stop.proposer_check_retry_cap, stop.repair_attempts_cap
             )
         except _Malformed as exc:
-            return AbandonSignal(
-                envelope=RoleMalformedPayload(reason=exc.reason, last_raw_output=exc.detail)
-            )
+            return AbandonSignal(reason=exc.reason)
 
 
 async def _drive(
@@ -203,7 +225,7 @@ async def _drive(
             if not objections:
                 break
             if checks >= check_cap:
-                return _check_burnout(objections, checks + 1)
+                return AbandonSignal("proposer_check_burnout", attempts=checks + 1)
             checks += 1
             reply = await _send(conversation, release(CheckFeedback(objections=objections)))
             hypothesis = _proposal(reply)
@@ -220,12 +242,7 @@ async def _drive(
         if adapter.has_comparable_output(output):
             break
         if repairs >= repair_cap:
-            return AbandonSignal(
-                envelope=RepairBurnoutPayload(
-                    final_failure=FailureAnalysis(diagnosis="", repair_target="repair"),
-                    repair_attempts=repairs,
-                )
-            )
+            return AbandonSignal("repair_burnout", attempts=repairs)
         repairs += 1
         failure = adapter.describe_runner_output(output)
         reply = await _send(conversation, release(RepairFeedback(runner_failure=failure)))
@@ -246,9 +263,8 @@ async def _drive(
     if not lesson_reply.lesson.strip():
         raise _Malformed("lesson_malformed", "the reply has an empty lesson")
     return SuccessEvalOutput(
-        success_analysis=SuccessAnalysis(lesson=lesson_reply.lesson, success_summary=""),
-        proposer_result=ProposerResult(rationale=""),
+        hypothesis=hypothesis,
+        lesson=lesson_reply.lesson,
         evaluation_result=result,
-        plan=ExperimentPlan(hypothesis=hypothesis),
         surface_tree=tree,
     )

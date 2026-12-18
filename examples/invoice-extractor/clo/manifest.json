@@ -5,13 +5,6 @@
     "type": "cli",
     "entrypoint": "python plugin/run.py"
   },
-  "contracts": {
-    "input_schema": "plugin/schemas/input.schema.json",
-    "output_schema": "plugin/schemas/output.schema.json"
-  },
-  "evaluation": {
-    "evaluator": "clo/evaluator.py"
-  },
   "surface": [
     {
       "id": "prompt.main",
@@ -27,7 +20,9 @@
     }
   ],
   "secrets": {
-    "required": ["AZURE_OPENAI_API_KEY"],
+    "required": [
+      "AZURE_OPENAI_API_KEY"
+    ],
     "optional": []
   }
 }

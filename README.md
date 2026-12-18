@@ -185,11 +185,10 @@ uv run ruff check src/ tests/ examples/          # lint
 ```
 src/clo/
 ├── cli/          # Typer commands
-├── core/         # Run loop, iteration and conversation, Check stage, endpoint, release and audit seams, git ops, abandon envelope codec
+├── core/         # Run loop, iteration and conversation, Check stage, endpoint, release and audit seams, git ops
 ├── adapters/     # PlatformAdapter protocol + BasePlatformAdapter (abstract) + CLISubprocessAdapter (built-in) + registry
-├── models/       # Pydantic v2 data models (incl. abandon-envelope discriminated union)
-├── prompts/      # Externalized prompt templates for the conversation's turns
-└── messages.py   # Iteration input, terminal types and the observer seam
+├── models/       # Pydantic v2 data models 
+└── prompts/      # Externalized prompt templates for the conversation's turns
 ```
 
 ## Documentation

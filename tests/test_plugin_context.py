@@ -18,7 +18,7 @@ from clo.core.plugin_context import (
 )
 import git
 
-from clo.core.git_ops import add_and_commit, init_repo
+from tests.git_helpers import add_and_commit, init_repo
 
 
 MANIFEST_DATA = {

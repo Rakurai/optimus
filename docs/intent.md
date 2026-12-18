@@ -8,7 +8,7 @@ The users are engineers who own an LLM-based plugin (a prompt-and-config pipelin
 
 ## Outcome
 
-A run produces a reviewable, resumable lineage of experiments on a dedicated branch. Each iteration ends in exactly one of three recorded outcomes: success (the metric moved and the lesson is recorded), revise (a negative result worth remembering), or abandoned (the model produced unusable output and the iteration is marked, not counted against the iteration budget). The engineer can stop at any point without losing work, and the best experiment is derived from history at read time.
+A run produces a reviewable, resumable lineage of experiments on a dedicated branch. Each iteration ends in exactly one of two recorded outcomes: success (the iteration was evaluated, with its metrics and lesson recorded, whether or not the metric improved) or abandoned (the conversation could not produce an acceptable candidate and the iteration is marked, not counted against the iteration budget). The engineer can stop at any point without losing work, and the best experiment is derived from history at read time.
 
 ## Boundaries
 

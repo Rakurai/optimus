@@ -3,29 +3,29 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
-from clo.models.abandon_envelope import AbandonedEnvelope, AbandonStage
 from clo.models.evaluation import ConstraintStatus, is_feasible
 
+AbandonReason = Literal[
+    "proposer_malformed", "lesson_malformed", "proposer_check_burnout", "repair_burnout"
+]
 
-class CommitTrailers(BaseModel):
-    run_id: str = Field(alias="CLO-Run")
-    experiment_id: str = Field(alias="CLO-Experiment")
-    outcome: str = Field(alias="CLO-Outcome")
-    primary_metric: str = Field(alias="CLO-Primary-Metric")
-    primary_before: str = Field(alias="CLO-Primary-Before")
-    primary_after: str = Field(alias="CLO-Primary-After")
+AbandonStage = Literal["propose", "check", "evaluate_success", "repair"]
 
-    model_config = {"populate_by_name": True}
+_STAGE_BY_REASON: dict[str, AbandonStage] = {
+    "proposer_malformed": "propose",
+    "proposer_check_burnout": "check",
+    "lesson_malformed": "evaluate_success",
+    "repair_burnout": "repair",
+}
 
 
 class ExperimentRecord(BaseModel):
     run_id: str
     experiment_id: str
-    outcome: Literal["success", "revise", "abandoned"] = "success"
-    hypothesis: str
-    change_description: str
+    outcome: Literal["success", "abandoned"] = "success"
+    hypothesis: str = ""
     metrics_before: dict[str, float] = Field(default_factory=dict)
     metrics_after: dict[str, float] = Field(default_factory=dict)
     lesson: str = ""
@@ -33,15 +33,19 @@ class ExperimentRecord(BaseModel):
     primary_before: float | None = None
     primary_after: float | None = None
     commit_sha: str = ""
-    repair_attempts: int = 0
     abandon_reason: str = ""
-    abandon_envelope: AbandonedEnvelope | None = None
-    abandon_stage: AbandonStage | None = None
+    abandon_attempts: int = 0
     measured_parent: str | None = None
     output_subpath: str = ""
     schema_version: int | None = None
     constraints: dict[str, ConstraintStatus] = Field(default_factory=dict)
     evidence_ref: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def abandon_stage(self) -> AbandonStage | None:
+        """The stage an abandoned iteration stopped at; ``None`` for a committed experiment."""
+        return _STAGE_BY_REASON.get(self.abandon_reason)
 
     @property
     def feasible(self) -> bool:
@@ -69,46 +73,15 @@ class BaselineRecord(BaseModel):
 class RunStatus(StrEnum):
     running = "running"
     completed = "completed"
-    stopped = "stopped"
     aborted = "aborted"
 
 
 class CompletionReason(StrEnum):
-    """Why an optimus run ended (PRD #50 D2, issue #54).
-
-    A *sealed* union: the future meta-layer routes on this value, so adding
-    members later would break exhaustive consumers. v1 reserves broadly —
-    the values below the divider are defined but never populated by v1 code
-    paths; they exist so the meta-layer can drop in discover/verify terminal
-    semantics without a breaking enum change.
-
-    v1-populated:
-        converged            — a goal evaluator judged the trajectory done
-                               (stall/plateau or ``target_score`` reached).
-        budget_exhausted     — a budget cap was hit (``max_iterations`` or
-                               ``max_abandoned_iterations``).
-        halted               — the chain stopped on a halt (a conversation
-                               halt or an observer failure).
-        abandoned_externally — a caller set ``RunConfig.cancel_event``.
-
-    Reserved (defined, not populated in v1):
-        goal_satisfied       — a non-metric ``GoalEvaluator`` (discover /
-                               verify) declared its goal met.
-        exhausted            — the search space was provably exhausted.
-        stalled              — distinct from ``converged``: progress stopped
-                               without reaching the goal.
-    """
+    """Why a run ended: a stop condition fired, or the chain halted."""
 
     converged = "converged"
     budget_exhausted = "budget_exhausted"
     halted = "halted"
-    abandoned_externally = "abandoned_externally"
-
-    # Reserved for the meta-layer — defined so the union is sealed now and
-    # adding consumers later is not a breaking change. Not set by v1 code.
-    goal_satisfied = "goal_satisfied"
-    exhausted = "exhausted"
-    stalled = "stalled"
 
 
 class RunState(BaseModel):

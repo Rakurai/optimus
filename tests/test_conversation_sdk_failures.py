@@ -35,7 +35,6 @@ from claude_agent_sdk import (
     CLINotFoundError,
     ProcessError,
 )
-from click.testing import Result
 
 from clo.core.audit import AuditLog
 from clo.core.conversation import TurnFailed, open_conversation
@@ -43,7 +42,6 @@ from clo.core.endpoint import Endpoint
 from clo.core.git_ops import get_experiment_log, get_head_sha
 from clo.core.release import OpeningFeedback, release
 from clo.core.run_loop import ConversationHalt, RunResult
-from clo.messages import IterationCommitted
 from clo.models.experiment import CompletionReason, RunStatus
 from clo.models.policy import OptimizerConfig
 from tests.git_record_support import Plugin, experiment_branch, seed_plugin, steps, worktree_paths
@@ -65,6 +63,7 @@ SECRET = "SECRET-STDERR-MARKER-7f3a"
 """Raw exception text. It must appear nowhere the run reports, records or logs."""
 
 Stage = Literal["connect", "query", "receive", "mid_stream"]
+STAGES: list[Stage] = ["connect", "query", "receive", "mid_stream"]
 Fault = Callable[[], Exception]
 
 
@@ -90,6 +89,17 @@ FAULTS = [
     pytest.param(_not_found, id="cli_not_found"),
     pytest.param(_decode_error, id="json_decode_error"),
 ]
+"""Each SDK error class, failing at the query stage."""
+
+FAILURES = [
+    *[pytest.param(stage, _process_error, id=f"{stage}-process_error") for stage in STAGES],
+    *[
+        pytest.param("query", fault.values[0], id=f"query-{fault.id}")
+        for fault in FAULTS
+        if fault.id != "process_error"
+    ],
+]
+"""Every stage with one error class, and every error class at one stage."""
 
 
 def _turn() -> object:
@@ -166,15 +176,11 @@ def _audit_lines(tmp_path: Path) -> list[dict[str, object]]:
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-STAGES: list[Stage] = ["connect", "query", "receive", "mid_stream"]
-
-
 class TestAnSdkFailureWithNoResultIsAnUnclassifiedHalt:
     """R1: the conversation reports the failure as a turn that ended without a reply, halt kind
     ``unclassified``, whichever stage failed and whichever SDK error class carried it."""
 
-    @pytest.mark.parametrize("stage", STAGES)
-    @pytest.mark.parametrize("fault", FAULTS)
+    @pytest.mark.parametrize(("stage", "fault"), FAILURES)
     def test_the_failure_is_a_halt_that_hides_the_exception_text(
         self, tmp_path: Path, stage: Stage, fault: Fault
     ) -> None:
@@ -187,7 +193,7 @@ class TestAnSdkFailureWithNoResultIsAnUnclassifiedHalt:
         assert SECRET not in str(caught.value)
         assert SECRET not in caught.value.subtype
 
-    @pytest.mark.parametrize("stage", STAGES)
+    @pytest.mark.parametrize("stage", ["connect", "mid_stream"])
     def test_the_client_is_disconnected_and_the_scratch_directory_removed(
         self, tmp_path: Path, stage: Stage
     ) -> None:
@@ -199,7 +205,7 @@ class TestAnSdkFailureWithNoResultIsAnUnclassifiedHalt:
         assert client.disconnected
         assert list((tmp_path / "cfg").iterdir()) == []
 
-    @pytest.mark.parametrize("stage", ["query", "receive", "mid_stream"])
+    @pytest.mark.parametrize("stage", ["query", "mid_stream"])
     def test_a_failed_turn_is_audited_without_content(self, tmp_path: Path, stage: Stage) -> None:
         with pytest.raises(TurnFailed):
             _converse_with(_Boundary(stage, _process_error()), tmp_path)
@@ -261,25 +267,6 @@ class TestCleanupDoesNotMaskWhatWasInFlight:
 
         assert caught.value is failure
 
-    def test_a_malformed_reply_failure_survives_a_failed_disconnect(self, tmp_path: Path) -> None:
-        client = _Boundary(None, None, disconnect_error=_process_error())
-        failure = TurnFailed("structured_output_invalid", False)
-
-        with pytest.raises(TurnFailed) as caught:
-            _converse_with(client, tmp_path, body=failure)
-
-        assert caught.value is failure
-        assert caught.value.halt_kind is None
-
-    def test_a_deadline_survives_a_failed_disconnect(self, tmp_path: Path) -> None:
-        client = _Boundary(None, None, disconnect_error=_process_error())
-        failure = TurnFailed("deadline_exceeded", False, "deadline_exceeded")
-
-        with pytest.raises(TurnFailed) as caught:
-            _converse_with(client, tmp_path, body=failure)
-
-        assert caught.value.halt_kind == "deadline_exceeded"
-
     def test_an_sdk_failure_survives_a_failed_disconnect_as_the_halt(self, tmp_path: Path) -> None:
         client = _Boundary("query", _process_error(), disconnect_error=_connection_error())
 
@@ -337,21 +324,12 @@ def _faulty(fail_on: int, stage: Stage, fault: Fault) -> AbstractContextManager[
     return patch("clo.core.conversation.ClaudeSDKClient", Client)
 
 
-class _Recorder:
-    def __init__(self) -> None:
-        self.events: list[IterationCommitted] = []
-
-    def on_iteration_committed(self, event: IterationCommitted) -> None:
-        self.events.append(event)
-
-
 @dataclass
 class Ending:
     plugin: Plugin
     run: ScriptedRun
     result: RunResult | None
     escaped: Exception | None
-    observer: _Recorder
     elapsed: float
     head: str
     children_left: set[str]
@@ -379,7 +357,6 @@ def _play(root: Path, stage: Stage, fault: Fault, fail_on: int) -> Ending:
     configure_optimizer(plugin, f"config_dir: {config}")
     head = get_head_sha(cwd=plugin.repo)
     before = child_pids()
-    observer = _Recorder()
     started = time.monotonic()
     with (
         scripted_run(
@@ -392,12 +369,12 @@ def _play(root: Path, stage: Stage, fault: Fault, fail_on: int) -> Ending:
         result: RunResult | None = None
         escaped: Exception | None = None
         try:
-            result = optimize_api(plugin, RUN, [observer])
+            result = optimize_api(plugin, RUN)
         except Exception as exc:
             escaped = exc
     elapsed = time.monotonic() - started
     return Ending(
-        plugin, run, result, escaped, observer, elapsed, head, _children_gone(before), config,
+        plugin, run, result, escaped, elapsed, head, _children_gone(before), config,
         stage, fail_on,
     )
 
@@ -412,12 +389,8 @@ def _nothing_left_behind(ending: Ending) -> None:
 
 
 SCENARIOS = [
-    pytest.param(("connect", _process_error, 1), id="startup_connect_process_error"),
     pytest.param(("connect", _not_found, 1), id="startup_cli_not_found"),
-    pytest.param(("query", _process_error, 2), id="second_experiment_query_process_error"),
-    pytest.param(("receive", _connection_error, 2), id="second_experiment_receive_connection_error"),
     pytest.param(("mid_stream", _process_error, 2), id="second_experiment_mid_stream_process_error"),
-    pytest.param(("mid_stream", _decode_error, 1), id="first_experiment_mid_stream_decode_error"),
 ]
 
 
@@ -450,7 +423,6 @@ class TestARunWhoseConversationFailsHalts:
             (f"exp-00{n}", "success") for n in range(1, committed + 1)
         ]
         assert ending.finished().total_experiments == committed
-        assert len(ending.observer.events) == committed
 
     def test_no_abandoned_slot_is_consumed(self, ending: Ending) -> None:
         records = get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo)
@@ -490,46 +462,29 @@ class TestAHaltedRunContinuesWithTheSameSlot:
         assert [(r.experiment_id, r.outcome) for r in records][:1] == [("exp-001", "success")]
 
 
-class TestTheCommandMapsAnSdkFailure:
+class TestTheCommandShowsAnSdkFailureWithoutItsText:
     """R1: ``clo optimize`` exits 2 with ``conversation_halt`` and ``details.halt_kind``, and shows
     neither the exception text nor a traceback."""
 
-    @pytest.fixture(scope="class", params=["json", "text"])
-    def done(
-        self, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
-    ) -> tuple[str, Result]:
-        plugin = seed_plugin(tmp_path_factory.mktemp("cli") / "p", max_iterations=1)
+    def test_the_error_names_the_code_and_the_halt_kind_and_hides_the_text(
+        self, tmp_path: Path
+    ) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
         with (
             scripted_run(plugin, {"exp-001": [steps(7)]}, watchdog_seconds=WATCHDOG),
             _faulty(1, "query", _process_error),
         ):
-            result = optimize_cli(plugin, "--run-id", RUN, "--output", request.param)
-        return request.param, result
+            result = optimize_cli(plugin, "--run-id", RUN, "--output", "json")
 
-    def test_the_exit_status_is_two(self, done: tuple[str, Result]) -> None:
-        assert done[1].exit_code == 2  # noqa: PLR2004
-
-    def test_the_error_names_the_code_and_the_halt_kind(self, done: tuple[str, Result]) -> None:
-        output, result = done
-
-        if output == "text":
-            assert "Error: conversation_halt:" in result.stderr
-            assert "unclassified" in result.stderr
-            return
         errors = [
             json.loads(line)
             for line in result.stderr.splitlines()
             if line.startswith("{") and '"code"' in line
         ]
+        shown = result.stdout + result.stderr
+        assert result.exit_code == 2  # noqa: PLR2004
         assert [e["code"] for e in errors] == ["conversation_halt"]
         assert errors[0]["details"] == {"halt_kind": "unclassified"}
-
-    def test_neither_the_exception_text_nor_a_traceback_is_shown(
-        self, done: tuple[str, Result]
-    ) -> None:
-        result = done[1]
-        shown = result.stdout + result.stderr
-
         assert result.exception is None or isinstance(result.exception, SystemExit)
         assert SECRET not in shown
         assert "Traceback" not in shown

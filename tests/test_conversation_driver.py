@@ -19,7 +19,7 @@ from clo.core.conversation import Conversation, TurnFailed, open_conversation
 from clo.core.endpoint import choose_endpoint
 from clo.core.git_ops import create_worktree
 from clo.core.release import CheckFeedback, EvaluationFeedback, OpeningFeedback, release
-from clo.models.abandon_envelope import ProposerCheckObjection
+from clo.models.conversation import ProposerCheckObjection
 from clo.models.policy import OptimizerConfig
 from tests.git_record_support import Plugin, seed_plugin, steps
 from tests.scripted_run import DEFAULT_HYPOTHESIS, DEFAULT_LESSON, SYNTHETIC_KEY, scripted_run
@@ -57,7 +57,7 @@ def _children() -> list[str]:
 async def _converse(
     plugin: Plugin, optimizer: OptimizerConfig, turns: list[object]
 ) -> list[object]:
-    endpoint = choose_endpoint("experimenter", optimizer)
+    endpoint = choose_endpoint(optimizer)
     audit = AuditLog(plugin.repo, "run-driver")
     replies: list[object] = []
     async with open_conversation(

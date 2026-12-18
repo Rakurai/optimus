@@ -1,16 +1,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
 
-from clo.core.abandon_envelope import (
-    AbandonEnvelopeDecodeError,
-    abandon_stage,
-    release_envelope,
-)
-from clo.core.abandon_envelope import read as read_abandon_envelope
 from clo.core.metrics_envelope import read as read_metrics_envelope
 from clo.models.evaluation import ConstraintStatus
 from clo.models.experiment import BaselineRecord, ExperimentRecord
@@ -24,10 +16,8 @@ class RawCommit:
 
 
 _TRAILER_RE = re.compile(r"^(CLO-[\w-]+):\s*(.+)$")
-_SECTION_RE = re.compile(r"^(Hypothesis|Change|Result|Lesson):\s*$")
-_METRIC_LINE_RE = re.compile(r"^([\w_]+):\s*([\d.]+(?:e[+-]?\d+)?)\s*→\s*([\d.]+(?:e[+-]?\d+)?)$")
+_SECTION_RE = re.compile(r"^(Hypothesis|Result|Lesson):\s*$")
 
-_VALID_OUTCOMES: frozenset[str] = frozenset({"success", "revise", "abandoned"})
 _CONSTRAINT_STATUSES: frozenset[str] = frozenset({"passed", "failed", "unverified"})
 _CONSTRAINT_PREFIX = "CLO-Constraint:"
 
@@ -54,8 +44,8 @@ def read_constraints(message: str) -> dict[str, ConstraintStatus]:
 def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | None:
     """Parse a CLO experiment commit message.
 
-    Returns None for commits carrying the ``CLO-Passed`` trailer instead of
-    ``CLO-Outcome``, so callers can skip them cleanly.
+    Returns ``None`` for a message whose ``CLO-Outcome`` trailer is not ``success`` or
+    ``abandoned``: it is not an experiment commit of the current format.
     """
     lines = message.splitlines()
 
@@ -79,84 +69,33 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         if current_section is not None:
             sections.setdefault(current_section, []).append(line)
 
-    # CLO-Passed marks a commit shape this parser does not model — skip it
-    if "CLO-Passed" in trailers:
+    outcome = trailers.get("CLO-Outcome")
+    if outcome not in {"success", "abandoned"}:
         return None
 
-    run_id = trailers.get("CLO-Run", "")
-    experiment_id = trailers.get("CLO-Experiment", "")
-    outcome_str = trailers.get("CLO-Outcome", "success")
-    primary_metric = trailers.get("CLO-Primary-Metric", "")
-    primary_before_str = trailers.get("CLO-Primary-Before", "N/A")
-    primary_after_str = trailers.get("CLO-Primary-After", "N/A")
-    abandon_reason = trailers.get("CLO-Abandoned", "")
-    output_subpath = trailers.get("CLO-Output-Dir", "")
-    schema_version = _parse_int(trailers.get("CLO-Schema"))
-
-    outcome: Literal["success", "revise", "abandoned"] = (
-        outcome_str if outcome_str in _VALID_OUTCOMES else "success"  # type: ignore[assignment]
-    )
-    primary_before = _parse_float(primary_before_str)
-    primary_after = _parse_float(primary_after_str)
-
-    hypothesis = "\n".join(sections.get("Hypothesis", [])).strip()
-    change_description = "\n".join(sections.get("Change", [])).strip()
-    lesson = "\n".join(sections.get("Lesson", [])).strip()
-
-    # Prefer the machine-parseable clo-metrics block (full vector); fall back
-    # to scraping the human-readable Result: section when it is absent.
     metrics = read_metrics_envelope(message)
-    if metrics is not None:
-        metrics_before, metrics_after = metrics
-    else:
-        metrics_before, metrics_after = _parse_result_section(sections.get("Result", []))
-
-    envelope = None
-    stage = None
-    if outcome == "abandoned":
-        stage = abandon_stage(abandon_reason)
-        try:
-            envelope = release_envelope(read_abandon_envelope(message))
-        except AbandonEnvelopeDecodeError:
-            # Prose-only abandoned commits without the structured envelope:
-            # trailers still tell us the iteration was abandoned and why; the
-            # structured payload is simply unavailable.
-            envelope = None
+    metrics_before, metrics_after = metrics if metrics is not None else ({}, {})
 
     return ExperimentRecord(
-        run_id=run_id,
-        experiment_id=experiment_id,
+        run_id=trailers.get("CLO-Run", ""),
+        experiment_id=trailers.get("CLO-Experiment", ""),
         outcome=outcome,
-        hypothesis=hypothesis,
-        change_description=change_description,
+        hypothesis="\n".join(sections.get("Hypothesis", [])).strip(),
         metrics_before=metrics_before,
         metrics_after=metrics_after,
-        lesson=lesson,
-        primary_metric=primary_metric,
-        primary_before=primary_before,
-        primary_after=primary_after,
+        lesson="\n".join(sections.get("Lesson", [])).strip(),
+        primary_metric=trailers.get("CLO-Primary-Metric", ""),
+        primary_before=_parse_float(trailers.get("CLO-Primary-Before", "N/A")),
+        primary_after=_parse_float(trailers.get("CLO-Primary-After", "N/A")),
         commit_sha=sha,
-        abandon_reason=abandon_reason,
-        abandon_envelope=envelope,
-        abandon_stage=stage,
+        abandon_reason=trailers.get("CLO-Abandoned", ""),
+        abandon_attempts=_parse_int(trailers.get("CLO-Attempts")) or 0,
         measured_parent=trailers.get("CLO-Measured-Parent"),
-        output_subpath=output_subpath,
-        schema_version=schema_version,
+        output_subpath=trailers.get("CLO-Output-Dir", ""),
+        schema_version=_parse_int(trailers.get("CLO-Schema")),
         constraints=read_constraints(message),
         evidence_ref=trailers.get("CLO-Evidence"),
     )
-
-
-def _parse_result_section(lines: list[str]) -> tuple[dict[str, float], dict[str, float]]:
-    before: dict[str, float] = {}
-    after: dict[str, float] = {}
-    for line in lines:
-        m = _METRIC_LINE_RE.match(line.strip())
-        if m:
-            name = m.group(1)
-            before[name] = float(m.group(2))
-            after[name] = float(m.group(3))
-    return before, after
 
 
 def _parse_float(value: str) -> float | None:
@@ -218,14 +157,6 @@ def derive_measured_parent(
     return baseline.commit_sha, baseline.primary_score
 
 
-def derive_measured_parent_score(
-    history: list[ExperimentRecord], baseline: BaselineRecord | None
-) -> float | None:
-    """Score of the measured parent (see :func:`derive_measured_parent`)."""
-    parent = derive_measured_parent(history, baseline)
-    return parent[1] if parent is not None else None
-
-
 def derive_experiment_log(raw_commits: list[RawCommit]) -> list[ExperimentRecord]:
     records: list[ExperimentRecord] = []
     for commit in raw_commits:
@@ -238,22 +169,12 @@ def derive_experiment_log(raw_commits: list[RawCommit]) -> list[ExperimentRecord
 
 
 def derive_best_experiment(
-    experiments: list[ExperimentRecord],
-    policy: Policy,
-    *,
-    exclude: Callable[[ExperimentRecord], bool] = lambda _: False,
+    experiments: list[ExperimentRecord], policy: Policy
 ) -> ExperimentRecord | None:
     """Derive the best feasible success experiment from history at read time.
 
     Constraints decide eligibility before score: an experiment with any constraint not ``passed``
     is never a candidate, whatever its score.
-
-    ``exclude`` is a retraction-predicate seam (PRD #50 F3): candidates for
-    which it returns ``True`` are filtered out before selection. The default
-    applies no exclusions; the future meta-layer passes a
-    predicate backed by the reserved ``refs/notes/clo-retractions`` git-notes
-    namespace so a retracted experiment stops being selectable as best
-    without mutating its commit.
     """
     direction = policy.objective.direction.value
 
@@ -264,8 +185,6 @@ def derive_best_experiment(
         if exp.outcome != "success" or not exp.feasible:
             continue
         if exp.primary_after is None:
-            continue
-        if exclude(exp):
             continue
         if best_value is None or _is_better(exp.primary_after, best_value, direction):
             best = exp
@@ -329,10 +248,11 @@ def derive_apply_target(
 def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> int:
     """Count consecutive non-improving committed iterations.
 
-    An infeasible result never improves, so it counts as a stall. Revises count as stalls; abandons are invisible to the stall counter.
+    An infeasible or unscored result never improves, so it counts as a stall; abandons are invisible
+    to the stall counter.
     When ``policy.stop_conditions.improvement_epsilon`` is set, an iteration
     only resets the stall if it beats the running best by at least that
-    delta — a metric crawl below epsilon reads as a plateau (issue #54).
+    delta — a metric crawl below epsilon reads as a plateau.
     """
     direction = policy.objective.direction.value
     epsilon = policy.stop_conditions.improvement_epsilon
@@ -364,7 +284,7 @@ def _is_better(
     """True if ``candidate`` improves on ``current_best`` in ``direction``.
 
     With ``epsilon`` set, the improvement must clear that magnitude to
-    count — a sub-epsilon move is treated as no improvement (issue #54).
+    count — a sub-epsilon move is treated as no improvement.
     """
     margin = epsilon or 0.0
     if direction == "maximize":

@@ -18,12 +18,8 @@ import git
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.adapters.registry import load_adapter
 
-from clo.core.git_ops import (
-    add_and_commit,
-    branch_exists,
-    get_experiment_log,
-    init_repo,
-)
+from clo.core.git_ops import branch_exists, get_experiment_log
+from tests.git_helpers import add_and_commit, init_repo
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, RunResult, derive_run_state, optimize
 from clo.models.experiment import RunStatus
@@ -127,7 +123,7 @@ class TestGoldenPath:
 
         _run(repo, ctx, "e2e-planner-state-001")
 
-        from clo.core.git_ops import checkout_branch
+        from tests.git_helpers import checkout_branch
 
         checkout_branch("clo/experiments/e2e-planner-state-001", cwd=repo)
         assert not (repo / "clo" / "memory").exists()
@@ -190,7 +186,7 @@ class TestOutputDirSurvival:
         assert remaining == [], f"Worktrees should be cleaned up, found: {remaining}"
 
         # output_dir contents are committed to the experiment branch (rooted outside worktrees)
-        from clo.core.git_ops import checkout_branch
+        from tests.git_helpers import checkout_branch
 
         checkout_branch("clo/experiments/e2e-output-001", cwd=repo)
         output_base = repo / "clo" / "output" / "e2e-output-001"

@@ -10,15 +10,6 @@ class RuntimeConfig(BaseModel):
     entrypoint: str
 
 
-class ContractsConfig(BaseModel):
-    input_schema: str | None = None
-    output_schema: str | None = None
-
-
-class EvaluationConfig(BaseModel):
-    evaluator: str
-
-
 class SecretsConfig(BaseModel):
     required: list[str] = Field(default_factory=list)
     optional: list[str] = Field(default_factory=list)
@@ -36,8 +27,6 @@ class Manifest(BaseModel):
     id: str
     name: str
     runtime: RuntimeConfig | None = None
-    contracts: ContractsConfig = Field(default_factory=ContractsConfig)
-    evaluation: EvaluationConfig | None = None
     surface: list[SurfaceEntry] = Field(default_factory=list)
     secrets: SecretsConfig = Field(default_factory=SecretsConfig)
     platform: str | None = None

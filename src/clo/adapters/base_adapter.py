@@ -23,8 +23,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from clo.adapters.base import AgentRole, ProposerCheckObjection
-from clo.models.conversation import CheckContext
+from clo.models.conversation import CheckContext, ProposerCheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
@@ -61,7 +60,7 @@ class BasePlatformAdapter(abc.ABC):
 
     # --- advisory hooks: concrete no-op defaults ---------------------------
 
-    def prompt_fragment(self, _role: AgentRole | None = None) -> str:
+    def prompt_fragment(self) -> str:
         return ""
 
     def check(self, _diff: str, _context: CheckContext) -> list[ProposerCheckObjection]:

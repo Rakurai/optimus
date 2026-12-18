@@ -1,3 +1,5 @@
+"""The built-in two-script adapter, against the runner and evaluator fixtures."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,196 +10,131 @@ from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.models.evaluation import ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
 
-
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
 
-def _make_manifest(
-    evaluator: str = "clo/evaluator.py", entrypoint: str = "plugin/run.py"
-) -> Manifest:
+def _make_manifest(entrypoint: str = "plugin/run.py") -> Manifest:
     return Manifest(
         id="test-plugin",
         name="Test Plugin",
         runtime={"type": "cli", "entrypoint": f"python {entrypoint}"},
-        evaluation={"evaluator": evaluator},
         surface=[],
     )
 
 
 def _make_config(tmp_path: Path, *, output_dir: Path | None = None) -> ExecutionConfig:
     policy = tmp_path / "clo" / "policy.yaml"
-    policy.parent.mkdir(parents=True, exist_ok=True)
     policy.write_text("objective:\n  primary_metric: accuracy\n")
-    trace_dir = tmp_path / "clo" / "traces"
-    return ExecutionConfig(policy_path=policy, trace_dir=trace_dir, output_dir=output_dir)
+    return ExecutionConfig(
+        policy_path=policy, trace_dir=tmp_path / "clo" / "traces", output_dir=output_dir
+    )
+
+
+def _install(plugin_dir: Path, *, runner: str | None, evaluator: str | None) -> None:
+    for name, fixture in (("runner.py", runner), ("evaluator.py", evaluator)):
+        if fixture is not None:
+            (plugin_dir / "clo" / name).write_text((FIXTURES_DIR / fixture).read_text())
 
 
 @pytest.fixture
 def plugin_dir(tmp_path: Path) -> Path:
-    clo_dir = tmp_path / "clo"
-    clo_dir.mkdir()
-    (clo_dir / "manifest.json").write_text("{}")
-    plugin_dir = tmp_path / "plugin"
-    plugin_dir.mkdir()
-    (plugin_dir / "run.py").write_text("print('hello')\n")
+    (tmp_path / "clo").mkdir()
+    (tmp_path / "clo" / "manifest.json").write_text("{}")
+    (tmp_path / "plugin").mkdir()
+    (tmp_path / "plugin" / "run.py").write_text("print('hello')\n")
     return tmp_path
 
 
-class TestValidate:
-    def test_valid_plugin(self, plugin_dir: Path) -> None:
-        evaluator_src = FIXTURES_DIR / "trivial_evaluator.py"
-        (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_src.read_text())
+class TestScaffoldCheck:
+    def test_a_complete_plugin_passes(self, plugin_dir: Path) -> None:
+        _install(plugin_dir, runner="trivial_runner.py", evaluator="trivial_evaluator.py")
 
-        adapter = CLISubprocessAdapter()
-        manifest = _make_manifest()
-        errors = adapter.scaffold_check(plugin_dir, manifest)
-        assert errors == []
+        assert CLISubprocessAdapter().scaffold_check(plugin_dir, _make_manifest()) == []
 
-    def test_missing_evaluator(self, plugin_dir: Path) -> None:
-        adapter = CLISubprocessAdapter()
-        manifest = _make_manifest(evaluator="clo/missing.py")
-        errors = adapter.scaffold_check(plugin_dir, manifest)
-        assert len(errors) == 1
-        assert "not found" in errors[0].message.lower()
+    def test_each_missing_script_and_a_missing_entrypoint_is_named(self, plugin_dir: Path) -> None:
+        errors = CLISubprocessAdapter().scaffold_check(
+            plugin_dir, _make_manifest(entrypoint="plugin/missing.py")
+        )
 
-    def test_missing_entrypoint(self, plugin_dir: Path) -> None:
-        evaluator_src = FIXTURES_DIR / "trivial_evaluator.py"
-        (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_src.read_text())
-
-        adapter = CLISubprocessAdapter()
-        manifest = _make_manifest(entrypoint="plugin/missing.py")
-        errors = adapter.scaffold_check(plugin_dir, manifest)
-        assert len(errors) == 1
-        assert "entrypoint" in errors[0].message.lower()
+        assert sorted(e.message for e in errors) == [
+            "Entrypoint not found: plugin/missing.py",
+            "Plugin script not found: clo/evaluator.py",
+            "Plugin script not found: clo/runner.py",
+        ]
 
 
 class TestRunAndEvaluate:
-    def test_successful_evaluation(self, plugin_dir: Path) -> None:
-        evaluator_src = FIXTURES_DIR / "trivial_evaluator.py"
-        (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_src.read_text())
-
+    def test_run_then_evaluate_produces_metrics(self, plugin_dir: Path) -> None:
+        _install(plugin_dir, runner="trivial_runner.py", evaluator="trivial_evaluator.py")
         adapter = CLISubprocessAdapter()
         manifest = _make_manifest()
-        config = _make_config(plugin_dir)
 
-        result = adapter.run_and_evaluate(plugin_dir, manifest, config)
-        assert result.aggregate_metrics["accuracy"] == 0.85
-        assert result.evaluator_version == "1.0.0"
+        output = adapter.run(plugin_dir, manifest, _make_config(plugin_dir))
+        result = adapter.evaluate(output, plugin_dir, manifest)
 
-    def test_failing_evaluator(self, plugin_dir: Path) -> None:
-        evaluator_src = FIXTURES_DIR / "failing_evaluator.py"
-        (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_src.read_text())
-
-        adapter = CLISubprocessAdapter()
-        manifest = _make_manifest()
-        config = _make_config(plugin_dir)
-
-        result = adapter.run_and_evaluate(plugin_dir, manifest, config)
-        assert result.aggregate_metrics == {}
-
-    def test_invalid_json_output(self, plugin_dir: Path) -> None:
-        (plugin_dir / "clo" / "evaluator.py").write_text("print('not json')\n")
-
-        adapter = CLISubprocessAdapter()
-        manifest = _make_manifest()
-        config = _make_config(plugin_dir)
-
-        result = adapter.run_and_evaluate(plugin_dir, manifest, config)
-        assert result.aggregate_metrics == {}
-
-
-class TestRunSplit:
-    """Tests for the two-script run() / evaluate() contract."""
-
-    def test_run_returns_runner_output(self, plugin_dir: Path) -> None:
-        runner_src = FIXTURES_DIR / "trivial_runner.py"
-        (plugin_dir / "clo" / "runner.py").write_text(runner_src.read_text())
-
-        adapter = CLISubprocessAdapter()
-        manifest = _make_manifest()
-        config = _make_config(plugin_dir)
-
-        output = adapter.run(plugin_dir, manifest, config)
         assert output.exit_code == 0
-        assert output.stdout  # non-empty
-
-    def test_run_missing_runner_returns_error(self, plugin_dir: Path) -> None:
-        # Probe the internal runner-script branch directly: the public
-        # ``run()`` falls back to the legacy combined path when runner.py
-        # is absent, so the missing-runner error message only surfaces from
-        # the internal helper.
-        adapter = CLISubprocessAdapter()
-        config = _make_config(plugin_dir)
-
-        output = adapter._run_runner_script(plugin_dir, config)
-        assert output.exit_code != 0
-        assert "runner.py not found" in output.stderr
-
-    def test_evaluate_produces_metrics(self, plugin_dir: Path) -> None:
-        runner_src = FIXTURES_DIR / "trivial_runner.py"
-        evaluator_src = FIXTURES_DIR / "trivial_evaluator_new.py"
-        (plugin_dir / "clo" / "runner.py").write_text(runner_src.read_text())
-        (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_src.read_text())
-
-        adapter = CLISubprocessAdapter()
-        manifest = _make_manifest()
-        config = _make_config(plugin_dir)
-
-        runner_output = adapter.run(plugin_dir, manifest, config)
-        result = adapter.evaluate(runner_output, plugin_dir, manifest)
         assert result.aggregate_metrics["accuracy"] == 0.85
         assert result.evaluator_version == "2.0.0"
 
-    def test_evaluate_with_failed_runner_returns_empty(self, plugin_dir: Path) -> None:
-        adapter = CLISubprocessAdapter()
-        manifest = _make_manifest()
-        failed_output = RunnerOutput(exit_code=1, stderr="runner failed")
-        result = adapter.evaluate(failed_output, plugin_dir, manifest)
-        assert result.aggregate_metrics == {}
+    def test_a_missing_runner_is_a_failed_run(self, plugin_dir: Path) -> None:
+        output = CLISubprocessAdapter().run(
+            plugin_dir, _make_manifest(), _make_config(plugin_dir)
+        )
 
-    def test_output_dir_created_and_survives(self, plugin_dir: Path, tmp_path: Path) -> None:
-        runner_src = FIXTURES_DIR / "trivial_runner.py"
-        (plugin_dir / "clo" / "runner.py").write_text(runner_src.read_text())
+        assert output.exit_code != 0
+        assert output.stderr is not None
+        assert "runner.py not found" in output.stderr
 
-        output_dir = tmp_path / "artifacts" / "run-001" / "exp-001"
-        adapter = CLISubprocessAdapter()
-        manifest = _make_manifest()
-        config = _make_config(plugin_dir, output_dir=output_dir)
-
-        output = adapter.run(plugin_dir, manifest, config)
-        assert output.exit_code == 0
-        assert output_dir.exists()
-
-    def test_output_dir_none_does_not_fail(self, plugin_dir: Path) -> None:
-        runner_src = FIXTURES_DIR / "trivial_runner.py"
-        (plugin_dir / "clo" / "runner.py").write_text(runner_src.read_text())
-
-        adapter = CLISubprocessAdapter()
-        manifest = _make_manifest()
-        config = _make_config(plugin_dir, output_dir=None)
-
-        output = adapter.run(plugin_dir, manifest, config)
-        assert output.exit_code == 0
-
-    def test_run_captures_stderr_from_underlying_process(self, plugin_dir: Path) -> None:
-        """Runner contract (issue #13): adapters MUST surface the executing
-        process's stderr in ``RunnerOutput.stderr``. The runner is the only
-        component holding a live process handle; the failure_evaluator
-        relies on this trace to distinguish runtime-error from rejected
-        from output-missing failures.
-        """
-        runner = plugin_dir / "clo" / "runner.py"
-        runner.write_text(
+    def test_the_runners_stderr_and_exit_code_are_captured(self, plugin_dir: Path) -> None:
+        (plugin_dir / "clo" / "runner.py").write_text(
             "import sys\nsys.stderr.write('boom: synthetic failure trace\\n')\nsys.exit(2)\n"
         )
 
-        adapter = CLISubprocessAdapter()
-        manifest = _make_manifest()
-        config = _make_config(plugin_dir)
+        output = CLISubprocessAdapter().run(
+            plugin_dir, _make_manifest(), _make_config(plugin_dir)
+        )
 
-        output = adapter.run(plugin_dir, manifest, config)
         assert output.exit_code == 2
         assert output.stderr is not None
         assert "boom: synthetic failure trace" in output.stderr
-        # stdout was captured-and-empty, not uncaptured.
         assert output.stdout == ""
+
+    def test_the_output_directory_is_created_for_the_runner(
+        self, plugin_dir: Path, tmp_path: Path
+    ) -> None:
+        _install(plugin_dir, runner="trivial_runner.py", evaluator=None)
+        output_dir = tmp_path / "artifacts" / "run-001" / "exp-001"
+
+        CLISubprocessAdapter().run(
+            plugin_dir, _make_manifest(), _make_config(plugin_dir, output_dir=output_dir)
+        )
+
+        assert output_dir.is_dir()
+
+    @pytest.mark.parametrize(
+        "evaluator_source",
+        [
+            "import sys\nsys.exit(1)\n",
+            "print('not json')\n",
+        ],
+        ids=["failing evaluator", "output that is not an evaluation result"],
+    )
+    def test_an_evaluator_that_does_not_score_yields_no_metrics(
+        self, plugin_dir: Path, evaluator_source: str
+    ) -> None:
+        (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_source)
+
+        result = CLISubprocessAdapter().evaluate(
+            RunnerOutput(exit_code=0, stdout="{}"), plugin_dir, _make_manifest()
+        )
+
+        assert result.aggregate_metrics == {}
+
+    def test_a_failed_runner_is_not_evaluated(self, plugin_dir: Path) -> None:
+        _install(plugin_dir, runner=None, evaluator="trivial_evaluator.py")
+
+        result = CLISubprocessAdapter().evaluate(
+            RunnerOutput(exit_code=1, stderr="runner failed"), plugin_dir, _make_manifest()
+        )
+
+        assert result.aggregate_metrics == {}

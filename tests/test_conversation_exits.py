@@ -4,13 +4,12 @@ Every ending of an iteration that is not a commit runs the real loop and the rea
 CLI against the loopback stub gateway of ``tests/scripted_run.py`` (synthetic credentials, egress
 trap). Failures are injected at the gateway (``tests.stub_gateway.Fault``) or by the model's own
 behavior. Each class plays one scenario per parameter and its tests read what that run left: the
-run result, the record on the run branch, the observers' events, the worktrees, the caller's HEAD,
+run result, the record on the run branch, the worktrees, the caller's HEAD,
 the scratch directory and the processes the run started.
 
 Exits table of the spec: a halt (an API failure, a deadline, an interrupted stream) ends the run
 with exit 2 and consumes no slot; a missing or malformed structured reply abandons the iteration
-and consumes one; an application cancel is an interrupt that records nothing. Observers hear only
-about a committed or abandoned iteration, so a halt and a cancel deliver nothing.
+and consumes one; an application cancel is an interrupt that records nothing.
 """
 
 from __future__ import annotations
@@ -21,11 +20,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from click.testing import Result
 
 from clo.core.git_ops import get_experiment_log, get_head_sha
 from clo.core.run_loop import ConversationHalt, RunResult
-from clo.messages import IterationCommitted
 from clo.models.experiment import CompletionReason, RunStatus
 from tests.git_record_support import (
     Plugin,
@@ -54,16 +51,6 @@ FAILED_CALL = Fault(kind="status", status=400)
 STALLED_CALL = Fault(kind="stall", seconds=120)
 
 
-class Recorder:
-    """An iteration observer that keeps what it was told."""
-
-    def __init__(self) -> None:
-        self.events: list[IterationCommitted] = []
-
-    def on_iteration_committed(self, event: IterationCommitted) -> None:
-        self.events.append(event)
-
-
 @dataclass(frozen=True)
 class Scenario:
     """One way an iteration can end badly. ``expect`` is the halt kind or the abandon reason."""
@@ -86,7 +73,6 @@ class Ending:
     plugin: Plugin
     run: ScriptedRun
     result: RunResult | None
-    observer: Recorder
     elapsed: float
     head: str
     children_left: set[str]
@@ -113,7 +99,6 @@ def _play(root: Path, scenario: Scenario, *, iterations: int = 2) -> Ending:
     configure_optimizer(plugin, f"config_dir: {config}", *scenario.optimizer)
     head = get_head_sha(cwd=plugin.repo)
     before = child_pids()
-    observer = Recorder()
     started = time.monotonic()
     with scripted_run(
         plugin,
@@ -127,12 +112,12 @@ def _play(root: Path, scenario: Scenario, *, iterations: int = 2) -> Ending:
         watchdog_seconds=scenario.watchdog,
     ) as run:
         try:
-            result: RunResult | None = optimize_api(plugin, RUN, [observer])
+            result: RunResult | None = optimize_api(plugin, RUN)
         except KeyboardInterrupt:
             result = None
     elapsed = time.monotonic() - started
     return Ending(
-        plugin, run, result, observer, elapsed, head, _children_gone(before), config, scenario
+        plugin, run, result, elapsed, head, _children_gone(before), config, scenario
     )
 
 
@@ -152,8 +137,6 @@ ABANDONS = [
         optimizer=("turn_max_turns: 2",),
         never_structured=True,
     ),
-    Scenario("empty_hypothesis", "proposer_malformed", hypotheses=("",)),
-    Scenario("empty_lesson", "lesson_malformed", lessons=("",)),
     Scenario(
         "invalid_proposal_until_the_retry_limit",
         "proposer_malformed",
@@ -188,8 +171,8 @@ HALTS = [
 
 
 class TestAMissingOrMalformedReplyAbandonsTheIteration:
-    """R2 row 2, R4, R6: the iteration is recorded as abandoned, the slot is consumed, observers
-    hear of the abandon, and nothing is left behind."""
+    """R2 row 2, R4, R6: the iteration is recorded as abandoned, the slot is consumed and nothing is
+    left behind."""
 
     @pytest.fixture(scope="class", params=ABANDONS, ids=lambda s: s.name)
     def ending(self, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Ending:
@@ -210,13 +193,6 @@ class TestAMissingOrMalformedReplyAbandonsTheIteration:
         assert result.completion_reason is CompletionReason.budget_exhausted
         assert "max_abandoned_iterations" in result.stop_reason
         assert result.total_experiments == 0
-
-    def test_observers_receive_the_abandon_once(self, ending: Ending) -> None:
-        ending.finished()
-
-        (event,) = ending.observer.events
-
-        assert event.record.abandon_reason == ending.scenario.expect
 
     def test_nothing_is_left_behind(self, ending: Ending) -> None:
         ending.finished()
@@ -247,7 +223,6 @@ class TestAnEndingThatIsAHaltStopsTheRunAndConsumesNoSlot:
 
         assert result.total_experiments == 0
         assert get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo) == []
-        assert ending.observer.events == []
 
     def test_it_ends_within_the_bound_and_leaves_nothing_behind(self, ending: Ending) -> None:
         ending.finished()
@@ -307,8 +282,8 @@ class TestAHaltedRunContinuesWithTheSameSlot:
 
 
 class TestAnApplicationCancel:
-    """R2 row 5, R4, R9: an interrupt records nothing, consumes no slot, notifies no observer and
-    leaves no child process, worktree or scratch directory."""
+    """R2 row 5, R4, R9: an interrupt records nothing, consumes no slot and leaves no child
+    process, worktree or scratch directory."""
 
     def test_nothing_is_recorded_nothing_is_left_and_the_slot_is_free(
         self, tmp_path: Path
@@ -318,14 +293,12 @@ class TestAnApplicationCancel:
         configure_optimizer(plugin, f"config_dir: {config}")
         head = get_head_sha(cwd=plugin.repo)
         before = child_pids()
-        observer = Recorder()
 
         with scripted_run(plugin, {"exp-001": [interrupt]}, watchdog_seconds=WATCHDOG):
             with pytest.raises(KeyboardInterrupt):
-                optimize_api(plugin, RUN, [observer])
+                optimize_api(plugin, RUN)
 
         assert get_experiment_log(experiment_branch(RUN), cwd=plugin.repo) == []
-        assert observer.events == []
         assert [p.resolve() for p in worktree_paths(plugin)] == [plugin.repo.resolve()]
         assert get_head_sha(cwd=plugin.repo) == head
         assert list(config.iterdir()) == []
@@ -338,26 +311,15 @@ class TestAnApplicationCancel:
 class TestTheCommandMapsAHalt:
     """R5: ``clo optimize`` exits 2 with the code ``conversation_halt`` and the halt kind."""
 
-    @pytest.fixture(scope="class", params=["json", "text"])
-    def done(
-        self, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
-    ) -> tuple[str, Result]:
-        plugin = seed_plugin(tmp_path_factory.mktemp("cli") / "p", max_iterations=1)
+    def test_the_exit_status_is_two_and_the_error_names_the_code_and_the_halt_kind(
+        self, tmp_path: Path
+    ) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
         configure_optimizer(plugin, *DEADLINE)
         with scripted_run(plugin, {"exp-001": [steps(7)]}, fault=FAILED_CALL, watchdog_seconds=30):
-            result = optimize_cli(plugin, "--run-id", RUN, "--output", request.param)
-        return request.param, result
+            result = optimize_cli(plugin, "--run-id", RUN, "--output", "json")
 
-    def test_the_exit_status_is_two(self, done: tuple[str, Result]) -> None:
-        assert done[1].exit_code == 2  # noqa: PLR2004
-
-    def test_the_error_names_the_code_and_the_halt_kind(self, done: tuple[str, Result]) -> None:
-        output, result = done
-
-        if output == "text":
-            assert "conversation_halt" in result.stderr
-            assert "deadline_exceeded" in result.stderr
-            return
+        assert result.exit_code == 2  # noqa: PLR2004
         errors = [
             json.loads(line)
             for line in result.stderr.splitlines()

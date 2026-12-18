@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
-
 import pytest
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.adapters.registry import load_adapter
-from clo.core.git_ops import add_and_commit, branch_exists, get_experiment_log, init_repo
+from clo.core.git_ops import branch_exists, get_experiment_log
+from tests.git_helpers import add_and_commit, init_repo
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, RunResult, derive_run_state, optimize
 from clo.models.experiment import RunStatus
@@ -27,8 +25,6 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--plugin-dir", required=True)
     parser.add_argument("--manifest", required=True)
-    parser.add_argument("--policy", required=True)
-    parser.add_argument("--trace-dir", required=True)
     args = parser.parse_args()
 
     prompt_path = Path(args.plugin_dir) / "plugin" / "prompts" / "main.md"
@@ -45,6 +41,12 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 '''
+
+
+RUNNER_TEMPLATE = """import json
+
+print(json.dumps({"exit_code": 0, "stdout": "", "stderr": ""}))
+"""
 
 
 @pytest.fixture
@@ -65,7 +67,6 @@ def plugin_repo(tmp_path: Path) -> Path:
         "id": "test-plugin",
         "name": "Test Plugin",
         "runtime": {"type": "cli", "entrypoint": "python plugin/run.py"},
-        "evaluation": {"evaluator": "clo/evaluator.py"},
         "surface": [
             {"id": "prompt.main", "kind": "prompt", "path": "plugin/prompts/main.md"},
         ],
@@ -81,6 +82,7 @@ stop_conditions:
 """
     (clo_dir / "policy.yaml").write_text(policy_yaml)
     (clo_dir / "evaluator.py").write_text(EVALUATOR_TEMPLATE)
+    (clo_dir / "runner.py").write_text(RUNNER_TEMPLATE)
 
     add_and_commit("initial plugin setup", cwd=repo)
     return repo
@@ -113,20 +115,14 @@ def _run(
     repo: Path,
     run_id: str,
     steps: dict[str, list[Edit]],
-    *,
-    observers: list[Any] | None = None,
-    **config: object,
 ) -> RunResult:
     """``optimize`` on the scripted conversation with the given proposer edits."""
     ctx = PluginContext.load(repo)
     run_config = RunConfig(
-        plugin_ctx=ctx,
-        adapter=load_adapter(ctx.manifest, ctx.policy),
-        run_id=run_id,
-        **config,
+        plugin_ctx=ctx, adapter=load_adapter(ctx.manifest, ctx.policy), run_id=run_id
     )
     with scripted_run(_plugin(repo), steps):
-        return optimize(run_config, iteration_observers=observers or [])
+        return optimize(run_config)
 
 
 class TestOptimizeLoop:
@@ -169,78 +165,6 @@ class TestAbandonedOutcome:
         assert all(r.output_subpath.startswith("run-abandon-001/") for r in abandons)
 
 
-class TestIterationObservers:
-    def test_observer_receives_event_after_each_commit(self, plugin_repo: Path) -> None:
-        """Each commit fires ``on_iteration_committed`` with a populated event."""
-        from clo.messages import IterationCommitted
-
-        events: list[IterationCommitted] = []
-
-        class RecordingObserver:
-            def on_iteration_committed(self, event: IterationCommitted) -> None:
-                events.append(event)
-
-        result = _run(plugin_repo, "run-observer-001", IMPROVING, observers=[RecordingObserver()])
-
-        assert result.status == RunStatus.completed
-        # One event per committed experiment.
-        assert len(events) == result.total_experiments == 3
-        for event in events:
-            assert event.commit_ref
-            assert event.record.commit_sha == event.commit_ref
-            assert event.terminal is not None
-            assert event.context.run_id == "run-observer-001"
-
-    def test_zero_observers_is_passthrough(self, plugin_repo: Path) -> None:
-        """No observers → behavior identical to the bare optimize() call."""
-        result = _run(plugin_repo, "run-observer-none", IMPROVING)
-
-        assert result.status == RunStatus.completed
-        assert result.total_experiments == 3
-        assert result.halt is None
-
-    def test_observer_exception_halts_chain(self, plugin_repo: Path) -> None:
-        """A raising observer halts the chain with a typed ObserverHalt payload."""
-        from clo.core.run_loop import ObserverHalt
-        from clo.messages import IterationCommitted
-
-        class ExplodingObserver:
-            def on_iteration_committed(self, event: IterationCommitted) -> None:
-                raise RuntimeError("kg updater unreachable")
-
-        result = _run(plugin_repo, "run-observer-boom", IMPROVING, observers=[ExplodingObserver()])
-
-        assert result.status == RunStatus.aborted
-        assert isinstance(result.halt, ObserverHalt)
-        assert "kg updater unreachable" in result.halt.message
-        # The observer raised after the first commit, so exactly one experiment
-        # landed before the chain halted.
-        assert result.total_experiments == 1
-
-    def test_observer_fires_on_abandoned_path(self, plugin_repo: Path) -> None:
-        """The abandoned commit path also fires observers (PRD #50 F1)."""
-        from clo.messages import IterationCommitted
-
-        policy_path = plugin_repo / "clo" / "policy.yaml"
-        policy_path.write_text(policy_path.read_text() + "  max_abandoned_iterations: 2\n")
-        add_and_commit("lower max_abandoned_iterations", cwd=plugin_repo)
-
-        events: list[IterationCommitted] = []
-
-        class RecordingObserver:
-            def on_iteration_committed(self, event: IterationCommitted) -> None:
-                events.append(event)
-
-        result = _run(
-            plugin_repo, "run-observer-abandon", STRAY, observers=[RecordingObserver()]
-        )
-
-        assert result.status == RunStatus.completed
-        assert len(events) == 2
-        assert all(e.record.outcome == "abandoned" for e in events)
-        assert all(e.commit_ref for e in events)
-
-
 class TestCompletionReason:
     def test_budget_exhausted_on_max_iterations(self, plugin_repo: Path) -> None:
         from clo.models.experiment import CompletionReason
@@ -265,53 +189,6 @@ class TestCompletionReason:
         assert "target_score" in result.stop_reason
         # Converged before exhausting the 3-iteration budget.
         assert result.total_experiments < 3
-
-
-class TestExternalAbort:
-    def test_preset_cancel_event_aborts_before_first_iteration(self, plugin_repo: Path) -> None:
-        """A pre-set cancel_event stops the run with abandoned_externally."""
-        import asyncio
-
-        from clo.models.experiment import CompletionReason
-
-        cancel = asyncio.Event()
-        cancel.set()
-
-        result = _run(plugin_repo, "run-abort-001", IMPROVING, cancel_event=cancel)
-
-        assert result.status == RunStatus.completed
-        assert result.completion_reason == CompletionReason.abandoned_externally
-        # No experiments ran — the abort is checked before any work.
-        assert result.total_experiments == 0
-
-
-class TestInterfaceReservations:
-    """Meta-layer reservation fields on RunConfig (PRD #50 D4 / F4, issue #55).
-
-    v1 ignores ``intent`` and ``parent_ref`` entirely: they default to
-    ``None`` and a run that sets them behaves identically to one that does
-    not (always branches from HEAD).
-    """
-
-    def test_intent_and_parent_ref_default_to_none(self, plugin_repo: Path) -> None:
-        ctx = PluginContext.load(plugin_repo)
-        config = RunConfig(plugin_ctx=ctx, adapter=CLISubprocessAdapter())
-        assert config.intent is None
-        assert config.parent_ref is None
-
-    def test_reservation_fields_do_not_change_behavior(self, plugin_repo: Path) -> None:
-        result = _run(
-            plugin_repo,
-            "run-reserve-001",
-            IMPROVING,
-            intent="discover",
-            parent_ref="deadbeef",
-        )
-
-        assert result.status == RunStatus.completed
-        assert result.total_experiments == 3
-        # Branched from HEAD as usual; parent_ref was ignored in v1.
-        assert branch_exists("clo/experiments/run-reserve-001", cwd=plugin_repo)
 
 
 class TestDeriveRunState:

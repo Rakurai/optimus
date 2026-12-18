@@ -124,44 +124,31 @@ class TestCLIAdapterRouting:
         assert data["aggregate_metrics"].get("routed_via_registry") == 1.0
 
 
-class TestOptimizeObserverHalt:
-    def test_exits_2_on_observer_halt(self, work_dir: Path) -> None:
-        """When ``optimize`` returns ``status=aborted`` with an observer halt, the CLI exits
-        with code 2 and emits structured stderr naming ``observer_halt``.
-        """
+class TestOptimizeHalt:
+    def test_exits_2_with_the_halt_kind_on_a_conversation_halt(self, work_dir: Path) -> None:
         from unittest.mock import patch
 
-        from clo.core.run_loop import ObserverHalt, RunResult
+        from clo.core.run_loop import ConversationHalt, RunResult
         from clo.models.experiment import RunStatus
 
-        # Need a real plugin layout so PluginContext.load succeeds before
-        # optimize() is called.
         runner.invoke(app, ["scaffold", "halt-plugin"])
-
         halted = RunResult(
             run_id="run-halt-cli",
             status=RunStatus.aborted,
-            stop_reason="observer failed",
-            halt=ObserverHalt(message="observer failed"),
+            stop_reason="turn failed",
+            halt=ConversationHalt(
+                halt_kind="api_error", subtype="success", is_error=True, message="turn failed"
+            ),
         )
 
-        # CliRunner mixes stderr into stdout by default. Build a fresh
-        # runner with mix_stderr=False so we can assert on stderr directly.
         split_runner = CliRunner(mix_stderr=False)
         with patch("clo.cli.optimize_cmd.optimize", return_value=halted):
             result = split_runner.invoke(
                 app,
-                [
-                    "optimize",
-                    "--plugin-dir",
-                    str(work_dir / "halt-plugin"),
-                    "--output",
-                    "json",
-                ],
+                ["optimize", "--plugin-dir", str(work_dir / "halt-plugin"), "--output", "json"],
             )
 
         assert result.exit_code == 2
-        assert "observer_halt" in result.stderr
         err = json.loads(result.stderr.strip())
-        assert err["code"] == "observer_halt"
-        assert "observer failed" in err["message"]
+        assert err["code"] == "conversation_halt"
+        assert err["details"] == {"halt_kind": "api_error"}

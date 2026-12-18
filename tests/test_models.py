@@ -3,11 +3,8 @@ import yaml
 
 from clo.models import (
     EvaluationResult,
-    ExperimentPlan,
     ExperimentRecord,
-    FailureAnalysis,
     Manifest,
-    ProposerResult,
     Policy,
     RunState,
     RunStatus,
@@ -29,17 +26,14 @@ class TestManifest:
             id="minimal",
             name="Minimal",
             runtime={"type": "cli", "entrypoint": "python run.py"},
-            evaluation={"evaluator": "eval.py"},
             surface=[{"id": "p", "kind": "prompt", "path": "prompt.md"}],
         )
-        assert m.contracts.input_schema is None
         assert m.secrets.required == []
 
     def test_manifest_minimal_valid(self):
-        # runtime and evaluation are optional — platform adapters may omit them
+        # runtime is optional — platform adapters may omit it
         m = Manifest(id="x", name="X")
         assert m.runtime is None
-        assert m.evaluation is None
 
     def test_manifest_json_roundtrip(self, sample_manifest_data):
         m = Manifest(**sample_manifest_data)
@@ -55,41 +49,19 @@ class TestManifest:
 
 class TestPolicy:
     def test_valid_policy(self, sample_policy_data):
-        import warnings
-
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            p = Policy(**sample_policy_data)
-            assert any(issubclass(warning.category, DeprecationWarning) for warning in w)
+        p = Policy(**sample_policy_data)
         assert p.objective.primary_metric == "field_f1"
         assert p.stop_conditions.max_iterations == 20
 
     def test_policy_defaults(self):
         p = Policy(objective={"primary_metric": "accuracy", "direction": "maximize"})
         assert p.stop_conditions.max_iterations == 20
-        assert p.optimizer.deployment == "gpt-4o"
-        assert p.secrets.redact_in_logs is True
 
     def test_policy_from_yaml(self, sample_policy_data):
         yaml_str = yaml.dump(sample_policy_data)
         data = yaml.safe_load(yaml_str)
-        import warnings
-
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            p = Policy(**data)
+        p = Policy(**data)
         assert p.objective.direction.value == "maximize"
-
-    def test_constraints_deprecated_warning(self):
-        import warnings
-
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            Policy(
-                objective={"primary_metric": "f1"},
-                constraints={"latency_ms": 5000},
-            )
-            assert any(issubclass(warning.category, DeprecationWarning) for warning in w)
 
     def test_policy_with_surface_constraints(self):
         p = Policy(
@@ -127,7 +99,6 @@ class TestExperimentRecord:
             experiment_id="exp-001",
             outcome="success",
             hypothesis="Test hypothesis",
-            change_description="Changed prompt",
             metrics_before={"f1": 0.8},
             metrics_after={"f1": 0.85},
             lesson="Learned something",
@@ -139,26 +110,17 @@ class TestExperimentRecord:
         assert r.outcome == "success"
         assert r.primary_after == 0.85
 
-    def test_revise_record(self):
-        r = ExperimentRecord(
-            run_id="run-20260511-143022",
-            experiment_id="exp-003",
-            outcome="revise",
-            hypothesis="Reduce temperature",
-            change_description="config.temperature: 0.7 -> 0.3",
-        )
-        assert r.outcome == "revise"
-        assert r.primary_after is None
-
-    def test_abandoned_record(self):
+    def test_abandoned_record_derives_its_stage_from_the_reason(self):
         r = ExperimentRecord(
             run_id="run-20260511-143022",
             experiment_id="exp-004",
             outcome="abandoned",
-            hypothesis="Broken patch",
-            change_description="introduced syntax error",
+            abandon_reason="repair_burnout",
+            abandon_attempts=3,
         )
-        assert r.outcome == "abandoned"
+        assert r.abandon_stage == "repair"
+        assert r.model_dump()["abandon_stage"] == "repair"
+        assert ExperimentRecord(run_id="r", experiment_id="e").abandon_stage is None
 
 
 class TestRunState:
@@ -171,50 +133,6 @@ class TestRunState:
         assert s.total_experiments == 0
         assert s.best_experiment is None
         assert s.stall_count == 0
-
-
-class TestAgentModels:
-    def test_failure_analysis(self):
-        fa = FailureAnalysis(
-            diagnosis="prompt too vague, missing explicit field instructions",
-            repair_target="repair",
-            repair_direction="Add explicit field extraction instructions",
-        )
-        assert "vague" in fa.diagnosis
-        assert fa.repair_target == "repair"
-
-    def test_failure_analysis_revise(self):
-        fa = FailureAnalysis(
-            diagnosis="Hypothesis was wrong",
-            repair_target="revise",
-            revise_direction="Try a different approach",
-        )
-        assert fa.repair_target == "revise"
-        assert fa.repair_direction is None
-
-    def test_experiment_plan(self):
-        ep = ExperimentPlan(
-            hypothesis="Adding table instructions improves recall",
-            target_surfaces=["prompt.main"],
-            change_strategy="Append table extraction section",
-            expected_impact="f1 +0.03",
-        )
-        assert ep.stop_recommendation is False
-
-    def test_experiment_plan_stop(self):
-        ep = ExperimentPlan(
-            hypothesis="",
-            target_surfaces=[],
-            change_strategy="",
-            expected_impact="",
-            stop_recommendation=True,
-            stop_reason="No further improvements likely",
-        )
-        assert ep.stop_recommendation is True
-
-    def test_proposer_result(self):
-        pr = ProposerResult(rationale="Added table section to improve extraction")
-        assert pr.rationale.startswith("Added table section")
 
 
 class TestOptimizerConversationSettings:

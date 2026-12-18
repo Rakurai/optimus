@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from clo.core.git_ops import add_and_commit
+from tests.git_helpers import add_and_commit
 from tests.git_record_support import Edit, Plugin, git, seed_plugin, write
 
 EVALUATOR = '''\

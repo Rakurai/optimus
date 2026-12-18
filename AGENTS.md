@@ -4,8 +4,6 @@
 
 Read `docs/agents/workflow.md` for repository choices and validation sources. Read `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` for design, implementation, and review; read `docs/DOC_STANDARDS.md` before prose edits. Use these committed documents as the project's operative standards.
 
-At assignment start, apply published and local-only entries in `docs/agents/overrides/accepted/` for the role, skills and standards in use. Supervisors consult `docs/agents/overrides/proposed/` for their role before dispatch.
-
 ## Commands
 
 ```bash
@@ -24,8 +22,8 @@ Python 3.12+, Ruff lint with line length 100 (no `ruff format`), `mypy --strict`
 ## Document owners
 
 - `docs/intent.md` owns durable product purpose, users, behavior, and boundaries across features.
-- `docs/architecture.md` owns approved engineering structure and architectural constraints: the optimization loop, layer boundaries, the Role primitive, halt versus abandon semantics, the CLI output contract, and non-goals.
-- `docs/GLOSSARY.md` owns the canonical terms (Role, Check stage, halt, abandon, Role runner, reserved meta-layer terms). Use them exactly in code, comments, ADRs and plans.
+- `docs/architecture.md` owns approved engineering structure and architectural constraints: the optimization loop, layer boundaries, the SDK conversation, halt versus abandon semantics, the CLI output contract, and non-goals.
+- `docs/GLOSSARY.md` owns the canonical terms (Check stage, halt, abandon, conversation, terminal). Use them exactly in code, comments, ADRs and plans.
 - `docs/adr/` records consequential decisions and rationale. Operative rules live in their owning documents; superseded decisions are history.
 - `docs/stories/<slug>/story.md` owns a feature's outcome, behavior and acceptance criteria. This project keeps stories in the repository.
 - `plans/roadmap.html` owns project outcomes, the feature sequence, and cross-feature route decisions.
@@ -40,8 +38,8 @@ The slice issue selects an increment and its acceptance criteria against the fea
 ## Project conventions
 
 - `surface_constraints` in `Policy` is `SurfaceConstraints` with `allowed_ids` and `allowed_kinds`.
-- Tests use `tests/conftest.py` fixtures for manifest and policy data. End-to-end tests use `examples/invoice-extractor/` as a real plugin. Tests never make LLM calls; they mock at `clo.role_runner.get_openai_client` through the shared fixture.
-- The proposer's Check stage runs inline in `patch_proposer_executor`. Do not introduce a peer validator executor or a `validator` agent role. `clo scaffold-check` is the adapter's static plugin-scaffold check and is distinct from the per-iteration Check stage.
+- Tests use `tests/conftest.py` fixtures for manifest and policy data. End-to-end tests use `examples/invoice-extractor/` as a real plugin. Tests never make LLM calls; the conversation runs against the offline scripted gateway in `tests/scripted_run.py`, which the real Claude CLI reaches over loopback.
+- The proposer's Check stage runs inline in the iteration conversation. `clo scaffold-check` is the adapter's static plugin-scaffold check and is distinct from the per-iteration Check stage.
 - Resolve adapters through `registry.load_adapter`. Never instantiate `CLISubprocessAdapter` directly.
 - Package layering is enforced by `tests/test_layer_boundaries.py`.
 
