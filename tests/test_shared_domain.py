@@ -20,6 +20,8 @@ from click.testing import Result
 
 from clo.core.directed import review, run
 from clo.core.git_ops import get_experiment_log
+from clo.models.domain import Submission
+from clo.models.evaluation import ExecutionConfig, RunnerOutput
 from tests.directed_support import (
     PLATFORM_DIR,
     Cli,
@@ -308,44 +310,52 @@ class TestEffectsAndWork:
         assert world.jobs() == 1
 
 
-def _with(change: Callable[[dict[str, object]], object]) -> Callable[..., ReferenceAdapter]:
+def _with(change: Callable[[RunnerOutput], object]) -> Callable[..., ReferenceAdapter]:
     class Reporting(ReferenceAdapter):
-        def execute(  # type: ignore[override]
-            self, candidate_dir: Path, project_dir: Path, config: object
+        def run(  # type: ignore[override]
+            self, plugin_dir: Path, manifest: object, config: ExecutionConfig
         ) -> object:
-            return change(super().execute(candidate_dir, project_dir, config))  # type: ignore[arg-type]
+            return change(super().run(plugin_dir, manifest, config))
 
     return lambda _manifest: Reporting()
 
 
-def _submission_state(state: str) -> Callable[[dict[str, object]], object]:
-    def change(report: dict[str, object]) -> object:
-        report["submissions"][0]["state"] = state  # type: ignore[index]
-        return report
+def _facts(output: RunnerOutput, **update: object) -> RunnerOutput:
+    facts = output.execution
+    assert facts is not None
+    return output.model_copy(update={"execution": facts.model_copy(update=update)})
+
+
+def _submission_state(state: str) -> Callable[[RunnerOutput], object]:
+    def change(output: RunnerOutput) -> object:
+        assert output.execution is not None
+        [receipt] = output.execution.submissions
+        return _facts(output, submissions=[receipt.model_copy(update={"state": state})])
 
     return change
 
 
-def _no_submissions(report: dict[str, object]) -> object:
-    report["submissions"] = []
-    return report
+def _no_submissions(output: RunnerOutput) -> object:
+    return _facts(output, submissions=[])
 
 
-def _excess_submission(report: dict[str, object]) -> object:
+def _excess_submission(output: RunnerOutput) -> object:
     log_entry({"kind": "submit", "token": "extra", "job": "job-9999", "pipeline_sha256": "",
                "source_sha256": "", "seeds": [], "env": []})  # fmt: skip
-    report["submissions"] = [  # type: ignore[assignment]
-        *report["submissions"],  # type: ignore[misc]
-        {"replica": 0, "reference": "job-9999", "state": "accepted"},
-    ]
-    return report
+    assert output.execution is not None
+    extra = Submission(replica=0, reference="job-9999", state="accepted")
+    return _facts(output, submissions=[*output.execution.submissions, extra])
 
 
-def _malformed(_report: dict[str, object]) -> object:
+def _malformed(_output: RunnerOutput) -> object:
     return {"outcome": "succeeded"}
 
 
-def _raises(_report: dict[str, object]) -> object:
+def _without_facts(output: RunnerOutput) -> object:
+    return output.model_copy(update={"execution": None})
+
+
+def _raises(_output: RunnerOutput) -> object:
     raise RuntimeError("credential-in-the-exception-text")
 
 
@@ -357,13 +367,14 @@ def _raises(_report: dict[str, object]) -> object:
         pytest.param(_no_submissions, {"uncertain"}, 1, id="no_receipt"),
         pytest.param(_excess_submission, {"failed", "uncertain"}, 2, id="excess_submissions"),
         pytest.param(_malformed, {"uncertain"}, 1, id="malformed_report"),
+        pytest.param(_without_facts, {"uncertain"}, 1, id="report_without_execution_facts"),
         pytest.param(_raises, {"uncertain"}, 1, id="raised_exception"),
     ],
 )
 def test_a_contradictory_or_unusable_report_never_succeeds_resubmits_or_loses_files(
     world: World,
     monkeypatch: pytest.MonkeyPatch,
-    change: Callable[[dict[str, object]], object],
+    change: Callable[[RunnerOutput], object],
     allowed: set[str],
     jobs: int,
 ) -> None:

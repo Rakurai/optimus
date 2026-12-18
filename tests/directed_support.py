@@ -183,9 +183,7 @@ class Cli:
 
 
 def grant_for(review: dict[str, object]) -> dict[str, object]:
-    """What an operator who reviewed ``review`` would authorize: exactly that, nothing wider.
-
-    The ``targets`` guard goes when every review carries ``targets``."""
+    """What an operator who reviewed ``review`` would authorize: exactly that, nothing wider."""
     scope = review["scope"]
     assert isinstance(scope, dict)
     inputs = review["inputs"]
@@ -199,12 +197,11 @@ def grant_for(review: dict[str, object]) -> dict[str, object]:
         "base_commit": base["commit"],
         "expected_head": review["project_head"],
         "allowed_paths": list(scope["allowed_paths"]),
+        "targets": review["targets"],
         "inputs": {item["slot"]: item["sha256"] for item in inputs},
         "resources": {"replicas": work["replicas"], "outputs": work["outputs"]},
         "budget": {"submissions": work["submissions"]},
     }
-    if "targets" in review:
-        grant["targets"] = review["targets"]
     return grant
 
 

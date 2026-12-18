@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from clo.models.domain import DomainContext, ExecutionFacts
+
 ConstraintStatus = Literal["passed", "failed", "unverified"]
 """A required constraint's verdict. Only ``passed`` satisfies it."""
 
@@ -119,6 +121,9 @@ class RunnerOutput(BaseModel):
     adapter is the only consumer; optimus core does not interpret values.
     Typing may strengthen once a second adapter exists and a real cross-adapter contract
     emerges."""
+    execution: ExecutionFacts | None = None
+    """The platform's typed account of a domain execution: outcome, actual settings, realized
+    seeds, submission receipts and output slots. ``None`` for a platform that reports none."""
 
 
 class ExecutionConfig(BaseModel):
@@ -141,6 +146,10 @@ class ExecutionConfig(BaseModel):
     - ``trace_dir`` is **worktree-scoped and intentionally ephemeral** (lives inside
       ``.clo-worktrees/<iter-id>/``). It is torn down with the worktree at iteration end.
 
+    ``domain`` is what the caller approved for a domain execution (selected base, approved
+    bindings, targets, planned settings and seed, prepared facts and work limits), ``None`` when
+    the caller approved none.
+
     ``env`` is what the recipient of this context receives: the values it declared, nothing another
     recipient declared. The runner's context and the evaluator's are separate copies.
 
@@ -155,4 +164,5 @@ class ExecutionConfig(BaseModel):
     attempt_id: str | None = None
     experiment_dir: Path | None = None
     output_dir: Path | None = None
+    domain: DomainContext | None = None
     env: dict[str, str] = Field(default_factory=dict)

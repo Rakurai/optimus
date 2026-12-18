@@ -41,6 +41,7 @@ def render_review(doc: DirectedReview) -> str:
         "",
         f"Protected files: {len(doc.protected)} outside the scope, each digest recorded",
         "Allowed paths: " + (", ".join(doc.scope.allowed_paths) or "(none)"),
+        "Targets: " + (", ".join(doc.targets) or "(none)"),
         "Inputs:",
         *(f"  {i.slot}: {i.path} sha256 {i.sha256}" for i in doc.inputs),
         "Settings:",
@@ -84,6 +85,10 @@ def render_iteration(doc: Iteration) -> str:
         "Seed: " + ", ".join(f"{k} {v}" for k, v in doc.seed.items()),
         f"Submissions: {len(attempt.submissions)}",
         *(f"  replica {s.replica}: {s.state} {s.reference or '(no reference)'}" for s in attempt.submissions),
+        "Realized seeds:",
+        *(f"  replica {s.replica} {s.location}: {s.value}" for s in attempt.seeds),
+        "Output slots:",
+        *(f"  {o.slot}: {o.file or '(no file)'}" for o in attempt.outputs),
         "Files:",
         *(f"  {f.path} sha256 {f.sha256 or '-'} {f.status}" for f in attempt.files),
     ]

@@ -1,10 +1,11 @@
 """Review one exact change on an older base, then authorize and run it once.
 
 ``prepared`` is the part both share: it re-creates the candidate from the base commit in
-temporary storage, asks the platform to validate and plan it, and identifies the candidate by
-content, so ``run`` can check that the candidate it executes is the one that was reviewed and
-granted. ``review`` assembles what an operator weighs. ``run`` re-derives the same review,
-checks it against the grant, retains the identities in Git and only then dispatches.
+temporary storage, asks the platform to prepare it, and identifies the candidate by content, so
+``run`` can check that the candidate it executes is the one that was reviewed and granted.
+``review`` assembles what an operator weighs. ``run`` re-derives the same review, checks it
+against the grant, retains the identities in Git and only then dispatches through the shared
+domain steps in :mod:`clo.core.domain`.
 
 A directed iteration lives on its own branch ``clo/directed/<iteration id>``, outside the
 search branches. Its tip holds ``iteration.json``; an earlier commit records the claim made
@@ -17,40 +18,34 @@ import hashlib
 import json
 import os
 import re
-import stat
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import NoReturn
 
 import pydantic
 
-from clo.adapters.base import DirectedExecutor, DirectedPlatform, PlatformAdapter
+from clo.adapters.base import DomainPlatform, ExecutablePlatform, PlatformAdapter, RequestEditor
 from clo.adapters.base_adapter import OutputClaimError, PlatformFailure, platform_call
-from clo.core import git_ops
+from clo.core import domain, git_ops
 from clo.core.plugin_context import PluginContext, PluginPaths
 from clo.core.secrets import SecretsError, check_declarations, policy_optimizer, runner_environment
 from clo.models.directed import (
     Attempt,
     BaseRevision,
-    Blocker,
     Difference,
     DirectedReview,
     FileChange,
-    FileEvidence,
     Grant,
-    InputIdentity,
     Iteration,
     IterationSummary,
-    PlatformExecution,
-    PlatformPlan,
     ProtectedFile,
-    Resources,
     Scope,
 )
+from clo.models.domain import Blocker, DomainContext, DomainPreparation
 from clo.models.evaluation import ExecutionConfig
-from clo.models.manifest import Manifest, SurfaceEntry
+from clo.models.manifest import Manifest
 
 AdapterLoader = Callable[[Manifest], PlatformAdapter]
 
@@ -72,7 +67,7 @@ class Candidate:
 
     directory: Path
     manifest: Manifest
-    platform: DirectedPlatform
+    platform: DomainPlatform
     base_commit: str
     base_digests: dict[str, str]
     changes: list[FileChange]
@@ -84,8 +79,7 @@ class Candidate:
 @dataclass(frozen=True)
 class Prepared:
     candidate: Candidate
-    problems: list[Blocker]
-    plan: PlatformPlan
+    preparation: DomainPreparation
 
 
 def _content_digest(path: Path) -> str | None:
@@ -120,32 +114,28 @@ def _describe(
     return changes, diff, _candidate_digest(base, changes)
 
 
-def _validation_blockers(platform: DirectedPlatform, directory: Path) -> list[Blocker]:
-    return [Blocker.model_validate(item) for item in platform.validate_candidate(directory)]
-
-
-def _plan(platform: DirectedPlatform, directory: Path) -> PlatformPlan:
-    return PlatformPlan.model_validate(platform.plan_execution(directory))
-
-
 @contextmanager
 def prepared(
     project: Path, base_rev: str, request: dict[str, object], load: AdapterLoader
 ) -> Iterator[Prepared]:
-    """Apply ``request`` to a fresh checkout of ``base_rev``, validate and plan the result.
+    """Apply ``request`` to a fresh checkout of ``base_rev`` and have the platform prepare it.
 
-    The candidate is described after the edit and again after the platform has validated and
-    planned it; a platform that altered the files while doing so is refused, so the content that
-    was checked is the content that is held. The checkout is removed on exit. The project's
-    checkout, refs and ignored files are untouched.
+    The platform sees a pristine second checkout of the base to name the effects of the change.
+    The candidate is described after the edit and again after the platform has prepared it; a
+    platform that altered the files while doing so is refused, so the content that was checked is
+    the content that is held. Both checkouts are removed on exit. The project's checkout, refs and
+    ignored files are untouched.
     """
     base = git_ops.resolve_commit(base_rev, cwd=project)
     if base is None:
         raise DirectedError("BASE_NOT_FOUND", f"No commit named '{base_rev}' in the project")
-    with git_ops.detached_worktree(project, base) as directory:
+    with (
+        git_ops.detached_worktree(project, base) as directory,
+        git_ops.detached_worktree(project, base) as pristine,
+    ):
         manifest = PluginContext.load_manifest_only(directory).manifest
         platform = load(manifest)
-        if not isinstance(platform, DirectedPlatform):
+        if not (isinstance(platform, DomainPlatform) and isinstance(platform, RequestEditor)):
             raise DirectedError(
                 "DIRECTED_UNSUPPORTED",
                 f"The platform of '{manifest.id}' does not offer directed execution",
@@ -153,10 +143,7 @@ def prepared(
         platform_call(PlatformFailure, "editor", platform.apply_request, request, directory)
         base_digests = git_ops.committed_file_digests(base, cwd=project)
         changes, diff, digest = _describe(base, base_digests, directory)
-        problems = platform_call(
-            PlatformFailure, "validator", _validation_blockers, platform, directory
-        )
-        plan = platform_call(PlatformFailure, "planner", _plan, platform, directory)
+        preparation = domain.prepare(platform, directory, pristine)
         if _describe(base, base_digests, directory)[2] != digest:
             raise DirectedError(
                 "CANDIDATE_ALTERED", "The platform changed the candidate while checking it"
@@ -171,45 +158,17 @@ def prepared(
             diff=diff,
             digest=digest,
         )
-        yield Prepared(candidate=candidate, problems=problems, plan=plan)
-
-
-def _allowed_paths(surface: list[SurfaceEntry]) -> list[str]:
-    return [e.path.rstrip("/") + "/" if e.directory else e.path for e in surface]
-
-
-def _in_scope(path: str, allowed: list[str]) -> bool:
-    return any(path.startswith(a) if a.endswith("/") else path == a for a in allowed)
-
-
-def _input_identities(
-    project: Path, declared: dict[str, str]
-) -> tuple[list[InputIdentity], list[Blocker]]:
-    root = project.resolve()
-    inputs: list[InputIdentity] = []
-    blockers: list[Blocker] = []
-    for slot, rel in sorted(declared.items()):
-        path = (root / rel).resolve()
-        if root not in path.parents:
-            message = f"Input '{slot}' ({rel}) is not inside the project"
-            blockers.append(Blocker(code="INPUT_OUTSIDE_PROJECT", message=message))
-        elif not path.is_file():
-            message = f"Input '{slot}' ({rel}) is missing"
-            blockers.append(Blocker(code="INPUT_MISSING", message=message))
-        else:
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            inputs.append(InputIdentity(slot=slot, path=rel, sha256=digest))
-    return inputs, blockers
+        yield Prepared(candidate=candidate, preparation=preparation)
 
 
 def _review_of(
     project: Path, head: str, requested_base: str, request: dict[str, object], prep: Prepared
 ) -> DirectedReview:
-    candidate, plan = prep.candidate, prep.plan
-    allowed = _allowed_paths(candidate.manifest.surface)
-    outside = [c.path for c in candidate.changes if not _in_scope(c.path, allowed)]
-    inputs, input_blockers = _input_identities(project, plan.inputs)
-    blockers = [*prep.problems]
+    candidate, preparation = prep.candidate, prep.preparation
+    allowed = domain.allowed_paths(candidate.manifest.surface)
+    outside = domain.outside_scope([c.path for c in candidate.changes], allowed)
+    inputs, input_blockers = domain.input_identities(project, preparation.inputs)
+    blockers: list[Blocker] = []
     if outside:
         blockers.append(
             Blocker(
@@ -220,7 +179,7 @@ def _review_of(
         )
     if not candidate.changes:
         blockers.append(Blocker(code="NO_CHANGE", message="The request changes nothing"))
-    blockers.extend([*input_blockers, *plan.blockers])
+    blockers.extend([*input_blockers, *preparation.blockers])
     return DirectedReview(
         base=BaseRevision(requested=requested_base, commit=candidate.base_commit),
         project_head=head,
@@ -229,14 +188,15 @@ def _review_of(
         protected=[
             ProtectedFile(path=path, sha256=digest)
             for path, digest in sorted(candidate.base_digests.items())
-            if not _in_scope(path, allowed)
+            if not domain.in_scope(path, allowed)
         ],
         inputs=inputs,
-        settings=plan.settings,
-        seed=plan.seed,
+        settings=preparation.settings,
+        seed=preparation.seed,
         scope=Scope(allowed_paths=allowed),
+        targets=preparation.targets,
         blockers=blockers,
-        expected_work=plan.expected_work,
+        expected_work=preparation.expected_work,
         candidate_digest=candidate.digest,
     )
 
@@ -319,30 +279,13 @@ def discover(project: Path) -> list[IterationSummary]:
     return summaries
 
 
-def _media_status(project: Path, evidence: FileEvidence) -> FileEvidence:
-    """``evidence`` against the file as it is now, never following a link or leaving the project.
-
-    A path with a link anywhere along it, or that is not a regular file, is not the recorded
-    file and reads as changed without being opened. A path that is absent or lies outside the
-    project reads as missing.
-    """
-    if evidence.sha256 is None:
-        return evidence
-    rel = PurePosixPath(evidence.path)
-    if rel.is_absolute() or ".." in rel.parts:
-        return evidence.model_copy(update={"status": "missing"})
-    current = project
-    mode = 0
-    for part in rel.parts:
-        current = current / part
-        try:
-            mode = os.lstat(current).st_mode
-        except (FileNotFoundError, NotADirectoryError):
-            return evidence.model_copy(update={"status": "missing"})
-        if stat.S_ISLNK(mode):
-            return evidence.model_copy(update={"status": "changed"})
-    status = "verified" if stat.S_ISREG(mode) and _file_sha256(current) == evidence.sha256 else "changed"
-    return evidence.model_copy(update={"status": status})
+def _rechecked(project: Path, record: Iteration) -> Iteration:
+    """``record`` with each retained file checked against its recorded digest as it is now."""
+    attempts = [
+        a.model_copy(update={"files": [domain.media_status(project, f) for f in a.files]})
+        for a in record.attempts
+    ]
+    return record.model_copy(update={"attempts": attempts})
 
 
 def reopen(project: Path, iteration_id: str) -> Iteration:
@@ -354,11 +297,7 @@ def reopen(project: Path, iteration_id: str) -> Iteration:
     record = load_iteration(project, iteration_id)
     if record is None:
         raise DirectedError("ITERATION_NOT_FOUND", f"No retained iteration '{iteration_id}'")
-    attempts = [
-        a.model_copy(update={"files": [_media_status(project, f) for f in a.files]})
-        for a in record.attempts
-    ]
-    return record.model_copy(update={"attempts": attempts})
+    return _rechecked(project, record)
 
 
 def _retain(project: Path, record: Iteration, tip: str | None) -> str:
@@ -392,14 +331,15 @@ def _request_digest(review_doc: dict[str, object], grant_doc: dict[str, object])
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def _replay(existing: Iteration, operation_id: str, digest: str) -> Iteration:
+def _replay(project: Path, existing: Iteration, operation_id: str, digest: str) -> Iteration:
+    """The retained iteration for an identical request, its media checked as it is now."""
     if existing.operation_id != operation_id or existing.request_digest != digest:
         raise DirectedError(
             "OPERATION_REUSED",
             f"Operation '{operation_id}' already holds a different request; "
             "review again and authorize it under a new operation id",
         )
-    return existing
+    return _rechecked(project, existing)
 
 
 def _check_starting_point(project: Path, review_doc: DirectedReview, grant: Grant) -> None:
@@ -426,15 +366,12 @@ def _check_starting_point(project: Path, review_doc: DirectedReview, grant: Gran
         )
 
 
-def _changed_inputs(live: list[InputIdentity], granted: dict[str, str]) -> list[str]:
-    now = {i.slot: i.sha256 for i in live}
-    return sorted(slot for slot in now.keys() | granted.keys() if now.get(slot) != granted.get(slot))
-
-
 def _authorize(grant: Grant, review_doc: dict[str, object], now: DirectedReview) -> None:
     """Refuse unless the review re-derived from the request is exactly what ``grant`` allows.
 
     ``now`` comes from the platform and the project as they are, never from the supplied review.
+    The files, targets, inputs and work are each compared with the grant before any blocker the
+    platform reported is read, so the platform's own opinion of the candidate decides none of them.
     """
     if now.base.commit != grant.base_commit:
         raise DirectedError("BASE_CHANGED", "The request does not start from the granted base")
@@ -442,24 +379,28 @@ def _authorize(grant: Grant, review_doc: dict[str, object], now: DirectedReview)
         raise DirectedError(
             "CANDIDATE_CHANGED", "The request no longer produces the candidate that was granted"
         )
-    widened = [p for p in grant.allowed_paths if not _in_scope(p, now.scope.allowed_paths)]
+    widened = domain.outside_scope(grant.allowed_paths, now.scope.allowed_paths)
     if widened:
         raise DirectedError(
             "SCOPE_WIDENED",
             "The grant allows paths the plugin's scope does not: " + ", ".join(widened),
         )
-    outside = [f.path for f in now.difference.files if not _in_scope(f.path, grant.allowed_paths)]
+    outside = domain.outside_scope([f.path for f in now.difference.files], grant.allowed_paths)
     if outside:
         raise DirectedError(
             "OUT_OF_SCOPE", "The candidate changes files the grant does not allow: " + ", ".join(outside)
         )
-    changed = _changed_inputs(now.inputs, grant.inputs)
+    ungranted = domain.ungranted_targets(now.targets, grant.targets)
+    if ungranted:
+        raise DirectedError(
+            "TARGET_NOT_GRANTED",
+            "The candidate affects targets the grant does not allow: " + ", ".join(ungranted),
+        )
+    changed = domain.changed_inputs(now.inputs, grant.inputs)
     if changed:
         raise DirectedError("INPUTS_CHANGED", "Inputs differ from the grant: " + ", ".join(changed))
     work = now.expected_work
-    if grant.resources != Resources(replicas=work.replicas, outputs=work.outputs) or (
-        grant.budget.submissions != work.submissions
-    ):
+    if grant.work != work:
         raise DirectedError(
             "RESOURCES_MISMATCH",
             f"The grant allows {grant.budget.submissions} submission(s), "
@@ -478,50 +419,10 @@ def _drift(project: Path, grant: Grant, declared_inputs: dict[str, str]) -> str 
     head = git_ops.get_head_sha(cwd=project)
     if head != grant.expected_head:
         return f"The project head moved to {head} after authorization"
-    changed = _changed_inputs(_input_identities(project, declared_inputs)[0], grant.inputs)
+    changed = domain.changed_inputs(domain.input_identities(project, declared_inputs)[0], grant.inputs)
     if changed:
         return "Inputs changed after authorization: " + ", ".join(changed)
     return None
-
-
-def _file_sha256(path: Path) -> str:
-    with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
-
-
-def _retained_files(
-    project: Path, leaf: Path, reported: list[str]
-) -> tuple[list[FileEvidence], int]:
-    """Every file in the attempt's output leaf plus every reported one, digested as found now.
-
-    Returns the evidence and how many reported paths lie outside the leaf. Those are not
-    followed: only what the attempt itself claimed can be retained for it.
-    """
-    root = project.resolve()
-    inside = leaf.resolve()
-    paths = {
-        p.relative_to(root).as_posix()
-        for p in (inside.rglob("*") if inside.is_dir() else [])
-        if p.is_file() and not p.is_symlink()
-    }
-    outside = 0
-    for rel in reported:
-        target = (root / rel).resolve()
-        if inside in target.parents:
-            paths.add(target.relative_to(root).as_posix())
-        else:
-            outside += 1
-    evidence: list[FileEvidence] = []
-    for rel in sorted(paths):
-        present = (root / rel).is_file()
-        evidence.append(
-            FileEvidence(
-                path=rel,
-                sha256=_file_sha256(root / rel) if present else None,
-                status="verified" if present else "missing",
-            )
-        )
-    return evidence, outside
 
 
 _PENDING = (
@@ -547,10 +448,16 @@ def _refuse_claimed(project: Path, claim: Iteration, tip: str, leaf: Path) -> No
 
 
 def _dispatch(
-    project: Path, executor: DirectedExecutor, prep: Prepared, claim: Iteration, tip: str, env: dict[str, str]
+    project: Path,
+    platform: ExecutablePlatform,
+    prep: Prepared,
+    now: DirectedReview,
+    claim: Iteration,
+    tip: str,
+    env: dict[str, str],
 ) -> Iteration:
     attempt = claim.attempts[-1]
-    drift = _drift(project, claim.grant, prep.plan.inputs)
+    drift = _drift(project, claim.grant, prep.preparation.inputs)
     if drift:
         refused = attempt.model_copy(update={"outcome": "not_submitted", "detail": drift})
         _retain(project, claim.model_copy(update={"attempts": [refused]}), tip)
@@ -560,7 +467,8 @@ def _dispatch(
     leaf = project / "clo" / "output" / claim.iteration_id / attempt.attempt_id
     if os.path.lexists(leaf):
         _refuse_claimed(project, claim, tip, leaf)
-    paths = PluginPaths.from_root(prep.candidate.directory)
+    candidate = prep.candidate
+    paths = PluginPaths.from_root(candidate.directory)
     config = ExecutionConfig(
         policy_path=paths.policy,
         trace_dir=paths.trace_dir,
@@ -572,42 +480,34 @@ def _dispatch(
         output_dir=leaf,
         env=env,
     )
-    result: PlatformExecution | None = None
-    reason = ""
+    context = DomainContext(
+        base_commit=candidate.base_commit,
+        candidate_digest=candidate.digest,
+        inputs=now.inputs,
+        targets=now.targets,
+        settings=now.settings,
+        seed=now.seed,
+        facts=prep.preparation.facts,
+        limits=claim.grant.work,
+    )
     try:
-        report = platform_call(
-            PlatformFailure, "executor", executor.execute, prep.candidate.directory, project, config
+        executed = domain.execute(
+            project, leaf, platform, candidate.directory, candidate.manifest, config, context
         )
-        result = PlatformExecution.model_validate(report)
-    except PlatformFailure as exc:
-        reason = exc.message
     except OutputClaimError:
         _refuse_claimed(project, claim, tip, leaf)
-    except pydantic.ValidationError:
-        reason = "its report was not a valid execution result"
-    files, outside = _retained_files(project, leaf, result.files if result else [])
-    if result is None:
-        final = attempt.model_copy(
-            update={
-                "files": files,
-                "detail": f"The platform did not report a result ({reason}). "
-                "The submission may have been accepted, so Optimus will not resubmit it.",
-            }
-        )
-        done = claim.model_copy(update={"attempts": [final]})
-    else:
-        final = Attempt(
-            attempt_id=attempt.attempt_id,
-            outcome="failed" if outside else result.outcome,
-            submissions=result.submissions,
-            files=files,
-            detail=f"The platform reported {outside} file(s) outside its output location"
-            if outside
-            else None,
-        )
-        done = claim.model_copy(
-            update={"settings": result.settings, "seed": result.seed, "attempts": [final]}
-        )
+    facts = executed.facts
+    final = Attempt(
+        attempt_id=attempt.attempt_id,
+        outcome=executed.outcome,
+        submissions=facts.submissions if facts else [],
+        seeds=facts.seeds if facts else [],
+        outputs=facts.outputs if facts else [],
+        files=executed.files,
+        detail=executed.detail,
+    )
+    actual = {"settings": facts.settings, "seed": facts.seed} if facts else {}
+    done = claim.model_copy(update={"attempts": [final], **actual})
     _retain(project, done, tip)
     return done
 
@@ -625,8 +525,8 @@ def run(
     only claims to check. Operation, iteration and attempt identities are committed to the
     iteration branch before the platform is called, so a process that dies after submitting
     leaves a record that reads as uncertain and is never resubmitted. Repeating the identical
-    request returns the retained iteration without touching the platform or the repository;
-    a different one under the same operation id is refused.
+    request returns the retained iteration, its files checked as they are now, without touching
+    the platform or the repository; a different one under the same operation id is refused.
     """
     if not _OPERATION_ID.fullmatch(operation_id):
         raise DirectedError(
@@ -639,11 +539,11 @@ def run(
     digest = _request_digest(review_doc, grant_doc)
     existing = load_iteration(project, iteration_id)
     if existing is not None:
-        return _replay(existing, operation_id, digest)
+        return _replay(project, existing, operation_id, digest)
     _check_starting_point(project, reviewed, grant)
     with prepared(project, reviewed.base.commit, reviewed.request, load) as prep:
-        executor = prep.candidate.platform
-        if not isinstance(executor, DirectedExecutor):
+        platform = prep.candidate.platform
+        if not isinstance(platform, ExecutablePlatform):
             raise DirectedError(
                 "DIRECTED_UNSUPPORTED",
                 f"The platform of '{prep.candidate.manifest.id}' cannot execute a directed change",
@@ -672,6 +572,8 @@ def run(
                     attempt_id=f"{iteration_id}-attempt-001",
                     outcome="uncertain",
                     submissions=[],
+                    seeds=[],
+                    outputs=[],
                     files=[],
                     detail=_PENDING,
                 )
@@ -683,5 +585,5 @@ def run(
             raced = load_iteration(project, iteration_id)
             if raced is None:
                 raise
-            return _replay(raced, operation_id, digest)
-        return _dispatch(project, executor, prep, claim, tip, env)
+            return _replay(project, raced, operation_id, digest)
+        return _dispatch(project, platform, prep, now, claim, tip, env)
