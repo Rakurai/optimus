@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import ConfigDict, computed_field
+from pydantic import ConfigDict, computed_field, model_validator
 
 from clo.models.domain import (
     Blocker,
@@ -63,6 +63,14 @@ class DirectedReview(DomainDocument):
     blockers: list[Blocker]
     expected_work: Work
     candidate_digest: str
+    unchanged: bool = False
+    """The operator chose to run the base as it is: no request was made and none was edited in."""
+
+    @model_validator(mode="after")
+    def _unchanged_has_no_request(self) -> DirectedReview:
+        if self.unchanged and self.request:
+            raise ValueError("an unchanged review carries no request")
+        return self
 
 
 class _Strict(DomainDocument):

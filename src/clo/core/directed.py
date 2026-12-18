@@ -83,6 +83,8 @@ class Prepared:
     preparation: DomainPreparation
     declined: bool
     """The editor refused the request, so no preparation was asked for and nothing is unchanged by choice."""
+    unchanged: bool
+    """The base runs as it is by the operator's choice, so an empty difference is not a no-op edit."""
 
 
 def _content_digest(path: Path) -> str | None:
@@ -136,9 +138,16 @@ def _refused(blockers: list[Blocker]) -> DomainPreparation:
 
 @contextmanager
 def prepared(
-    project: Path, base_rev: str, request: dict[str, object], load: AdapterLoader
+    project: Path,
+    base_rev: str,
+    request: dict[str, object],
+    load: AdapterLoader,
+    *,
+    unchanged: bool = False,
 ) -> Iterator[Prepared]:
     """Apply ``request`` to a fresh checkout of ``base_rev`` and have the platform prepare it.
+
+    With ``unchanged`` nothing is applied, so the platform needs no editor.
 
     The platform names the effects of the change by reading the base commit with Git through the
     one checkout. The candidate is described after the edit and again after the platform has
@@ -155,12 +164,18 @@ def prepared(
         manifest = PluginContext.load_manifest_only(directory).manifest
         check_declarations(manifest, policy_optimizer(PluginPaths.from_root(directory).policy))
         platform = load(manifest)
-        if not (isinstance(platform, DomainPlatform) and isinstance(platform, RequestEditor)):
+        if not isinstance(platform, DomainPlatform) or not (
+            unchanged or isinstance(platform, RequestEditor)
+        ):
             raise DirectedError(
                 "DIRECTED_UNSUPPORTED",
                 f"The platform of '{manifest.id}' does not offer directed execution",
             )
-        refusals = platform_call(PlatformFailure, "editor", _edit, platform, request, directory)
+        refusals = (
+            []
+            if unchanged or not isinstance(platform, RequestEditor)
+            else platform_call(PlatformFailure, "editor", _edit, platform, request, directory)
+        )
         base_digests = git_ops.committed_file_digests(base, cwd=project)
         changes, diff, digest = _describe(base, base_digests, directory)
         if refusals:
@@ -182,7 +197,12 @@ def prepared(
             diff=diff,
             digest=digest,
         )
-        yield Prepared(candidate=candidate, preparation=preparation, declined=bool(refusals))
+        yield Prepared(
+            candidate=candidate,
+            preparation=preparation,
+            declined=bool(refusals),
+            unchanged=unchanged,
+        )
 
 
 def _review_of(
@@ -201,7 +221,7 @@ def _review_of(
                 + ", ".join(outside),
             )
         )
-    if not candidate.changes and not prep.declined:
+    if not candidate.changes and not prep.declined and not prep.unchanged:
         blockers.append(Blocker(code="NO_CHANGE", message="The request changes nothing"))
     blockers.extend([*input_blockers, *preparation.blockers])
     return DirectedReview(
@@ -222,19 +242,26 @@ def _review_of(
         blockers=blockers,
         expected_work=preparation.expected_work,
         candidate_digest=candidate.digest,
+        unchanged=prep.unchanged,
     )
 
 
 def review(
-    project: Path, base_rev: str, request: dict[str, object], load: AdapterLoader
+    project: Path,
+    base_rev: str,
+    request: dict[str, object],
+    load: AdapterLoader,
+    *,
+    unchanged: bool = False,
 ) -> DirectedReview:
     """Describe the exact change ``request`` makes on ``base_rev`` and what executing it would do.
 
     Nothing is submitted and nothing in the project changes. Every problem found is a blocker in
-    the result; only an unusable base, manifest or platform is an error.
+    the result; only an unusable base, manifest or platform is an error. With ``unchanged`` the
+    operator deliberately runs the base as it is: ``request`` is empty and no edit is made.
     """
     head = git_ops.get_head_sha(cwd=project)
-    with prepared(project, base_rev, request, load) as prep:
+    with prepared(project, base_rev, request, load, unchanged=unchanged) as prep:
         return _review_of(project, head, base_rev, request, prep)
 
 
@@ -565,7 +592,9 @@ def run(
     if existing is not None:
         return _replay(project, existing, operation_id, digest)
     _check_starting_point(project, reviewed, grant)
-    with prepared(project, reviewed.base.commit, reviewed.request, load) as prep:
+    with prepared(
+        project, reviewed.base.commit, reviewed.request, load, unchanged=reviewed.unchanged
+    ) as prep:
         platform = prep.candidate.platform
         if not isinstance(platform, ExecutablePlatform):
             raise DirectedError(

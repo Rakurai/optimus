@@ -32,7 +32,9 @@ def render_review(doc: DirectedReview) -> str:
     lines = [
         f"Base: {doc.base.commit} (requested '{doc.base.requested}')",
         f"Project head: {doc.project_head}",
-        f"Request: {json.dumps(doc.request, sort_keys=True)}",
+        "Request: none; BASE runs unchanged"
+        if doc.unchanged
+        else f"Request: {json.dumps(doc.request, sort_keys=True)}",
         "",
         f"Actual change ({len(doc.difference.files)} file(s)):",
         *(f"  {f.change} {f.path}" for f in doc.difference.files),
@@ -110,22 +112,32 @@ def _read_object(path: str, what: str) -> dict[str, object]:
 @direct_app.command("review")
 def review_cmd(
     base: Annotated[str, typer.Option("--base", help="Commit to start from, however old")],
-    request: Annotated[str, typer.Option("--request", help="JSON file describing the change")],
+    request: Annotated[
+        str | None, typer.Option("--request", help="JSON file describing the change")
+    ] = None,
+    unchanged: Annotated[
+        bool, typer.Option("--unchanged", help="Review BASE as it is, with no edit")
+    ] = False,
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
 ) -> None:
     """Show the exact change a request makes on BASE and what executing it would do.
 
-    Nothing is submitted, and the checkout, refs and ignored files stay as they are.
+    With --unchanged nothing is edited, so the review shows no difference and the settings and
+    inputs BASE would run with. Nothing is submitted, and the checkout, refs and ignored files
+    stay as they are.
     """
     project = Path(get_plugin_dir(plugin_dir))
+    if (request is not None) == unchanged:
+        output_error("REQUEST_INVALID", "Give either --request or --unchanged", output)
+        return
     try:
-        document = _read_object(request, "request")
+        document = {} if request is None else _read_object(request, "request")
     except ValueError as e:
         output_error("REQUEST_INVALID", str(e), output)
         return
     try:
-        result = review(project, base, document, load_adapter)
+        result = review(project, base, document, load_adapter, unchanged=unchanged)
     except (PluginError, DirectedError, PlatformFailure) as e:
         output_error(e.code, e.message, output)
         return
