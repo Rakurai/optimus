@@ -22,6 +22,7 @@ from clo.core.experiment_history import (
     derive_baseline,
     derive_best_experiment,
     derive_comparison,
+    derive_experiment_log,
     derive_stall_count,
 )
 from clo.core.git_ops import (
@@ -622,11 +623,13 @@ async def _optimize_async(config: RunConfig) -> RunResult:
 
 
 def derive_run_state(branch: str, policy: Policy, *, cwd: Path) -> RunState:
-    history = get_experiment_log(branch, cwd=cwd)
+    raw = get_raw_experiment_commits(branch, cwd=cwd)
+    history = derive_experiment_log(raw)
+    baseline = derive_baseline(raw)
     best = derive_best_experiment(history, policy)
     stall = derive_stall_count(history, policy)
 
-    run_id = history[0].run_id if history else ""
+    run_id = baseline.run_id if baseline else history[0].run_id if history else ""
     committed = sum(1 for r in history if r.outcome != "abandoned")
     remaining = (
         policy.stop_conditions.max_iterations - committed

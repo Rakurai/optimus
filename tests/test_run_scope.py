@@ -23,8 +23,8 @@ from clo.core.git_ops import (
     get_experiment_log,
     get_raw_experiment_commits,
 )
-from clo.models.experiment import RunStatus
 from clo.core.run_loop import RunResult
+from clo.models.experiment import RunStatus
 from tests.git_record_support import (
     BASELINE_SCORE,
     SEVEN_STEPS_SCORE,
@@ -92,8 +92,14 @@ def _child_checkout(tmp_path: Path, checkout: Checkout) -> Child:
     )
 
 
-def _child_run(child: Child, script_steps: dict[str, list] | None = None) -> RunResult:  # type: ignore[type-arg]
-    return run_optimization(child.plugin, CHILD, script_steps or {"exp-001": [steps(5)]})
+def _child_run(child: Child) -> RunResult:
+    return run_optimization(child.plugin, CHILD, {"exp-001": [steps(5)]})
+
+
+def _finished_child(tmp_path: Path, checkout: Checkout = _detached) -> Child:
+    child = _child_checkout(tmp_path, checkout)
+    _child_run(child)
+    return child
 
 
 def _json(plugin: Plugin, command: str, *args: str, cwd: Path | None = None) -> object:
@@ -140,9 +146,7 @@ class TestAChildOfAMeasuredCheckoutRunsItsOwnIteration:
     def test_the_branch_starts_at_its_own_baseline_on_the_starting_content(
         self, tmp_path: Path, checkout: Checkout
     ) -> None:
-        child = _child_checkout(tmp_path, checkout)
-
-        _child_run(child)
+        child = _finished_child(tmp_path, checkout)
 
         repo = child.plugin.repo
         baseline = git("rev-parse", f"{CHILD_BRANCH}~1", cwd=repo)
@@ -163,8 +167,7 @@ class TestAChildOfAMeasuredCheckoutRunsItsOwnIteration:
     def test_every_reader_reports_the_childs_own_run(
         self, tmp_path: Path, checkout: Checkout
     ) -> None:
-        child = _child_checkout(tmp_path, checkout)
-        _child_run(child)
+        child = _finished_child(tmp_path, checkout)
         plugin = child.plugin
         child_tip = git("rev-parse", CHILD_BRANCH, cwd=plugin.repo)
         child_baseline = git("rev-parse", f"{CHILD_BRANCH}~1", cwd=plugin.repo)
@@ -240,6 +243,7 @@ class TestAChildWithOnlyABaselineHasNothingMeasured:
         assert baseline["commit_sha"] == git("rev-parse", CHILD_BRANCH, cwd=plugin.repo)
         state = _json(plugin, "status")
         assert isinstance(state, dict)
+        assert state["run_id"] == CHILD
         assert state["total_experiments"] == 0
         assert state["best_experiment"] is None
 
@@ -274,8 +278,7 @@ class TestAChildWithOnlyABaselineHasNothingMeasured:
     def test_a_second_continuation_of_a_finished_child_runs_nothing_more(
         self, tmp_path: Path
     ) -> None:
-        child = _child_checkout(tmp_path, _detached)
-        _child_run(child)
+        child = _finished_child(tmp_path)
         evaluations = len(child.plugin.evaluated_dirs())
 
         again = _child_run(child)
@@ -287,8 +290,7 @@ class TestAChildWithOnlyABaselineHasNothingMeasured:
 
 class TestARunReadFromAFreshCloneIsScopedToo:
     def test_remote_only_refs_report_each_runs_own_records(self, tmp_path: Path) -> None:
-        child = _child_checkout(tmp_path, _detached)
-        _child_run(child)
+        child = _finished_child(tmp_path)
         clone = fresh_clone(child.plugin, tmp_path / "scratch")
 
         history = _json(child.plugin, "history", "--run", CHILD, cwd=clone)
@@ -307,8 +309,7 @@ class TestARunReadFromAFreshCloneIsScopedToo:
     def test_a_clone_cut_inside_the_run_keeps_what_it_can_read_and_no_inherited_record(
         self, tmp_path: Path
     ) -> None:
-        child = _child_checkout(tmp_path, _detached)
-        _child_run(child)
+        child = _finished_child(tmp_path)
         scratch = tmp_path / "shallow"
         scratch.mkdir()
         shallow = scratch / "clone"
@@ -369,7 +370,8 @@ class TestOtherRunsMarkersMetricsAndBudgetsAreNotInherited:
         assert [(r.run_id, r.experiment_id, r.outcome) for r in records] == [
             ("run-c", "exp-001", "measured")
         ]
-        assert [(r.run_id, r.experiment_id, r.outcome) for r in get_experiment_log(parent, cwd=git_repo)] == [
+        parent_records = get_experiment_log(parent, cwd=git_repo)
+        assert [(r.run_id, r.experiment_id, r.outcome) for r in parent_records] == [
             ("run-p", "exp-001", "measured"),
             ("run-p", "exp-002", "abandoned"),
         ]
