@@ -263,14 +263,35 @@ def load_iteration(project: Path, iteration_id: str) -> Iteration | None:
     if not _ITERATION_ID.fullmatch(iteration_id):
         return None
     raw = git_ops.read_record(_branch(iteration_id), _RECORD, cwd=project)
-    if raw is None:
-        return None
+    return None if raw is None else _parsed(iteration_id, raw)
+
+
+def _parsed(iteration_id: str, raw: bytes) -> Iteration:
     try:
         return Iteration.model_validate_json(raw)
     except pydantic.ValidationError:
         raise DirectedError(
             "RECORD_INVALID", f"The retained record of {iteration_id} is not a valid iteration"
         ) from None
+
+
+def load_local_iteration(project: Path, iteration_id: str) -> tuple[Iteration, str] | None:
+    """The iteration on its local branch with the tip it was read at, or ``None`` without one.
+
+    The tip is resolved once and the record is read from that commit, so a caller that retains
+    against the tip is retaining against the record it holds.
+    """
+    if not _ITERATION_ID.fullmatch(iteration_id):
+        return None
+    tip = git_ops.resolve_commit(f"refs/heads/{_branch(iteration_id)}", cwd=project)
+    if tip is None:
+        return None
+    raw = git_ops.read_committed_file(tip, _RECORD, cwd=project)
+    if raw is None:
+        raise DirectedError(
+            "RECORD_INVALID", f"The retained record of {iteration_id} is not a valid iteration"
+        )
+    return _parsed(iteration_id, raw), tip
 
 
 def _recorded_ids(project: Path) -> list[str]:

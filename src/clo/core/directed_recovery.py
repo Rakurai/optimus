@@ -24,6 +24,7 @@ from clo.core.directed import (
     _rechecked,
     _retain,
     load_iteration,
+    load_local_iteration,
 )
 from clo.core.plugin_context import PluginPaths
 from clo.core.secrets import (
@@ -114,6 +115,13 @@ def _concluded(pending: Attempt, executed: domain.Executed, conflict: str | None
     )
 
 
+def _current(project: Path, iteration_id: str) -> Iteration:
+    record = load_iteration(project, iteration_id)
+    if record is None:
+        raise DirectedError("ITERATION_NOT_FOUND", f"No retained iteration '{iteration_id}'")
+    return record
+
+
 def recover(project: Path, iteration_id: str, load: AdapterLoader) -> Iteration:
     """Resolve the pending attempt of ``iteration_id`` from the platform's own record of its job.
 
@@ -126,15 +134,16 @@ def recover(project: Path, iteration_id: str, load: AdapterLoader) -> Iteration:
     job the command refuses and the record is unchanged; a journal without an acknowledgement is
     retained as still uncertain.
     """
-    record = load_iteration(project, iteration_id)
+    local = load_local_iteration(project, iteration_id)
+    record = local[0] if local else load_iteration(project, iteration_id)
     if record is None:
         raise DirectedError("ITERATION_NOT_FOUND", f"No retained iteration '{iteration_id}'")
     pending = record.attempts[-1]
     if pending.outcome != "uncertain":
         return _rechecked(project, record)
-    tip = git_ops.resolve_commit(f"refs/heads/{_branch(iteration_id)}", cwd=project)
-    if tip is None:
+    if local is None:
         raise _refused(f"{iteration_id} is not retained on a local branch")
+    tip = local[1]
     leaf = _own_leaf(project, iteration_id, pending.attempt_id)
     manifest = _original_manifest(project, record)
     platform = load(manifest)
@@ -168,6 +177,8 @@ def recover(project: Path, iteration_id: str, load: AdapterLoader) -> Iteration:
         facts={},
         limits=record.grant.work,
     )
+    if git_ops.resolve_commit(f"refs/heads/{_branch(iteration_id)}", cwd=project) != tip:
+        return _rechecked(project, _current(project, iteration_id))
     try:
         executed = domain.recover(project, leaf, platform, manifest, config, context)
     except PlatformFailure as exc:
@@ -182,8 +193,8 @@ def recover(project: Path, iteration_id: str, load: AdapterLoader) -> Iteration:
     try:
         _retain(project, done, tip)
     except git_ops.RecordConflictError:
-        raced = load_iteration(project, iteration_id)
-        if raced is None or raced.attempts[-1].outcome == "uncertain":
+        raced = _current(project, iteration_id)
+        if raced.attempts[-1].outcome == "uncertain":
             raise
         return _rechecked(project, raced)
     return done
