@@ -32,13 +32,13 @@ Verified a failed SDK disconnect, typed abort reasons, halt and interrupt recove
 
 ## 5. Verify the supported authoring route
 
-**[#135](https://github.com/Rakurai/optimus/issues/135) · In progress · Agreement §§2, 6–7**
+**[#135](https://github.com/Rakurai/optimus/issues/135) · Integrated by [#144](https://github.com/Rakurai/optimus/pull/144) · Agreement §§2, 6–7**
 
-Check the current generator and invoice example against the installed CLI. Reuse the checks from #111 where still applicable. Verify that active controls and examples match runtime behavior. Account for remaining mechanisms and tests by the current caller and the specific defect each prevents. Reconcile the durable docs when implementation settles.
+[Installed authoring checks](https://github.com/Rakurai/optimus/issues/141) verified both generated and invoice examples, real zero scores, broken children, invalid layouts and existing-file protection. The author guide distinguishes a measured example from a plugin whose editable surface can change its score.
 
 ## 6. Verify the installed release
 
-**Depends on 1–5 · Agreement §7**
+**[#145](https://github.com/Rakurai/optimus/issues/145) · In progress · Agreement §7**
 
 **Optimus owns this gate.** Install the distribution in clean supported Python 3.12 and 3.13 environments. Verify executable, package origin, revision and resolved adapter class with a stale-install negative control. Exercise the built-in path, explicit class and installed entry point. Run the realistic offline reference and current-format cases through the CLI, including scaffold checks, standalone evaluation, a repaired SDK experiment, fresh clone and restart. With the installed reference platform, run standalone evaluation without an analyst or optimizer settings. Confirm success with unjudged media, an accessible file and no score. Break the evaluator and require a nonzero error. Give optimization the same unscored output with a required objective and verify it cannot become a measurement. No sibling checkout, new consumer pin, live service or external model is needed.
 
