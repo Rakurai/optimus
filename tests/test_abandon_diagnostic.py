@@ -150,6 +150,16 @@ class TestAnAbandonedMarkerReleasesNothingOfTheEditOrTheTranscript:
             assert secret not in released
         assert marker.outcome == "abandoned"
 
+    def test_the_marker_is_the_one_new_commit_and_holds_no_file_change(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        plugin, branch = _run(tmp_path, SCENARIOS[name])
+
+        _, baseline, marker = branch_commits(plugin, branch)
+
+        assert git("diff", "--name-only", baseline, marker, cwd=plugin.repo) == ""
+        assert [r.commit_sha for r in get_experiment_log(branch, cwd=plugin.repo)] == [marker]
+
     def test_the_run_result_records_no_content_either(self, tmp_path: Path, name: str) -> None:
         scenario = SCENARIOS[name]
         plugin = seed_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
