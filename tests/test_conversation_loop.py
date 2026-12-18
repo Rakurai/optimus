@@ -188,7 +188,7 @@ class TestTheCheckStageSendsObjectionsBackInTheSameConversation:
 
     def _abandoning_run(self, tmp_path: Path, cap: int) -> tuple[Plugin, ScriptedRun, Result]:
         plugin = seed_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
-        append_policy(plugin, f"  proposer_check_retry_cap: {cap}\n")
+        append_policy(plugin, f"  check_retry_cap: {cap}\n")
         with scripted_run(plugin, {"exp-001": [self.STRAY]}) as run:
             done = optimize_cli(plugin, "--run-id", "run-cap", "--output", "json")
         return plugin, run, done
@@ -203,7 +203,7 @@ class TestTheCheckStageSendsObjectionsBackInTheSameConversation:
 
         (record,) = get_experiment_log(experiment_branch("run-cap"), cwd=plugin.repo)
         assert record.outcome == "abandoned"
-        assert record.abandon_reason == "proposer_check_burnout"
+        assert record.abandon_reason == "check_burnout"
         assert record.abandon_attempts == attempts
         assert run.kinds("exp-001") == ["opening", *["check"] * (attempts - 1)]
 

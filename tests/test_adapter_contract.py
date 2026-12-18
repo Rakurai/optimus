@@ -8,7 +8,7 @@ from pathlib import Path
 from clo.adapters.base import PlatformAdapter
 from clo.adapters.base_adapter import BasePlatformAdapter
 from clo.models import CheckContext, Manifest, Policy
-from clo.models.conversation import ProposerCheckObjection
+from clo.models.conversation import CheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 
 
@@ -19,8 +19,8 @@ class _ContractOnly:
     def prompt_fragment(self) -> str:
         return "guidance"
 
-    def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
-        return [ProposerCheckObjection(severity="high", message=f"{context.attempt}:{diff}")]
+    def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
+        return [CheckObjection(severity="high", message=f"{context.attempt}:{diff}")]
 
     def scaffold_check(
         self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]

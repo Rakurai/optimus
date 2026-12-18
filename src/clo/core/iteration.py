@@ -32,7 +32,7 @@ from clo.core.release import (
     SurfaceItem,
     release,
 )
-from clo.models.conversation import CheckContext, ProposerCheckObjection, TurnReply
+from clo.models.conversation import CheckContext, CheckObjection, TurnReply
 from clo.models.evaluation import ConstraintStatus, EvaluationResult, ExecutionConfig
 from clo.models.experiment import AbandonReason, ExperimentRecord
 from clo.models.manifest import Manifest
@@ -182,13 +182,13 @@ def _opening(inp: IterationInput, adapter: PlatformAdapter) -> OpeningFeedback:
 
 def _check_stage(
     inp: IterationInput, adapter: PlatformAdapter, attempt: int
-) -> list[ProposerCheckObjection]:
+) -> list[CheckObjection]:
     """The framework floor on the effective surface, then the adapter's ``check``, on the diff."""
     worktree = inp.worktree_path
     changed = get_diff_stat(cwd=worktree, baseline=inp.baseline_ref)
     if not changed:
         return [
-            ProposerCheckObjection(
+            CheckObjection(
                 severity="high", message="The candidate changes nothing; make an edit."
             )
         ]
@@ -199,7 +199,7 @@ def _check_stage(
     for rel in changed:
         floor.extend(f"{rel}: {e.message}" for e in check_syntax(worktree / rel))
     if floor:
-        return [ProposerCheckObjection(severity="high", message=m) for m in floor]
+        return [CheckObjection(severity="high", message=m) for m in floor]
     context = CheckContext(
         worktree_path=worktree,
         manifest=inp.manifest,
@@ -232,7 +232,7 @@ async def run_conversation_iteration(
                 conversation,
                 inp,
                 adapter,
-                stop.proposer_check_retry_cap,
+                stop.check_retry_cap,
                 stop.repair_attempts_cap,
                 executions,
             )
@@ -263,7 +263,7 @@ async def _drive(
                 break
             if checks >= check_cap:
                 return AbandonSignal(
-                    "proposer_check_burnout", attempts=checks + 1, attempt_id=executions.last
+                    "check_burnout", attempts=checks + 1, attempt_id=executions.last
                 )
             checks += 1
             reply = await _send(conversation, release(CheckFeedback(objections=objections)))

@@ -24,7 +24,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from clo.models.conversation import CheckContext, ProposerCheckObjection
+from clo.models.conversation import CheckContext, CheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
@@ -91,7 +91,7 @@ class BasePlatformAdapter(abc.ABC):
     def prompt_fragment(self) -> str:
         return ""
 
-    def check(self, _diff: str, _context: CheckContext) -> list[ProposerCheckObjection]:
+    def check(self, _diff: str, _context: CheckContext) -> list[CheckObjection]:
         """No platform-specific objections by default."""
         return []
 

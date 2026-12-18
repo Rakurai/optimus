@@ -8,14 +8,14 @@ from pydantic import BaseModel, Field, computed_field
 from clo.models.evaluation import ConstraintStatus, is_feasible
 
 AbandonReason = Literal[
-    "proposer_malformed", "lesson_malformed", "proposer_check_burnout", "repair_burnout"
+    "proposer_malformed", "lesson_malformed", "check_burnout", "repair_burnout"
 ]
 
 AbandonStage = Literal["propose", "check", "evaluate_success", "repair"]
 
 _STAGE_BY_REASON: dict[str, AbandonStage] = {
     "proposer_malformed": "propose",
-    "proposer_check_burnout": "check",
+    "check_burnout": "check",
     "lesson_malformed": "evaluate_success",
     "repair_burnout": "repair",
 }

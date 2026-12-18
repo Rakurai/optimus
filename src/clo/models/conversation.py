@@ -38,11 +38,11 @@ class CheckContext(BaseModel):
     attempt: int
 
 
-class ProposerCheckObjection(BaseModel):
+class CheckObjection(BaseModel):
     """One objection to a candidate, from the framework floor or an adapter's ``check``.
 
     ``severity`` is advisory detail for the reader; every objection goes back to the
-    conversation and counts against ``proposer_check_retry_cap``.
+    conversation and counts against ``check_retry_cap``.
     """
 
     severity: Literal["high", "medium", "low"]

@@ -239,7 +239,7 @@ def _resolve_baseline(
             )
             drifted = snapshot_surface(worktree, manifest.surface, parent=start) != start_tree
     if drifted:
-        shutil.rmtree(baseline_dir, ignore_errors=True)
+        _discard_claimed([baseline_dir / "attempt-001"], baseline_dir)
         message = (
             "Integrity failure: the baseline changed the surface it was measured on, "
             "so the measurement cannot be recorded"

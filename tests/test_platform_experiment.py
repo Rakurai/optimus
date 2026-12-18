@@ -71,7 +71,7 @@ def experiment(tmp_path_factory: pytest.TempPathFactory) -> Experiment:
     plugin, executions = seed_recording_plugin(root / "p", max_iterations=1)
     selected = root / "selected-policy.yaml"
     selected.write_text(
-        policy_yaml(1) + "  proposer_check_retry_cap: 1\n" + SELECTED_POLICY_MARKER + "\n"
+        policy_yaml(1) + "  check_retry_cap: 1\n" + SELECTED_POLICY_MARKER + "\n"
     )
     script = {
         "exp-001": [
@@ -216,7 +216,7 @@ class TestOneRoundOfPlatformObjectionsIsOneRetry:
         manifest["platform"] = ADAPTER
         manifest_path.write_text(json.dumps(manifest, indent=2))
         add_and_commit("explicit platform", cwd=plugin.repo)
-        append_policy(plugin, "  proposer_check_retry_cap: 1\n")
+        append_policy(plugin, "  check_retry_cap: 1\n")
         script = {
             "exp-001": [
                 write("surfaces/sampler.yaml", "steps: 7\n# TODO\n"),

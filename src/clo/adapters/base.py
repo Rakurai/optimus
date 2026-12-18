@@ -6,14 +6,14 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
-from clo.models.conversation import CheckContext, ProposerCheckObjection
+from clo.models.conversation import CheckContext, CheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
 __all__ = [
     "CheckContext",
+    "CheckObjection",
     "PlatformAdapter",
-    "ProposerCheckObjection",
 ]
 
 
@@ -25,13 +25,13 @@ class PlatformAdapter(Protocol):
         """Platform guidance for the conversation's opening turn."""
         ...
 
-    def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
+    def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
         """Adapter-owned Check on the candidate diff; every objection goes back to the conversation.
 
         Runs after the framework floor (surface, syntax) passes. ``diff`` is the unified diff of
         the candidate against the measured parent, additions and deletions included. Return
         ``[]`` when the candidate passes. Each returned objection is sent back to the conversation
-        as feedback and counts against ``proposer_check_retry_cap``.
+        as feedback and counts against ``check_retry_cap``.
         """
         ...
 

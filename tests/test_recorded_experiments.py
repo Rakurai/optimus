@@ -166,7 +166,7 @@ class TestCheckStageSeesAddedFiles:
 
         records = get_experiment_log(branch, cwd=plugin.repo)
         assert [r.outcome for r in records] == ["abandoned"]
-        assert records[0].abandon_reason == "proposer_check_burnout"
+        assert records[0].abandon_reason == "check_burnout"
         assert result.total_experiments == 0
         for sha in branch_commits(plugin, branch):
             assert "plugin/stray.txt" not in tree_files(plugin, sha)

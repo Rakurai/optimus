@@ -20,7 +20,7 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 **Check stage.** The loop's inspection of the candidate diff after each turn that edits the candidate. It runs the framework floor (surface compliance and syntax; non-suppressible) and then the adapter's `check`. It returns acceptance or a list of objections. A rejection goes back through the release function as a follow-up turn in the same conversation. It is distinct from `clo scaffold-check`, the adapter's static plugin-scaffold check.
 
-**Check retry.** A follow-up turn after the Check stage rejected the candidate, carrying the objections. Budget: `policy.stop_conditions.proposer_check_retry_cap`. Exhaustion abandons the iteration with reason `proposer_check_burnout`. A permission-rule denial of a tool call is in-turn feedback and does not count against the cap.
+**Check retry.** A follow-up turn after the Check stage rejected the candidate, carrying the objections. Budget: `policy.stop_conditions.check_retry_cap`. Exhaustion abandons the iteration with reason `check_burnout`. A permission-rule denial of a tool call is in-turn feedback and does not count against the cap.
 
 **Repair turn.** A follow-up turn after `adapter.run` produced no comparable output, carrying the adapter's runner-failure description. Budget: `repair_attempts_cap`. Exhaustion abandons the iteration with reason `repair_burnout`.
 
@@ -34,7 +34,7 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 **Abandon.** The iteration is recorded as `CLO-Outcome: abandoned`, its marker commit is written, the chain continues and the slot counts against `max_abandoned_iterations`. The loop abandons when the iteration cannot produce a comparable experiment by its own caps or replies, never for an infrastructure failure.
 
-**Abandon reason.** Why an iteration was abandoned. Current reasons: `proposer_malformed` and `lesson_malformed` (a missing or malformed structured reply, including a turn that reaches its turn limit or the CLI's structured-output retry limit without one), `proposer_check_burnout` and `repair_burnout`.
+**Abandon reason.** Why an iteration was abandoned. Current reasons: `proposer_malformed` and `lesson_malformed` (a missing or malformed structured reply, including a turn that reaches its turn limit or the CLI's structured-output retry limit without one), `check_burnout` and `repair_burnout`.
 
 **Interrupt.** The engineer stops a running `clo optimize` (Ctrl-C). It is neither a halt nor an abandon: exit 130, no `RunResult` is produced, nothing is committed for the attempt, and the slot is not consumed. The attempt's worktree and output are discarded and a restart with the same run id continues from the last completed experiment. On every exit the conversation's child process is ended and the worktree removed.
 
