@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from clo.adapters.base_adapter import EvaluatorFailure
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
@@ -111,21 +112,15 @@ class TestNothingAddedHoldsProse:
             {"": "passed"},
         ],
     )
-    def test_a_constraint_that_is_not_a_name_with_a_status_makes_the_evaluation_invalid(
+    def test_a_constraint_that_is_not_a_name_with_a_status_is_a_broken_evaluation(
         self, tmp_path: Path, constraints: dict[str, object]
     ) -> None:
-        result = _evaluate(
-            tmp_path, {"aggregate_metrics": {"score": 0.9}, "constraints": constraints}
-        )
-
-        assert result.aggregate_metrics == {}
+        with pytest.raises(EvaluatorFailure):
+            _evaluate(tmp_path, {"aggregate_metrics": {"score": 0.9}, "constraints": constraints})
 
     @pytest.mark.parametrize("evidence", ["two\nlines", "", 17])
-    def test_an_evidence_reference_that_is_not_a_single_line_string_is_invalid(
+    def test_an_evidence_reference_that_is_not_a_single_line_string_is_a_broken_evaluation(
         self, tmp_path: Path, evidence: object
     ) -> None:
-        result = _evaluate(
-            tmp_path, {"aggregate_metrics": {"score": 0.9}, "evidence_ref": evidence}
-        )
-
-        assert result.aggregate_metrics == {}
+        with pytest.raises(EvaluatorFailure):
+            _evaluate(tmp_path, {"aggregate_metrics": {"score": 0.9}, "evidence_ref": evidence})
