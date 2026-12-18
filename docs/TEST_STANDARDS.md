@@ -22,7 +22,7 @@ Test pure policy through the cheapest interface that establishes the claim. Rese
 
 ## Failure paths
 
-This product defines its failure behavior, so those paths are specified and are tested: conversation halt, malformed-reply abandon, proposer Check burnout, repair-cap exhaustion, abandoned-marker round trips and exit code 2. Test each documented category once at its owning boundary. Do not build speculative edge-case matrices for failures the system is not designed to handle.
+This product defines its failure behavior, so those paths are specified and are tested: conversation halt, malformed-reply abandon, Check burnout in the conversation, repair-cap exhaustion, abandoned-marker round trips and exit code 2. Test each documented category once at its owning boundary. Do not build speculative edge-case matrices for failures the system is not designed to handle.
 
 ## Mechanical invariants
 

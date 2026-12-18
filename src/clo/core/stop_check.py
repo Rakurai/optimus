@@ -39,12 +39,12 @@ def check_stop(
 
 
 def target_reached(policy: Policy, best_experiment: ExperimentRecord | None) -> bool:
-    """True when ``best_experiment`` is feasible and meets ``policy``'s ``target_score``."""
+    """True when ``best_experiment`` is eligible and meets ``policy``'s ``target_score``."""
     target = policy.stop_conditions.target_score
     if (
         target is None
         or best_experiment is None
-        or not best_experiment.feasible
+        or not best_experiment.eligible
         or best_experiment.primary_after is None
     ):
         return False

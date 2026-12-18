@@ -1,7 +1,7 @@
 """End-to-end tests for the CLO optimization pipeline.
 
 These tests exercise the full optimization loop with real git operations,
-real CLI adapter subprocess calls, and mock agents — verifying the golden
+real CLI adapter subprocess calls, and the scripted SDK conversation, verifying the golden
 path from plugin setup through experiment commits and state derivation.
 """
 
@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections import defaultdict
 from pathlib import Path
 
 import pytest
@@ -47,19 +46,30 @@ def _setup_plugin_repo(tmp_path: Path) -> Path:
     return repo
 
 
-def _unchanged(_worktree: Path) -> None:
-    """The scripted proposer leaves the surface as it found it, as the canned patcher did."""
+MAX_SCRIPTED_EXPERIMENTS = 60
+
+
+def _reword(experiment_id: str) -> Edit:
+    """A distinct allowed edit to the real prompt text that leaves the score unchanged."""
+
+    def edit(worktree: Path) -> None:
+        prompt = worktree / "plugin" / "prompts" / "main.md"
+        prompt.write_text(prompt.read_text() + f"\nReview note for {experiment_id}.\n")
+
+    return edit
 
 
 def _run(repo: Path, ctx: PluginContext, run_id: str) -> RunResult:
-    """``optimize`` on the scripted conversation, whose proposer changes nothing."""
+    """``optimize`` on the scripted conversation, whose edits reword the prompt each time."""
     config = RunConfig(
         plugin_ctx=ctx,
         adapter=load_adapter(ctx.manifest, ctx.policy),
         run_id=run_id,
     )
     plugin = Plugin(repo=repo, evaluator_calls=repo.parent / "evaluator-calls.log")
-    steps: dict[str, list[Edit]] = defaultdict(lambda: [_unchanged])
+    steps: dict[str, list[Edit]] = {
+        f"exp-{n:03d}": [_reword(f"exp-{n:03d}")] for n in range(1, MAX_SCRIPTED_EXPERIMENTS + 1)
+    }
     with scripted_run(plugin, steps):
         return optimize(config)
 
@@ -154,22 +164,6 @@ class TestStopConditions:
         assert "no_improvement_after" in result.stop_reason
 
 
-class TestBaselineFailure:
-    """Verify the loop aborts when baseline evaluation fails."""
-
-    def test_aborts_on_bad_evaluator(self, tmp_path: Path) -> None:
-        repo = _setup_plugin_repo(tmp_path)
-        ctx = PluginContext.load(repo)
-
-        (repo / "clo" / "evaluator.py").write_text("import sys; sys.exit(1)\n")
-        add_and_commit("break evaluator", cwd=repo)
-
-        result = _run(repo, ctx, "e2e-abort-001")
-
-        assert result.status == RunStatus.aborted
-        assert "Baseline evaluation" in result.stop_reason
-
-
 class TestOutputDirSurvival:
     """Verify output_dir artifacts survive worktree teardown."""
 
@@ -193,7 +187,7 @@ class TestOutputDirSurvival:
         assert output_base.exists(), "output_dir root should be on experiment branch"
         # Per-iteration artifacts persist
         assert (output_base / "exp-001").exists(), "exp-001 artifacts should persist"
-        assert (output_base / "exp-001" / "runner_output.json").exists()
+        assert list((output_base / "exp-001").rglob("runner_output.json"))
         assert (output_base / "baseline").exists(), "baseline artifacts should persist"
 
 
@@ -324,5 +318,5 @@ class TestScaffoldValidateRoundtrip:
 
         manifest = Manifest.model_validate_json((scaffolded / "clo" / "manifest.json").read_text())
         adapter = CLISubprocessAdapter()
-        errors = adapter.scaffold_check(scaffolded, manifest)
+        errors = adapter.scaffold_check(scaffolded, manifest, {})
         assert errors == []

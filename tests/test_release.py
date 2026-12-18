@@ -14,7 +14,7 @@ from clo.core.release import (
     SurfaceItem,
     release,
 )
-from clo.models.conversation import ProposerCheckObjection
+from clo.models.conversation import CheckObjection
 from clo.models.evaluation import EvaluationResult
 
 SRC = Path(__file__).parent.parent / "src" / "clo"
@@ -81,8 +81,8 @@ def test_check_renders_its_marker_and_objections() -> None:
     released = release(
         CheckFeedback(
             objections=[
-                ProposerCheckObjection(severity="high", message="frozen key changed"),
-                ProposerCheckObjection(severity="low", message="trailing space"),
+                CheckObjection(severity="high", message="frozen key changed"),
+                CheckObjection(severity="low", message="trailing space"),
             ]
         )
     )

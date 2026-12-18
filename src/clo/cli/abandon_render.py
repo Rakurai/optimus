@@ -11,8 +11,8 @@ def format_score(score: float | None) -> str:
 
 def format_detail(record: ExperimentRecord) -> str:
     """One counts-only line: the attempts that ran out, when the reason has any."""
-    if record.abandon_reason == "proposer_check_burnout":
-        return f"{record.abandon_attempts} proposer attempt(s)"
+    if record.abandon_reason == "check_burnout":
+        return f"{record.abandon_attempts} check attempt(s)"
     if record.abandon_reason == "repair_burnout":
         return f"{record.abandon_attempts} repair attempt(s)"
     return "no counts recorded"

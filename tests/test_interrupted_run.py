@@ -1,7 +1,7 @@
 """Behavior of an interrupted run (slice: an interrupt leaves no trace).
 
-An interrupt is a ``KeyboardInterrupt`` raised from a mocked Role (during the proposal) or from the
-mocked success evaluator (after the platform evaluated the candidate), inside the real ``optimize``.
+An interrupt is a ``KeyboardInterrupt`` raised from a scripted edit (proposal turn) or from
+the after-evaluation step (after the platform evaluated the candidate), inside the real ``optimize``.
 The tests read Git and the file system directly. Expected scores come from the evaluator formula
 in ``tests/git_record_support.py``: baseline 0.55, 7 steps 0.875, 5 steps 0.925.
 """
@@ -37,6 +37,7 @@ from tests.git_record_support import (
     seed_plugin,
     steps,
     work_on_own_branch,
+    working_tree_bytes,
     worktree_paths,
 )
 from tests.scripted_run import optimize_cli, scripted_run
@@ -172,6 +173,25 @@ class TestARestartAfterAnInterruptContinuesFromTheLastCompletedExperiment:
         assert sum("CLO-Experiment: exp-002" in m for m in messages) == 1
         assert plugin.baseline_evaluations() == 1
 
+    @pytest.mark.parametrize("point", INTERRUPT_POINTS)
+    def test_the_recorded_media_of_earlier_experiments_is_untouched(
+        self, tmp_path: Path, point: str
+    ) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
+        run_optimization(plugin, "run-int", {"exp-001": [steps(7)]})
+        output = plugin.repo / "clo" / "output" / "run-int"
+        recorded = working_tree_bytes(output)
+        audit = recorded.pop("audit.jsonl")
+        assert recorded
+        _allow_two_iterations(plugin)
+
+        _interrupted_run(plugin, "run-int", "exp-002", point)
+        run_optimization(plugin, "run-int", {"exp-002": [steps(5)]})
+
+        kept = working_tree_bytes(output)
+        assert {path: kept.get(path) for path in recorded} == recorded
+        assert kept["audit.jsonl"].startswith(audit)
+
     def test_a_restart_discards_what_a_killed_attempt_left_behind(self, tmp_path: Path) -> None:
         plugin = seed_plugin(tmp_path / "p", max_iterations=1)
         run_optimization(plugin, "run-int", {"exp-001": [steps(7)]})
@@ -187,7 +207,10 @@ class TestARestartAfterAnInterruptContinuesFromTheLastCompletedExperiment:
         assert file_at(plugin, records[1].commit_sha, "surfaces/sampler.yaml") == "steps: 5"
         assert [p.resolve() for p in worktree_paths(plugin)] == [plugin.repo.resolve()]
         output = plugin.repo / "clo" / "output" / "run-int" / "exp-002"
-        assert (output / "result.bin").read_bytes() != b"partial"
+        leaf = plugin.repo / "clo" / "output" / records[1].output_subpath
+        assert leaf.parent == output
+        assert list(output.iterdir()) == [leaf]
+        assert (leaf / "result.bin").read_bytes() != b"partial"
 
 
 class TestTheCommandReportsAnInterruptAndTheRunStaysContinuable:

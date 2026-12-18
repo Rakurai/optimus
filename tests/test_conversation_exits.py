@@ -133,13 +133,13 @@ def _nothing_left_behind(ending: Ending) -> None:
 ABANDONS = [
     Scenario(
         "turn_limit_without_a_proposal",
-        "proposer_malformed",
+        "proposal_malformed",
         optimizer=("turn_max_turns: 2",),
         never_structured=True,
     ),
     Scenario(
         "invalid_proposal_until_the_retry_limit",
-        "proposer_malformed",
+        "proposal_malformed",
         invalid_kinds=frozenset({"opening"}),
     ),
     Scenario(
@@ -278,7 +278,7 @@ class TestAHaltedRunContinuesWithTheSameSlot:
 
         records = get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo)
         assert result.status is RunStatus.completed
-        assert [(r.experiment_id, r.outcome) for r in records] == [("exp-001", "success")]
+        assert [(r.experiment_id, r.outcome) for r in records] == [("exp-001", "measured")]
 
 
 class TestAnApplicationCancel:

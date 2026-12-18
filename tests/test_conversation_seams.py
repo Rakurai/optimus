@@ -125,7 +125,7 @@ class TestTheOpeningTurnCarriesWhatTheConversationNeeds:
     def test_the_second_opening_turn_projects_the_first_experiment(self, tmp_path: Path) -> None:
         opening = self._two_iterations(tmp_path).turns_of("exp-002")[0]
 
-        for expected in ("first hypothesis", "first lesson", "success", "0.9"):
+        for expected in ("first hypothesis", "first lesson", "measured", "0.9"):
             assert expected in opening.text
 
     def test_each_iteration_opens_a_fresh_conversation_and_none_has_a_history_tool(
@@ -217,7 +217,7 @@ class TestEveryPieceOfFeedbackPassesTheReleaseFunction:
         todo = both(steps(5), write("surfaces/note.yaml", "# TODO: tune cfg\n"))
         script = {
             "exp-001": [todo, both(delete("surfaces/note.yaml"), steps(0)), steps(7)],
-            "exp-002": [steps(7)],
+            "exp-002": [steps(6)],
         }
 
         with scripted_run(plugin, script) as run:
@@ -300,9 +300,9 @@ class TestTheTurnLimitReachesTheSdk:
 
 
 class TestAnAdapterBuiltOnlyAgainstThePublishedContractRuns:
-    """R10: nothing in the loop depends on the Role-era hooks."""
+    """R10: nothing in the loop depends on retired adapter hooks."""
 
-    def test_an_adapter_without_context_provider_role_runner_or_post_process_completes(
+    def test_an_adapter_with_only_the_published_contract_completes(
         self, tmp_path: Path
     ) -> None:
         plugin = seed_plugin(tmp_path / "p", max_iterations=1)
@@ -313,5 +313,5 @@ class TestAnAdapterBuiltOnlyAgainstThePublishedContractRuns:
 
         assert done.exit_code == 0, done.stderr
         (record,) = get_experiment_log(experiment_branch("run-contract"), cwd=plugin.repo)
-        assert (record.outcome, record.primary_after) == ("success", SEVEN_STEPS_SCORE)
+        assert (record.outcome, record.primary_after) == ("measured", SEVEN_STEPS_SCORE)
         assert run.kinds("exp-001") == ["opening", "evaluation"]

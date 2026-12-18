@@ -7,6 +7,7 @@ Heavy artifacts (case outputs) are persisted under output_dir when provided.
 import argparse
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 TEST_CASES = [
@@ -79,12 +80,15 @@ def main() -> None:
     if output_dir is not None:
         (output_dir / "runner_output.json").write_text(json.dumps(payload, indent=2))
 
+    failed = [c["case_id"] for c in case_outputs if c["exit_code"] != 0]
     runner_output = {
-        "exit_code": 0,
+        "exit_code": 1 if failed else 0,
         "stdout": json.dumps(payload),
         "stderr": "",
     }
     print(json.dumps(runner_output))
+    if failed:
+        sys.exit(f"the plugin failed on: {', '.join(failed)}")
 
 
 if __name__ == "__main__":

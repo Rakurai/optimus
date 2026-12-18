@@ -1,5 +1,5 @@
 from clo.models.cli import CLIError
-from clo.models.conversation import CheckContext, ProposerCheckObjection, TurnReply
+from clo.models.conversation import CheckContext, CheckObjection, TurnReply
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.experiment import (
     ExperimentRecord,
@@ -19,6 +19,7 @@ from clo.models.policy import (
 __all__ = [
     "CLIError",
     "CheckContext",
+    "CheckObjection",
     "Direction",
     "EvaluationResult",
     "ExecutionConfig",
@@ -27,7 +28,6 @@ __all__ = [
     "ObjectiveConfig",
     "OptimizerConfig",
     "Policy",
-    "ProposerCheckObjection",
     "RunState",
     "RunStatus",
     "RunnerOutput",

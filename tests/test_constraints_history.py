@@ -12,9 +12,9 @@ from clo.core.experiment_history import (
     RawCommit,
     derive_apply_target,
     derive_baseline,
+    derive_comparison,
     derive_best_experiment,
     derive_experiment_log,
-    derive_measured_parent,
     derive_stall_count,
     parse_commit_message,
 )
@@ -138,9 +138,9 @@ class TestTheMeasuredParentIsTheLatestFeasibleResult:
     def test_an_infeasible_latest_result_is_skipped_for_the_baseline(self) -> None:
         history = _log(commit_message("exp-001", after=0.9, constraints=FAILED))
 
-        parent = derive_measured_parent(history, _baseline(0.4, PASSED))
+        parent = derive_comparison(history, _baseline(0.4, PASSED))
 
-        assert parent == ("base", 0.4)
+        assert (parent.commit_sha, parent.primary) == ("base", 0.4)
 
     def test_the_latest_feasible_result_is_the_parent_even_after_an_infeasible_one(self) -> None:
         history = _log(
@@ -148,16 +148,16 @@ class TestTheMeasuredParentIsTheLatestFeasibleResult:
             commit_message("exp-002", after=0.9, constraints=UNVERIFIED),
         )
 
-        parent = derive_measured_parent(history, _baseline(0.4, PASSED))
+        parent = derive_comparison(history, _baseline(0.4, PASSED))
 
-        assert parent == ("sha0", 0.6)
+        assert (parent.commit_sha, parent.primary) == ("sha0", 0.6)
 
     def test_an_infeasible_baseline_is_still_the_parent_when_nothing_feasible_exists(self) -> None:
         history = _log(commit_message("exp-001", after=0.9, constraints=FAILED))
 
-        parent = derive_measured_parent(history, _baseline(0.8, UNVERIFIED))
+        parent = derive_comparison(history, _baseline(0.8, UNVERIFIED))
 
-        assert parent == ("base", 0.8)
+        assert (parent.commit_sha, parent.primary) == ("base", 0.8)
 
 
 class TestApplyInstallsOnlyFeasibleExperiments:

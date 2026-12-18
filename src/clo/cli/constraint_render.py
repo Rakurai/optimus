@@ -1,4 +1,4 @@
-"""Text rendering of an experiment's constraint statuses and evidence reference."""
+"""Text rendering of an experiment's constraint statuses."""
 
 from __future__ import annotations
 
@@ -12,13 +12,8 @@ def constraints_suffix(constraints: Mapping[str, str]) -> str:
     return " [" + ", ".join(f"{name}={status}" for name, status in constraints.items()) + "]"
 
 
-def constraint_lines(constraints: Mapping[str, str], evidence_ref: str | None) -> list[str]:
-    """The ``show`` lines for constraints and evidence; empty when the record has neither."""
-    lines: list[str] = []
-    if constraints:
-        lines.append(
-            "Constraints: " + ", ".join(f"{name}={status}" for name, status in constraints.items())
-        )
-    if evidence_ref is not None:
-        lines.append(f"Evidence: {evidence_ref}")
-    return lines
+def constraint_line(constraints: Mapping[str, str]) -> str | None:
+    """The ``show`` line for constraint statuses, or ``None`` when there are none."""
+    if not constraints:
+        return None
+    return "Constraints: " + ", ".join(f"{name}={status}" for name, status in constraints.items())

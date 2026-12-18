@@ -1,18 +1,19 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol
 
 from pydantic import BaseModel
 
-from clo.models.conversation import CheckContext, ProposerCheckObjection
+from clo.models.conversation import CheckContext, CheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
 __all__ = [
     "CheckContext",
+    "CheckObjection",
     "PlatformAdapter",
-    "ProposerCheckObjection",
 ]
 
 
@@ -24,18 +25,24 @@ class PlatformAdapter(Protocol):
         """Platform guidance for the conversation's opening turn."""
         ...
 
-    def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
+    def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
         """Adapter-owned Check on the candidate diff; every objection goes back to the conversation.
 
         Runs after the framework floor (surface, syntax) passes. ``diff`` is the unified diff of
         the candidate against the measured parent, additions and deletions included. Return
         ``[]`` when the candidate passes. Each returned objection is sent back to the conversation
-        as feedback and counts against ``proposer_check_retry_cap``.
+        as feedback and counts against ``check_retry_cap``.
         """
         ...
 
-    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
+    def scaffold_check(
+        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
+    ) -> list[ValidationError]:
         """Static plugin-scaffold check (file existence, basic shape).
+
+        ``env`` holds the names the manifest lists under ``secrets.scaffold`` that are set, for a
+        platform that probes its endpoint. Nothing else of the caller's environment is passed; an
+        unset name is absent, never a failure.
 
         Run by the ``clo scaffold-check`` CLI subcommand on a plugin directory
         before any optimization run, and at run start. Distinct from the
@@ -47,6 +54,10 @@ class PlatformAdapter(Protocol):
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         """Execute the plugin and return its output, including a captured trace.
+
+        ``config`` is the context of this execution (identity, project, policy, output leaf,
+        runner ``env``); see :class:`~clo.models.evaluation.ExecutionConfig`. Claim
+        ``config.output_dir`` with :func:`~clo.adapters.base_adapter.claim_output_leaf`.
 
         The runner owns trace capture for the execution window: it is the
         only component holding a live handle on the executing process, so
@@ -85,5 +96,8 @@ class PlatformAdapter(Protocol):
         ...
 
     def evaluate(
-        self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
-    ) -> EvaluationResult: ...
+        self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
+    ) -> EvaluationResult:
+        """Score ``output``. ``config`` is the context of the execution that produced it, with
+        ``env`` holding what the evaluator declared."""
+        ...

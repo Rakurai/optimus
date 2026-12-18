@@ -29,7 +29,7 @@ class StopConditions(BaseModel):
     # stall count. ``None`` means any strict improvement resets the stall.
     improvement_epsilon: float | None = None
     repair_attempts_cap: int = 3
-    proposer_check_retry_cap: int = 2
+    check_retry_cap: int = 2
     max_abandoned_iterations: int | None = 5
 
 

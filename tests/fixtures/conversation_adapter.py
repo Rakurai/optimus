@@ -12,10 +12,11 @@ other hook fails.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.models.conversation import ProposerCheckObjection
+from clo.models.conversation import CheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
@@ -26,21 +27,25 @@ DETAILS = "DETAILS-SENTINEL"
 
 
 class ConversationAdapter(CLISubprocessAdapter):
-    def prompt_fragment(self, _role: object = None) -> str:
+    def prompt_fragment(self) -> str:
         return FRAGMENT
 
-    def check(self, diff: str, _context: object) -> list[ProposerCheckObjection]:
+    def check(self, diff: str, _context: object) -> list[CheckObjection]:
         if "TODO" in diff:
-            return [ProposerCheckObjection(severity="high", message=OBJECTION)]
+            return [CheckObjection(severity="high", message=OBJECTION)]
         return []
 
     def describe_runner_output(self, output: RunnerOutput) -> str:
         return f"{RUNNER_FAILURE}\n{super().describe_runner_output(output)}"
 
     def evaluate(
-        self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
+        self,
+        output: RunnerOutput,
+        plugin_dir: Path,
+        manifest: Manifest,
+        config: ExecutionConfig,
     ) -> EvaluationResult:
-        result = super().evaluate(output, plugin_dir, manifest)
+        result = super().evaluate(output, plugin_dir, manifest, config)
         return result.model_copy(update={"details": {"private": DETAILS}})
 
 
@@ -51,8 +56,10 @@ class ContractOnlyAdapter:
     def __init__(self) -> None:
         self._inner = CLISubprocessAdapter()
 
-    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
-        return self._inner.scaffold_check(plugin_dir, manifest)
+    def scaffold_check(
+        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
+    ) -> list[ValidationError]:
+        return self._inner.scaffold_check(plugin_dir, manifest, env)
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         return self._inner.run(plugin_dir, manifest, config)
@@ -64,11 +71,15 @@ class ContractOnlyAdapter:
         return self._inner.describe_runner_output(output)
 
     def evaluate(
-        self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
+        self,
+        output: RunnerOutput,
+        plugin_dir: Path,
+        manifest: Manifest,
+        config: ExecutionConfig,
     ) -> EvaluationResult:
-        return self._inner.evaluate(output, plugin_dir, manifest)
+        return self._inner.evaluate(output, plugin_dir, manifest, config)
 
-    def check(self, diff: str, context: object) -> list[ProposerCheckObjection]:
+    def check(self, diff: str, context: object) -> list[CheckObjection]:
         return []
 
     def prompt_fragment(self) -> str:

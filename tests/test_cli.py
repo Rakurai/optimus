@@ -97,12 +97,13 @@ class TestCLIAdapterRouting:
         manifest["platform"] = "tests.fixtures.routing_adapter:RoutingAdapter"
         manifest_path.write_text(json.dumps(manifest))
 
-        result = runner.invoke(
+        result = CliRunner(mix_stderr=False).invoke(
             app,
             ["scaffold-check", "--plugin-dir", str(plugin_dir), "--output", "json"],
         )
         # The routing adapter's scaffold_check returns a sentinel error, so
         # the command must surface it — proving the registry was consulted.
+        assert result.exit_code == 1
         data = json.loads(result.stdout)
         assert data["valid"] is False
         assert any("ROUTED-VIA-REGISTRY" in e for e in data["errors"])

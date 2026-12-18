@@ -16,6 +16,7 @@ import git
 from clo.core.experiment_history import (
     RawCommit,
     derive_experiment_log,
+    escape_narrative,
 )
 from clo.core.metrics_envelope import write as write_metrics_envelope
 from clo.models.experiment import ExperimentRecord
@@ -40,8 +41,7 @@ __all__ = [
     "dirty_surface_paths",
     "experiment_branch_name",
     "generate_run_id",
-    "get_branch_tip",
-    "get_commit_diff",
+    "get_comparison_diff",
     "get_diff_stat",
     "get_diff_text",
     "get_experiment_log",
@@ -351,7 +351,7 @@ def get_diff_text(*, cwd: Path, baseline: str | None = None) -> str:
 
     Includes committed and uncommitted (working-tree, staged and untracked
     non-ignored) changes, so the Check stage sees the iteration's full
-    proposer-edit state regardless of whether the proposer committed.
+    edit state whether or not the model committed.
     """
     repo = _repo(cwd)
     try:
@@ -360,12 +360,26 @@ def get_diff_text(*, cwd: Path, baseline: str | None = None) -> str:
         raise _wrap_git_error(exc) from exc
 
 
-def get_commit_diff(sha: str, *, cwd: Path) -> str:
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def get_comparison_diff(parent: str, commit: str, *, cwd: Path) -> tuple[list[str], str] | None:
+    """Return ``(changed paths, patch)`` from the recorded comparison commit to ``commit``.
+
+    ``parent`` must be a full commit id that exists in this repository; anything else, or a
+    ``commit`` that is not present, gives ``None`` rather than a diff against a guessed revision.
+    """
+    if not _FULL_SHA.fullmatch(parent) or resolve_commit(parent, cwd=cwd) != parent:
+        return None
+    if not _FULL_SHA.fullmatch(commit) or resolve_commit(commit, cwd=cwd) != commit:
+        return None
     repo = _repo(cwd)
     try:
-        return str(repo.git.show("--format=", "--patch", sha))
+        names = str(repo.git.diff("--name-only", "-z", parent, commit, strip_newline_in_stdout=False))
+        patch = str(repo.git.diff(parent, commit))
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
+    return [n for n in names.split("\0") if n], patch.rstrip("\n")
 
 
 def generate_run_id() -> str:
@@ -379,15 +393,6 @@ def experiment_branch_name(run_id: str) -> str:
 
 def _sha(repo: git.Repo, rev: str) -> str:
     return str(repo.git.rev_parse("--verify", rev)).strip()
-
-
-def get_branch_tip(branch: str, *, cwd: Path) -> str:
-    """Return the commit sha ``branch`` points at."""
-    repo = _repo(cwd)
-    try:
-        return _sha(repo, f"refs/heads/{branch}^{{commit}}")
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
 
 
 def _commit_on_branch(*, message: str, branch: str, tree: str | None, cwd: Path) -> str:
@@ -416,6 +421,12 @@ def _constraint_trailers(constraints: Mapping[str, str] | None, evidence_ref: st
     if evidence_ref is not None:
         lines.append(f"CLO-Evidence: {evidence_ref}")
     return lines
+
+
+def _count_trailers(check_retries: int | None, repairs: int | None) -> list[str]:
+    """The ``CLO-Check-Retries`` and ``CLO-Repairs`` trailers for each count that is known."""
+    counts = {"CLO-Check-Retries": check_retries, "CLO-Repairs": repairs}
+    return [f"{name}: {count}" for name, count in counts.items() if count is not None]
 
 
 def commit_baseline(
@@ -482,6 +493,9 @@ def commit_experiment(
     primary_after: float | None,
     metrics_before: dict[str, float] | None = None,
     metrics_after: dict[str, float] | None = None,
+    measured_parent: str | None = None,
+    check_retries: int | None = None,
+    repairs: int | None = None,
     constraints: Mapping[str, str] | None = None,
     evidence_ref: str | None = None,
     lesson: str = "",
@@ -490,11 +504,14 @@ def commit_experiment(
     tree: str | None = None,
     cwd: Path,
 ) -> str:
-    """Record a successful experiment on ``branch`` and return the new commit sha.
+    """Record a measured experiment on ``branch`` and return the new commit sha.
 
-    ``tree`` is the evaluated surface tree; omit it for a marker commit that keeps the tip's tree.
+    ``measured_parent``, ``primary_before`` and ``metrics_before`` describe the one measurement the
+    experiment was compared with. ``tree`` is the evaluated surface tree; omit it for a marker
+    commit that keeps the tip's tree. Narrative sections are written only when supplied.
     """
-    subject = f"clo-exp: {hypothesis[:60]}"
+    first_line = hypothesis.splitlines()[0] if hypothesis.strip() else ""
+    subject = f"clo-exp: {first_line[:60]}"
 
     result_lines = []
     if metrics_before and metrics_after:
@@ -509,20 +526,23 @@ def commit_experiment(
     primary_after_str = str(primary_after) if primary_after is not None else "N/A"
     primary_before_str = str(primary_before) if primary_before is not None else "N/A"
 
-    body_parts = [
-        f"Hypothesis:\n{hypothesis}",
-        "Result:\n" + ("\n".join(result_lines) if result_lines else "No metrics."),
-    ]
+    body_parts = []
+    if hypothesis.strip():
+        body_parts.append(f"Hypothesis:\n{escape_narrative(hypothesis)}")
+    if result_lines:
+        body_parts.append("Result:\n" + "\n".join(result_lines))
     if lesson:
-        body_parts.append(f"Lesson:\n{lesson}")
+        body_parts.append(f"Lesson:\n{escape_narrative(lesson)}")
 
     trailer_lines = [
         f"CLO-Run: {run_id}",
         f"CLO-Experiment: {experiment_id}",
-        "CLO-Outcome: success",
+        "CLO-Outcome: measured",
         f"CLO-Primary-Metric: {primary_metric}",
         f"CLO-Primary-Before: {primary_before_str}",
         f"CLO-Primary-After: {primary_after_str}",
+        *([f"CLO-Measured-Parent: {measured_parent}"] if measured_parent else []),
+        *_count_trailers(check_retries, repairs),
         *_constraint_trailers(constraints, evidence_ref),
         f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
@@ -530,13 +550,11 @@ def commit_experiment(
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
     trailers = "\n".join(trailer_lines)
 
-    # The fenced metrics block lives past the trailers; trailers reset the
-    # parser's section state, so the block never pollutes the prose sections.
+    # The fenced metrics block follows the trailers, which end the narrative, so the block is
+    # never read as prose.
     metrics_block = write_metrics_envelope(metrics_before, metrics_after)
 
-    message = (
-        f"{subject}\n\n" + "\n\n".join(body_parts) + "\n\n" + trailers + "\n\n" + metrics_block
-    )
+    message = "\n\n".join([subject, *body_parts, trailers, metrics_block])
     return _commit_on_branch(message=message, branch=branch, tree=tree, cwd=cwd)
 
 
@@ -546,19 +564,24 @@ def commit_abandoned(
     experiment_id: str,
     reason: str,
     attempts: int = 0,
+    check_retries: int | None = None,
+    repairs: int | None = None,
     measured_parent: str | None = None,
     primary_metric: str = "",
     primary_before: float | None = None,
+    evidence_ref: str | None = None,
     output_subpath: str = "",
     branch: str,
     cwd: Path,
 ) -> str:
     """Empty marker commit for an abandoned iteration; it keeps the tip's tree.
 
-    The trailers carry the outcome, the ``reason`` and, when an attempt budget ran out, the
-    ``attempts`` made. ``CLO-Output-Dir`` (when set) lets tooling locate iteration artifacts after
-    the worktree is torn down. ``CLO-Measured-Parent``, ``CLO-Primary-Metric`` and
-    ``CLO-Primary-Before`` record the measured parent. No model output is committed.
+    The trailers carry the outcome, the ``reason``, the ``attempts`` that ran out and the Check
+    retries and repairs that actually ran. ``CLO-Output-Dir`` (when set) lets tooling locate
+    iteration artifacts after the worktree is torn down. ``CLO-Measured-Parent``,
+    ``CLO-Primary-Metric`` and ``CLO-Primary-Before`` record the comparison measurement, and
+    ``CLO-Evidence`` the evidence reference when the evaluator supplied one. No model output is
+    committed.
     """
     trailer_lines = [
         f"CLO-Run: {run_id}",
@@ -569,12 +592,14 @@ def commit_abandoned(
     ]
     if attempts:
         trailer_lines.append(f"CLO-Attempts: {attempts}")
+    trailer_lines.extend(_count_trailers(check_retries, repairs))
     if measured_parent:
         trailer_lines.append(f"CLO-Measured-Parent: {measured_parent}")
     if primary_metric:
         trailer_lines.append(f"CLO-Primary-Metric: {primary_metric}")
         before = "N/A" if primary_before is None else str(primary_before)
         trailer_lines.append(f"CLO-Primary-Before: {before}")
+    trailer_lines.extend(_constraint_trailers(None, evidence_ref))
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
     message = f"clo-abandoned: {experiment_id} ({reason})\n\n" + "\n".join(trailer_lines)
@@ -679,15 +704,24 @@ def baseline_worktree_name(run_id: str) -> str:
 def discard_run_worktrees(repo_path: Path, run_id: str) -> list[Path]:
     """Remove the worktrees a killed attempt of ``run_id`` left behind.
 
+    Only worktrees git has registered are evidence of interrupted work; a look-alike directory git
+    does not know is left alone.
+
     Matches ``wt-<run_id>-exp-<n>`` and the baseline worktree exactly, so ``run-1`` never matches ``run-10``.
     """
     worktrees_dir = repo_path / ".clo-worktrees"
     if not worktrees_dir.exists():
         return []
     pattern = re.compile(rf"wt-{re.escape(run_id)}-(?:exp-\d+|baseline)")
+    listing = _repo(repo_path).git.worktree("list", "--porcelain")
+    registered = {
+        Path(line.removeprefix("worktree ")).resolve()
+        for line in listing.splitlines()
+        if line.startswith("worktree ")
+    }
     discarded: list[Path] = []
     for entry in sorted(worktrees_dir.iterdir()):
-        if entry.is_dir() and pattern.fullmatch(entry.name):
+        if entry.is_dir() and pattern.fullmatch(entry.name) and entry.resolve() in registered:
             remove_worktree(repo_path, entry)
             discarded.append(entry)
     return discarded

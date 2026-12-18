@@ -10,9 +10,25 @@ class RuntimeConfig(BaseModel):
     entrypoint: str
 
 
-class SecretsConfig(BaseModel):
+class DeclaredNames(BaseModel):
+    """Environment variable names one recipient needs. Names only, never values."""
+
     required: list[str] = Field(default_factory=list)
     optional: list[str] = Field(default_factory=list)
+
+
+class SecretsConfig(DeclaredNames):
+    """Environment variable names the plugin declares, by who receives them.
+
+    ``required`` and ``optional`` are the runner's. ``evaluator`` is the evaluator's own set.
+    ``scaffold`` names what the scaffold probe receives; it may repeat a runner name, such as an
+    endpoint. ``standalone_run_id`` names the variable that carries an operator-chosen run ID to a
+    standalone runner; an optimization run never sets it. Any other name has one recipient.
+    """
+
+    evaluator: DeclaredNames = Field(default_factory=DeclaredNames)
+    scaffold: list[str] = Field(default_factory=list)
+    standalone_run_id: str | None = None
 
 
 class SurfaceEntry(BaseModel):

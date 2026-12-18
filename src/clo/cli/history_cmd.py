@@ -16,6 +16,8 @@ from clo.cli.app import (
     output_result,
 )
 from clo.cli.constraint_render import constraints_suffix
+from clo.cli.evidence import evidence_available
+from clo.cli.record_json import record_json
 from clo.core.git_ops import get_experiment_log
 from clo.core.plugin_context import PluginError, resolve_run_branch
 
@@ -38,20 +40,22 @@ def history(
     records = get_experiment_log(branch, cwd=base)
 
     if output == OutputFormat.json:
-        output_result([r.model_dump() for r in records], output)
+        output_result(
+            [record_json(r, evidence_available(r.evidence_ref, base)) for r in records], output
+        )
     else:
         if not records:
             typer.echo("No experiments found.")
             return
         for r in records:
             if r.outcome == "abandoned":
+                at = f" at {r.abandon_stage}" if r.abandon_stage else ""
                 typer.echo(
-                    f"[!] {r.experiment_id}: abandoned at {r.abandon_stage} ({r.abandon_reason}), "
+                    f"[!] {r.experiment_id}: abandoned{at} ({r.abandon_reason}), "
                     f"measured parent {measured_parent_text(r, short=True)} — {format_detail(r)}"
                 )
                 continue
-            marker = "+" if r.outcome == "success" else "-"
             typer.echo(
-                f"[{marker}] {r.experiment_id}: {r.hypothesis} ({r.primary_metric}: {r.primary_before} → {r.primary_after})"
+                f"[+] {r.experiment_id}: {r.hypothesis} ({r.primary_metric}: {r.primary_before} → {r.primary_after})"
                 f"{constraints_suffix(r.constraints)}"
             )

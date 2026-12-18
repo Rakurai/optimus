@@ -54,12 +54,9 @@ class Scenario:
     script: dict[str, list[Edit]]
 
 
-# The malformed-Role scenarios (propose, evaluate_success, evaluate_failure) are retired: they
-# injected unparseable Role output through the old client, which the conversation does not have.
-# Slice 5 re-adds them as ``proposer_malformed`` and ``lesson_malformed`` through the stub gateway.
 SCENARIOS = {
     "check": Scenario(
-        "proposer_check_burnout", "check", {"exp-001": [both(steps(5), REJECTED_FILES)]}
+        "check_burnout", "check", {"exp-001": [both(steps(5), REJECTED_FILES)]}
     ),
     "repair": Scenario(
         "repair_burnout",
@@ -150,6 +147,16 @@ class TestAnAbandonedMarkerReleasesNothingOfTheEditOrTheTranscript:
             assert secret not in released
         assert marker.outcome == "abandoned"
 
+    def test_the_marker_is_the_one_new_commit_and_holds_no_file_change(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        plugin, branch = _run(tmp_path, SCENARIOS[name])
+
+        _, baseline, marker = branch_commits(plugin, branch)
+
+        assert git("diff", "--name-only", baseline, marker, cwd=plugin.repo) == ""
+        assert [r.commit_sha for r in get_experiment_log(branch, cwd=plugin.repo)] == [marker]
+
     def test_the_run_result_records_no_content_either(self, tmp_path: Path, name: str) -> None:
         scenario = SCENARIOS[name]
         plugin = seed_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
@@ -186,17 +193,27 @@ class TestTheMeasuredParentIsTheLatestSuccess:
 class TestMarkersWrittenBeforeTheDiagnosticStayReadable:
     """R5: an old marker has no measured parent and may carry content; neither breaks reading."""
 
-    def test_show_and_history_read_it_without_releasing_its_content(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("reason", "stage"),
+        [
+            ("proposal_malformed", "propose"),
+            ("proposer_malformed", None),
+        ],
+        ids=["active_reason", "retired_reason_is_read_verbatim_without_a_stage"],
+    )
+    def test_show_and_history_read_it_without_releasing_its_content(
+        self, tmp_path: Path, reason: str, stage: str | None
+    ) -> None:
         plugin = seed_plugin(tmp_path / "p", max_iterations=1)
         run_optimization(plugin, "run-old", {"exp-001": [steps(7)]})
         branch = experiment_branch("run-old")
         tip = git("rev-parse", branch, cwd=plugin.repo)
-        envelope = {"reason": "proposer_malformed", "last_raw_output": RAW, "retry_count": 3}
+        envelope = {"reason": reason, "last_raw_output": RAW, "retry_count": 3}
         message = (
-            "clo-abandoned: exp-002 (proposer_malformed)\n\n"
+            f"clo-abandoned: exp-002 ({reason})\n\n"
             f"```clo-abandon-envelope\n{json.dumps(envelope, indent=2)}\n```\n\n"
             "CLO-Run: run-old\nCLO-Experiment: exp-002\nCLO-Outcome: abandoned\n"
-            "CLO-Abandoned: proposer_malformed\nCLO-Schema: 1"
+            f"CLO-Abandoned: {reason}\nCLO-Schema: 1"
         )
         tree = git("rev-parse", f"{tip}^{{tree}}", cwd=plugin.repo)
         marker = git("commit-tree", tree, "-p", tip, "-m", message, cwd=plugin.repo)
@@ -206,10 +223,26 @@ class TestMarkersWrittenBeforeTheDiagnosticStayReadable:
         shown_json = json.loads(_cli(plugin.repo, "show", "exp-002", "--output", "json").output)
         listed = _cli(plugin.repo, "history").output
 
-        assert "Stage: propose" in shown
-        assert "Reason: proposer_malformed" in shown
+        assert f"Reason: {reason}" in shown
         assert "Measured parent: not recorded" in shown
+        assert shown_json["abandon_reason"] == reason
         assert shown_json["measured_parent"] is None
-        assert shown_json["abandon_stage"] == "propose"
+        assert shown_json["abandon_stage"] == stage
+        if stage is not None:
+            assert f"Stage: {stage}" in shown
         assert "exp-002" in listed
         assert RAW not in shown + json.dumps(shown_json) + listed
+
+
+class TestALabelNamesWhatHappenedNotWhoActed:
+    def test_an_exhausted_check_counts_check_attempts(self, tmp_path: Path) -> None:
+        plugin, branch = _run(tmp_path, SCENARIOS["check"])
+        (marker,) = get_experiment_log(branch, cwd=plugin.repo)
+
+        shown = _cli(plugin.repo, "show", "exp-001").output
+        listed = _cli(plugin.repo, "history").output
+
+        (detail,) = [ln for ln in shown.splitlines() if ln.startswith("Detail:")]
+        assert str(marker.abandon_attempts) in detail
+        assert "check" in detail.lower()
+        assert "proposer" not in (shown + listed).lower()

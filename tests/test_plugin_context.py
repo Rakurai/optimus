@@ -25,7 +25,6 @@ MANIFEST_DATA = {
     "id": "test-plugin",
     "name": "Test Plugin",
     "runtime": {"type": "cli", "entrypoint": "python plugin/run.py"},
-    "evaluation": {"evaluator": "clo/evaluator.py"},
     "surface": [
         {"id": "prompt.main", "kind": "prompt", "path": "plugin/prompts/main.md"},
     ],

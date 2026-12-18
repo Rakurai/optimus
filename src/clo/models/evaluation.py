@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 ConstraintStatus = Literal["passed", "failed", "unverified"]
 """A required constraint's verdict. Only ``passed`` satisfies it."""
@@ -26,12 +27,64 @@ class ValidationError(BaseModel):
     category: str = "general"
 
 
+MetricProblem = Literal["malformed", "nonfinite"]
+"""Why a reported metric is not a usable number."""
+
+
+def _metric_problem(value: object) -> MetricProblem | None:
+    """``None`` for a finite real number; a bool or a numeric-looking string is malformed."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return "malformed"
+    try:
+        return None if math.isfinite(value) else "nonfinite"
+    except OverflowError:
+        return "nonfinite"
+
+
 class EvaluationResult(BaseModel):
+    """What an evaluator reports for one execution.
+
+    ``aggregate_metrics`` holds the usable metrics: finite real numbers, zero included. A reported
+    value that is not one is kept out of it and named in ``unusable_metrics``, whether it arrives
+    from an evaluator's JSON or from a Python adapter, so one bad metric neither hides the others
+    nor passes as a number. A response that is not an object with an ``aggregate_metrics`` object
+    is invalid as a whole.
+
+    ``judgment="unjudged"`` is the explicit signal that the output is media with no score; it
+    carries no metrics and names its media in ``evidence_ref``. An empty ``aggregate_metrics``
+    without it says nothing.
+    """
+
     aggregate_metrics: dict[str, float]
+    unusable_metrics: dict[str, MetricProblem] = Field(default_factory=dict)
+    judgment: Literal["unjudged"] | None = None
     constraints: dict[ConstraintName, ConstraintStatus] = Field(default_factory=dict)
     evidence_ref: EvidenceRef | None = None
     evaluator_version: str | None = None
     details: dict[str, object] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _separate_unusable_metrics(cls, data: object) -> object:
+        if not isinstance(data, dict) or not isinstance(data.get("aggregate_metrics"), dict):
+            return data
+        usable: dict[str, object] = {}
+        unusable: dict[str, MetricProblem] = dict(data.get("unusable_metrics") or {})
+        for name, value in data["aggregate_metrics"].items():
+            problem = _metric_problem(value)
+            if problem is None:
+                usable[name] = value
+            else:
+                unusable[name] = problem
+        return {**data, "aggregate_metrics": usable, "unusable_metrics": unusable}
+
+    @model_validator(mode="after")
+    def _unjudged_is_media_alone(self) -> EvaluationResult:
+        if self.judgment == "unjudged" and (
+            self.aggregate_metrics or self.unusable_metrics or self.evidence_ref is None
+        ):
+            raise ValueError("an unjudged result carries its media and no metrics")
+        return self
 
     @property
     def feasible(self) -> bool:
@@ -69,22 +122,37 @@ class RunnerOutput(BaseModel):
 
 
 class ExecutionConfig(BaseModel):
-    """Per-iteration execution configuration handed to ``adapter.run``.
+    """The context of one actual execution, handed to ``adapter.run`` and ``adapter.evaluate``.
+
+    Identity (``run_id``, ``experiment_id``, ``attempt_id``) is set for every optimization
+    execution, the baseline included, and ``None`` standalone. A run and an experiment are stable
+    across repairs; every execution of an experiment gets its own attempt.
 
     Path semantics:
 
-    - ``output_dir`` is **plugin-rooted and chain-stable** across iterations
-      (e.g. ``<plugin>/clo/output/<run-id>/<iter-id>/``). Adapters write
-      heavy artifacts and any retained-across-iterations content here.
-      Survives worktree teardown.
-    - ``trace_dir`` is **worktree-scoped and intentionally ephemeral**
-      (lives inside ``.clo-worktrees/<iter-id>/``). It is torn down with
-      the worktree at iteration end.
+    - ``project_dir`` is the original project the run belongs to; ``plugin_dir`` (the argument of
+      ``run``) is the checkout the execution measures.
+    - ``policy_path`` is the selected working policy of the run.
+    - ``experiment_dir`` is **plugin-rooted and stable** across attempts and across restart
+      (``<project>/clo/output/<run-id>/<experiment-id>/``), and survives checkout removal.
+    - ``output_dir`` is the fresh leaf of this attempt inside ``experiment_dir``. The platform
+      claims it (see :func:`~clo.adapters.base_adapter.claim_output_leaf`); a second claim is
+      refused. ``None`` standalone, where the runner chooses where its media goes.
+    - ``trace_dir`` is **worktree-scoped and intentionally ephemeral** (lives inside
+      ``.clo-worktrees/<iter-id>/``). It is torn down with the worktree at iteration end.
+
+    ``env`` is what the recipient of this context receives: the values it declared, nothing another
+    recipient declared. The runner's context and the evaluator's are separate copies.
 
     Commits carry insights, not logs: raw stdout/stderr and trace content never reach a commit.
     """
 
     policy_path: Path
     trace_dir: Path
+    project_dir: Path | None = None
+    run_id: str | None = None
+    experiment_id: str | None = None
+    attempt_id: str | None = None
+    experiment_dir: Path | None = None
     output_dir: Path | None = None
     env: dict[str, str] = Field(default_factory=dict)

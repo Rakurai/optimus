@@ -18,11 +18,5 @@
       "path": "plugin/config/runtime.json",
       "description": "LLM runtime parameters"
     }
-  ],
-  "secrets": {
-    "required": [
-      "AZURE_OPENAI_API_KEY"
-    ],
-    "optional": []
-  }
+  ]
 }

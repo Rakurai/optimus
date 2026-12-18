@@ -126,7 +126,7 @@ class TestAnUnknownRunIsAnErrorThatNamesIt:
 
 class TestARunInProgressReadsWhole:
     """Between iterations of a scripted run, ``clo history --run`` lists exactly the experiments
-    already completed, each whole. The reads happen inside the scripted proposer edits and the
+    already completed, each whole. The reads happen inside the scripted edits and the
     after-evaluation hook, which run mid-iteration while the loop is writing."""
 
     def _scripted_reads(self, tmp_path: Path) -> tuple[Plugin, dict[str, list[dict[str, object]]]]:
@@ -178,7 +178,7 @@ class TestARunInProgressReadsWhole:
 
         (first,) = reads["between"]
 
-        assert first["outcome"] == "success"
+        assert first["outcome"] == "measured"
         assert first["hypothesis"] == "scripted hypothesis"
         assert first["lesson"] == "scripted lesson"
         assert first["primary_after"] == SEVEN_STEPS

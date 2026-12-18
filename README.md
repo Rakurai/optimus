@@ -1,18 +1,20 @@
 # clo — Closed-Loop Plugin Optimizer
 
-`clo` is a CLI that autonomously optimizes LLM-based plugins by running a closed evaluation loop: **plan → propose → check → run → evaluate → commit**. Experiment history lives in structured git commits — there is no database.
+`clo` is a CLI that autonomously optimizes LLM-based plugins by running a closed evaluation loop: **propose → check → run → evaluate → commit**. Experiment history lives in structured git commits — there is no database.
 
 ## How it works
 
 An optimization run creates a dedicated branch (`clo/experiments/{run-id}`) and records one experiment per iteration. Each iteration is one conversation with a model, which edits a candidate copy of the plugin (an isolated git worktree) with file tools:
 
 1. **Propose** — the model reads the plugin's surface and the results of earlier experiments, edits the candidate, and replies with a hypothesis. It can instead reply that no further change is worth trying.
-2. **Check** — `clo` checks the candidate's diff: first the framework's own checks (surface compliance, syntax), then the adapter's `check`. Objections go back to the model for another attempt, within a bounded retry budget.
-3. **Run** — the adapter runs the candidate. Output that cannot be scored goes back to the model as a repair turn, within a bounded budget.
+2. **Check** — `clo` checks the candidate's diff: first the framework's own checks (surface compliance, syntax), then the adapter's `check`. Objections go back to the model for another attempt, within a bounded retry budget. A first candidate with no edits is also an objection.
+3. **Run** — the adapter runs the candidate. Only output the adapter reports as not comparable (a timeout or a nonzero exit, for example) goes back to the model as a repair turn, within a bounded budget. Each repair turn counts against the budget and passes through Check again. A repair that leaves the candidate identical to the execution that just failed does not run again, so it takes a changed candidate to spend a new execution. The last repair turn can still produce a changed candidate that executes. When no repair turns are left after a failure, or after an unchanged reply, the iteration is abandoned once with `repair_burnout`. Any other runner or evaluator failure halts the run.
 4. **Evaluate** — the adapter scores the run, and the model replies with a lesson.
 5. **Commit** — `clo` commits the experiment with structured `CLO-*` git trailers.
 
-Iterations that exhaust a retry budget or get a malformed reply end as **abandoned** marker commits, with a `CLO-Abandoned: <reason>` trailer. The "best" experiment is derived from history at query time and ignores abandoned commits — no mutable promotion state. Infrastructure failures end the run as a **halt** instead; see [Ending a run from the conversation](#ending-a-run-from-the-conversation).
+An iteration ends in one of two recorded outcomes. A **measured** experiment has a usable primary score, which can be unchanged, lower, or zero, and it is committed with its metrics and lesson. An **abandoned** iteration is committed as an empty marker with a `CLO-Abandoned: <reason>` trailer. It happens when a retry budget runs out, a reply is malformed, or the evaluation has no usable primary score. A **halt** or an **interrupt** is a command outcome and records nothing for the iteration in flight. See [Ending a run from the conversation](#ending-a-run-from-the-conversation).
+
+The best experiment is derived from history at query time. No mutable promotion state exists. See [Reading results](#reading-results) for how eligibility, comparison and `clo apply` fit together.
 
 See [docs/architecture.md](docs/architecture.md) for diagrams and detailed layer descriptions.
 
@@ -21,29 +23,47 @@ See [docs/architecture.md](docs/architecture.md) for diagrams and detailed layer
 - Python 3.12+
 - [uv](https://docs.astral.sh/uv/)
 - Git
-- A model endpoint for `clo optimize`'s experimenter conversation: an Anthropic-compatible API reachable with the credential in the environment variable named by `optimizer.api_key_env` (default `ANTHROPIC_API_KEY`). See [Optimizer settings](#optimizer-settings).
+- A `python` executable on the `PATH` of the shell that runs `clo`. The built-in adapter starts `clo/runner.py` and `clo/evaluator.py` with the first `python` it finds there, which can be a different interpreter from the one `clo` runs on
+- A model endpoint for `clo optimize` only: an Anthropic-compatible API reachable with the credential in the environment variable named by `optimizer.api_key_env` (default `ANTHROPIC_API_KEY`). See [Optimizer settings](#optimizer-settings). `clo evaluate` needs no optimizer credential, but a plugin can need its own credentials, which its manifest declares.
 
 ## Installation
+
+Install `clo` from a local checkout so the `clo` command is on your `PATH`:
 
 ```bash
 git clone <repo-url>
 cd optimus
-uv sync --dev
+uv tool install .
 ```
+
+If `clo` is not found afterwards, run `uv tool update-shell` and open a new shell. To work on `clo` itself, run `uv sync --dev` instead and call `uv run clo` from the checkout.
 
 ## Quick start
 
-### 1. Initialize a plugin
+### 1. Create a project
+
+Work outside the `clo` source checkout, in a directory of your own. Start a new plugin with the built-in runner and evaluator layout, then make it its own Git repository:
 
 ```bash
-clo init --runtime cli
+clo scaffold my-plugin
+cd my-plugin                  # run every later command from the plugin root
+git init
+printf 'clo/output/\n' > .gitignore
+git add .
+git commit -m "Initial plugin"
 ```
 
-This creates a `clo/` directory in your plugin repo with `manifest.json`, `policy.yaml`, and an evaluator template.
+Or add `clo/` to an existing plugin repo, from its root:
+
+```bash
+clo init
+```
+
+`clo scaffold` writes a sample plugin, its prompt and config as the surface, and `clo/manifest.json`, `clo/policy.yaml`, `clo/runner.py` and `clo/evaluator.py`. It refuses and writes nothing when any of those paths exists. `clo init` writes the same `clo/` files with an empty surface and keeps any file that exists. `--runtime` only sets the `runtime.type` label in the manifest. The command that runs your plugin is `runtime.entrypoint`.
 
 ### 2. Configure your plugin
 
-Edit `clo/manifest.json` to declare your optimization surface — the files the optimizer is allowed to change:
+Edit `clo/manifest.json` to declare your optimization surface, the files the optimizer is allowed to change:
 
 ```json
 {
@@ -57,6 +77,8 @@ Edit `clo/manifest.json` to declare your optimization surface — the files the 
 }
 ```
 
+Each surface entry's `id`, `kind`, `path` and `description` are shown to the model, and `surface_constraints` select entries by `id` and `kind`. The plugin's `id` and `name` and `runtime.type` are labels that do not change behavior.
+
 Edit `clo/policy.yaml` to set your optimization objective:
 
 ```yaml
@@ -66,29 +88,51 @@ objective:
 stop_conditions:
   max_iterations: 20
   max_abandoned_iterations: 5
-  proposer_check_retry_cap: 2
+  check_retry_cap: 2
   repair_attempts_cap: 3
 ```
 
-### 3. Pre-flight and baseline
+`objective.primary_metric` is the name of a metric the evaluator reports. Its value must be a finite number, and zero is a valid score. The generated policy names `accuracy`, so rename it to match your evaluator.
+
+**Adapt the generated plugin before you optimize.** A generated plugin only echoes its sample input. Its prompt and config are not read, so editing the surface changes nothing and the model has nothing useful to try. Replace `plugin/run.py` with your plugin, the sample input in `clo/runner.py` with representative input, and the placeholder score in `clo/evaluator.py` (1.0 when the plugin prints back the sample, 0.0 otherwise) with a score for what your plugin should produce. Then commit the changes.
+
+### 3. Check the layout and measure once
 
 ```bash
-clo scaffold-check    # adapter-driven static check: manifest, surface, evaluator, secrets
-clo evaluate          # run evaluator against current plugin state
+clo scaffold-check    # check manifest, surface, runner, evaluator and secrets declarations
+clo evaluate          # run the plugin and score it once
 ```
+
+`clo scaffold-check` exits 1 and lists the problems it found when the layout is invalid, in text and in JSON. It loads the manifest's adapter and calls the adapter's own scaffold check, which a platform adapter can use to probe its platform, so it may need that platform's endpoint access. The built-in adapter probes nothing. `clo evaluate` needs no optimizer credential or experiment commit, but it runs your plugin, which can need its own values and can produce media that `clo evaluate` reports with the score and leaves in place. The sample plugin and the invoice example run offline. A runner or evaluator that fails makes `clo evaluate` exit nonzero with the reason, and it never turns a failure into a score. Relative and absolute `--plugin-dir` values name the same plugin.
 
 ### 4. Optimize
 
-```bash
-clo optimize          # run the optimization loop
-```
-
-### 5. Apply the best result
+Commit your surface first, in the plugin's own Git repository. A run starts from the committed surface and refuses with `DIRTY_SURFACE` while a declared surface path has uncommitted changes.
 
 ```bash
-clo status            # see best experiment and metrics
-clo apply             # install the best experiment's surface, only if it strictly beats the baseline
+export ANTHROPIC_API_KEY=...   # or the variable named by optimizer.api_key_env
+clo optimize                   # run the optimization loop
 ```
+
+Read `status` and `stop_reason` in the result. An aborted run exits 0. See [Exit codes of `clo optimize`](#exit-codes-of-clo-optimize).
+
+### 5. Read the results and apply the best
+
+```bash
+clo runs              # runs and their recorded baselines
+clo status            # current run state, best metrics, experiment count
+clo history           # every experiment and abandoned marker on the run
+clo show exp-001      # one experiment's facts and its diff against its comparison commit
+clo apply             # install the best eligible experiment's surface (see Reading results for when)
+```
+
+## Reading results
+
+- **Measured.** An experiment with a usable primary score is recorded as measured, including an unchanged score, a regression and a result that fails a constraint. `clo history` and `clo show` list it either way.
+- **Eligibility.** An experiment or baseline is eligible when every constraint the platform reported is `passed`, and when it has none. A `failed` or `unverified` constraint makes it ineligible. Eligibility is checked before any score comparison.
+- **Comparison.** The next iteration compares against and starts from the latest eligible measured experiment, or the measured baseline when there is none. The "best" experiment is the best eligible one under the objective's direction.
+- **Application.** `clo apply` installs the best eligible experiment only when it strictly beats an eligible baseline. When the baseline is ineligible it installs the best eligible experiment whatever its score. Otherwise it reports that nothing improved and changes nothing.
+- **Your choice.** `clo apply` takes no experiment argument. To use a different experiment, including an ineligible one, inspect it with `clo show` and take its commit with Git. Clo never selects it for you.
 
 ## Optimizer settings
 
@@ -100,17 +144,19 @@ optimizer:
   model: null                 # model name; null leaves the choice to the endpoint's default
   api_key_env: ANTHROPIC_API_KEY
   config_dir: null            # parent for each conversation's scratch directory; null uses the system temp dir
-  endpoint_name: default      # label written to the audit log
+  endpoint_name: default      # label written to the audit log, not checked against the real endpoint
   hosted: false
   turn_max_turns: 30
   turn_deadline_seconds: 900
 ```
 
 - **Credential.** Export the variable named by `api_key_env` before running `clo optimize`. If it is unset or empty the command fails with `ENDPOINT_UNCONFIGURED` before any iteration starts. The key reaches only the conversation's child process; it is never written to the audit log or to a commit.
+- **Model.** `model` names the model the conversation requests. When it is `null` the endpoint's default applies.
+- **Endpoint limits.** `base_url` (or `ANTHROPIC_BASE_URL`) chooses where the conversation's requests are sent, and `clo` asks the Claude CLI child to skip nonessential traffic. `clo` cannot verify the destination, so `endpoint_name` is only a label. It also cannot count or cap requests. `turn_max_turns` bounds the model's steps within a turn, and one step can make more than one request. Run `clo optimize` only against an endpoint you trust with the plugin's files, and enforce destination and request volume at the endpoint or network.
 - **Hosted configuration.** `hosted: true` is not supported in this release; `clo optimize` refuses it with `ENDPOINT_UNSUPPORTED`. Leave it `false`.
 - **Turn bounds.** `turn_max_turns` caps the model's steps within one turn (default 30). `turn_deadline_seconds` (default 900) is enforced: a turn that has not ended when it elapses is cut off, its CLI child is ended and the run halts with the halt kind `deadline_exceeded`. Both must be positive integers.
 - **Scratch configuration.** Each conversation gets a fresh scratch configuration directory (under `config_dir` when set) that is removed when the conversation closes, so nothing from your own Claude configuration leaks in.
-- **What the conversation can touch.** The model reads and searches files only inside the candidate worktree, and writes only inside the declared surface, narrowed by `surface_constraints` when the policy sets it. It has no shell or network tool, and it loads no settings, hooks, skills or MCP servers from the plugin or the environment. A call outside these limits is refused and returns to the model as a tool error; a refusal does not count against `proposer_check_retry_cap`. The diff check after each turn is the backstop: a change outside the permitted surface is rejected whatever the tools allowed. One gap remains: `Glob` can list the names, never the contents, of paths outside the worktree.
+- **What the conversation can touch.** The model reads and searches files only inside the candidate worktree, and writes only inside the declared surface, narrowed by `surface_constraints` when the policy sets it. It has no shell or network tool, and it loads no settings, hooks, skills or MCP servers from the plugin or the environment. A call outside these limits is refused and returns to the model as a tool error; a refusal does not count against `check_retry_cap`. The diff check after each turn is the backstop: a change outside the permitted surface is rejected whatever the tools allowed. One gap remains: `Glob` can list the names, never the contents, of paths outside the worktree.
 
 ### The audit log
 
@@ -120,8 +166,8 @@ Each run appends one JSON line per model call (one conversation turn) to `clo/ou
 |-------|---------|
 | `run_id` | the run |
 | `experiment_id` | the iteration's experiment |
-| `role` | `experimenter` |
-| `endpoint` | the `endpoint_name` setting |
+| `role` | always `experimenter`, the label of the one conversation that calls the model |
+| `endpoint` | the `endpoint_name` setting, a label you choose |
 | `outcome` | `completed`, `failed` or `cancelled` |
 | `duration_seconds` | wall-clock time of the call |
 
@@ -130,18 +176,31 @@ The log holds identifiers, outcome and timing only, never prompt, response or fi
 ### Ending a run from the conversation
 
 - **`agent_stop`.** When the model replies that no further change is worth trying, the run ends cleanly with stop reason `agent_stop`. That iteration records nothing and does not count as abandoned.
-- **A turn that ends badly.** A turn ends in one of two ways other than a valid reply. A **halt** stops the run with exit code 2 and error code `conversation_halt`; the JSON error's `details.halt_kind` and the text message name the kind: `api_error` (the model call failed after the CLI's own retries), `authentication_failed`, `deadline_exceeded` (the turn outlived `turn_deadline_seconds`), `interrupted_stream` (the response stream was cut) or `unclassified` (an ending that is not understood). A halt records nothing for that iteration and does not consume a `max_abandoned_iterations` slot; continue with `clo optimize --run-id <id>`. An **abandon** records a marker commit and consumes a slot: `proposer_malformed` (the proposal turn, a Check turn or a repair turn ended at the turn limit or at the CLI's structured-output retry limit, or returned a reply that fails validation or is empty), `lesson_malformed` (the same for the evaluation turn that writes the lesson), `proposer_check_burnout` (the proposer's Check retries ran out) and `repair_burnout` (the repair cap was reached). An interrupt (Ctrl-C) exits 130, records nothing and frees the slot.
+- **A turn that ends badly.** A turn that has no valid reply ends in one of two ways. A **halt** stops the run with exit code 2 and error code `conversation_halt`. The JSON error's `details.halt_kind` and the text message name the kind: `api_error` (the model call failed after the CLI's own retries), `authentication_failed`, `deadline_exceeded` (the turn outlived `turn_deadline_seconds`), `interrupted_stream` (the response stream was cut) or `unclassified` (an ending that is not understood, including a failed SDK disconnect after a good reply). A halt records nothing for that iteration and does not use a `max_abandoned_iterations` slot. Continue with `clo optimize --run-id <id>`.
+- **Abandoned iterations.** An **abandon** records a marker commit and uses a slot. The reason says what happened and the stage says where. `proposal_malformed` (stage `propose`) covers an opening, Check or repair turn that ended at the turn limit or the CLI's structured-output retry limit, or returned a reply that fails validation or is empty. `lesson_malformed` (stage `evaluate`) is the same for the evaluation turn that writes the lesson. `check_burnout` (stage `check`) means the Check retries ran out. `repair_burnout` (stage `repair`) means the repair cap was reached. `primary_missing`, `primary_malformed` and `primary_nonfinite` (stage `evaluate`) mean the evaluation had no usable primary score. A marker written under a reason this release does not recognize is shown with that reason as recorded and a stage of `not recorded`.
+- **Interrupt.** Ctrl-C exits 130, records nothing for the iteration in flight and uses no slot.
+- **Before the baseline is recorded.** A halt or an interrupt then leaves no run branch. When you gave `--from` or `--policy`, the message says to start the run again with them, because they apply only to a new run.
+
+### Continuing a run
+
+`clo optimize --run-id <id>` continues a run from its committed history. Four things are worth knowing before you do.
+
+- **Which policy applies.** A new run uses one policy for everything: the selected file, `clo/policy.yaml` or the `--policy` file, sets the criteria and is read by the runner, and its bytes are stored in the baseline commit. A continuation takes its criteria (objective, stop conditions, retry caps, surface constraints, optimizer settings) from the `clo/policy.yaml` in the current checkout, and `clo apply` reads the same file. The runner still reads the `clo/policy.yaml` inside each candidate checkout, which holds the policy stored when the run began. The two differ when the checkout's file changed after the run began or the run began with `--policy`. `--policy` cannot be given on a continuation.
+- **Keeping the same objective.** The commands below use `run-123` as an example run id; substitute the real one. `git diff clo/experiments/run-123 -- clo/policy.yaml` shows how the checkout's policy differs from the stored one, and `git show clo/experiments/run-123:clo/policy.yaml` prints the stored file. Changing only the direction of the primary metric changes how experiments rank, not their units. Changing the primary metric can mix units: the recorded previous score comes from the measured parent under the original objective, so a continuation pairs it with the new metric. For example, changing the primary from `score` (0.7) to `latency` (5) can record the continued experiment as latency 0.7 to 6, not 5 to 6. `clo` does not refuse either change. Start a new run for any changed objective.
+- **Cleanup after an interruption.** On an interrupt, the iteration in flight removes its worktree and only the output leaves it claimed, and its experiment directory if that leaves it empty. A start removes a registered orphaned worktree of the same run id; that worktree is the only evidence of an unrecorded experiment, and the start removes that experiment's output directory with it unless a commit records the experiment. An output directory that no worktree identifies is never removed on that basis alone, and recorded experiments and their output stay. If the process was lost abruptly after its worktree was removed and before its commit, no worktree identifies the attempt, so its output directory stays and the restarted experiment's claim of the same leaf is refused with `OUTPUT_CLAIMED` (exit 1). Nothing is deleted. Keep that output and continue under a new run id.
+- **When a new run id is needed.** A run branch with no usable baseline record cannot be continued and ends `aborted` with `run_not_continuable`. Use a new run id there, and also to start over with a different `--from` or `--policy`.
 
 ## CLI reference
 
 | Command | Purpose |
 |---------|---------|
-| `clo init` | Add `clo/` metadata to an **existing** plugin repo |
-| `clo scaffold` | Generate a **new** complete example plugin (code + `clo/` metadata) from scratch |
-| `clo scaffold-check` | Static plugin-scaffold check: manifest, surface, evaluator, secrets |
-| `clo evaluate` | Run evaluator against current plugin state |
-| `clo optimize` | Run the optimization loop. Refuses to start while the surface has uncommitted changes (`DIRTY_SURFACE`). `--run-id <id>` names or continues a run; `--from <rev>` starts a new run from the surface at that revision (default `HEAD`); `--policy <file>` starts a new run under that policy file instead of `clo/policy.yaml`. `--from` and `--policy` on an existing run id fail with `RUN_EXISTS` |
-| `clo apply` | Install the best experiment's surface into the working tree when it strictly improves on the baseline; otherwise report that nothing improved and change nothing. Refuses a run branch that has no baseline record |
+| `clo init` | Add `clo/` metadata to an **existing** plugin repo. Keeps files that exist |
+| `clo scaffold` | Generate a **new** complete example plugin (code + `clo/` metadata) from scratch. Refuses to overwrite |
+| `clo scaffold-check` | Plugin-scaffold check: manifest, surface, runner, evaluator, secrets. Loads the adapter and calls its scaffold check, which may probe its platform. Exits 1 when invalid |
+| `clo evaluate` | Run the plugin and score it once. Needs no optimizer credential or experiment commit. Exits nonzero on a failed runner or evaluator |
+| `clo optimize` | Run the optimization loop. Refuses to start while the surface has uncommitted changes (`DIRTY_SURFACE`). `--run-id <id>` names or continues a run; `--from <rev>` starts a new run from the surface at that revision (default `HEAD`); `--policy <file>` starts a new run under that policy file instead of `clo/policy.yaml`. `--from` and `--policy` on an existing run id fail with `RUN_EXISTS`. See [Continuing a run](#continuing-a-run) for the policy a continuation uses |
+| `clo apply` | Install the best eligible experiment's surface into the working tree when it strictly beats an eligible baseline, or whatever its score when the baseline is ineligible; otherwise report that nothing improved and change nothing. Refuses a run branch that has no baseline record |
+| `clo runs` | List every run with its recorded baseline |
 | `clo status` | Current run state, best metrics, experiment count |
 | `clo history` | List all experiments on a run's branch; `--run <id>` selects a run (default: the latest), including one still in progress |
 | `clo show` | Full details + diff for one experiment; `--run <id>` selects the run (default: the latest). An unknown run is `RUN_NOT_FOUND` |
@@ -152,16 +211,16 @@ All commands support `--output json`. Exit 0 = success with bare typed JSON on s
 
 | Exit | Meaning |
 |------|---------|
-| 0 | The run ended: a stop condition was met, the model chose to stop, or the run stopped early with the reason in `stop_reason` |
-| 1 | The command refused to start (for example `DIRTY_SURFACE`, `RUN_EXISTS` or `ENDPOINT_UNCONFIGURED`); nothing was measured or recorded |
-| 2 | A halt: the run stopped on an infrastructure failure, with no experiment recorded for that iteration. Continue with `--run-id` |
-| 130 | Interrupted with Ctrl-C; nothing recorded for the iteration in progress |
+| 0 | The run ended. `status: completed` means a stop condition was met or the model chose to stop. `status: aborted` means it stopped before iterating (`missing_inputs`, `baseline_unusable` or `run_not_continuable`) with the reason in `stop_reason`. `missing_inputs` means a value the manifest declares as required for the runner or the evaluator is unset or empty, which `clo` finds after the declaration, dirty-surface and endpoint refusals and before any measurement. Check `status` even at exit 0 |
+| 1 | The command refused to start (for example `DIRTY_SURFACE`, `RUN_EXISTS`, `DECLARATION_CONFLICT` or `ENDPOINT_UNCONFIGURED`), or an adapter refused an output leaf already claimed (`OUTPUT_CLAIMED`). Nothing was measured or recorded for the refused step |
+| 2 | **Halted**: the run stopped on a conversation, integrity or infrastructure failure, with nothing recorded for that iteration. This is not the exit-0 `aborted` status. Fix the cause and continue with `--run-id` |
+| 130 | **Interrupted** with Ctrl-C, which is neither aborted nor halted. Nothing is recorded for the iteration in progress. Continue with `--run-id` |
 
 See [Ending a run from the conversation](#ending-a-run-from-the-conversation) for halts and abandons, and [CLI Run Outcomes](docs/architecture.md#cli-run-outcomes) for the full table.
 
 ## Writing an adapter
 
-An adapter connects `clo` to a platform: it runs the plugin, scores a run, and can object to a candidate diff. The adapter contract is the `PlatformAdapter` protocol (`scaffold_check`, `run`, `has_comparable_output`, `describe_runner_output`, `evaluate`, `check`, `prompt_fragment`). Subclass `BasePlatformAdapter` for defaults of the optional members, name the class in `manifest.platform`, and let `clo` load it through the registry. The members, their meaning and what the loop does with each result are in [Adapters](docs/architecture.md#adapters). The built-in `CLISubprocessAdapter` serves plugins with a `clo/runner.py` and a `clo/evaluator.py`.
+An adapter connects `clo` to a platform: it runs the plugin, scores a run, and can object to a candidate diff. The adapter contract is the `PlatformAdapter` protocol. Subclass `BasePlatformAdapter` for defaults of the optional members, name the class in `manifest.platform`, and let `clo` load it through the registry. The hooks, a working example, environment scoping, run and output identity, and failure behavior are in the [adapter interface](docs/adapter-interface.md); the loop that calls them is in [Adapters](docs/architecture.md#adapters). The built-in `CLISubprocessAdapter` serves plugins with a `clo/runner.py` and a `clo/evaluator.py`.
 
 ## Development
 
@@ -202,4 +261,4 @@ src/clo/
 
 ## Example plugin
 
-See [`examples/invoice-extractor/`](examples/invoice-extractor/) for a complete plugin with manifest, policy, evaluator, and plugin code.
+See [`examples/invoice-extractor/`](examples/invoice-extractor/) for a complete plugin with manifest, policy, runner, evaluator and plugin code. Its README explains what the deterministic example can and cannot demonstrate.

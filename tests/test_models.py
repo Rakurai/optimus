@@ -97,7 +97,7 @@ class TestExperimentRecord:
         r = ExperimentRecord(
             run_id="run-20260511-143022",
             experiment_id="exp-001",
-            outcome="success",
+            outcome="measured",
             hypothesis="Test hypothesis",
             metrics_before={"f1": 0.8},
             metrics_after={"f1": 0.85},
@@ -107,7 +107,7 @@ class TestExperimentRecord:
             primary_after=0.85,
             commit_sha="abc123",
         )
-        assert r.outcome == "success"
+        assert r.outcome == "measured"
         assert r.primary_after == 0.85
 
     def test_abandoned_record_derives_its_stage_from_the_reason(self):
@@ -121,6 +121,25 @@ class TestExperimentRecord:
         assert r.abandon_stage == "repair"
         assert r.model_dump()["abandon_stage"] == "repair"
         assert ExperimentRecord(run_id="r", experiment_id="e").abandon_stage is None
+
+    @pytest.mark.parametrize(
+        ("reason", "stage"),
+        [
+            ("proposal_malformed", "propose"),
+            ("check_burnout", "check"),
+            ("repair_burnout", "repair"),
+            ("lesson_malformed", "evaluate"),
+            ("primary_missing", "evaluate"),
+            ("primary_malformed", "evaluate"),
+            ("primary_nonfinite", "evaluate"),
+        ],
+    )
+    def test_each_abandon_reason_names_the_stage_it_stopped_at(self, reason, stage):
+        record = ExperimentRecord(
+            run_id="r", experiment_id="e", outcome="abandoned", abandon_reason=reason
+        )
+
+        assert record.abandon_stage == stage
 
 
 class TestRunState:

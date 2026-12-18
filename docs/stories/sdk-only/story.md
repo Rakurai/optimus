@@ -1,6 +1,6 @@
 # Show what the SDK experiment actually measured
 
-**In progress · [#99](https://github.com/Rakurai/optimus/issues/99)** · [Agreement](../../../plans/sdk-only/spec.md) · [Slice plan](../../../plans/sdk-only/plan.md)
+**[#99](https://github.com/Rakurai/optimus/issues/99)** · [Agreement](https://github.com/Rakurai/optimus/blob/a2ff94f413016ba00c524bccff0df2ddc2abe101/plans/sdk-only/spec.md) · [Slice plan](plan.md)
 
 As an engineer returning to a run in a fresh clone, I want to see the change the agent tried, the revision it started from, both sets of measurements and the evidence it left. I can then choose which result to use, even when the next experiment took a different path.
 
