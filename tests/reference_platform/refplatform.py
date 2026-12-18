@@ -5,8 +5,9 @@ It renders nothing. One execution is one *job* appended to an external ledger (t
 pipeline and its input bytes. The ledger belongs to the platform, not to Optimus, so a test reads
 how many jobs were really submitted whatever Optimus recorded.
 
-The platform deliberately has no ``run``: an edit, a plan and an execution never need one, so a
-driver that executed any other way would fail on the missing method.
+A candidate is prepared with ``prepare`` and executed with ``run``, the platform's one execution
+entry point. Every driver reaches the same two methods; ``apply_request`` exists only for a literal
+edit.
 
 ``REFERENCE_FAULT`` selects one deterministic fault for the process that loads the platform.
 ``name@N`` limits an execution fault to the N-th job the ledger has seen, so a search can pass its
@@ -28,13 +29,11 @@ The pipeline's ``sampler.replicas`` (default 1) is the requested work: one outpu
 replica. ``sampler.seed`` is ``fixed:<n>`` (an explicit value, zero included) or ``random`` (a
 draw the platform makes per replica and reports as realized).
 
-The platform has no runner. A search reaches ``execute`` through the same domain steps as a
-directed run; ``evaluate`` exists so a search can score and so a test can see that a directed
-run never asked for a score.
+A search reaches ``run`` through the same domain steps as a directed run; ``evaluate`` exists so a
+search can score and so a test can see that a directed run never asked for a score.
 
-``apply_request``, ``validate_candidate``, ``plan_execution`` and ``execute`` take and return
-plain JSON-able values. Their names, parameters and shapes are provisional until the consumer
-comparison settles the boundary.
+``apply_request``, ``prepare`` and ``run`` are provisional until the consumer comparison settles
+the boundary. ``run`` verifies what the caller approved in ``config.domain`` before it submits.
 """
 
 from __future__ import annotations
@@ -46,9 +45,22 @@ import subprocess
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
-from clo.adapters.base_adapter import claim_output_leaf
-from clo.models.evaluation import EvaluationResult, ExecutionConfig
+from clo.adapters.base_adapter import PlatformFailure, claim_output_leaf
+from clo.models.domain import (
+    Blocker,
+    DomainContext,
+    DomainPreparation,
+    ExecutionFacts,
+    OutputSlot,
+    PreparationContext,
+    RealizedSeed,
+    SeedPolicy,
+    Submission,
+    Work,
+)
+from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput
 
 PIPELINE = "workflow/pipeline.json"
 BINDINGS = "workflow/bindings.json"
@@ -122,7 +134,7 @@ def _flat_settings(pipeline: dict[str, dict[str, dict[str, object]]]) -> dict[st
     }
 
 
-def _seed(pipeline: dict[str, dict[str, dict[str, object]]]) -> dict[str, object]:
+def _seed(pipeline: dict[str, dict[str, dict[str, object]]]) -> SeedPolicy:
     policy, _, value = str(pipeline["nodes"]["sampler"]["seed"]).partition(":")
     return {"policy": policy, "value": int(value)} if value else {"policy": policy}
 
@@ -135,14 +147,14 @@ def _replicas(pipeline: dict[str, dict[str, dict[str, object]]]) -> int:
 
 def _realized(
     pipeline: dict[str, dict[str, dict[str, object]]], token: str | None
-) -> list[dict[str, object]]:
+) -> list[RealizedSeed]:
     """One realized seed per replica and location: ``fixed:<n>`` as asked, ``random`` drawn."""
     policy, _, value = str(pipeline["nodes"]["sampler"]["seed"]).partition(":")
-    realized: list[dict[str, object]] = []
+    realized: list[RealizedSeed] = []
     for replica in range(_replicas(pipeline)):
         drawn = hashlib.sha256(f"{token}:{replica}".encode()).digest()[:4]
         number = int(value) if policy == "fixed" else int.from_bytes(drawn, "big")
-        realized.append({"replica": replica, "location": "sampler.seed", "value": number})
+        realized.append(RealizedSeed(replica=replica, location="sampler.seed", value=number))
     return realized
 
 
@@ -153,6 +165,64 @@ def _output_name(replica: int) -> str:
 def _inputs(candidate_dir: Path) -> dict[str, str]:
     bindings = json.loads((candidate_dir / BINDINGS).read_text())
     return {slot: path for slot, path in sorted(bindings.items()) if isinstance(path, str)}
+
+
+def _load(directory: Path) -> dict[str, dict[str, dict[str, object]]]:
+    document: dict[str, dict[str, dict[str, object]]] = json.loads(
+        (directory / PIPELINE).read_text()
+    )
+    return document
+
+
+def _at_base(candidate: Path, base_commit: str, path: str) -> dict[str, Any]:
+    """``path`` as the selected base holds it, read with Git through the candidate checkout."""
+    shown = subprocess.run(
+        ["git", "-C", str(candidate), "show", f"{base_commit}:{path}"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    document: dict[str, Any] = json.loads(shown)
+    return document
+
+
+def _targets(candidate: Path, base_commit: str | None) -> list[str]:
+    """The effects the candidate has: each setting that differs from the base's, ``seed`` when the
+    seed policy differs and ``inputs.<slot>`` when a binding differs. No base, no change."""
+    if base_commit is None:
+        return []
+    now = _load(candidate)
+    before = _at_base(candidate, base_commit, PIPELINE)
+    settings, earlier = _flat_settings(now), _flat_settings(before)
+    found = [key for key in settings.keys() | earlier.keys() if settings.get(key) != earlier.get(key)]
+    if _seed(now) != _seed(before):
+        found.append("seed")
+    slots = _inputs(candidate)
+    earlier_slots = {
+        slot: path
+        for slot, path in _at_base(candidate, base_commit, BINDINGS).items()
+        if isinstance(path, str)
+    }
+    found += [
+        f"inputs.{slot}"
+        for slot in slots.keys() | earlier_slots.keys()
+        if slots.get(slot) != earlier_slots.get(slot)
+    ]
+    return sorted(found)
+
+
+def _domain_identity(candidate_dir: Path) -> str:
+    content = (candidate_dir / PIPELINE).read_bytes() + b"\0" + (candidate_dir / BINDINGS).read_bytes()
+    return hashlib.sha256(content).hexdigest()
+
+
+def _verify_approval(context: DomainContext, candidate_dir: Path, project_dir: Path) -> None:
+    """Refuse before submitting anything the caller did not approve."""
+    for item in context.inputs:
+        digest = hashlib.sha256((project_dir / item.path).read_bytes()).hexdigest()
+        if digest != item.sha256:
+            raise PlatformFailure(f"the approved input '{item.slot}' changed")
+    if context.facts != {"domain_sha256": _domain_identity(candidate_dir)}:
+        raise PlatformFailure("the candidate is not the one that was prepared")
 
 
 class ReferenceAdapter:
@@ -174,28 +244,28 @@ class ReferenceAdapter:
             document["touched"] = True
             bindings.write_text(dump(document))
 
-    def validate_candidate(self, candidate_dir: Path) -> list[dict[str, str]]:
+    def prepare(self, candidate_dir: Path, context: PreparationContext) -> DomainPreparation:
         digest = hashlib.sha256((candidate_dir / PIPELINE).read_bytes()).hexdigest()
         log_entry({"kind": "validate", "candidate": str(candidate_dir), "pipeline_sha256": digest})
-        return []
-
-    def plan_execution(self, candidate_dir: Path) -> dict[str, object]:
-        pipeline = json.loads((candidate_dir / PIPELINE).read_text())
-        blockers: list[dict[str, str]] = []
+        pipeline = _load(candidate_dir)
+        blockers: list[Blocker] = []
         if _fault() == "resource_blocked":
-            blockers.append({"code": "resource_unavailable", "message": "render pool offline"})
+            blockers.append(Blocker(code="resource_unavailable", message="render pool offline"))
         replicas = _replicas(pipeline)
-        return {
-            "inputs": _inputs(candidate_dir),
-            "settings": _flat_settings(pipeline),
-            "seed": _seed(pipeline),
-            "expected_work": {"submissions": 1, "replicas": replicas, "outputs": replicas},
-            "blockers": blockers,
-        }
+        return DomainPreparation(
+            blockers=blockers,
+            inputs=_inputs(candidate_dir),
+            targets=_targets(candidate_dir, context.base_commit),
+            settings=_flat_settings(pipeline),
+            seed=_seed(pipeline),
+            expected_work=Work(submissions=1, replicas=replicas, outputs=replicas),
+            facts={"domain_sha256": _domain_identity(candidate_dir)},
+        )
 
-    def execute(
-        self, candidate_dir: Path, project_dir: Path, config: ExecutionConfig
-    ) -> dict[str, object]:
+    def run(self, plugin_dir: Path, manifest: object, config: ExecutionConfig) -> RunnerOutput:
+        project_dir = config.project_dir or plugin_dir
+        if config.domain is not None:
+            _verify_approval(config.domain, plugin_dir, project_dir)
         leaf = claim_output_leaf(config)
         if leaf is None:
             leaf = Path(tempfile.mkdtemp(prefix="standalone-", dir=_standalone_root(project_dir)))
@@ -203,19 +273,19 @@ class ReferenceAdapter:
         job_number = _jobs() + 1
         job = f"job-{job_number:04d}"
         fault = _execution_fault(job_number)
-        pipeline_bytes = (candidate_dir / PIPELINE).read_bytes()
+        pipeline_bytes = (plugin_dir / PIPELINE).read_bytes()
         pipeline = json.loads(pipeline_bytes)
-        source = (project_dir / _inputs(candidate_dir)["source"]).read_bytes()
+        source = (project_dir / _inputs(plugin_dir)["source"]).read_bytes()
         realized = _realized(pipeline, config.attempt_id)
         log_entry(
             {
                 "kind": "submit",
                 "token": config.attempt_id,
                 "job": job,
-                "retained_at_submit": _retained(project_dir, candidate_dir, identities),
+                "retained_at_submit": _retained(project_dir, plugin_dir, identities),
                 "pipeline_sha256": hashlib.sha256(pipeline_bytes).hexdigest(),
                 "source_sha256": hashlib.sha256(source).hexdigest(),
-                "seeds": realized,
+                "seeds": [seed.model_dump() for seed in realized],
                 "env": _declared_names(config.env),
             }
         )
@@ -228,33 +298,37 @@ class ReferenceAdapter:
         (leaf / "trace.txt").write_text(f"{job} replica 0\n")
         failing = fault == "fail_with_partial"
         replicas = _replicas(pipeline)
-        outputs: list[dict[str, object]] = []
+        outputs: list[OutputSlot] = []
         for replica in range(replicas):
             path = leaf / _output_name(replica)
             gap = fault == "gap_in_last_output" and replica == replicas - 1
             if not gap:
                 path.write_bytes(b"partial " + rendered[:12] if failing else rendered)
             outputs.append(
-                {
-                    "slot": f"replica-{replica}",
-                    "replica": replica,
-                    "file": None if gap else path.relative_to(project_dir).as_posix(),
-                }
+                OutputSlot(
+                    slot=f"replica-{replica}",
+                    replica=replica,
+                    file=None if gap else path.relative_to(project_dir).as_posix(),
+                )
             )
         names = [*(_output_name(r) for r in range(replicas)), "settings.json", "trace.txt"]
-        return {
-            "outcome": "failed" if failing else "succeeded",
-            "settings": _flat_settings(pipeline),
-            "seed": _seed(pipeline),
-            "submissions": [{"replica": 0, "reference": job, "state": "accepted"}],
-            "files": [
+        facts = ExecutionFacts(
+            outcome="failed" if failing else "succeeded",
+            settings=_flat_settings(pipeline),
+            seed=_seed(pipeline),
+            submissions=[
+                Submission(replica=replica, reference=job, state="accepted")
+                for replica in range(replicas)
+            ],
+            seeds=realized,
+            outputs=outputs,
+            files=[
                 (leaf / name).relative_to(project_dir).as_posix()
                 for name in names
                 if (leaf / name).exists()
             ],
-            "seeds": realized,
-            "outputs": outputs,
-        }
+        )
+        return RunnerOutput(exit_code=1 if failing else 0, stdout="", stderr="", execution=facts)
 
     def prompt_fragment(self) -> str:
         return ""
