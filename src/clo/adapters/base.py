@@ -2,19 +2,83 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
 from clo.models.conversation import CheckContext, CheckObjection
+from clo.models.domain import Blocker, DomainPreparation, PreparationContext
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
 __all__ = [
     "CheckContext",
     "CheckObjection",
+    "DomainPlatform",
+    "ExecutablePlatform",
     "PlatformAdapter",
+    "RecoverablePlatform",
+    "RequestEditor",
 ]
+
+
+@runtime_checkable
+class DomainPlatform(Protocol):
+    """Optional capability to prepare a candidate for one domain execution. Names and shapes are
+    provisional until the consumer comparison settles the boundary."""
+
+    def prepare(self, candidate_dir: Path, context: PreparationContext) -> DomainPreparation:
+        """Validate ``candidate_dir`` and describe what executing it would do. Runs nothing.
+
+        ``candidate_dir`` is a checkout of the candidate. When ``context.base_commit`` is set,
+        read the version it changes with Git through that checkout and name the actual domain
+        effects in ``targets``. Return a problem the platform cannot run past as a blocker rather
+        than guessing an alternative. Execute the prepared candidate with
+        :meth:`PlatformAdapter.run`.
+        """
+        ...
+
+
+@runtime_checkable
+class RequestEditor(Protocol):
+    """Optional capability to apply a literal request. A platform whose editor is a model has no
+    use for it."""
+
+    def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:
+        """Make the requested change in ``candidate_dir``, a throwaway checkout of the base.
+
+        Return ``[]`` when the change was made. When an explicit constraint prevents the exact
+        edit, change nothing and return a blocker whose message names that constraint; the caller
+        shows it to the operator and neither prepares, authorizes nor submits the candidate. A
+        platform error is raised, never returned as a blocker.
+        """
+        ...
+
+
+@runtime_checkable
+class ExecutablePlatform(Protocol):
+    """The one execution entry point of :class:`PlatformAdapter`, for a caller that must know a
+    platform has it before it commits to anything."""
+
+    def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
+        """Execute the plugin; see :meth:`PlatformAdapter.run`."""
+        ...
+
+
+@runtime_checkable
+class RecoverablePlatform(Protocol):
+    """Optional capability to report what the platform recorded for an attempt whose reply was lost.
+    Provisional like :class:`DomainPlatform`."""
+
+    def recover(self, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
+        """Report the attempt ``config.attempt_id`` claimed in ``config.output_dir``. Never submits.
+
+        There is no candidate checkout. Establish the platform's job from what the attempt itself
+        recorded in its leaf and look it up. Raise a :class:`PlatformFailure` when the job cannot
+        be established or the platform cannot be asked, and report ``uncertain`` when the attempt
+        recorded an intent to submit but never a job. ``config.domain`` holds what was approved.
+        """
+        ...
 
 
 class PlatformAdapter(Protocol):
@@ -58,6 +122,10 @@ class PlatformAdapter(Protocol):
         ``config`` is the context of this execution (identity, project, policy, output leaf,
         runner ``env``); see :class:`~clo.models.evaluation.ExecutionConfig`. Claim
         ``config.output_dir`` with :func:`~clo.adapters.base_adapter.claim_output_leaf`.
+
+        A platform that offers :class:`DomainPlatform` receives what the caller approved in
+        ``config.domain`` and reports what it did in ``RunnerOutput.execution``. Submit at most
+        once per execution and never resubmit after an unanswered submission.
 
         The runner owns trace capture for the execution window: it is the
         only component holding a live handle on the executing process, so

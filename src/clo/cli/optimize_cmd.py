@@ -15,6 +15,7 @@ from clo.cli.app import (
     output_error,
     output_result,
 )
+from clo.core.domain_search import GrantUnsupportedError
 from clo.core.endpoint import EndpointError
 from clo.core.git_ops import DirtySurfaceError
 from clo.core.plugin_context import PluginContext, PluginError
@@ -117,7 +118,7 @@ def optimize_cmd(
     except DirtySurfaceError as e:
         output_error("DIRTY_SURFACE", str(e), output, {"paths": e.paths})
         return
-    except (EndpointError, OutputClaimError) as e:
+    except (EndpointError, GrantUnsupportedError, OutputClaimError) as e:
         output_error(e.code, e.message, output)
         return
     except KeyboardInterrupt:

@@ -85,9 +85,17 @@ def policy_optimizer(path: Path) -> OptimizerConfig | None:
     still reserves that name. A missing or unreadable file reserves nothing.
     """
     try:
-        section = (yaml.safe_load(path.read_text()) or {}).get("optimizer")
+        return optimizer_in_policy(path.read_text())
+    except OSError:
+        return None
+
+
+def optimizer_in_policy(text: str) -> OptimizerConfig | None:
+    """The credential name policy ``text`` configures, or ``None`` when it names none or is unreadable."""
+    try:
+        section = (yaml.safe_load(text) or {}).get("optimizer")
         name = section.get("api_key_env") if isinstance(section, dict) else None
-    except (OSError, yaml.YAMLError, AttributeError):
+    except (yaml.YAMLError, AttributeError):
         return None
     return OptimizerConfig(api_key_env=name) if isinstance(name, str) else None
 
@@ -113,6 +121,18 @@ def resolve_environments(manifest: Manifest, *, standalone: bool) -> RecipientEn
     return RecipientEnvironments(
         runner=runner, evaluator=_present([*s.evaluator.required, *s.evaluator.optional])
     )
+
+
+def runner_environment(manifest: Manifest) -> dict[str, str]:
+    """The runner's declared values alone, for an execution that starts no evaluator.
+
+    Raises :class:`SecretsError` when a required runner name is unset or empty.
+    """
+    s = manifest.secrets
+    missing = [n for n in s.required if not os.environ.get(n)]
+    if missing:
+        raise SecretsError(f"Missing required secrets: {', '.join(missing)}")
+    return _present([*s.required, *s.optional])
 
 
 def scaffold_environment(manifest: Manifest) -> dict[str, str]:

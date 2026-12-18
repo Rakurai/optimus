@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from clo.core.git_ops import list_branches, list_remote_tracking_branches
+from clo.core.git_ops import list_branches, list_remote_tracking_branches, remote_rank
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 
@@ -127,10 +127,6 @@ def find_experiment_branches(cwd: Path) -> list[str]:
     return list_branches(_EXPERIMENT_PATTERN, cwd=cwd)
 
 
-def _remote_rank(remote: str) -> tuple[int, str]:
-    return (0 if remote == "origin" else 1, remote)
-
-
 def _run_candidates(cwd: Path) -> dict[str, tuple[tuple[int, int, str], str]]:
     """Map each run id to its best-ranked ref: local head first, then origin, then other remotes."""
     prefix = "clo/experiments/"
@@ -139,7 +135,7 @@ def _run_candidates(cwd: Path) -> dict[str, tuple[tuple[int, int, str], str]]:
         candidates[branch.removeprefix(prefix)] = ((0, 0, ""), branch)
     for remote, branch in list_remote_tracking_branches(_EXPERIMENT_PATTERN, cwd=cwd):
         run_id = branch.removeprefix(prefix)
-        rank = (1, *_remote_rank(remote))
+        rank = (1, *remote_rank(remote))
         if run_id not in candidates or rank < candidates[run_id][0]:
             candidates[run_id] = (rank, f"{remote}/{branch}")
     return candidates
