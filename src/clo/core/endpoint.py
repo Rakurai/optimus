@@ -1,8 +1,8 @@
-"""The endpoint seam: one function chooses where an experimenter conversation's model calls go.
+"""The endpoint seam: one function chooses where the experimenter conversation's model calls go.
 
 ``choose_endpoint`` is the only place the base URL, model and credential are decided. This
-release has one role (``experimenter``) and one endpoint, built from the policy's ``optimizer``
-settings; hosted configuration is refused.
+release has one endpoint, built from the policy's ``optimizer`` settings; hosted configuration is
+refused.
 """
 
 from __future__ import annotations
@@ -10,13 +10,10 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from clo.models.policy import OptimizerConfig
-
-Role = Literal["experimenter"]
 
 _BASE_URL_VARIABLE = "ANTHROPIC_BASE_URL"
 
@@ -72,15 +69,13 @@ class Endpoint(BaseModel):
 
 
 def choose_endpoint(
-    role: Role, optimizer: OptimizerConfig, environ: Mapping[str, str] | None = None
+    optimizer: OptimizerConfig, environ: Mapping[str, str] | None = None
 ) -> Endpoint:
-    """Choose the endpoint for a conversation of ``role`` from the ``optimizer`` settings.
+    """Choose the endpoint for the experimenter conversation from the ``optimizer`` settings.
 
     Raises :class:`EndpointError` when the configuration is hosted or the credential variable is
     unset or empty. ``environ`` defaults to the process environment.
     """
-    if role != "experimenter":
-        raise EndpointError("ENDPOINT_UNSUPPORTED", f"No endpoint is defined for role {role}.")
     source = os.environ if environ is None else environ
     if optimizer.hosted:
         raise EndpointError(

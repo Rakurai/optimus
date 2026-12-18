@@ -18,7 +18,7 @@ from clo.core.experiment_history import (
     derive_stall_count,
     parse_commit_message,
 )
-from clo.core.goal_evaluator import MetricTrajectoryEvaluator
+from clo.core.stop_check import check_stop
 from clo.models.experiment import BaselineRecord, CompletionReason, ExperimentRecord
 from clo.models.policy import ObjectiveConfig, Policy, StopConditions
 from tests.constraint_support import baseline_message, commit_message
@@ -159,16 +159,6 @@ class TestTheMeasuredParentIsTheLatestFeasibleResult:
 
         assert parent == ("base", 0.8)
 
-    def test_a_revise_result_is_still_not_a_parent(self) -> None:
-        history = _log(
-            commit_message("exp-001", after=0.6, constraints=PASSED),
-            commit_message("exp-002", outcome="revise", after=None),
-        )
-
-        parent = derive_measured_parent(history, _baseline(0.4))
-
-        assert parent == ("sha0", 0.6)
-
 
 class TestApplyInstallsOnlyFeasibleExperiments:
     """R5."""
@@ -227,14 +217,14 @@ class TestStopConditionsCountOnlyFeasibleResults:
         history = _log(commit_message("exp-001", after=0.9, constraints=FAILED))
         best = derive_best_experiment(history, policy)
 
-        assert MetricTrajectoryEvaluator().check(history, policy, best) is None
+        assert check_stop(history, policy, best) is None
 
     def test_a_feasible_result_over_the_target_stops_the_run(self) -> None:
         policy = _policy(target_score=0.85)
         history = _log(commit_message("exp-001", after=0.9, constraints=PASSED))
         best = derive_best_experiment(history, policy)
 
-        assert MetricTrajectoryEvaluator().check(history, policy, best) is (
+        assert check_stop(history, policy, best) is (
             CompletionReason.converged
         )
 
@@ -256,6 +246,6 @@ class TestStopConditionsCountOnlyFeasibleResults:
         )
         best = derive_best_experiment(history, policy)
 
-        assert MetricTrajectoryEvaluator().check(history, policy, best) is (
+        assert check_stop(history, policy, best) is (
             CompletionReason.converged
         )

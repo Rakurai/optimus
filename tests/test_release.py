@@ -14,7 +14,7 @@ from clo.core.release import (
     SurfaceItem,
     release,
 )
-from clo.models.abandon_envelope import ProposerCheckObjection
+from clo.models.conversation import ProposerCheckObjection
 from clo.models.evaluation import EvaluationResult
 
 SRC = Path(__file__).parent.parent / "src" / "clo"

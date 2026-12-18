@@ -5,14 +5,12 @@ from pathlib import Path
 import pytest
 
 from clo.core.git_ops import (
-    checkout_branch,
     cleanup_orphaned_worktrees,
-    create_branch,
     create_worktree,
-    current_branch,
     remove_worktree,
     worktree_context,
 )
+from tests.git_helpers import checkout_branch, create_branch, current_branch
 
 
 class TestWorktreeLifecycle:

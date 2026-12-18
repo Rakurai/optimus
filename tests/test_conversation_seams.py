@@ -13,7 +13,8 @@ from pathlib import Path
 
 from click.testing import Result
 
-from clo.core.git_ops import add_and_commit, get_experiment_log
+from clo.core.git_ops import get_experiment_log
+from tests.git_helpers import add_and_commit
 from tests.constraint_support import seed_constrained, state, state_text
 from tests.fixtures.conversation_adapter import (
     DETAILS,

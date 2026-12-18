@@ -14,7 +14,7 @@ KEY = "test-credential"
 
 def test_hosted_configuration_is_refused() -> None:
     with pytest.raises(EndpointError) as caught:
-        choose_endpoint("experimenter", OptimizerConfig(hosted=True), {"ANTHROPIC_API_KEY": KEY})
+        choose_endpoint(OptimizerConfig(hosted=True), {"ANTHROPIC_API_KEY": KEY})
 
     assert caught.value.code == "ENDPOINT_UNSUPPORTED"
 
@@ -22,7 +22,7 @@ def test_hosted_configuration_is_refused() -> None:
 @pytest.mark.parametrize("environ", [{}, {"MY_KEY": ""}])
 def test_an_unset_or_empty_credential_variable_is_refused_by_name(environ: dict[str, str]) -> None:
     with pytest.raises(EndpointError) as caught:
-        choose_endpoint("experimenter", OptimizerConfig(api_key_env="MY_KEY"), environ)
+        choose_endpoint(OptimizerConfig(api_key_env="MY_KEY"), environ)
 
     assert caught.value.code == "ENDPOINT_UNCONFIGURED"
     assert "MY_KEY" in caught.value.message
@@ -31,9 +31,9 @@ def test_an_unset_or_empty_credential_variable_is_refused_by_name(environ: dict[
 def test_the_setting_wins_over_the_caller_base_url() -> None:
     environ = {"ANTHROPIC_API_KEY": KEY, "ANTHROPIC_BASE_URL": "http://caller"}
 
-    configured = choose_endpoint("experimenter", OptimizerConfig(base_url="http://setting"), environ)
-    inherited = choose_endpoint("experimenter", OptimizerConfig(), environ)
-    default = choose_endpoint("experimenter", OptimizerConfig(), {"ANTHROPIC_API_KEY": KEY})
+    configured = choose_endpoint(OptimizerConfig(base_url="http://setting"), environ)
+    inherited = choose_endpoint(OptimizerConfig(), environ)
+    default = choose_endpoint(OptimizerConfig(), {"ANTHROPIC_API_KEY": KEY})
 
     assert configured.base_url == "http://setting"
     assert inherited.base_url == "http://caller"
@@ -42,7 +42,7 @@ def test_the_setting_wins_over_the_caller_base_url() -> None:
 
 def test_the_environment_overrides_the_inherited_hazards(tmp_path: Path) -> None:
     endpoint = choose_endpoint(
-        "experimenter", OptimizerConfig(endpoint_name="gw"), {"ANTHROPIC_API_KEY": KEY}
+        OptimizerConfig(endpoint_name="gw"), {"ANTHROPIC_API_KEY": KEY}
     )
 
     env = endpoint.environment(tmp_path)
@@ -58,7 +58,7 @@ def test_the_environment_overrides_the_inherited_hazards(tmp_path: Path) -> None
 
 
 def test_the_credential_is_not_in_the_repr() -> None:
-    endpoint = choose_endpoint("experimenter", OptimizerConfig(), {"ANTHROPIC_API_KEY": KEY})
+    endpoint = choose_endpoint(OptimizerConfig(), {"ANTHROPIC_API_KEY": KEY})
 
     assert KEY not in repr(endpoint)
 
@@ -79,7 +79,7 @@ def test_inherited_variables_that_could_redirect_or_reauthenticate_the_cli_do_no
     """The SDK merges the endpoint's variables over the caller's environment, so the effective
     environment of the CLI is the merge; each hazard must be neutral in it."""
     inherited = {name: "inherited-value" for name in INHERITED_HAZARDS}
-    endpoint = choose_endpoint("experimenter", OptimizerConfig(), {"ANTHROPIC_API_KEY": KEY})
+    endpoint = choose_endpoint(OptimizerConfig(), {"ANTHROPIC_API_KEY": KEY})
 
     effective = {**inherited, **endpoint.environment(tmp_path)}
 

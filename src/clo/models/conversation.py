@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -35,3 +36,14 @@ class CheckContext(BaseModel):
     run_id: str
     experiment_id: str
     attempt: int
+
+
+class ProposerCheckObjection(BaseModel):
+    """One objection to a candidate, from the framework floor or an adapter's ``check``.
+
+    ``severity`` is advisory detail for the reader; every objection goes back to the
+    conversation and counts against ``proposer_check_retry_cap``.
+    """
+
+    severity: Literal["high", "medium", "low"]
+    message: str

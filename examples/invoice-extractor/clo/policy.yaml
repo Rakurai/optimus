@@ -5,7 +5,3 @@ objective:
 stop_conditions:
   max_iterations: 20
   no_improvement_after: 5
-
-optimizer:
-  deployment: gpt-4o
-  temperature: 0.2

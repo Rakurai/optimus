@@ -12,9 +12,9 @@ When a test and the code disagree, diagnose across code, expectation and environ
 
 ## Boundary and substitution
 
-Tests cross the same seam callers do. For a workflow Role, call the executor's `._original_func` with a mocked `WorkflowContext`, or run the full workflow graph for message-flow claims. Substitute only at an established seam.
+Tests cross the same seam callers do. Drive the loop through `optimize` or the CLI for iteration claims. Substitute only at an established seam.
 
-Tests never make LLM calls. Mock at `clo.role_runner.get_openai_client` through the shared fixture in `tests/conftest.py`. Tests of the proposer critic, which does not go through `DefaultRoleRunner`, patch `clo.llm.get_openai_client`. Do not mock internal functions or assert on private state.
+Tests never make LLM calls. Script the model with the stub gateway in `tests/scripted_run.py`. Do not mock internal functions or assert on private state.
 
 Use fixtures for deliberate scenario data and manifest/policy construction. `examples/invoice-extractor/` is the real plugin for end-to-end tests. Use a real git repository in a temporary directory for history, commit-trailer and worktree behavior. Do not mock git for those claims.
 
@@ -22,7 +22,7 @@ Test pure policy through the cheapest interface that establishes the claim. Rese
 
 ## Failure paths
 
-This product defines its failure behavior, so those paths are specified and are tested: transient halt, Role schema burnout (halt or abandon per Role spec), proposer Check burnout, repair-cap exhaustion, abandoned-envelope round trips and exit code 2. Test each documented category once at its owning boundary. Do not build speculative edge-case matrices for failures the system is not designed to handle.
+This product defines its failure behavior, so those paths are specified and are tested: conversation halt, malformed-reply abandon, proposer Check burnout, repair-cap exhaustion, abandoned-marker round trips and exit code 2. Test each documented category once at its owning boundary. Do not build speculative edge-case matrices for failures the system is not designed to handle.
 
 ## Mechanical invariants
 

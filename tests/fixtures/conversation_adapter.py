@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.models.abandon_envelope import ProposerCheckObjection
+from clo.models.conversation import ProposerCheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 

@@ -50,7 +50,6 @@ Edit `clo/manifest.json` to declare your optimization surface — the files the 
   "id": "my-plugin",
   "name": "My Plugin",
   "runtime": { "type": "cli", "entrypoint": "python plugin/run.py" },
-  "evaluation": { "evaluator": "clo/evaluator.py" },
   "surface": [
     { "id": "prompt.main", "kind": "prompt", "path": "plugin/prompts/main.md" },
     { "id": "config.runtime", "kind": "json_config", "path": "plugin/config/runtime.json" }
@@ -185,11 +184,10 @@ uv run ruff check src/ tests/ examples/          # lint
 ```
 src/clo/
 ├── cli/          # Typer commands
-├── core/         # Run loop, iteration and conversation, Check stage, endpoint, release and audit seams, git ops, abandon envelope codec
+├── core/         # Run loop, iteration and conversation, Check stage, endpoint, release and audit seams, git ops
 ├── adapters/     # PlatformAdapter protocol + BasePlatformAdapter (abstract) + CLISubprocessAdapter (built-in) + registry
-├── models/       # Pydantic v2 data models (incl. abandon-envelope discriminated union)
-├── prompts/      # Externalized prompt templates for the conversation's turns
-└── messages.py   # Iteration input, terminal types and the observer seam
+├── models/       # Pydantic v2 data models 
+└── prompts/      # Externalized prompt templates for the conversation's turns
 ```
 
 ## Documentation

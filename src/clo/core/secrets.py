@@ -34,11 +34,3 @@ def load_secrets(manifest: Manifest) -> dict[str, str]:
 def scope_secrets_for_plugin(secrets: dict[str, str], manifest: Manifest) -> dict[str, str]:
     declared = set(manifest.secrets.required) | set(manifest.secrets.optional)
     return {k: v for k, v in secrets.items() if k in declared}
-
-
-def redact(text: str, secrets: dict[str, str]) -> str:
-    result = text
-    for value in secrets.values():
-        if value:
-            result = result.replace(value, "[REDACTED]")
-    return result

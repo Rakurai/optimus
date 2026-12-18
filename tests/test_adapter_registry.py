@@ -8,7 +8,6 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from clo.adapters.base import PlatformAdapter
 from clo.adapters.base_adapter import BasePlatformAdapter
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.adapters.registry import AdapterLoadError, load_adapter
@@ -25,7 +24,6 @@ def _make_manifest(**kwargs: Any) -> Manifest:
         "id": "test-plugin",
         "name": "Test",
         "runtime": {"type": "cli", "entrypoint": "python plugin/run.py"},
-        "evaluation": {"evaluator": "clo/evaluator.py"},
         "surface": [],
     }
     base.update(kwargs)
@@ -129,59 +127,10 @@ class TestCLISubprocessAdapter:
         assert hasattr(adapter, "scaffold_check")
         assert hasattr(adapter, "check")
         assert hasattr(adapter, "prompt_fragment")
-        assert not hasattr(adapter, "validate")
-        assert not hasattr(adapter, "precheck_diff")
-        assert not hasattr(adapter, "proposer_precheck")
-        assert not hasattr(adapter, "context_provider")
         assert hasattr(adapter, "run")
         assert hasattr(adapter, "evaluate")
         assert adapter.platform_config_schema is None
         assert adapter.platform_policy_schema is None
-
-    def test_validate_missing_evaluator(self, tmp_path: Path) -> None:
-        manifest = _make_manifest()
-        clo_dir = tmp_path / "clo"
-        clo_dir.mkdir()
-        (tmp_path / "plugin").mkdir()
-        (tmp_path / "plugin" / "run.py").write_text("pass\n")
-
-        adapter = CLISubprocessAdapter()
-        errors = adapter.scaffold_check(tmp_path, manifest)
-        assert any("not found" in e.message.lower() for e in errors)
-
-    def test_run_and_evaluate_round_trip(self, tmp_path: Path) -> None:
-        clo_dir = tmp_path / "clo"
-        clo_dir.mkdir()
-        (clo_dir / "manifest.json").write_text("{}")
-        (tmp_path / "plugin").mkdir()
-        (tmp_path / "plugin" / "run.py").write_text("pass\n")
-
-        evaluator_src = FIXTURES_DIR / "trivial_evaluator.py"
-        (clo_dir / "evaluator.py").write_text(evaluator_src.read_text())
-
-        policy_path = clo_dir / "policy.yaml"
-        policy_path.write_text("objective:\n  primary_metric: accuracy\n")
-
-        config = ExecutionConfig(
-            policy_path=policy_path,
-            trace_dir=clo_dir / "traces",
-        )
-        manifest = _make_manifest()
-        adapter = CLISubprocessAdapter()
-
-        runner_output = adapter.run(tmp_path, manifest, config)
-        assert isinstance(runner_output, RunnerOutput)
-        assert "_eval_result" in runner_output.artifacts
-
-        result = adapter.evaluate(runner_output, tmp_path, manifest)
-        assert isinstance(result, EvaluationResult)
-        assert result.aggregate_metrics.get("accuracy") == 0.85
-
-    def test_evaluate_with_empty_artifacts_returns_empty(self) -> None:
-        adapter = CLISubprocessAdapter()
-        manifest = _make_manifest()
-        result = adapter.evaluate(RunnerOutput(), Path("."), manifest)
-        assert result.aggregate_metrics == {}
 
     def test_describe_runner_output_surfaces_exit_code(self) -> None:
         """CLI-subprocess shape: failure-evaluator prompt sees the exit code."""
@@ -241,16 +190,7 @@ class TestBasePlatformAdapter:
     def test_minimal_subclass_picks_up_advisory_defaults(self) -> None:
         adapter = self._make_minimal()()
         assert adapter.prompt_fragment() == ""
-        assert adapter.prompt_fragment("patch_proposer") == ""
         assert adapter.check("", None) == []  # type: ignore[arg-type]
-        for removed in (
-            "proposer_precheck",
-            "proposer_check",
-            "context_provider",
-            "post_process",
-            "role_runner",
-        ):
-            assert not hasattr(adapter, removed)
 
     def test_cli_subprocess_adapter_is_a_base_platform_adapter(self) -> None:
         assert isinstance(CLISubprocessAdapter(), BasePlatformAdapter)

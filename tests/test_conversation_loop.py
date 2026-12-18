@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 from click.testing import Result
 
-from clo.core.git_ops import add_and_commit, get_experiment_log, init_repo
-from clo.models.abandon_envelope import ProposerCheckBurnoutPayload, RepairBurnoutPayload
+from clo.core.git_ops import get_experiment_log
+from tests.git_helpers import add_and_commit, init_repo
 from tests.fixtures.conversation_adapter import OBJECTION
 from tests.git_record_support import (
     BASELINE_SCORE,
@@ -35,7 +35,14 @@ from tests.git_record_support import (
     worktree_paths,
     write,
 )
-from tests.scripted_run import ScriptedRun, ToolWrite, append_policy, optimize_cli, scripted_run
+from tests.scripted_run import (
+    ScriptedRun,
+    ToolWrite,
+    append_policy,
+    optimize_api,
+    optimize_cli,
+    scripted_run,
+)
 
 INVOICE = Path(__file__).parent.parent / "examples" / "invoice-extractor"
 ADAPTER = "tests.fixtures.conversation_adapter:ConversationAdapter"
@@ -138,6 +145,20 @@ class TestAScriptedIterationRunsAsOneConversation:
         assert "inherited-model" not in run.everything_sent()
 
 
+class TestAFreshConversationPerIteration:
+    def test_each_iteration_opens_its_own_conversation(self, tmp_path: Path) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=2)
+        script = {"exp-001": [steps(7)], "exp-002": [steps(8)]}
+
+        with scripted_run(plugin, script) as run:
+            result = optimize_api(plugin, "run-two")
+
+        assert result.total_experiments == 2  # noqa: PLR2004
+        assert run.conversations == 2  # noqa: PLR2004
+        assert run.kinds("exp-001") == ["opening", "evaluation"]
+        assert run.kinds("exp-002") == ["opening", "evaluation"]
+
+
 class TestAStopDecisionEndsTheRunBeforeAnyEditIsEvaluated:
     def test_stop_at_the_first_turn_ends_the_run_with_agent_stop_and_records_nothing(
         self, tmp_path: Path
@@ -183,8 +204,7 @@ class TestTheCheckStageSendsObjectionsBackInTheSameConversation:
         (record,) = get_experiment_log(experiment_branch("run-cap"), cwd=plugin.repo)
         assert record.outcome == "abandoned"
         assert record.abandon_reason == "proposer_check_burnout"
-        assert isinstance(record.abandon_envelope, ProposerCheckBurnoutPayload)
-        assert record.abandon_envelope.proposer_attempts == attempts
+        assert record.abandon_attempts == attempts
         assert run.kinds("exp-001") == ["opening", *["check"] * (attempts - 1)]
 
     def test_the_framework_floor_names_the_stray_path_and_a_corrected_edit_passes(
@@ -242,6 +262,5 @@ class TestANonComparableRunGoesBackAsARepairTurn:
         (record,) = get_experiment_log(experiment_branch("run-burn"), cwd=plugin.repo)
         assert record.outcome == "abandoned"
         assert record.abandon_reason == "repair_burnout"
-        assert isinstance(record.abandon_envelope, RepairBurnoutPayload)
-        assert record.abandon_envelope.repair_attempts == cap
+        assert record.abandon_attempts == cap
         assert run.kinds("exp-001") == ["opening", *["repair"] * (attempts - 1)]

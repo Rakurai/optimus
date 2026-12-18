@@ -26,32 +26,12 @@ class ValidationError(BaseModel):
     category: str = "general"
 
 
-class CaseResult(BaseModel):
-    """Per-test-case breakdown within EvaluationResult.details['per_case']."""
-
-    case_id: str
-    metrics: dict[str, float] = Field(default_factory=dict)
-    errors: list[str] = Field(default_factory=list)
-
-
-class FieldScore(BaseModel):
-    """Per-field precision/recall/F1 within EvaluationResult.details['per_field']."""
-
-    field: str
-    precision: float
-    recall: float
-    f1: float
-
-
 class EvaluationResult(BaseModel):
     aggregate_metrics: dict[str, float]
     constraints: dict[ConstraintName, ConstraintStatus] = Field(default_factory=dict)
     evidence_ref: EvidenceRef | None = None
     evaluator_version: str | None = None
     details: dict[str, object] | None = None
-    # details convention — evaluators may populate:
-    #   "per_case":  list[CaseResult]  — per-document/test-case breakdown
-    #   "per_field": list[FieldScore]  — per-field precision/recall/F1
 
     @property
     def feasible(self) -> bool:
@@ -84,9 +64,8 @@ class RunnerOutput(BaseModel):
     """Adapter-owned bag of opaque strings — paths (typically under
     ``ExecutionConfig.output_dir``) or JSON-encoded payloads. The producing
     adapter is the only consumer; optimus core does not interpret values.
-    Keys prefixed with ``_`` are reserved for adapter-internal bookkeeping
-    (e.g. ``_eval_result``). Typing may strengthen once a second
-    adapter exists and a real cross-adapter contract emerges."""
+    Typing may strengthen once a second adapter exists and a real cross-adapter contract
+    emerges."""
 
 
 class ExecutionConfig(BaseModel):
@@ -100,17 +79,12 @@ class ExecutionConfig(BaseModel):
       Survives worktree teardown.
     - ``trace_dir`` is **worktree-scoped and intentionally ephemeral**
       (lives inside ``.clo-worktrees/<iter-id>/``). It is torn down with
-      the worktree at iteration end. This is a feature: raw, pre-scrubber
-      forensic content auto-destructs, leaving only the scrubbed insights
-      that adapters chose to surface in the commit envelope.
+      the worktree at iteration end.
 
-    Invariant: commits carry insights, not logs. Adapters MUST NOT stuff
-    raw stdout/stderr or trace content into agent outputs that reach the
-    durable commit envelope.
+    Commits carry insights, not logs: raw stdout/stderr and trace content never reach a commit.
     """
 
     policy_path: Path
     trace_dir: Path
     output_dir: Path | None = None
-    timeout_seconds: int | None = None
     env: dict[str, str] = Field(default_factory=dict)

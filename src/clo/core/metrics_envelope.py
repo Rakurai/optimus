@@ -1,14 +1,9 @@
-"""Codec for the experiment-commit metrics block (issue #52, F2).
+"""Codec for the experiment-commit metrics block.
 
-Experiment commits persist the full ``metrics_before`` / ``metrics_after``
-vectors as a fenced JSON block in the commit body, parallel to the
-abandoned-iteration ``clo-abandon-envelope`` block. The human-readable
-``Result:`` section stays for traceability; this fenced block is the
-machine-parseable source of the complete metric vector (the ``Result:``
-section only renders ``before → after`` pairs that match a numeric regex).
-
-Commits written before this block existed simply lack it — :func:`read`
-returns ``None`` and callers fall back to parsing the ``Result:`` section.
+Experiment and baseline commits persist the full ``metrics_before`` / ``metrics_after`` vectors
+as a fenced JSON block in the commit body. The human-readable ``Result:`` section is for people
+reading ``git log``; this block is the machine-readable source of the complete metric vector.
+:func:`read` returns ``None`` when a message carries no parseable block.
 """
 
 from __future__ import annotations

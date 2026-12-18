@@ -14,6 +14,7 @@ from clo.cli.app import (
     get_plugin_dir,
     output_result,
 )
+from clo.cli.plugin_templates import write_plugin_scripts
 
 
 @app.command()
@@ -31,9 +32,7 @@ def init(
         "id": base.name,
         "name": base.name,
         "runtime": {"type": runtime, "entrypoint": "python plugin/run.py"},
-        "evaluation": {"evaluator": "clo/evaluator.py"},
         "surface": [],
-        "contracts": {},
         "secrets": {"required": [], "optional": []},
     }
 
@@ -48,24 +47,7 @@ def init(
             "stop_conditions:\n  max_iterations: 20\n"
         )
 
-    evaluator_path = clo_dir / "evaluator.py"
-    if not evaluator_path.exists():
-        evaluator_path.write_text(
-            '"""Evaluator template. Implement your evaluation logic here."""\n'
-            "import argparse\nimport json\n\n\n"
-            "def main() -> None:\n"
-            "    parser = argparse.ArgumentParser()\n"
-            '    parser.add_argument("--plugin-dir", required=True)\n'
-            '    parser.add_argument("--manifest", required=True)\n'
-            '    parser.add_argument("--policy", required=True)\n'
-            '    parser.add_argument("--trace-dir", required=True)\n'
-            "    args = parser.parse_args()\n\n"
-            "    # TODO: implement evaluation logic\n"
-            '    result = {"aggregate_metrics": {"accuracy": 0.0}, "passed": True}\n'
-            "    print(json.dumps(result))\n\n\n"
-            'if __name__ == "__main__":\n'
-            "    main()\n"
-        )
+    write_plugin_scripts(clo_dir)
 
     if output == OutputFormat.json:
         output_result({"initialized": True, "path": str(clo_dir)}, output)

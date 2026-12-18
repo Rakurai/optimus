@@ -17,7 +17,8 @@ import pytest
 from click.testing import Result
 
 import clo
-from clo.core.git_ops import add_and_commit, get_experiment_log
+from clo.core.git_ops import get_experiment_log
+from tests.git_helpers import add_and_commit
 from clo.models.experiment import RunStatus
 from tests.git_record_support import (
     BASELINE_SCORE,

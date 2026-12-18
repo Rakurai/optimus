@@ -16,7 +16,7 @@ from click.testing import Result
 from typer.testing import CliRunner
 
 from clo.cli.app import app
-from clo.core.git_ops import add_and_commit
+from tests.git_helpers import add_and_commit
 from tests.git_record_support import (
     BASELINE_SCORE,
     SEVEN_STEPS_SCORE,

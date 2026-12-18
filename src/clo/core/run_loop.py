@@ -6,13 +6,12 @@ import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import BaseModel
 from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
-from clo.core.abandon_envelope import abandon_stage, release_envelope
 from clo.core.audit import AuditLog
 from clo.core.conversation import HaltKind, TurnFailed
 from clo.core.endpoint import Endpoint, choose_endpoint
@@ -43,21 +42,18 @@ from clo.core.git_ops import (
     starting_tree_commit,
     worktree_context,
 )
-from clo.core.goal_evaluator import GoalEvaluator, MetricTrajectoryEvaluator, target_reached
-from clo.core.iteration import AgentStop, run_conversation_iteration
+from clo.core.iteration import (
+    AbandonSignal,
+    AgentStop,
+    IterationInput,
+    IterationTerminal,
+    SuccessEvalOutput,
+    run_conversation_iteration,
+)
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
-from clo.messages import (
-    AbandonSignal,
-    FailureEvalOutput,
-    IterationCommitted,
-    IterationInput,
-    IterationObserver,
-    IterationTerminal,
-    SuccessEvalOutput,
-    iteration_context_from_input,
-)
+from clo.core.stop_check import check_stop, target_reached
 from clo.models.evaluation import EvaluationResult, ExecutionConfig
 from clo.models.experiment import (
     BaselineRecord,
@@ -67,21 +63,6 @@ from clo.models.experiment import (
     RunStatus,
 )
 from clo.models.policy import Policy
-
-
-class ObserverHalt(BaseModel):
-    """Typed signal that an :class:`IterationObserver` raised, halting the chain.
-
-    Attached to :attr:`RunResult.halt` so the CLI dispatches on the discriminated
-    union without string-matching ``stop_reason``. The observer seam
-    (PRD #50 F1) fires synchronously after each commit; if it raises, the
-    chain cannot proceed (the next iteration would see stale meta-layer
-    state), so we surface the failure as a halt rather than an abandoned
-    slot. Exits with code 2, same path as a conversation halt.
-    """
-
-    kind: Literal["observer"] = "observer"
-    message: str
 
 
 class ConversationHalt(BaseModel):
@@ -98,9 +79,6 @@ class ConversationHalt(BaseModel):
     message: str
 
 
-HaltSignal = Annotated[ObserverHalt | ConversationHalt, PydField(discriminator="kind")]
-
-
 def build_record(
     terminal: IterationTerminal,
     *,
@@ -113,68 +91,35 @@ def build_record(
 ) -> ExperimentRecord:
     """Construct an :class:`ExperimentRecord` from an iteration terminal.
 
-    Pure function: no git I/O, no commit. The caller stamps ``commit_sha``
-    and ``output_subpath`` after committing. Pattern-matches on the three
-    terminal types — :class:`SuccessEvalOutput`,
-    :class:`FailureEvalOutput`, :class:`AbandonSignal` — so the iteration's
-    discriminated-union output contract directly drives record shape
-    without an intermediate state-bag handoff.
+    Pure function: no git I/O, no commit. The caller stamps ``commit_sha`` and ``output_subpath``
+    after committing.
     """
-    plan = terminal.plan
-
     if isinstance(terminal, AbandonSignal):
-        envelope = release_envelope(terminal.envelope)
         return ExperimentRecord(
             run_id=run_id,
             experiment_id=experiment_id,
             outcome="abandoned",
-            hypothesis="",
-            change_description="",
-            abandon_reason=envelope.reason,
-            abandon_envelope=envelope,
-            abandon_stage=abandon_stage(envelope.reason),
+            abandon_reason=terminal.reason,
+            abandon_attempts=terminal.attempts,
             measured_parent=measured_parent,
             primary_metric=primary_metric,
             primary_before=primary_before,
         )
-
-    proposer = terminal.proposer_result
-    if proposer is None:
-        raise ValueError("Success / failure terminal carried no proposer result")
-
-    if isinstance(terminal, SuccessEvalOutput):
-        return ExperimentRecord(
-            run_id=run_id,
-            experiment_id=experiment_id,
-            outcome="success",
-            hypothesis=plan.hypothesis,
-            change_description=proposer.rationale,
-            lesson=terminal.success_analysis.lesson,
-            primary_metric=primary_metric,
-            primary_before=primary_before,
-            primary_after=terminal.evaluation_result.aggregate_metrics.get(primary_metric),
-            metrics_before=baseline_metrics,
-            metrics_after=terminal.evaluation_result.aggregate_metrics,
-            constraints=dict(terminal.evaluation_result.constraints),
-            evidence_ref=terminal.evaluation_result.evidence_ref,
-        )
-
-    if isinstance(terminal, FailureEvalOutput):
-        return ExperimentRecord(
-            run_id=run_id,
-            experiment_id=experiment_id,
-            outcome="revise",
-            hypothesis=plan.hypothesis,
-            change_description=proposer.rationale,
-            lesson="",
-            primary_metric=primary_metric,
-            primary_before=primary_before,
-            primary_after=None,
-            metrics_before=baseline_metrics,
-            metrics_after={},
-        )
-
-    raise TypeError(f"Unknown terminal type: {type(terminal).__name__}")
+    metrics = terminal.evaluation_result.aggregate_metrics
+    return ExperimentRecord(
+        run_id=run_id,
+        experiment_id=experiment_id,
+        outcome="success",
+        hypothesis=terminal.hypothesis,
+        lesson=terminal.lesson,
+        primary_metric=primary_metric,
+        primary_before=primary_before,
+        primary_after=metrics.get(primary_metric),
+        metrics_before=baseline_metrics,
+        metrics_after=metrics,
+        constraints=dict(terminal.evaluation_result.constraints),
+        evidence_ref=terminal.evaluation_result.evidence_ref,
+    )
 
 
 class RunResult(BaseModel):
@@ -185,10 +130,7 @@ class RunResult(BaseModel):
     best_experiment: ExperimentRecord | None = None
     best_metrics: dict[str, float] = PydField(default_factory=dict)
     experiments: list[ExperimentRecord] = PydField(default_factory=list)
-    halt: HaltSignal | None = None
-    # Typed reason the run ended (issue #54). ``None`` only for the
-    # not-yet-terminated / aborted-before-loop cases (e.g. secrets or
-    # baseline failure, which predate the taxonomy).
+    halt: ConversationHalt | None = None
     completion_reason: CompletionReason | None = None
 
 
@@ -198,61 +140,12 @@ class RunConfig:
     adapter: PlatformAdapter
     run_id: str | None = None
     json_output: bool = False
-    # Meta-layer graceful-abort seam (PRD #50 D5). When set, the run loop
-    # checks ``is_set()`` at the top of each iteration and, if signalled,
-    # returns with ``completion_reason=abandoned_externally``. v1 callers
-    # leave it ``None``.
-    cancel_event: asyncio.Event | None = None
-    # Meta-layer terminal-semantics selector (PRD #50 D4). The future
-    # meta-layer reads this to dispatch "maximize and stop on plateau" vs
-    # "discover" vs "verify"; v1 ignores it entirely.
-    intent: str | None = None
-    # Meta-layer fork point (PRD #50 F4). The future meta-layer sets this to
-    # branch a chain from an arbitrary prior experiment commit (reserved
-    # ``CLO-Forked-From`` trailer). v1 ignores it and always branches from
-    # HEAD.
-    parent_ref: str | None = None
-    # Revision whose surface the new run starts from; ``None`` means ``HEAD``. Applies to a
-    # new run only.
     from_rev: str | None = None
-    # Policy file the run's criteria came from, when not ``clo/policy.yaml``. Its bytes are
-    # snapshotted into the baseline commit. Applies to a new run only.
-    policy_path: Path | None = None
+    """Revision whose surface a new run starts from; ``None`` means ``HEAD``."""
 
 
-def _fire_iteration_observers(
-    observers: Sequence[IterationObserver],
-    event: IterationCommitted,
-) -> str | None:
-    """Fire each observer synchronously, in order (PRD #50 F1).
-
-    Returns ``None`` on success, or the exception text of the first
-    observer that raised. The caller turns a non-``None`` return into an
-    :class:`ObserverHalt` on ``RunResult.halt`` — a raising observer halts
-    the chain rather than abandoning the iteration, because the next
-    planning call would otherwise proceed with stale meta-layer state.
-    """
-    for observer in observers:
-        try:
-            observer.on_iteration_committed(event)
-        except Exception as exc:
-            return f"{type(exc).__name__}: {exc}"
-    return None
-
-
-def optimize(
-    config: RunConfig,
-    *,
-    iteration_observers: Sequence[IterationObserver] = (),
-    goal_evaluator: GoalEvaluator | None = None,
-) -> RunResult:
-    return asyncio.run(
-        _optimize_async(
-            config,
-            iteration_observers=iteration_observers,
-            goal_evaluator=goal_evaluator,
-        )
-    )
+def optimize(config: RunConfig) -> RunResult:
+    return asyncio.run(_optimize_async(config))
 
 
 def _resolve_baseline(
@@ -295,8 +188,7 @@ def _resolve_baseline(
     adapter = config.adapter
     policy_bytes = config.plugin_ctx.policy_bytes
     if policy_bytes is None:
-        # A context built without load(): no earlier read to stay consistent with.
-        policy_bytes = (config.policy_path or config.plugin_ctx.paths.policy).read_bytes()
+        raise ValueError("RunConfig requires a PluginContext loaded with PluginContext.load")
     discard_run_worktrees(repo_path, run_id)
     head = get_head_sha(cwd=repo_path)
     from_sha = resolve_commit(config.from_rev or "HEAD", cwd=repo_path)
@@ -315,37 +207,32 @@ def _resolve_baseline(
             )
             runner_output = adapter.run(worktree, manifest, exec_config)
             baseline_eval = adapter.evaluate(runner_output, worktree, manifest)
-        progress.emit(
-            ProgressEvent(
-                run_id=run_id,
-                phase="baseline",
-                message=f"Baseline evaluation: metrics={baseline_eval.aggregate_metrics}",
-            )
+    progress.emit(
+        ProgressEvent(
+            run_id=run_id,
+            phase="baseline",
+            message=f"Baseline evaluation: metrics={baseline_eval.aggregate_metrics}",
         )
-        if not baseline_eval.aggregate_metrics:
-            return RunResult(
-                run_id=run_id,
-                status=RunStatus.aborted,
-                stop_reason="Baseline evaluation returned no metrics",
-            )
-        # The runner's copy is never touched again; record from a fresh path outside it.
-        with tempfile.TemporaryDirectory(prefix="clo-policy-record-") as record_dir:
-            record = Path(record_dir) / "policy.yaml"
-            record.write_bytes(policy_bytes)
-            commit_baseline(
-                run_id=run_id,
-                primary_metric=primary_metric,
-                metrics=baseline_eval.aggregate_metrics,
-                constraints=baseline_eval.constraints,
-                evidence_ref=baseline_eval.evidence_ref,
-                start=start,
-                parent=head,
-                from_sha=from_sha,
-                policy_path=record,
-                policy_snapshot_as="clo/policy.yaml",
-                branch=branch,
-                cwd=repo_path,
-            )
+    )
+    if not baseline_eval.aggregate_metrics:
+        return RunResult(
+            run_id=run_id,
+            status=RunStatus.aborted,
+            stop_reason="Baseline evaluation returned no metrics",
+        )
+    commit_baseline(
+        run_id=run_id,
+        primary_metric=primary_metric,
+        metrics=baseline_eval.aggregate_metrics,
+        constraints=baseline_eval.constraints,
+        evidence_ref=baseline_eval.evidence_ref,
+        start=start,
+        parent=head,
+        from_sha=from_sha,
+        policy=policy_bytes,
+        branch=branch,
+        cwd=repo_path,
+    )
     return derive_baseline(get_raw_experiment_commits(branch, cwd=repo_path)), baseline_eval
 
 
@@ -359,13 +246,7 @@ def _discard_uncommitted_output(run_output: Path, history: Sequence[ExperimentRe
             shutil.rmtree(entry, ignore_errors=True)
 
 
-async def _optimize_async(
-    config: RunConfig,
-    *,
-    iteration_observers: Sequence[IterationObserver] = (),
-    goal_evaluator: GoalEvaluator | None = None,
-) -> RunResult:
-    evaluator = goal_evaluator if goal_evaluator is not None else MetricTrajectoryEvaluator()
+async def _optimize_async(config: RunConfig) -> RunResult:
     run_id = config.run_id or generate_run_id()
     manifest = config.plugin_ctx.manifest
     policy = config.plugin_ctx.policy
@@ -378,7 +259,7 @@ async def _optimize_async(
     if dirty:
         raise DirtySurfaceError(dirty)
 
-    endpoint: Endpoint = choose_endpoint("experimenter", policy.optimizer)
+    endpoint: Endpoint = choose_endpoint(policy.optimizer)
     audit = AuditLog(repo_path, run_id)
 
     progress = ProgressEmitter(json_mode=config.json_output)
@@ -416,32 +297,12 @@ async def _optimize_async(
     experiment_count = sum(1 for r in history if r.outcome != "abandoned")
     abandoned_count = sum(1 for r in history if r.outcome == "abandoned")
     stop_reason: str | None = None
-    # Typed reason the loop terminated (issue #54). Set alongside every
-    # ``break`` / mid-loop return; threaded into the final RunResult.
     completion_reason: CompletionReason | None = None
-    # Set when an IterationObserver raised (PRD #50 F1); collapses the two
-    # commit-path firings into a single post-loop halt return so the loop
-    # stays within one return statement for the observer seam.
-    observer_halt_msg: str | None = None
-    # Set when the run stops on an infrastructure failure the loop cannot recover from.
     abort_message: str | None = None
     turn_failure: TurnFailed | None = None
-    # The prior iteration's terminal is threaded into the next iteration via
-    # ``IterationInput.prior_terminal`` (the observer's ``IterationContext`` carries it).
-    prior_terminal: IterationTerminal | None = None
 
     while True:
-        # Meta-layer graceful abort (PRD #50 D5): checked before any work so a
-        # cancelled direction stops cleanly with whatever has already landed.
-        if config.cancel_event is not None and config.cancel_event.is_set():
-            stop_reason = "Aborted externally via cancel_event"
-            completion_reason = CompletionReason.abandoned_externally
-            progress.emit(
-                ProgressEvent(run_id=run_id, phase="stop", message=f"Stopped: {stop_reason}")
-            )
-            break
-
-        reason = evaluator.check(history, policy, best_experiment)
+        reason = check_stop(history, policy, best_experiment)
         if reason is not None:
             stop_reason = _describe_completion(reason, policy, history, best_experiment)
             completion_reason = reason
@@ -465,13 +326,11 @@ async def _optimize_async(
                     policy=policy,
                     adapter=adapter,
                     history=history,
-                    best_metrics=best_experiment.metrics_after if best_experiment else {},
                     baseline_eval=baseline_eval,
                     run_id=run_id,
                     experiment_id=exp_id,
                     baseline_ref=baseline_ref,
                     output_dir=output_base / run_id / exp_id,
-                    prior_terminal=prior_terminal,
                 )
 
                 conversation_result = await run_conversation_iteration(
@@ -487,8 +346,8 @@ async def _optimize_async(
                     break
                 terminal: IterationTerminal = conversation_result
                 if isinstance(terminal, SuccessEvalOutput):
-                    # The evaluated tree must still be the worktree's tree
-                    # (ADR-0012): re-snapshot before teardown and compare.
+                    # The evaluated tree must still be the worktree's tree (ADR-0012):
+                    # re-snapshot before teardown and compare.
                     final_tree = snapshot_surface(
                         worktree, manifest.surface, parent=baseline_ref
                     )
@@ -511,42 +370,27 @@ async def _optimize_async(
             abort_message = str(exc)
             break
 
-        # The next iteration's opening turn is told how this one ended.
-        prior_terminal = terminal
-
         output_subpath = f"{run_id}/{exp_id}"
-
         measured_parent = parent[0] if parent is not None else None
         primary_before = parent[1] if parent is not None else None
 
-        try:
-            record = build_record(
-                terminal,
-                run_id=run_id,
-                experiment_id=exp_id,
-                primary_metric=primary_metric,
-                primary_before=primary_before,
-                baseline_metrics=baseline_eval.aggregate_metrics,
-                measured_parent=measured_parent,
-            )
-        except (TypeError, ValueError) as exc:
-            stop_reason = str(exc)
-            completion_reason = CompletionReason.halted
-            break
+        record = build_record(
+            terminal,
+            run_id=run_id,
+            experiment_id=exp_id,
+            primary_metric=primary_metric,
+            primary_before=primary_before,
+            baseline_metrics=baseline_eval.aggregate_metrics,
+            measured_parent=measured_parent,
+        )
 
         if isinstance(terminal, AbandonSignal):
             # Marker commit; abandoned iterations do not consume max_iterations.
-            # The envelope is the single source of truth for the reason — its
-            # discriminator drives the CLO-Abandoned trailer and the progress
-            # log, so the marker and the log can never drift on the spelling.
-            released = record.abandon_envelope
-            if released is None:
-                raise ValueError("Abandoned record carried no envelope")
-            abandon_reason = released.reason
-            sha = commit_abandoned(
+            record.commit_sha = commit_abandoned(
                 run_id=run_id,
                 experiment_id=exp_id,
-                envelope=released,
+                reason=terminal.reason,
+                attempts=terminal.attempts,
                 measured_parent=measured_parent,
                 primary_metric=primary_metric,
                 primary_before=primary_before,
@@ -555,7 +399,6 @@ async def _optimize_async(
                 cwd=repo_path,
             )
             abandoned_count += 1
-            record.commit_sha = sha
             record.output_subpath = output_subpath
             history.append(record)
             progress.emit(
@@ -563,31 +406,18 @@ async def _optimize_async(
                     run_id=run_id,
                     phase="abandoned",
                     message=(
-                        f"{exp_id} abandoned ({abandon_reason}); abandoned_count={abandoned_count}"
+                        f"{exp_id} abandoned ({terminal.reason}); "
+                        f"abandoned_count={abandoned_count}"
                     ),
                 )
             )
-            observer_halt_msg = _fire_iteration_observers(
-                iteration_observers,
-                IterationCommitted(
-                    commit_ref=sha,
-                    record=record,
-                    terminal=terminal,
-                    context=iteration_context_from_input(iteration_input),
-                ),
-            )
-            if observer_halt_msg is not None:
-                break
             continue
 
         experiment_count += 1
-
-        sha = commit_experiment(
+        record.commit_sha = commit_experiment(
             run_id=run_id,
             experiment_id=exp_id,
-            outcome=record.outcome,
             hypothesis=record.hypothesis,
-            change_description=record.change_description,
             primary_metric=record.primary_metric,
             primary_before=record.primary_before,
             primary_after=record.primary_after,
@@ -598,49 +428,29 @@ async def _optimize_async(
             lesson=record.lesson,
             output_subpath=output_subpath,
             branch=branch,
-            tree=terminal.surface_tree if isinstance(terminal, SuccessEvalOutput) else None,
+            tree=terminal.surface_tree,
             cwd=repo_path,
         )
-        record.commit_sha = sha
         record.output_subpath = output_subpath
         history.append(record)
-
         best_experiment = derive_best_experiment(history, policy)
 
-        observer_halt_msg = _fire_iteration_observers(
-            iteration_observers,
-            IterationCommitted(
-                commit_ref=sha,
-                record=record,
-                terminal=terminal,
-                context=iteration_context_from_input(iteration_input),
-            ),
-        )
-        if observer_halt_msg is not None:
-            break
-
-    if observer_halt_msg is not None or abort_message is not None:
-        # An IterationObserver raised after a commit landed (PRD #50 F1): halt
-        # the chain, since the next iteration cannot proceed with stale
-        # meta-layer state (exit code 2, like any halt). Or the evaluated
-        # surface changed after evaluation (ADR-0012): abort with nothing
-        # recorded for that experiment.
-        halt: HaltSignal | None = None
-        if observer_halt_msg is not None:
-            abort_message = f"Iteration observer failed: {observer_halt_msg}"
-            halt = ObserverHalt(message=observer_halt_msg)
-        elif turn_failure is not None:
+    if abort_message is not None:
+        # A halt (a turn failed) or an infrastructure failure (the evaluated surface changed,
+        # ADR-0012): nothing is recorded for the experiment in flight.
+        halt: ConversationHalt | None = None
+        if turn_failure is not None:
             halt = ConversationHalt(
                 subtype=turn_failure.subtype,
                 is_error=turn_failure.is_error,
                 message=str(turn_failure),
                 halt_kind=turn_failure.halt_kind or "unclassified",
             )
-        progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=str(abort_message)))
+        progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=abort_message))
         return RunResult(
             run_id=run_id,
             status=RunStatus.aborted,
-            stop_reason=str(abort_message),
+            stop_reason=abort_message,
             total_experiments=experiment_count,
             best_experiment=best_experiment,
             best_metrics=best_experiment.metrics_after if best_experiment else {},
@@ -692,14 +502,7 @@ def _describe_completion(
     history: list[ExperimentRecord],
     best_experiment: ExperimentRecord | None,
 ) -> str:
-    """Render the operator-facing ``stop_reason`` for a goal-evaluator verdict.
-
-    The typed :class:`CompletionReason` is the machine-routable signal; this
-    string is the human-readable companion preserved on ``RunResult`` for
-    ``clo status`` / logs. It reconstructs which specific condition fired so
-    the text matches the pre-evaluator phrasing (existing CLI assertions and
-    operator habits depend on e.g. ``max_iterations reached (3)``).
-    """
+    """Render the operator-facing ``stop_reason`` for the stop condition that fired."""
     sc = policy.stop_conditions
 
     if reason is CompletionReason.budget_exhausted:
@@ -708,9 +511,6 @@ def _describe_completion(
             return f"max_iterations reached ({sc.max_iterations})"
         return f"max_abandoned_iterations reached ({sc.max_abandoned_iterations})"
 
-    if reason is CompletionReason.converged:
-        if target_reached(policy, best_experiment):
-            return f"target_score reached ({sc.target_score})"
-        return f"no_improvement_after reached ({sc.no_improvement_after} consecutive)"
-
-    return reason.value
+    if target_reached(policy, best_experiment):
+        return f"target_score reached ({sc.target_score})"
+    return f"no_improvement_after reached ({sc.no_improvement_after} consecutive)"

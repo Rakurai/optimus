@@ -18,8 +18,8 @@ from pathlib import Path
 import pytest
 from click.testing import Result
 
-from clo.core.git_ops import add_and_commit, get_experiment_log
-from clo.models.abandon_envelope import ProposerCheckBurnoutPayload
+from clo.core.git_ops import get_experiment_log
+from tests.git_helpers import add_and_commit
 from clo.models.experiment import ExperimentRecord
 from tests.git_record_support import (
     SEVEN_STEPS_SCORE,
@@ -464,6 +464,5 @@ class TestTheDiffCheckStillCatchesWhatTheRulesAllow:
 
         record = attempt.record
         assert record.outcome == "abandoned"
-        assert isinstance(record.abandon_envelope, ProposerCheckBurnoutPayload)
-        assert record.abandon_envelope.proposer_attempts == 1
+        assert record.abandon_attempts == 1
         assert attempt.run.kinds("exp-001") == ["opening"]

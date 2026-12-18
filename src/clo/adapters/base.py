@@ -1,27 +1,18 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Protocol
 
 from pydantic import BaseModel
 
-from clo.models.abandon_envelope import ProposerCheckObjection
-from clo.models.conversation import CheckContext
+from clo.models.conversation import CheckContext, ProposerCheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
 __all__ = [
-    "AgentRole",
     "CheckContext",
     "PlatformAdapter",
     "ProposerCheckObjection",
-]
-
-AgentRole = Literal[
-    "patch_proposer",
-    "success_evaluator",
-    "failure_evaluator",
-    "experiment_planner",
 ]
 
 
@@ -29,12 +20,8 @@ class PlatformAdapter(Protocol):
     platform_config_schema: type[BaseModel] | None
     platform_policy_schema: type[BaseModel] | None
 
-    def prompt_fragment(self, role: AgentRole | None = None) -> str:
-        """Platform guidance for the conversation's opening turn.
-
-        The conversation loop calls this with no argument. The ``role`` argument stays so an
-        adapter that overrides the hook with that signature still type-checks.
-        """
+    def prompt_fragment(self) -> str:
+        """Platform guidance for the conversation's opening turn."""
         ...
 
     def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
