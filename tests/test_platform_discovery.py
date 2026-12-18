@@ -22,7 +22,7 @@ from clo.models.evaluation import ValidationError
 
 
 class InstalledPlatform(CLISubprocessAdapter):
-    def scaffold_check(self, plugin_dir, manifest):
+    def scaffold_check(self, plugin_dir, manifest, env):
         return [ValidationError(message="the installed platform's own scaffold check ran")]
 '''
 

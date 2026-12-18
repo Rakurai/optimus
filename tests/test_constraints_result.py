@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.models.evaluation import EvaluationResult, RunnerOutput
+from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
 
 MANIFEST = Manifest.model_validate(
@@ -30,7 +30,8 @@ def _evaluate(tmp_path: Path, printed: dict[str, object]) -> EvaluationResult:
     (tmp_path / "clo").mkdir()
     (tmp_path / "clo" / "runner.py").write_text("print('ran')\n")
     (tmp_path / "clo" / "evaluator.py").write_text(f"print({json.dumps(json.dumps(printed))})\n")
-    return CLISubprocessAdapter().evaluate(RunnerOutput(stdout="ran\n"), tmp_path, MANIFEST)
+    config = ExecutionConfig(policy_path=tmp_path / "clo" / "policy.yaml", trace_dir=tmp_path)
+    return CLISubprocessAdapter().evaluate(RunnerOutput(stdout="ran\n"), tmp_path, MANIFEST, config)
 
 
 class TestResultShape:

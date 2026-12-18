@@ -52,7 +52,10 @@ class IterationInput:
     run_id: str
     experiment_id: str
     baseline_ref: str
-    output_dir: Path
+    experiment_dir: Path
+    """Stable evidence directory of the experiment; each execution claims a leaf inside it."""
+    runner_env: dict[str, str] = field(default_factory=dict)
+    evaluator_env: dict[str, str] = field(default_factory=dict)
     history: list[ExperimentRecord] = field(default_factory=list)
 
 
@@ -64,6 +67,8 @@ class SuccessEvalOutput:
     lesson: str
     evaluation_result: EvaluationResult
     surface_tree: str
+    attempt_id: str
+    """The attempt whose output earned the score."""
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,8 @@ class AbandonSignal:
 
     reason: AbandonReason
     attempts: int = 0
+    attempt_id: str | None = None
+    """The last attempt that executed, if any."""
 
 
 IterationTerminal = SuccessEvalOutput | AbandonSignal
@@ -84,6 +91,21 @@ IterationTerminal = SuccessEvalOutput | AbandonSignal
 @dataclass(frozen=True)
 class AgentStop:
     """The conversation chose to stop: no further change is worth trying."""
+
+
+class _Executions:
+    """The executions of one experiment: each actual run gets the next attempt identity."""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def next(self) -> str:
+        self.count += 1
+        return f"attempt-{self.count:03d}"
+
+    @property
+    def last(self) -> str | None:
+        return f"attempt-{self.count:03d}" if self.count else None
 
 
 class _Malformed(Exception):  # noqa: N818 - internal control flow
@@ -188,6 +210,7 @@ async def run_conversation_iteration(
     """Run one iteration as one conversation on the candidate worktree ``inp.worktree_path``."""
     adapter = inp.adapter
     stop = inp.policy.stop_conditions
+    executions = _Executions()
     async with open_conversation(
         inp.worktree_path,
         endpoint=endpoint,
@@ -198,10 +221,15 @@ async def run_conversation_iteration(
     ) as conversation:
         try:
             return await _drive(
-                conversation, inp, adapter, stop.proposer_check_retry_cap, stop.repair_attempts_cap
+                conversation,
+                inp,
+                adapter,
+                stop.proposer_check_retry_cap,
+                stop.repair_attempts_cap,
+                executions,
             )
         except _Malformed as exc:
-            return AbandonSignal(reason=exc.reason)
+            return AbandonSignal(reason=exc.reason, attempt_id=executions.last)
 
 
 async def _drive(
@@ -210,6 +238,7 @@ async def _drive(
     adapter: PlatformAdapter,
     check_cap: int,
     repair_cap: int,
+    executions: _Executions,
 ) -> IterationTerminal | AgentStop:
     reply = await _send(conversation, release(_opening(inp, adapter)))
     attempt = 0
@@ -225,29 +254,38 @@ async def _drive(
             if not objections:
                 break
             if checks >= check_cap:
-                return AbandonSignal("proposer_check_burnout", attempts=checks + 1)
+                return AbandonSignal(
+                    "proposer_check_burnout", attempts=checks + 1, attempt_id=executions.last
+                )
             checks += 1
             reply = await _send(conversation, release(CheckFeedback(objections=objections)))
             hypothesis = _proposal(reply)
             if hypothesis is None:
                 return AgentStop()
 
+        attempt_id = executions.next()
         config = ExecutionConfig(
             policy_path=inp.worktree_path / "clo" / "policy.yaml",
             trace_dir=inp.worktree_path / "clo" / "traces",
-            output_dir=inp.output_dir,
-            env={},
+            project_dir=inp.repo_path,
+            run_id=inp.run_id,
+            experiment_id=inp.experiment_id,
+            attempt_id=attempt_id,
+            experiment_dir=inp.experiment_dir,
+            output_dir=inp.experiment_dir / attempt_id,
+            env=inp.runner_env,
+            evaluator_env=inp.evaluator_env,
         )
         output = adapter.run(inp.worktree_path, inp.manifest, config)
         if adapter.has_comparable_output(output):
             break
         if repairs >= repair_cap:
-            return AbandonSignal("repair_burnout", attempts=repairs)
+            return AbandonSignal("repair_burnout", attempts=repairs, attempt_id=attempt_id)
         repairs += 1
         failure = adapter.describe_runner_output(output)
         reply = await _send(conversation, release(RepairFeedback(runner_failure=failure)))
 
-    result = adapter.evaluate(output, inp.worktree_path, inp.manifest)
+    result = adapter.evaluate(output, inp.worktree_path, inp.manifest, config)
     tree = snapshot_surface(inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref)
     lesson_reply = await _send(
         conversation,
@@ -267,4 +305,5 @@ async def _drive(
         lesson=lesson_reply.lesson,
         evaluation_result=result,
         surface_tree=tree,
+        attempt_id=attempt_id,
     )

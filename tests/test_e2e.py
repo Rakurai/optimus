@@ -308,5 +308,5 @@ class TestScaffoldValidateRoundtrip:
 
         manifest = Manifest.model_validate_json((scaffolded / "clo" / "manifest.json").read_text())
         adapter = CLISubprocessAdapter()
-        errors = adapter.scaffold_check(scaffolded, manifest)
+        errors = adapter.scaffold_check(scaffolded, manifest, {})
         assert errors == []

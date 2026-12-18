@@ -26,6 +26,7 @@ def test_success_record_carries_the_measured_result() -> None:
             lesson="L",
             evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.92}),
             surface_tree="tree",
+            attempt_id="attempt-001",
         )
     )
 

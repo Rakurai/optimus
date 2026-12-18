@@ -69,22 +69,38 @@ class RunnerOutput(BaseModel):
 
 
 class ExecutionConfig(BaseModel):
-    """Per-iteration execution configuration handed to ``adapter.run``.
+    """The context of one actual execution, handed to ``adapter.run`` and ``adapter.evaluate``.
+
+    Identity (``run_id``, ``experiment_id``, ``attempt_id``) is set for every optimization
+    execution, the baseline included, and ``None`` standalone. A run and an experiment are stable
+    across repairs; every execution of an experiment gets its own attempt.
 
     Path semantics:
 
-    - ``output_dir`` is **plugin-rooted and chain-stable** across iterations
-      (e.g. ``<plugin>/clo/output/<run-id>/<iter-id>/``). Adapters write
-      heavy artifacts and any retained-across-iterations content here.
-      Survives worktree teardown.
-    - ``trace_dir`` is **worktree-scoped and intentionally ephemeral**
-      (lives inside ``.clo-worktrees/<iter-id>/``). It is torn down with
-      the worktree at iteration end.
+    - ``project_dir`` is the original project the run belongs to; ``plugin_dir`` (the argument of
+      ``run``) is the checkout the execution measures.
+    - ``policy_path`` is the selected working policy of the run.
+    - ``experiment_dir`` is **plugin-rooted and stable** across attempts and across restart
+      (``<project>/clo/output/<run-id>/<experiment-id>/``), and survives checkout removal.
+    - ``output_dir`` is the fresh leaf of this attempt inside ``experiment_dir``. The platform
+      claims it (see :func:`~clo.adapters.base_adapter.claim_output_leaf`); a second claim is
+      refused. ``None`` standalone, where the runner chooses where its media goes.
+    - ``trace_dir`` is **worktree-scoped and intentionally ephemeral** (lives inside
+      ``.clo-worktrees/<iter-id>/``). It is torn down with the worktree at iteration end.
+
+    ``env`` is what the runner receives and ``evaluator_env`` what the evaluator receives: the
+    values each declared, nothing the other declared.
 
     Commits carry insights, not logs: raw stdout/stderr and trace content never reach a commit.
     """
 
     policy_path: Path
     trace_dir: Path
+    project_dir: Path | None = None
+    run_id: str | None = None
+    experiment_id: str | None = None
+    attempt_id: str | None = None
+    experiment_dir: Path | None = None
     output_dir: Path | None = None
     env: dict[str, str] = Field(default_factory=dict)
+    evaluator_env: dict[str, str] = Field(default_factory=dict)

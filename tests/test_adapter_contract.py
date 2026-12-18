@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from clo.adapters.base import PlatformAdapter
@@ -21,7 +22,9 @@ class _ContractOnly:
     def check(self, diff: str, context: CheckContext) -> list[ProposerCheckObjection]:
         return [ProposerCheckObjection(severity="high", message=f"{context.attempt}:{diff}")]
 
-    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
+    def scaffold_check(
+        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
+    ) -> list[ValidationError]:
         return []
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
@@ -34,13 +37,19 @@ class _ContractOnly:
         return ""
 
     def evaluate(
-        self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
+        self,
+        output: RunnerOutput,
+        plugin_dir: Path,
+        manifest: Manifest,
+        config: ExecutionConfig,
     ) -> EvaluationResult:
         return EvaluationResult(aggregate_metrics={})
 
 
 class _MinimalBase(BasePlatformAdapter):
-    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
+    def scaffold_check(
+        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
+    ) -> list[ValidationError]:
         return []
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
@@ -50,7 +59,11 @@ class _MinimalBase(BasePlatformAdapter):
         return True
 
     def evaluate(
-        self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
+        self,
+        output: RunnerOutput,
+        plugin_dir: Path,
+        manifest: Manifest,
+        config: ExecutionConfig,
     ) -> EvaluationResult:
         return EvaluationResult(aggregate_metrics={})
 

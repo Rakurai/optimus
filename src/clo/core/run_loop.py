@@ -52,7 +52,12 @@ from clo.core.iteration import (
 )
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
-from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
+from clo.core.secrets import (
+    RecipientEnvironments,
+    SecretsError,
+    check_declarations,
+    resolve_environments,
+)
 from clo.core.stop_check import check_stop, target_reached
 from clo.models.evaluation import EvaluationResult, ExecutionConfig
 from clo.models.experiment import (
@@ -152,7 +157,7 @@ def _resolve_baseline(
     config: RunConfig,
     run_id: str,
     branch: str,
-    plugin_env: dict[str, str],
+    environments: RecipientEnvironments,
     progress: ProgressEmitter,
 ) -> tuple[BaselineRecord | None, EvaluationResult] | RunResult:
     """Read the run branch's baseline record, or measure and record it on a new branch.
@@ -190,6 +195,8 @@ def _resolve_baseline(
     if policy_bytes is None:
         raise ValueError("RunConfig requires a PluginContext loaded with PluginContext.load")
     discard_run_worktrees(repo_path, run_id)
+    baseline_dir = repo_path / "clo" / "output" / run_id / "baseline"
+    shutil.rmtree(baseline_dir, ignore_errors=True)
     head = get_head_sha(cwd=repo_path)
     from_sha = resolve_commit(config.from_rev or "HEAD", cwd=repo_path)
     if from_sha is None:
@@ -202,11 +209,17 @@ def _resolve_baseline(
             exec_config = ExecutionConfig(
                 policy_path=snapshot,
                 trace_dir=worktree / "clo" / "traces",
-                output_dir=repo_path / "clo" / "output" / run_id / "baseline",
-                env=plugin_env,
+                project_dir=repo_path,
+                run_id=run_id,
+                experiment_id="baseline",
+                attempt_id="attempt-001",
+                experiment_dir=baseline_dir,
+                output_dir=baseline_dir / "attempt-001",
+                env=environments.runner,
+                evaluator_env=environments.evaluator,
             )
             runner_output = adapter.run(worktree, manifest, exec_config)
-            baseline_eval = adapter.evaluate(runner_output, worktree, manifest)
+            baseline_eval = adapter.evaluate(runner_output, worktree, manifest, exec_config)
     progress.emit(
         ProgressEvent(
             run_id=run_id,
@@ -255,6 +268,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     repo_path = config.plugin_ctx.paths.root
     adapter = config.adapter
 
+    check_declarations(manifest, policy.optimizer)
     dirty = dirty_surface_paths(manifest.surface, cwd=repo_path)
     if dirty:
         raise DirtySurfaceError(dirty)
@@ -265,11 +279,9 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     progress = ProgressEmitter(json_mode=config.json_output)
 
     try:
-        secrets = load_secrets(manifest)
+        environments = resolve_environments(manifest, standalone=False)
     except SecretsError as e:
         return RunResult(run_id=run_id, status=RunStatus.aborted, stop_reason=str(e))
-
-    plugin_env = scope_secrets_for_plugin(secrets, manifest)
 
     branch = experiment_branch_name(run_id)
     primary_metric = policy.objective.primary_metric
@@ -283,7 +295,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     )
 
     output_base = repo_path / "clo" / "output"
-    resolved = _resolve_baseline(config, run_id, branch, plugin_env, progress)
+    resolved = _resolve_baseline(config, run_id, branch, environments, progress)
     if isinstance(resolved, RunResult):
         return resolved
     baseline, baseline_eval = resolved
@@ -330,7 +342,9 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     run_id=run_id,
                     experiment_id=exp_id,
                     baseline_ref=baseline_ref,
-                    output_dir=output_base / run_id / exp_id,
+                    experiment_dir=output_base / run_id / exp_id,
+                    runner_env=environments.runner,
+                    evaluator_env=environments.evaluator,
                 )
 
                 conversation_result = await run_conversation_iteration(
@@ -371,6 +385,8 @@ async def _optimize_async(config: RunConfig) -> RunResult:
             break
 
         output_subpath = f"{run_id}/{exp_id}"
+        if terminal.attempt_id is not None:
+            output_subpath += f"/{terminal.attempt_id}"
         measured_parent = parent[0] if parent is not None else None
         primary_before = parent[1] if parent is not None else None
 

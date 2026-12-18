@@ -49,11 +49,11 @@ class TestScaffoldCheck:
     def test_a_complete_plugin_passes(self, plugin_dir: Path) -> None:
         _install(plugin_dir, runner="trivial_runner.py", evaluator="trivial_evaluator.py")
 
-        assert CLISubprocessAdapter().scaffold_check(plugin_dir, _make_manifest()) == []
+        assert CLISubprocessAdapter().scaffold_check(plugin_dir, _make_manifest(), {}) == []
 
     def test_each_missing_script_and_a_missing_entrypoint_is_named(self, plugin_dir: Path) -> None:
         errors = CLISubprocessAdapter().scaffold_check(
-            plugin_dir, _make_manifest(entrypoint="plugin/missing.py")
+            plugin_dir, _make_manifest(entrypoint="plugin/missing.py"), {}
         )
 
         assert sorted(e.message for e in errors) == [
@@ -70,7 +70,7 @@ class TestRunAndEvaluate:
         manifest = _make_manifest()
 
         output = adapter.run(plugin_dir, manifest, _make_config(plugin_dir))
-        result = adapter.evaluate(output, plugin_dir, manifest)
+        result = adapter.evaluate(output, plugin_dir, manifest, _make_config(plugin_dir))
 
         assert output.exit_code == 0
         assert result.aggregate_metrics["accuracy"] == 0.85

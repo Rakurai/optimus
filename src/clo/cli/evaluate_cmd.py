@@ -13,6 +13,12 @@ from clo.cli.app import (
     output_result,
 )
 from clo.core.plugin_context import PluginContext, PluginError
+from clo.core.secrets import (
+    DeclarationError,
+    SecretsError,
+    check_declarations,
+    resolve_environments,
+)
 from clo.models.evaluation import ExecutionConfig
 
 
@@ -35,10 +41,22 @@ def evaluate(
     except AdapterLoadError as e:
         output_error("ADAPTER_LOAD_FAILED", str(e), output)
         return
+    try:
+        check_declarations(ctx.manifest)
+        environments = resolve_environments(ctx.manifest, standalone=True)
+    except DeclarationError as e:
+        output_error(e.code, e.message, output, {"problems": e.problems})
+        return
+    except SecretsError as e:
+        output_error("SECRETS_MISSING", str(e), output)
+        return
     config = ExecutionConfig(
         policy_path=ctx.paths.policy,
         trace_dir=ctx.paths.trace_dir,
+        project_dir=base,
+        env=environments.runner,
+        evaluator_env=environments.evaluator,
     )
     runner_output = adapter.run(base, ctx.manifest, config)
-    result = adapter.evaluate(runner_output, base, ctx.manifest)
+    result = adapter.evaluate(runner_output, base, ctx.manifest, config)
     output_result(result, output)

@@ -17,6 +17,7 @@ from clo.core.endpoint import EndpointError
 from clo.core.git_ops import DirtySurfaceError
 from clo.core.plugin_context import PluginContext, PluginError
 from clo.core.run_loop import RunConfig, optimize
+from clo.core.secrets import DeclarationError
 
 
 @app.command(name="optimize")
@@ -74,6 +75,9 @@ def optimize_cmd(
 
     try:
         result = optimize(config)
+    except DeclarationError as e:
+        output_error(e.code, e.message, output, {"problems": e.problems})
+        return
     except DirtySurfaceError as e:
         output_error("DIRTY_SURFACE", str(e), output, {"paths": e.paths})
         return

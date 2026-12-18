@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -153,7 +154,9 @@ class TestBasePlatformAdapter:
 
     def _make_minimal(self) -> type[BasePlatformAdapter]:
         class _MinimalAdapter(BasePlatformAdapter):
-            def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
+            def scaffold_check(
+        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
+    ) -> list[ValidationError]:
                 return []
 
             def run(
@@ -165,7 +168,11 @@ class TestBasePlatformAdapter:
                 return True
 
             def evaluate(
-                self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
+                self,
+                output: RunnerOutput,
+                plugin_dir: Path,
+                manifest: Manifest,
+                config: ExecutionConfig,
             ) -> EvaluationResult:
                 return EvaluationResult(aggregate_metrics={})
 

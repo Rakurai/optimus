@@ -19,6 +19,7 @@ is one concrete subclass; an external adapter targeting another platform
 from __future__ import annotations
 
 import abc
+from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -28,6 +29,27 @@ from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutpu
 from clo.models.manifest import Manifest
 
 RUNNER_STREAM_TRACE_LIMIT = 500
+
+
+class OutputClaimError(FileExistsError):
+    """The output leaf of an execution was already claimed; nothing was changed."""
+
+
+def claim_output_leaf(config: ExecutionConfig) -> Path | None:
+    """Claim the fresh output leaf ``config.output_dir``; ``None`` when there is none (standalone).
+
+    Creates the leaf and its missing parents and refuses a leaf that exists, whatever it holds,
+    so an earlier attempt or unrelated media is never overwritten or removed.
+    """
+    leaf = config.output_dir
+    if leaf is None:
+        return None
+    leaf.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        leaf.mkdir()
+    except FileExistsError as exc:
+        raise OutputClaimError(f"Output leaf already claimed: {leaf}") from exc
+    return leaf
 
 
 def format_runner_stream(stream: str | None, *, limit: int = RUNNER_STREAM_TRACE_LIMIT) -> str:
@@ -89,8 +111,10 @@ class BasePlatformAdapter(abc.ABC):
     # --- execution contract: must be overridden ----------------------------
 
     @abc.abstractmethod
-    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
-        """Static plugin-scaffold check (file existence, basic shape)."""
+    def scaffold_check(
+        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
+    ) -> list[ValidationError]:
+        """Static plugin-scaffold check (file existence, basic shape); ``env`` as in the Protocol."""
         ...
 
     @abc.abstractmethod
@@ -111,7 +135,7 @@ class BasePlatformAdapter(abc.ABC):
 
     @abc.abstractmethod
     def evaluate(
-        self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
+        self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
     ) -> EvaluationResult:
         """Score a run's output. Called only on the success path."""
         ...

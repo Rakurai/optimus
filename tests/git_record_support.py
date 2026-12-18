@@ -236,7 +236,7 @@ def rescore_from_fresh_clone(plugin: Plugin, sha: str, scratch: Path) -> float |
         output_dir=scratch / "rescore-output",
         env={},
     )
-    result = adapter.evaluate(adapter.run(clone, manifest, config), clone, manifest)
+    result = adapter.evaluate(adapter.run(clone, manifest, config), clone, manifest, config)
     return result.aggregate_metrics.get("score")
 
 
