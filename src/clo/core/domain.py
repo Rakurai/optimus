@@ -244,9 +244,9 @@ def _missing_receipts(receipts: list[Submission], limits: Work) -> str | None:
     return None
 
 
-def _typed(settings: dict[str, object]) -> str:
-    """``settings`` as JSON data, in which ``true``, ``1`` and ``1.0`` are three different values."""
-    return json.dumps(settings, sort_keys=True)
+def typed_json(document: object) -> str:
+    """``document`` as JSON data, in which ``true``, ``1`` and ``1.0`` are three different values."""
+    return json.dumps(document, sort_keys=True)
 
 
 def _unrealized_seeds(facts: ExecutionFacts, context: DomainContext) -> str | None:
@@ -265,7 +265,7 @@ def _unrealized_seeds(facts: ExecutionFacts, context: DomainContext) -> str | No
 def _contradiction(
     facts: ExecutionFacts, context: DomainContext, files: list[FileEvidence]
 ) -> str | None:
-    if _typed(facts.settings) != _typed(context.settings) or facts.seed != context.seed:
+    if typed_json(facts.settings) != typed_json(context.settings) or facts.seed != context.seed:
         return "The platform reported success with settings other than the reviewed ones"
     if unrealized := _unrealized_seeds(facts, context):
         return unrealized
@@ -330,8 +330,8 @@ def execute(
 ) -> Executed:
     """Run the prepared candidate once through ``platform.run`` and settle how it ended.
 
-    The platform receives ``context`` in ``config.domain`` and nothing else of the caller's
-    approval. Its report is believed only where it is consistent with its own receipts, the
+    The platform receives a deep copy of ``context`` in ``config.domain`` and nothing else of the
+    caller's approval, so nothing it does to that copy changes the approval. Its report is believed only where it is consistent with its own receipts, the
     output slots, the reviewed settings and the authorized work. A raised exception, a report
     that is not a :class:`RunnerOutput` with execution facts and a lost reply all end
     ``uncertain``; none of them is retried. Whatever the attempt's ``leaf`` holds is kept, or only
@@ -349,7 +349,7 @@ def execute(
             platform.run,
             plugin_dir,
             manifest,
-            config.model_copy(update={"domain": context}),
+            config.model_copy(update={"domain": context.model_copy(deep=True)}),
         )
     except PlatformFailure as exc:
         reason = exc.message

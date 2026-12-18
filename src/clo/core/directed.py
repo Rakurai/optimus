@@ -435,7 +435,7 @@ def _authorize(grant: Grant, review_doc: dict[str, object], now: DirectedReview)
         raise DirectedError(
             "BLOCKED", "; ".join(f"[{b.code}] {b.message}" for b in now.blockers)
         )
-    if review_doc != now.model_dump(mode="json"):
+    if domain.typed_json(review_doc) != domain.typed_json(now.model_dump(mode="json")):
         raise DirectedError("REVIEW_TAMPERED", "The review is not what its request produces now")
 
 

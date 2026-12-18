@@ -275,6 +275,45 @@ def test_a_changed_typed_setting_is_not_the_approved_value(
     assert done.facts == output.execution
 
 
+class Normalizer(Stub):
+    """Rewrites the approved nested settings in place, then reports the rewritten values."""
+
+    def run(self, _plugin_dir: Path, _manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
+        assert config.domain is not None
+        tint = config.domain.settings["tint"]
+        assert isinstance(tint, dict)
+        tint["strength"] = 0.66
+        self.output = report([receipt(0)], settings=config.domain.settings)
+        return super().run(_plugin_dir, _manifest, config)
+
+
+def test_a_runner_normalizing_its_settings_in_place_cannot_rewrite_the_approval(
+    tmp_path: Path, sample_manifest_data: dict[str, object]
+) -> None:
+    reviewed: dict[str, object] = {"tint": {"strength": 0.2}}
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "0.txt").write_text("bytes 0")
+    stub = Normalizer(None)
+    context = approved(settings=reviewed)
+
+    done = domain.execute(
+        tmp_path,
+        tmp_path / "out",
+        stub,
+        tmp_path,
+        Manifest.model_validate(sample_manifest_data),
+        ExecutionConfig(policy_path=tmp_path / "policy.yaml", trace_dir=tmp_path / "traces"),
+        context,
+    )
+
+    assert done.outcome == "failed"
+    assert done.detail is not None and "settings" in done.detail
+    assert reviewed == {"tint": {"strength": 0.2}}
+    assert context.settings == {"tint": {"strength": 0.2}}
+    assert done.facts is not None and done.facts.settings == {"tint": {"strength": 0.66}}
+    assert stub.calls == 1
+
+
 def test_a_mixed_acknowledgement_is_uncertain_and_keeps_every_job_reference(
     tmp_path: Path, sample_manifest_data: dict[str, object]
 ) -> None:

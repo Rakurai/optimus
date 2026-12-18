@@ -149,6 +149,25 @@ class TestOutputOutsideTheLeaf:
         assert len(scratch.submissions()) == 1
 
 
+def test_a_review_whose_setting_differs_only_in_type_is_not_the_one_the_request_produces(
+    world: tuple[ReferenceProject, Scratch, Cli], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, scratch, _ = world
+    monkeypatch.setenv("REFERENCE_LEDGER", str(scratch.ledger))
+    load = lambda _manifest: ReferenceAdapter()  # noqa: E731
+    reviewed = review(project.root, project.base, REQUEST, load).model_dump(mode="json")
+    steps = reviewed["settings"]["sampler.steps"]
+    assert type(steps) is int
+    reviewed["settings"]["sampler.steps"] = float(steps)
+
+    with pytest.raises(DirectedError) as refused:
+        run(project.root, reviewed, grant_for(reviewed), "op-typed", load)
+
+    assert refused.value.code == "REVIEW_TAMPERED"
+    assert _iteration_refs(project.root) == []
+    assert scratch.submissions() == []
+
+
 def test_a_platform_that_cannot_execute_is_refused_before_anything_is_retained(
     world: tuple[ReferenceProject, Scratch, Cli], monkeypatch: pytest.MonkeyPatch
 ) -> None:
