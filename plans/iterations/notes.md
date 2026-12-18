@@ -22,3 +22,7 @@ The installed reference platform reopened an older tint edit and could report mi
 - Compare the actual changed files and domain targets with separate permissions. Recheck approved bindings against their bytes. Keep the selected checkout distinct from the original project.
 - Carry resolved seeds by replica and location. A draw and an explicit zero have different meanings. Standalone evaluation may use working files without a committed base.
 - Keep the platform receipt alongside the attempt. Do not infer success from a report that contradicts its receipts or exceeds the grant. Test an exception, malformed report and lost reply. Reading a record verifies current media. Explicit recovery can reconcile a known job.
+
+## A settled batch can contain failed replicas
+
+The [installed example](https://github.com/Rakurai/comfy-opt/blob/main/tests/fixtures/consumer_example/scored_partial_failure.json) calls for two outputs. One replica yields a decoded image and the other has a known execution failure. The platform may compare the available subset. Optimus records the status of each expected output, checks the evidence and asks the platform whether the result is comparable. The number of files alone cannot decide that. Keep a terminal failure distinct from a missing acknowledgement, an unexplained gap and the later loss of a retained file. A partial batch does not establish a publishable success. Directed execution still requests no assessment.
