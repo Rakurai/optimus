@@ -7,7 +7,7 @@ from typing import Protocol, runtime_checkable
 from pydantic import BaseModel
 
 from clo.models.conversation import CheckContext, CheckObjection
-from clo.models.domain import DomainPreparation, PreparationContext
+from clo.models.domain import Blocker, DomainPreparation, PreparationContext
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
@@ -43,8 +43,14 @@ class RequestEditor(Protocol):
     """Optional capability to apply a literal request. A platform whose editor is a model has no
     use for it."""
 
-    def apply_request(self, request: dict[str, object], candidate_dir: Path) -> None:
-        """Make the requested change in ``candidate_dir``, a throwaway checkout of the base."""
+    def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:
+        """Make the requested change in ``candidate_dir``, a throwaway checkout of the base.
+
+        Return ``[]`` when the change was made. When an explicit constraint prevents the exact
+        edit, change nothing and return a blocker whose message names that constraint; the caller
+        shows it to the operator and neither prepares, authorizes nor submits the candidate. A
+        platform error is raised, never returned as a blocker.
+        """
         ...
 
 

@@ -16,6 +16,7 @@ import pytest
 
 from clo.core.directed import review, run
 from clo.core.secrets import DeclarationError
+from clo.models.domain import Blocker
 from tests.directed_support import grant_for, make_project
 from tests.reference_platform.project import REQUEST, ReferenceProject, git
 from tests.reference_platform.refplatform import ReferenceAdapter
@@ -37,9 +38,9 @@ class Platform:
         seen = self
 
         class Recording(ReferenceAdapter):
-            def apply_request(self, request: dict[str, object], candidate_dir: Path) -> None:
+            def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:
                 seen.calls.append("apply_request")
-                super().apply_request(request, candidate_dir)
+                return super().apply_request(request, candidate_dir)
 
             def prepare(self, candidate_dir: Path, context: object) -> object:  # type: ignore[override]
                 seen.calls.append("prepare")

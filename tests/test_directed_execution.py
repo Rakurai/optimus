@@ -101,6 +101,19 @@ class TestReview:
         assert world.jobs() == 0
 
 
+    def test_names_the_pinned_control_and_neither_prepares_nor_submits(self, world: World) -> None:
+        review = world.cli.review(REQUEST, fault="pinned_control").json()
+
+        [blocker] = review["blockers"]
+        assert blocker["code"] == "control_pinned"
+        assert "tint.strength" in blocker["message"] and "pinned" in blocker["message"]
+        assert review["difference"]["files"] == []
+        assert world.scratch.validations() == 0
+        refused = world.cli.run(review, grant_for(review), "op-pinned", fault="pinned_control")
+        assert "tint.strength" in str(refused.refusal()["message"])
+        assert world.jobs() == 0
+
+
 def _head_moves(world: World, *_: dict) -> None:
     git(world.root, "commit", "--quiet", "--allow-empty", "-m", "head moves after review")
 

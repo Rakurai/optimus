@@ -43,7 +43,7 @@ from clo.models.directed import (
     ProtectedFile,
     Scope,
 )
-from clo.models.domain import Blocker, DomainContext, DomainPreparation
+from clo.models.domain import Blocker, DomainContext, DomainPreparation, Work
 from clo.models.evaluation import ExecutionConfig
 from clo.models.manifest import Manifest
 
@@ -52,6 +52,7 @@ AdapterLoader = Callable[[Manifest], PlatformAdapter]
 _OPERATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _ITERATION_ID = re.compile(r"iter-[0-9a-f]{16}")
 _RECORD = "iteration.json"
+_BLOCKERS = pydantic.TypeAdapter(list[Blocker])
 
 
 class DirectedError(Exception):
@@ -80,6 +81,8 @@ class Candidate:
 class Prepared:
     candidate: Candidate
     preparation: DomainPreparation
+    declined: bool
+    """The editor refused the request, so no preparation was asked for and nothing is unchanged by choice."""
 
 
 def _content_digest(path: Path) -> str | None:
@@ -114,6 +117,23 @@ def _describe(
     return changes, diff, _candidate_digest(base, changes)
 
 
+def _edit(platform: RequestEditor, request: dict[str, object], directory: Path) -> list[Blocker]:
+    return _BLOCKERS.validate_python(platform.apply_request(request, directory))
+
+
+def _refused(blockers: list[Blocker]) -> DomainPreparation:
+    """What a review shows when the editor declined: its reasons and nothing the platform did not say."""
+    return DomainPreparation(
+        blockers=blockers,
+        inputs={},
+        targets=[],
+        settings={},
+        seed={},
+        expected_work=Work(submissions=0, replicas=0, outputs=0),
+        facts={},
+    )
+
+
 @contextmanager
 def prepared(
     project: Path, base_rev: str, request: dict[str, object], load: AdapterLoader
@@ -140,15 +160,18 @@ def prepared(
                 "DIRECTED_UNSUPPORTED",
                 f"The platform of '{manifest.id}' does not offer directed execution",
             )
-        platform_call(PlatformFailure, "editor", platform.apply_request, request, directory)
+        refusals = platform_call(PlatformFailure, "editor", _edit, platform, request, directory)
         base_digests = git_ops.committed_file_digests(base, cwd=project)
         changes, diff, digest = _describe(base, base_digests, directory)
-        context = domain.preparation_context(project, base, manifest)
-        preparation = domain.prepare(platform, directory, context)
-        if _describe(base, base_digests, directory)[2] != digest:
-            raise DirectedError(
-                "CANDIDATE_ALTERED", "The platform changed the candidate while checking it"
-            )
+        if refusals:
+            preparation = _refused(refusals)
+        else:
+            context = domain.preparation_context(project, base, manifest)
+            preparation = domain.prepare(platform, directory, context)
+            if _describe(base, base_digests, directory)[2] != digest:
+                raise DirectedError(
+                    "CANDIDATE_ALTERED", "The platform changed the candidate while checking it"
+                )
         candidate = Candidate(
             directory=directory,
             manifest=manifest,
@@ -159,7 +182,7 @@ def prepared(
             diff=diff,
             digest=digest,
         )
-        yield Prepared(candidate=candidate, preparation=preparation)
+        yield Prepared(candidate=candidate, preparation=preparation, declined=bool(refusals))
 
 
 def _review_of(
@@ -178,7 +201,7 @@ def _review_of(
                 + ", ".join(outside),
             )
         )
-    if not candidate.changes:
+    if not candidate.changes and not prep.declined:
         blockers.append(Blocker(code="NO_CHANGE", message="The request changes nothing"))
     blockers.extend([*input_blockers, *preparation.blockers])
     return DirectedReview(

@@ -23,6 +23,7 @@ baseline and fault on its first experiment:
 ``widen_scope``        the edit also touches the protected bindings file while this
                        platform's own validation still reports the candidate valid
 ``resource_blocked``   the platform reports its render pool unavailable in the plan
+``pinned_control``     the project pins ``tint.strength``, so the editor declines to change it
 =====================  ====================================================================
 
 The pipeline's ``sampler.replicas`` (default 1) is the requested work: one output slot per
@@ -229,11 +230,13 @@ class ReferenceAdapter:
     platform_config_schema = None
     platform_policy_schema = None
 
-    def apply_request(self, request: dict[str, object], candidate_dir: Path) -> None:
+    def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:
         path = candidate_dir / PIPELINE
         pipeline = json.loads(path.read_text())
         changes = request["set"]
         assert isinstance(changes, dict)
+        if _fault() == "pinned_control" and "tint.strength" in changes:
+            return [Blocker(code="control_pinned", message="tint.strength is pinned and cannot change")]
         for dotted, value in changes.items():
             node, _, key = dotted.partition(".")
             pipeline["nodes"][node][key] = value
@@ -243,6 +246,7 @@ class ReferenceAdapter:
             document = json.loads(bindings.read_text())
             document["touched"] = True
             bindings.write_text(dump(document))
+        return []
 
     def prepare(self, candidate_dir: Path, context: PreparationContext) -> DomainPreparation:
         digest = hashlib.sha256((candidate_dir / PIPELINE).read_bytes()).hexdigest()
