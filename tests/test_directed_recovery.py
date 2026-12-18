@@ -15,10 +15,10 @@ import pytest
 
 from clo.adapters.base import PlatformAdapter
 from clo.adapters.registry import load_adapter
-from clo.core import git_ops
-from clo.core.directed import AdapterLoader
+from clo.core.directed import AdapterLoader, DirectedError
 from clo.core.directed_recovery import recover
 from clo.models.directed import Iteration
+from clo.models.evaluation import ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
 from tests.directed_support import PLATFORM_DIR, Repo, World, blob, make_project, sha256
 from tests.reference_platform.project import INPUT_BYTES, REQUEST, git
@@ -214,49 +214,78 @@ class TestConcurrentRecovery:
 
     @staticmethod
     def _reader(
-        world: World, monkeypatch: pytest.MonkeyPatch, iteration: str, loader: AdapterLoader
+        world: World,
+        monkeypatch: pytest.MonkeyPatch,
+        iteration: str,
+        loader: AdapterLoader,
+        fault: str = "lookup_failed",
     ) -> Iteration:
         monkeypatch.syspath_prepend(str(PLATFORM_DIR))
         for name, value in {
             "PYTHONPATH": str(PLATFORM_DIR),
             "REFERENCE_LEDGER": str(world.scratch.ledger),
-            "REFERENCE_FAULT": "lookup_failed",
+            "REFERENCE_FAULT": fault,
             "REF_RUNNER_KEY": "runner-value",
         }.items():
             monkeypatch.setenv(name, value)
         return recover(world.root, iteration, loader)
 
+    @staticmethod
+    def _overlapped_by_second_process(
+        world: World, monkeypatch: pytest.MonkeyPatch, iteration: str, settled: dict
+    ) -> AdapterLoader:
+        """A loader whose platform lookup starts only after a second ``clo`` process settled."""
+
+        def load(manifest: Manifest) -> PlatformAdapter:
+            adapter = load_adapter(manifest)
+            lookup = adapter.recover  # type: ignore[attr-defined]  # the reference platform recovers
+
+            def after_second_process(m: Manifest, config: ExecutionConfig) -> RunnerOutput:
+                settled.update(world.cli.recover(iteration, extra_env=CREDENTIALS).json())
+                return lookup(m, config)
+
+            monkeypatch.setattr(adapter, "recover", after_second_process)
+            return adapter
+
+        return load
+
     def _assert_second_result_stands(
-        self, world: World, iteration: str, settled: dict, returned: Iteration
+        self, world: World, iteration: str, settled: dict, returned: Iteration | None, lookups: int
     ) -> None:
         assert settled["outcome"] == "succeeded"
-        assert returned.outcome == "succeeded"
+        assert returned is None or returned.model_dump(mode="json") == settled
         assert world.cli.show(iteration).json() == settled
         assert {f["status"] for f in settled["attempts"][0]["files"]} == {"verified"}
         [out] = [f for f in settled["attempts"][0]["files"] if f["path"].endswith("out.txt")]
         assert (world.root / out["path"]).read_bytes() == _expected_render(world)
         assert world.jobs() == 1
-        assert len(world.scratch.lookups()) == 1
+        assert len(world.scratch.lookups()) == lookups
         count = git(world.root, "rev-list", "--count", f"clo/directed/{iteration}")
         assert count == "2"
 
-    def test_a_reader_of_the_pending_record_cannot_overwrite_a_recovery_that_settled_first(
+    def test_a_lookup_that_finishes_after_another_recovery_settled_returns_that_settlement(
         self, world: World, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _, _, iteration = _lost(world, "die_after_ack")
         settled: dict = {}
-        resolve = git_ops.resolve_commit
+        overlapped = self._overlapped_by_second_process(world, monkeypatch, iteration, settled)
 
-        def second_process_first(rev: str, *, cwd: Path) -> str | None:
-            monkeypatch.setattr(git_ops, "resolve_commit", resolve)
-            settled.update(world.cli.recover(iteration, extra_env=CREDENTIALS).json())
-            return resolve(rev, cwd=cwd)
+        returned = self._reader(world, monkeypatch, iteration, overlapped, fault="")
 
-        monkeypatch.setattr(git_ops, "resolve_commit", second_process_first)
+        self._assert_second_result_stands(world, iteration, settled, returned, lookups=2)
 
-        returned = self._reader(world, monkeypatch, iteration, load_adapter)
+    def test_a_lookup_that_disagrees_with_the_settled_bytes_is_refused_and_changes_nothing(
+        self, world: World, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, _, iteration = _lost(world, "die_after_ack")
+        settled: dict = {}
+        overlapped = self._overlapped_by_second_process(world, monkeypatch, iteration, settled)
 
-        self._assert_second_result_stands(world, iteration, settled, returned)
+        with pytest.raises(DirectedError) as refused:
+            self._reader(world, monkeypatch, iteration, overlapped)
+
+        assert refused.value.code == "RECOVERY_REFUSED"
+        self._assert_second_result_stands(world, iteration, settled, None, lookups=2)
 
     def test_a_reader_whose_platform_call_follows_a_settlement_leaves_its_files_alone(
         self, world: World, monkeypatch: pytest.MonkeyPatch
@@ -270,4 +299,4 @@ class TestConcurrentRecovery:
 
         returned = self._reader(world, monkeypatch, iteration, second_process_first)
 
-        self._assert_second_result_stands(world, iteration, settled, returned)
+        self._assert_second_result_stands(world, iteration, settled, returned, lookups=1)
