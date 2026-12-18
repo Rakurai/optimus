@@ -18,7 +18,7 @@ Remove a superseded path in the same change unless a real consumer needs it. Do 
 
 Every value that crosses a seam is a typed Pydantic v2 model, a `Protocol`, or a `Literal`/enum. Use v2 APIs only (`ConfigDict`, `field_validator`, `model_validator(mode="after")`, `model_validate`, `model_dump`); a v1 call is a defect. Import from the `pydantic` root.
 
-Declare each schema once and derive dependent representations. Give each closed vocabulary one declaration (`Literal` or enum) that consumers import. `outcome: Literal["success", "abandoned"]` is the model. Use discriminated unions for results that take distinct shapes (`IterationTerminal`, `RunResult.halt`) and handle them exhaustively. Optional fields that encode a hidden state machine become a discriminated state. Do not use sentinel values such as an empty string or `-1` for absence.
+Declare each schema once and derive dependent representations. Give each closed vocabulary one declaration (`Literal` or enum) that consumers import. Use discriminated unions for results that take distinct shapes (`IterationTerminal`, `RunResult.halt`) and handle them exhaustively. Optional fields that encode a hidden state machine become a discriminated state. Do not use sentinel values such as an empty string or `-1` for absence.
 
 Constrain at the seam and trust downstream. Validate foreign input (manifest, policy, plugin output, model output) where it enters, then do not re-validate behind the seam. Validators normalize and enforce interface invariants. They contain no business rules or I/O. Model values crossing a seam as `frozen=True` and derive changes with `model_copy(update=...)`. Timestamps are timezone-aware (`datetime.now(timezone.utc)` with `default_factory`).
 
