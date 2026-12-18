@@ -12,7 +12,6 @@ from pathlib import Path
 
 from clo.adapters.base_adapter import claim_output_leaf
 from clo.models.evaluation import ExecutionConfig
-
 from tests import test_baseline_evidence as evidence
 from tests.git_record_support import branch_commits, caller_state, commit_message, experiment_branch
 from tests.run_start_support import run_branches, stderr_error
