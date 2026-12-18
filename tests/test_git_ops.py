@@ -16,7 +16,7 @@ from clo.core.git_ops import (
     commit_experiment,
     experiment_branch_name,
     generate_run_id,
-    get_commit_diff,
+    get_comparison_diff,
     get_diff_stat,
     get_experiment_log,
     get_head_sha,
@@ -60,12 +60,18 @@ class TestDiff:
         changed = get_diff_stat(cwd=git_repo, baseline=baseline)
         assert changed == []
 
-    def test_get_commit_diff(self, git_repo: Path) -> None:
+    def test_comparison_diff_lists_paths_and_hunks_from_the_comparison_commit(
+        self, git_repo: Path
+    ) -> None:
+        parent = get_head_sha(cwd=git_repo)
         (git_repo / "file.txt").write_text("content")
         add_and_commit("add file", cwd=git_repo)
-        sha = get_head_sha(cwd=git_repo)
-        diff = get_commit_diff(sha, cwd=git_repo)
-        assert "+content" in diff
+        commit = get_head_sha(cwd=git_repo)
+        found = get_comparison_diff(parent, commit, cwd=git_repo)
+        assert found is not None
+        paths, patch = found
+        assert paths == ["file.txt"]
+        assert "+content" in patch
 
 
 class TestCommitExperiment:

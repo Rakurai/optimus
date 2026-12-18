@@ -41,7 +41,6 @@ __all__ = [
     "experiment_branch_name",
     "generate_run_id",
     "get_branch_tip",
-    "get_commit_diff",
     "get_comparison_diff",
     "get_diff_stat",
     "get_diff_text",
@@ -357,14 +356,6 @@ def get_diff_text(*, cwd: Path, baseline: str | None = None) -> str:
     repo = _repo(cwd)
     try:
         return _diff_with_added_files(repo, baseline)
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-
-
-def get_commit_diff(sha: str, *, cwd: Path) -> str:
-    repo = _repo(cwd)
-    try:
-        return str(repo.git.show("--format=", "--patch", sha))
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
 

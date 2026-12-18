@@ -137,16 +137,15 @@ def _line(text: str, label: str) -> str:
 class History:
     plugin: Plugin
     read_clone: Path
-    apply_clone: Path
     a: str = ""
     b: str = ""
     c: str = ""
     baseline: str = ""
 
 
-@pytest.fixture(scope="class")
+@pytest.fixture(scope="module")
 def history(tmp_path_factory: pytest.TempPathFactory) -> History:
-    """Run A, B and C once; clone the result twice before any test continues the run."""
+    """Run A, B and C once. Tests only read it or work in their own clones of it."""
     root = tmp_path_factory.mktemp("history")
     plugin = seed_constrained(root, BASELINE_STATE, max_iterations=3)
     script = {"exp-001": [EDIT_A], "exp-002": [EDIT_B], "exp-003": [EDIT_C]}
@@ -163,7 +162,6 @@ def history(tmp_path_factory: pytest.TempPathFactory) -> History:
     return History(
         plugin,
         fresh_clone(plugin, root / "read"),
-        fresh_clone(plugin, root / "apply"),
         a=_experiment(plugin.repo, branch, "exp-001"),
         b=_experiment(plugin.repo, branch, "exp-002"),
         c=_experiment(plugin.repo, branch, "exp-003"),
@@ -369,8 +367,10 @@ class TestEvidenceIsLocatedWhenPresentAndUnavailableWhenAbsent:
 class TestApplyInstallsTheBestEligibleResultFromAFreshClone:
     """R1, R4: B scores highest but is ineligible, C is latest, A is the best eligible."""
 
-    def test_apply_installs_a_and_nothing_of_b_or_c(self, history: History) -> None:
-        clone = history.apply_clone
+    def test_apply_installs_a_and_nothing_of_b_or_c(
+        self, history: History, tmp_path: Path
+    ) -> None:
+        clone = fresh_clone(history.plugin, tmp_path)
         outside = {
             rel: data
             for rel, data in working_tree_bytes(clone).items()
@@ -398,9 +398,11 @@ class TestApplyInstallsTheBestEligibleResultFromAFreshClone:
 class TestContinuingTheRunStartsFromTheLatestEligibleMeasurement:
     """R1, R4: the next experiment follows C (not B, not the best A) and rewrites nothing."""
 
-    def test_a_clone_continues_from_c_through_a_local_branch_made_from_the_remote_one(
+    def test_a_clone_continues_from_c_with_the_full_comparison_and_history_intact(
         self, history: History, tmp_path: Path
     ) -> None:
+        """Covers: C (not B or the best A) is the start, the record's comparison, both full
+        metric vectors, the exact hunks from C, and no rewriting of the remote history."""
         clone = Plugin(fresh_clone(history.plugin, tmp_path), history.plugin.evaluator_calls)
         branch = f"clo/experiments/{RUN}"
         git("branch", branch, _remote(), cwd=clone.repo)
@@ -418,39 +420,15 @@ class TestContinuingTheRunStartsFromTheLatestEligibleMeasurement:
         assert seen == [C_STATE]
         shown = _show(clone.repo, "exp-004")
         assert shown["measured_parent"] == history.c
-        assert shown["primary_before"] == 0.6
-        assert git("rev-list", "--reverse", branch, cwd=clone.repo).splitlines()[:-1] == git(
-            "rev-list", "--reverse", _remote(), cwd=clone.repo
-        ).splitlines()
-
-    def test_the_next_experiment_starts_from_c_and_records_c_as_its_comparison(
-        self, history: History
-    ) -> None:
-        plugin = history.plugin
-        branch = f"clo/experiments/{RUN}"
-        before = git("rev-list", "--reverse", branch, cwd=plugin.repo).splitlines()
-        (plugin.repo / "clo" / "policy.yaml").write_text(
-            "objective:\n  primary_metric: score\n  direction: maximize\n"
-            "stop_conditions:\n  max_iterations: 4\n"
-        )
-        add_and_commit("continue for one more experiment", cwd=plugin.repo)
-        seen: list[str] = []
-
-        with scripted_run(plugin, {"exp-004": [observing(seen, EDIT_D)]}):
-            done = optimize_cli(plugin, "--run-id", RUN, "--output", "json")
-
-        assert done.exit_code == 0, done.stderr
-        assert seen == [C_STATE]
-        shown = _show(plugin.repo, "exp-004")
-        assert shown["measured_parent"] == history.c
         assert (shown["primary_before"], shown["primary_after"]) == (0.6, 0.65)
         assert shown["metrics_before"] == C_VECTOR
         assert shown["metrics_after"] == {"score": 0.65, "latency": 5.5}
         d = str(shown["commit_sha"])
         assert shown["changed_paths"] == ["surfaces/d.yaml", "surfaces/state.yaml"]
-        assert shown["diff"] == git("diff", history.c, d, cwd=plugin.repo)
-        after = git("rev-list", "--reverse", branch, cwd=plugin.repo).splitlines()
-        assert after[: len(before)] == before
+        assert shown["diff"] == git("diff", history.c, d, cwd=clone.repo)
+        assert git("rev-list", "--reverse", branch, cwd=clone.repo).splitlines()[:-1] == git(
+            "rev-list", "--reverse", _remote(), cwd=clone.repo
+        ).splitlines()
 
 
 def _base_plugin(root: Path) -> Plugin:
@@ -481,7 +459,6 @@ def only_baseline(tmp_path_factory: pytest.TempPathFactory) -> History:
     return History(
         plugin,
         fresh_clone(plugin, root / "read"),
-        fresh_clone(plugin, root / "apply"),
         baseline=_baseline(plugin.repo, f"clo/experiments/{BASE_RUN}"),
     )
 
@@ -511,9 +488,9 @@ class TestOnlyTheBaselineIsEligibleAndItsScoreIsZero:
         )
 
     def test_apply_installs_nothing_and_the_runs_listing_keeps_the_zero_baseline(
-        self, only_baseline: History
+        self, only_baseline: History, tmp_path: Path
     ) -> None:
-        clone = only_baseline.apply_clone
+        clone = fresh_clone(only_baseline.plugin, tmp_path)
         before = working_tree_bytes(clone)
 
         applied = _json(_cli(clone, "apply", "-o", "json"))
