@@ -10,7 +10,7 @@ in the environment is read, so a failing run never prints a developer's environm
 the log, so a claim about what a child received is observed in the child.
 
 The evaluator also reacts to the sampler's step count so one plugin can play the measurement
-outcomes a platform can produce. The proposer's edit selects the outcome:
+outcomes a platform can produce. The scripted edit of the step count selects the outcome:
 
 ====== ==========================================================================
 steps  evaluator output

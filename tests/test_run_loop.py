@@ -98,7 +98,7 @@ def _table_edit(n: int) -> Edit:
 
 
 IMPROVING: dict[str, list[Edit]] = {f"exp-{n:03d}": [_table_edit(n)] for n in range(1, 4)}
-"""Scripted proposer edits for a three-iteration run in which every experiment improves."""
+"""Scripted edits for a three-iteration run in which every experiment improves."""
 
 STRAY: dict[str, list[Edit]] = {
     f"exp-{n:03d}": [write("plugin/stray.txt", "outside the declared surface\n")]
@@ -116,7 +116,7 @@ def _run(
     run_id: str,
     steps: dict[str, list[Edit]],
 ) -> RunResult:
-    """``optimize`` on the scripted conversation with the given proposer edits."""
+    """``optimize`` on the scripted conversation with the given scripted edits."""
     ctx = PluginContext.load(repo)
     run_config = RunConfig(
         plugin_ctx=ctx, adapter=load_adapter(ctx.manifest, ctx.policy), run_id=run_id
@@ -178,7 +178,7 @@ class TestCompletionReason:
         """A reachable target_score ends the run as converged, not budget."""
         from clo.models.experiment import CompletionReason
 
-        # The mock evaluator climbs quickly; a low target is hit on iter 1.
+        # The plugin evaluator's score climbs quickly; a low target is hit on iter 1.
         policy_path = plugin_repo / "clo" / "policy.yaml"
         policy_path.write_text(policy_path.read_text() + "  target_score: 0.82\n")
         add_and_commit("set target_score", cwd=plugin_repo)
