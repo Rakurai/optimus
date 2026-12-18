@@ -14,15 +14,15 @@
   <p class="project">Project roadmap</p>
   <h1>Optimus</h1>
   <dl>
-    <div><dt>Reconciled</dt><dd><time datetime="2026-12-17">17 Dec 2026</time></dd></div>
-    <div><dt>Revision</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/9bfd922">9bfd922</a></dd></div>
+    <div><dt>Reconciled</dt><dd><time datetime="2026-12-18">18 Dec 2026</time></dd></div>
+    <div><dt>Revision</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/6bb721c">6bb721c</a></dd></div>
   </dl>
 </header>
 
 <section class="outcome" id="outcome">
   <h2>Project outcome</h2>
-  <p class="goal">An engineer gives Optimus a plugin, a measurable goal and the files it may change. Optimus runs experiments through the Claude Agent SDK as its only agent runtime, and leaves a Git history from which the engineer can see what was actually evaluated, recover the best change, and resume after the session is gone.</p>
-  <p>The local SDK loop and Git experiment records have merged. Offline checks exercised a scripted model through the bundled CLI. Whether a model can discover a useful edit remains open. Next, finish the SDK contract and prove the recorded comparison in a fresh clone. A reviewed adapter revision can unblock the first port while Git history work continues. The port can merge after producer release and installed integration checks. Hosted support remains deferred.</p>
+  <p class="goal">Direct one workflow change or delegate an exploration. Reopen any iteration, understand what ran and choose what reaches Main.</p>
+  <p>The released SDK loop records measurements and isolates child runs. MVP2 starts with a directed edit that works without a score. Product direction is agreed. Delivery and interface choices still need review.</p>
 </section>
 
 <section class="route" id="route">
@@ -30,7 +30,7 @@
   <ol>
     <li class="slice" id="s-record" data-state="delivered">
       <h3 id="f-record">Git-recorded experiments</h3>
-      <p>A fresh clone can recover committed files and scores. The next feature addresses cases where the preceding commit differs from the measured parent. Recording additions and deletions protects against a score pointing to the wrong files.</p>
+      <p>A fresh clone can recover committed files and scores. The comparison revision can differ from the preceding commit. Recording additions and deletions protects against a score pointing to the wrong files.</p>
       <aside>
         <p class="requires"><a href="#k-git-truth">Research: Git records the tree that was evaluated</a> — delivered.</p>
         <p class="links"><a href="#d-current-fix">Git record repair</a> and <a href="#d-failed-edits">failed edit retention</a> — settled</p>
@@ -48,14 +48,41 @@
       </aside>
     </li>
 
-    <li class="slice" id="s-sdk-only" data-state="active">
+    <li class="slice" id="s-sdk-only" data-state="delivered">
       <h3>Show what the SDK experiment actually measured</h3>
-      <p>Optimus directs feedback inside one conversation. <a href="https://github.com/Rakurai/optimus/pull/111">PR #111</a> simplified the loop, records, generated projects and offline tests. Next, prove the platform contract against the installed CLI before another project depends on it.</p>
-      <p>An engineer should be able to trace a result from the checked input to the committed files, scores and safe evidence. Use a file-backed offline platform and clone a run where a constraint failure separates an experiment from its comparison point. Release after independent review and green checks. Consumer installation follows separately.</p>
+      <p><a href="https://github.com/Rakurai/optimus/pull/151">#151</a> records the comparison revision, metrics and evidence. A fresh clone can show the real diff across an intervening ineligible result. <a href="https://github.com/Rakurai/optimus/pull/158">#158</a> isolates each child run’s baseline, history and budget. These are search foundations. A directed iteration still needs its own identity.</p>
       <aside>
         <p class="requires"><a href="#s-sdk-loop">SDK-native experiment loop</a></p>
         <p class="links"><a href="https://github.com/Rakurai/optimus/issues/99">#99</a> · <a href="../docs/stories/sdk-only/story.md">Story, agreement and slice plan</a></p>
       </aside>
+    </li>
+
+    <li class="slice" id="s-consumer" data-state="active">
+      <h3>Verify the installed consumer</h3>
+      <p><a href="https://github.com/Rakurai/comfy-opt/issues/135">comfy-opt #135</a> owns the installed port and its evidence. Verify an unjudged output, measurement of retained media and a bounded exploration against the released producer. Recheck run isolation with the installed pair. This does not settle the MVP2 interface.</p>
+      <aside><p class="requires"><a href="#s-sdk-only">Released SDK contract and child run isolation</a></p></aside>
+    </li>
+
+    <li class="slice" id="s-iterations" data-state="proposed" data-next>
+      <h3>Direct one iteration without scoring</h3>
+      <p class="why">Prove the smallest useful path first. A directed tint must survive reopening even when no analyst is available.</p>
+      <p>Agree the domain operations and evidence boundary with comfy-opt before fixing API shapes. Prove preparation, authorization, durable execution and independent assessment with the same change under directed and search drivers.</p>
+      <aside>
+        <p class="requires"><a href="#s-sdk-only">Run isolation</a> and <a href="#s-consumer">consumer evidence</a> for the installed proof. Design and offline reference work can proceed independently.</p>
+        <p class="links"><a href="../docs/stories/iterations/story.md">Iteration story and four proofs</a></p>
+      </aside>
+    </li>
+
+    <li class="slice" id="s-main" data-state="proposed">
+      <h3>Create, rerun and publish Main</h3>
+      <p>Prepare an empty project, bind inputs and establish the first accepted revision. Give deliberate reruns separate history. Verify recovery after interrupted submission and publication, including stale Main.</p>
+      <aside><p class="requires"><a href="#s-iterations">Independent directed execution</a>, plugin construction support and agreement with Trellis on handing every Main write to Optimus.</p></aside>
+    </li>
+
+    <li class="slice" id="s-integration" data-state="proposed">
+      <h3>Adapt one explored change to current Main</h3>
+      <p>Reuse the same operations for search and a fresh Integration session. Accept a selected adaptation while preserving unrelated Main edits and the source branch.</p>
+      <aside><p class="requires"><a href="#s-main">Guarded Main publication</a>, platform structural operations and a client that can compare the source, base and candidate.</p></aside>
     </li>
 
     <li class="slice" id="k-value" data-kind="spike" data-state="proposed" data-tentative>
@@ -63,14 +90,6 @@
       <p class="why">First show offline that a known allowed edit changes the score. The invoice example ignores both declared surfaces. Choose a small nonconfidential task, measure its baseline and reserve unseen cases.</p>
       <p>A live run needs separate approval. Give the model the goal and diagnostic feedback while withholding the repair. Record a distinct eligible edit if found, reproducibility on held-out cases, time, model calls and available cost evidence. This investigation is independent of contract verification. If it fails, check the feedback, choice of edit and evaluation. A single result applies only to that task.</p>
       <aside><p class="requires"><a href="#s-sdk-loop">SDK-native experiment loop</a></p></aside>
-    </li>
-
-    <li class="slice" id="s-consumer" data-state="proposed" data-tentative>
-      <h3>Move the first consumer adapter</h3>
-      <p>Start comfy-opt development on the exact revision handed off after independent review, green checks and installed external adapter verification. Merge only against the verified Optimus release. Its maintainers own the pin, sidecar and reference substitution. Test the installed adapter offline through standalone evaluation and a repaired experiment. Open the same history in the GUI and compare the evidence against Git. Independent GUI work can proceed in parallel. Live runs need separate approval.</p>
-      <aside>
-        <p class="requires"><a href="#s-sdk-only">Verified SDK experiment contract</a>. The <a href="#d-hosted-need">first port</a> can use one local tier and nonconfidential inputs.</p>
-      </aside>
     </li>
 
     <li class="slice" id="s-cancel" data-state="proposed" data-tentative>
@@ -199,7 +218,7 @@
       <li class="decision" id="d-hosted-need">
         <h3>Is hosted reasoning required for the first useful comfy-opt deployment?</h3>
         <p class="findings"><strong>Settled</strong> by the engineer, 2026-12-16: no. The first useful demo uses no confidential inputs, so comfy-opt ports onto the local release in single-tier mode and does not wait for the hosted feature. comfy-opt's mixed-trust operation (frontier reasoning with local evaluation of confidential inputs) lands later with the <a href="#s-hosted">hosted endpoint release boundary</a>, and plans on both sides keep that path open. Reopens if a consumer needs hosted reasoning on confidential inputs before then.</p>
-        <aside><p class="affects"><a href="#s-hosted">Hosted endpoint release boundary</a>, <a href="#s-consumer">Move the first consumer adapter</a></p></aside>
+        <aside><p class="affects"><a href="#s-hosted">Hosted endpoint release boundary</a>, <a href="#s-consumer">Verify the installed consumer</a></p></aside>
       </li>
       <li class="decision" id="d-failed-edits">
         <h3>What must an engineer be able to explain from a fresh clone after an abandonment?</h3>
@@ -281,7 +300,7 @@
     <li>A live model run needs the engineer's explicit authorization each time, naming the endpoint and the observation it should establish.</li>
     <li>A finding states what was observed and the limits of the evidence. Choices among options belong to planning.</li>
     <li>The reference point for research is the native SDK client, a plain options function and one conversation for work that shares an endpoint and evidence. A finding that justifies splitting a conversation or adding application-owned machinery names the first concrete reason.</li>
-    <li>The fixed boundaries are the three recorded outcomes, Git as the only durable experiment state, the optimization-surface boundary, the sequential single-branch loop, and halt versus abandon semantics. Anything else is open to redesign, and a change to what the engineer observes is raised as a decision.</li>
+    <li>Preserve independent scope checks, operator authority and recoverable evidence. Distinguish search outcomes from execution status and assessment. Raise any proposed change in observable behavior for review.</li>
   </ul>
 </section>
 

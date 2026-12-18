@@ -1,5 +1,25 @@
 # Adapter interface
 
+## MVP2 responsibilities under design
+
+Both a directed client and an approved search need the following capabilities. Optimus conveys the chosen effect, exact starting version, constraints and authority. The platform supplies the expertise to implement the change. These are required behaviors for the next design review. They do not define new hooks or require an installed adapter to implement them today.
+
+| Capability | Platform contribution |
+| --- | --- |
+| Discover | Describe available operations, resources, installed models and limitations. Identify which required facts are unknown. |
+| Inspect | Explain a version's inputs, outputs, controls, dependencies and bindings in terms the driver can use. |
+| Create | Construct a draft from a request and available capabilities, including required slots before their values are supplied. |
+| Modify | Apply exact changes or guide the editor through structural changes. Identify affected files, controls, bindings and dependencies. Removing an input may also require replacing an encoder and repairing downstream connections. |
+| Validate | Check structure, bindings and resources. Distinguish a valid draft awaiting inputs from an executable candidate. Report errors before dispatch. |
+| Execute | Submit the approved version with resolved inputs. Correlate it with platform work and retain status, actual settings and available artifacts even if assessment never runs. |
+| Measure | Assess a specified retained execution using the requested criteria. Return values and checks, or an explicit gap. Preserve prior assessments. |
+
+The plugin can describe required changes but cannot expand permission. Optimus checks the actual diff against the authorized operation. For example, removing a slot may authorize coordinated binding changes without granting access to the evaluation criteria. Both drivers must be able to use these operations without understanding the platform's graph encoding.
+
+Before freezing any API or wire representation, Optimus and the platform author must jointly demonstrate structural edit scope, durable output before assessment, lost submission acknowledgment and repeated measurement. Agree how to correlate a submission, locate retained artifacts and report partial or unknown outcomes. If submission cannot be established, expose the uncertainty and withhold automatic resubmission. Optimus records history and controls publication. No platform writes Main.
+
+## Released adapter contract
+
 This document owns what an external platform adapter must do and what `clo` does with the result. The typed owners hold names and signatures: `PlatformAdapter` in `src/clo/adapters/base.py`, `BasePlatformAdapter` and its helpers in `src/clo/adapters/base_adapter.py`, and `ExecutionConfig`, `RunnerOutput` and `EvaluationResult` in `src/clo/models/evaluation.py`. An adapter is trusted local code that runs in the optimizer's process. The loop that calls it is in [the architecture](architecture.md#adapters).
 
 ## Discovery and configuration

@@ -2,7 +2,27 @@
 
 Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer). Use these terms exactly; prefer them over synonyms in code, comments, ADRs, and PRDs.
 
+## MVP2 domain terms
+
+**Main.** The accepted line of project revisions. Its current head, a viewed revision and an editable draft may all differ.
+
+**Workflow version.** A reproducible definition, including structure, exposed controls and binding definitions. An empty project has no starting version.
+
+**Candidate.** A specific prepared version with its actual changes and input requirements. Editing a draft or preparing a candidate spends no execution.
+
+**Iteration.** One intentional use of a workflow, identified independently of its content and any run. Its durable record ties the requested change and origin to the starting version, resulting version, actual differences, resolved inputs and settings, execution outcome, outputs, optional measurements and ancestry. A card is a view of that record. A deliberate repeat gets a new identity even with identical bytes.
+
+**Operation and attempt.** An operation identifies a request across disconnects. An attempt identifies one actual execution within the iteration. A bounded repair can add an attempt to an experiment. Replaying an operation identifier or checking status creates neither an attempt nor an iteration.
+
+**Measurement.** An assessment of a particular retained execution under specified criteria. An iteration may carry several assessments. Zero is a score. Skipped, unavailable and failed assessment each have a distinct meaning.
+
+**Exploration.** A run grouping iterations with a goal, limits, decision history and stopping rules. The comparison parent is the revision actually used, which can differ from the previous chronological result.
+
+**Integration.** A fresh session adapting a selected idea to current Main. The source explains the idea. The starting Main revision is the base for the actual change.
+
 ## The iteration
+
+The terms below describe the released search loop. Its experiment outcomes apply to search records, not to every directed execution.
 
 **Experimenter conversation.** The one model conversation an iteration opens. It proposes a hypothesis, edits the candidate with built-in file tools, receives the loop's feedback as follow-up turns, and returns a lesson once the result is evaluated. The loop drives it and alone decides what is recorded, retried, abandoned or halted. The transcript is not kept.
 
