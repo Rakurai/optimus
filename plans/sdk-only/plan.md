@@ -14,17 +14,19 @@ Keep [directed feedback](../../docs/stories/sdk-only/story.md#feedback-decision)
 
 **[#108](https://github.com/Rakurai/optimus/issues/108) · Integrated by [#121](https://github.com/Rakurai/optimus/pull/121) · Agreement §§1–3**
 
+### Freeze the adapter interface for parallel development
+
 Use the [adapter contract at 78e16a7](https://github.com/Rakurai/optimus/blob/78e16a739aa4a9ee17df3054425ce88c9a62fae9/docs/adapter-interface.md) for parallel development. Independent review and [installed verification](https://github.com/Rakurai/optimus/issues/99#issuecomment-7831109421) covered role-free Check, recipient inputs, correction, repair, retained attempts, standalone media and failure handling. Coordinate any breaking change. The producer release and installed consumer check still precede consumer integration.
 
 ## 3. Follow one measurement into Git and back
 
-**[#122](https://github.com/Rakurai/optimus/issues/122) · In progress · Agreement §§3–4**
+**[#122](https://github.com/Rakurai/optimus/issues/122) · Integrated by [#129](https://github.com/Rakurai/optimus/pull/129) · Agreement §§3–4**
 
-Use current-format records. Make a run and its baseline discoverable. Verify actual repair counts on a successful measurement and on exhaustion. Record the full comparison revision and the complete prior metric vector from the same measurement. Show the actual diff from that revision. Verify the A → C case after a clone, continuation and apply, in both CLI formats. Keep an ineligible result visible and an absent artifact distinguishable from a missing score. Retain the hypothesis and lesson when supplied. Drop any placeholder explanations.
+The [reader](https://github.com/Rakurai/optimus/blob/39e2d435060dcf3fb953ae16ef4f6d52525b0c55/docs/architecture.md) lists runs and baselines. A clone preserves the comparison revision, scores and vectors even without local media. Verified A → C against Git while B stays visible, then apply and continuation with a local run branch.
 
 ## 4. Verify failure and interruption
 
-**After 3 · Agreement §§1, 5**
+**[#130](https://github.com/Rakurai/optimus/issues/130) · In progress · Agreement §§1, 5**
 
 Check typed command outcomes and released diagnostics at their existing boundaries. Include an interrupted SDK stream, a good reply followed by disconnect, a changed measured input and an operator interrupt. A failed conversation or uncertain integrity must not yield a scored commit. Verify retention and restart after an interrupted attempt. Keep only cases protecting distinct failures.
 
