@@ -13,6 +13,7 @@ import pytest
 
 from clo.core.git_ops import get_diff_stat, get_diff_text, get_experiment_log
 from clo.models.experiment import RunStatus
+from tests.run_start_support import optimize_cli, stderr_error
 from tests.git_record_support import (
     BASELINE_SCORE,
     FIFTEEN_STEPS_SCORE,
@@ -97,21 +98,6 @@ class TestExperimentCommitHoldsTheEvaluatedTree:
         rescored = rescore_from_fresh_clone(plugin, sha, tmp_path / "scratch-del")
         assert rescored == FIFTEEN_STEPS_SCORE
 
-    def test_file_created_by_the_runner_during_execution_is_recorded(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
-        run_optimization(
-            plugin,
-            "run-runner",
-            {"exp-001": [write("surfaces/sampler.yaml", "steps: 7\n# autolora\n")]},
-        )
-        sha = _commit_of(plugin, "run-runner", "exp-001")
-        (record,) = get_experiment_log(experiment_branch("run-runner"), cwd=plugin.repo)
-
-        assert record.primary_after == SEVEN_STEPS_WITH_LORA_SCORE
-        assert file_at(plugin, sha, "surfaces/lora.yaml") == "rank: 8"
-
     def test_a_change_after_evaluation_is_never_recorded_as_the_evaluated_tree(
         self, tmp_path: Path
     ) -> None:
@@ -128,6 +114,38 @@ class TestExperimentCommitHoldsTheEvaluatedTree:
         assert get_experiment_log(branch, cwd=plugin.repo) == []
         for sha in branch_commits(plugin, branch):
             assert file_at(plugin, sha, "surfaces/sampler.yaml") != "steps: 3"
+
+
+class TestAChangeAfterTheCandidateWasCheckedIsAnIntegrityHalt:
+    """R3. The measured tree is the surface the Check passed. A change the runner or the
+    conversation makes to it afterwards would attribute the score to files the candidate did not
+    have, so the run halts visibly and records nothing for the experiment."""
+
+    @pytest.mark.parametrize(
+        ("script", "after_evaluation"),
+        [
+            ({"exp-001": [write("surfaces/sampler.yaml", "steps: 7\n# autolora\n")]}, None),
+            ({"exp-001": [steps(7)]}, steps(3)),
+        ],
+        ids=["the runner adds a surface file", "the conversation edits after the evaluation"],
+    )
+    def test_the_run_halts_and_the_drifted_tree_is_never_recorded(
+        self, tmp_path: Path, script: Script, after_evaluation: Edit | None
+    ) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
+
+        done = optimize_cli(
+            plugin, script, "--run-id", "run-drift", "--output", "json",
+            after_evaluation=after_evaluation,
+        )
+
+        assert done.exit_code == 2, done.stdout
+        assert stderr_error(done)["code"]
+        branch = experiment_branch("run-drift")
+        assert get_experiment_log(branch, cwd=plugin.repo) == []
+        for sha in branch_commits(plugin, branch):
+            assert file_at(plugin, sha, "surfaces/sampler.yaml") == "steps: 20"
+            assert "surfaces/lora.yaml" not in tree_files(plugin, sha)
 
 
 class TestCheckStageSeesAddedFiles:

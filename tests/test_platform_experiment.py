@@ -1,0 +1,238 @@
+"""A real experiment through the platform contract (#108 revision 2; R1, R2, R3).
+
+Every test drives ``clo optimize`` on the scripted conversation (``tests/scripted_run.py``) over
+the recording plugin of ``tests/platform_support.py``, so what the platform's children received is
+read from the children and what the conversation was told is read from its turns.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from clo.core.git_ops import get_experiment_log
+from clo.models.experiment import ExperimentRecord
+from tests.fixtures.platform_adapter import FIRST, FRAGMENT, SECOND
+from tests.git_helpers import add_and_commit
+from tests.git_record_support import (
+    SEVEN_STEPS_SCORE,
+    Plugin,
+    both,
+    delete,
+    experiment_branch,
+    file_at,
+    policy_yaml,
+    seed_plugin,
+    steps,
+    tree_files,
+    write,
+)
+from tests.platform_support import (
+    AMBIENT_TOKEN,
+    DECLARED_SECRET,
+    DECLARED_VALUE,
+    FORBIDDEN_IN_CHILDREN,
+    Execution,
+    Executions,
+    seed_recording_plugin,
+)
+from tests.scripted_run import ScriptedRun, append_policy, optimize_cli, scripted_run
+
+RUN = "run-platform"
+STRAY = "plugin/stray.txt"
+SELECTED_POLICY_MARKER = "# selected-working-policy-marker"
+ADAPTER = "tests.fixtures.platform_adapter:GroupedObjectionsAdapter"
+
+
+@dataclass
+class Experiment:
+    plugin: Plugin
+    executions: Executions
+    run: ScriptedRun
+    record: ExperimentRecord
+
+    def candidate_runs(self) -> list[Execution]:
+        return self.executions.runners(within="-exp-001")
+
+
+@pytest.fixture(scope="class")
+def experiment(tmp_path_factory: pytest.TempPathFactory) -> Experiment:
+    """One experiment that is corrected, repaired, corrected again and then measured.
+
+    The first candidate has a file outside the surface (a Check rejection); the corrected one
+    fails in the runner (a repair); the repaired one has the stray file again (a second rejection
+    after a repair); the last passes. Check allows one retry per round, so the second rejection
+    is only survivable when the count restarts after the repair.
+    """
+    root = tmp_path_factory.mktemp("experiment")
+    plugin, executions = seed_recording_plugin(root / "p", max_iterations=1)
+    selected = root / "selected-policy.yaml"
+    selected.write_text(
+        policy_yaml(1) + "  proposer_check_retry_cap: 1\n" + SELECTED_POLICY_MARKER + "\n"
+    )
+    script = {
+        "exp-001": [
+            write(STRAY, "outside the surface\n"),
+            both(steps(0), delete(STRAY)),
+            both(steps(7), write(STRAY, "outside the surface\n")),
+            delete(STRAY),
+        ]
+    }
+    env = {DECLARED_SECRET: DECLARED_VALUE, AMBIENT_TOKEN: "ambient-credential"}
+    with scripted_run(plugin, script, env=env) as run:
+        done = optimize_cli(plugin, "--run-id", RUN, "--policy", str(selected), "--output", "json")
+        assert done.exit_code == 0, done.stderr
+        (record,) = get_experiment_log(experiment_branch(RUN), cwd=plugin.repo)
+        optimize_cli(plugin, "--run-id", RUN, "--output", "json")
+    return Experiment(plugin, executions, run, record)
+
+
+class TestACandidateRunsOnlyOnceItsCheckPasses:
+    def test_each_rejection_costs_no_platform_run_and_the_retry_count_restarts_after_a_repair(
+        self, experiment: Experiment
+    ) -> None:
+        assert experiment.run.kinds("exp-001") == [
+            "opening",
+            "check",
+            "repair",
+            "check",
+            "evaluation",
+        ]
+        assert [e.steps for e in experiment.candidate_runs()] == [0, 7]
+        assert experiment.record.outcome == "success"
+        assert experiment.record.primary_after == SEVEN_STEPS_SCORE
+
+
+class TestEachExecutionKeepsItsOwnOutput:
+    def test_every_execution_gets_a_distinct_fresh_leaf_inside_the_experiment_directory(
+        self, experiment: Experiment
+    ) -> None:
+        experiment_dir = (experiment.plugin.repo / "clo" / "output" / RUN / "exp-001").resolve()
+        first, second = experiment.candidate_runs()
+
+        for each in (first, second):
+            assert each.output_dir is not None
+            assert experiment_dir in each.output_dir.resolve().parents
+            assert each.leaf_at_start in (None, [])
+        assert first.output_dir != second.output_dir
+
+    def test_the_baseline_keeps_its_own_entry_in_the_run_directory(
+        self, experiment: Experiment
+    ) -> None:
+        (baseline,) = experiment.executions.runners(within="-baseline")
+
+        assert baseline.output_dir is not None
+        entry = (experiment.plugin.repo / "clo" / "output" / RUN / "baseline").resolve()
+        assert entry in (baseline.output_dir.resolve(), *baseline.output_dir.resolve().parents)
+
+    def test_earlier_attempts_survive_the_checkout_and_a_restart_and_the_record_names_the_last(
+        self, experiment: Experiment
+    ) -> None:
+        first, second = experiment.candidate_runs()
+        assert first.output_dir is not None
+        assert second.output_dir is not None
+
+        assert (first.output_dir / "media.txt").read_text() == "steps=0"
+        assert (second.output_dir / "media.txt").read_text() == "steps=7"
+        referenced = experiment.plugin.repo / "clo" / "output" / experiment.record.output_subpath
+        assert referenced.resolve() == second.output_dir.resolve()
+        assert not list((experiment.plugin.repo / ".clo-worktrees").glob("*"))
+
+
+class TestChildrenReceiveOnlyWhatTheyNeed:
+    def test_every_child_sees_neither_the_optimizer_credential_nor_an_ambient_one(
+        self, experiment: Experiment
+    ) -> None:
+        children = experiment.executions.all()
+
+        assert [c.role for c in children].count("evaluator") == 2
+        for child in children:
+            assert "PATH" in child.env
+            assert FORBIDDEN_IN_CHILDREN.isdisjoint(child.env), child.role
+
+    def test_every_runner_receives_the_declared_value_baseline_and_candidates_alike(
+        self, experiment: Experiment
+    ) -> None:
+        runners = experiment.executions.runners()
+
+        assert len(runners) == 3
+        assert {r.env.get(DECLARED_SECRET) for r in runners} == {DECLARED_VALUE}
+
+
+class TestTheSelectedWorkingPolicyReachesEveryExecution:
+    def test_the_baseline_and_both_candidates_read_the_policy_the_run_was_started_with(
+        self, experiment: Experiment
+    ) -> None:
+        for runner in experiment.executions.runners():
+            assert SELECTED_POLICY_MARKER in (runner.policy or ""), runner.plugin_dir.name
+
+
+class TestTheIndependentCheckEnforcesTheNarrowedSurface:
+    """The permission rules deny a write to an entry the policy excludes. A change that gets past
+    them (here, made in the stub's own process, like the stray-file case of the loop tests) must
+    still fail the Check, which uses the same effective surface."""
+
+    def test_a_change_to_a_policy_excluded_entry_is_sent_back_and_never_measured(
+        self, tmp_path: Path
+    ) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
+        manifest_path = plugin.repo / "clo" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["surface"] = [
+            {"id": "sampler", "kind": "yaml_config", "path": "surfaces/sampler.yaml"},
+            {"id": "extra", "kind": "yaml_config", "path": "surfaces/extra.yaml"},
+        ]
+        manifest_path.write_text(json.dumps(manifest, indent=2))
+        add_and_commit("two surface entries", cwd=plugin.repo)
+        append_policy(plugin, "surface_constraints:\n  allowed_ids:\n    - sampler\n")
+        script = {
+            "exp-001": [
+                both(steps(7), write("surfaces/extra.yaml", "lora: other\n")),
+                write("surfaces/extra.yaml", "lora: none\n"),
+            ]
+        }
+
+        with scripted_run(plugin, script) as run:
+            done = optimize_cli(plugin, "--run-id", "run-narrow", "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
+        assert run.kinds("exp-001") == ["opening", "check", "evaluation"]
+        assert "surfaces/extra.yaml" in run.turns_of("exp-001")[1].text
+        (record,) = get_experiment_log(experiment_branch("run-narrow"), cwd=plugin.repo)
+        assert record.outcome == "success"
+        assert file_at(plugin, record.commit_sha, "surfaces/extra.yaml") == "lora: none"
+        assert "surfaces/extra.yaml" in tree_files(plugin, record.commit_sha)
+
+
+class TestOneRoundOfPlatformObjectionsIsOneRetry:
+    def test_a_round_with_two_objections_reaches_the_conversation_together_and_counts_once(
+        self, tmp_path: Path
+    ) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
+        manifest_path = plugin.repo / "clo" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["platform"] = ADAPTER
+        manifest_path.write_text(json.dumps(manifest, indent=2))
+        add_and_commit("explicit platform", cwd=plugin.repo)
+        append_policy(plugin, "  proposer_check_retry_cap: 1\n")
+        script = {
+            "exp-001": [
+                write("surfaces/sampler.yaml", "steps: 7\n# TODO\n"),
+                write("surfaces/sampler.yaml", "steps: 7\n"),
+            ]
+        }
+
+        with scripted_run(plugin, script) as run:
+            done = optimize_cli(plugin, "--run-id", "run-round", "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
+        assert FRAGMENT in run.turns_of("exp-001")[0].text
+        assert run.kinds("exp-001") == ["opening", "check", "evaluation"]
+        check = run.turns_of("exp-001")[1].text
+        assert FIRST in check
+        assert SECOND in check
+        (record,) = get_experiment_log(experiment_branch("run-round"), cwd=plugin.repo)
+        assert record.outcome == "success"
