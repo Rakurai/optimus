@@ -18,6 +18,7 @@ from clo.adapters.base_adapter import (
     claimed_attempts,
     evaluate_checked,
     platform_call,
+    retain_attempt,
 )
 from clo.core import domain_search
 from clo.core.audit import AuditLog
@@ -66,7 +67,9 @@ class IterationInput:
     runner_env: dict[str, str] = field(default_factory=dict)
     evaluator_env: dict[str, str] = field(default_factory=dict)
     claimed: list[Path] = field(default_factory=list)
-    """Output leaves this iteration created, so an abandoned iteration removes only those."""
+    """Output leaves this iteration created, so an abandoned iteration removes only those.
+
+    A prepared platform's settled attempt is retained instead and never listed here."""
     history: list[ExperimentRecord] = field(default_factory=list)
 
 
@@ -367,11 +370,16 @@ async def _drive(
                 env=inp.runner_env,
             )
             fresh = not leaf.exists()
+            settled = False
             try:
                 output, failure = _execute(inp, adapter, checked, config)
+                settled = checked is not None
             finally:
                 if fresh and leaf.exists():
-                    inp.claimed.append(leaf)
+                    if settled:
+                        retain_attempt(leaf)
+                    else:
+                        inp.claimed.append(leaf)
             if failure is None and platform_call(
                 PlatformFailure, "runner", adapter.has_comparable_output, output
             ):

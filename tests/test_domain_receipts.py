@@ -153,8 +153,8 @@ def test_clear_receipts_for_every_replica_settle_as_succeeded(
     [
         pytest.param(report([receipt(0, None)]), "uncertain", "job identity", id="missing_identity"),
         pytest.param(report([receipt(0, "a\nb")]), "uncertain", "job identity", id="malformed_identity"),
-        pytest.param(report([receipt(0), receipt(0, "job-2")]), "uncertain", None, id="duplicate_replica"),
-        pytest.param(report([receipt(0), receipt(1)]), "uncertain", None, id="excess_replica"),
+        pytest.param(report([receipt(0), receipt(0, "job-2")]), "uncertain", "beyond|two receipts", id="duplicate_replica"),
+        pytest.param(report([receipt(0), receipt(1)]), "uncertain", "beyond", id="excess_replica"),
         pytest.param(report([receipt(0, state="unknown")]), "uncertain", "did not acknowledge", id="unknown"),
         pytest.param(report([]), "uncertain", "without a receipt", id="missing_receipt"),
         pytest.param(report([receipt(0, state="rejected")]), "failed", "rejected", id="rejected"),

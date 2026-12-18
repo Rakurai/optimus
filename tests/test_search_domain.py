@@ -18,10 +18,10 @@ from pydantic import ValidationError
 from clo.core.git_ops import branch_exists, get_experiment_log
 from clo.models.policy import Policy
 from tests.directed_support import PLATFORM_DIR, Scratch, blob, sha256
-from tests.git_record_support import Plugin, experiment_branch, seed_plugin
+from tests.git_record_support import Plugin, experiment_branch, interrupt, seed_plugin
 from tests.reference_platform.project import INPUT_BYTES, ReferenceProject, build
 from tests.reference_platform.refplatform import PIPELINE
-from tests.scripted_run import append_policy, optimize_cli
+from tests.scripted_run import append_policy, optimize_cli, scripted_run
 from tests.test_shared_domain import RUN_ID, Search, controls
 
 OBJECTIVE = "objective:\n  primary_metric: score\n"
@@ -167,6 +167,35 @@ def test_each_execution_keeps_what_was_approved_and_how_it_ended_beside_its_outp
         (1, "sampler.seed", 1234),
     ]
     assert [o["slot"] for o in second["attempt"]["outputs"]] == ["replica-0", "replica-1"]
+
+
+def test_an_interrupt_after_a_settled_execution_keeps_its_output_and_a_continuation_takes_the_next_attempt(
+    search: Search,
+) -> None:
+    edit = controls({"tint.strength": 0.2})
+    with scripted_run(search.plugin, {"exp-001": [edit]}, after_evaluation=interrupt):
+        interrupted = optimize_cli(
+            search.plugin, "--run-id", RUN_ID, "--from", search.project.base,
+            "--policy", str(search.policy), "--output", "json",
+        )  # fmt: skip
+
+    assert interrupted.exit_code == 130  # noqa: PLR2004
+    assert len(search.scratch.submissions()) == 2  # noqa: PLR2004
+    assert get_experiment_log(experiment_branch(RUN_ID), cwd=search.project.root) == []
+    [first] = search.leaf_files("out.txt")
+    output, record = first.read_bytes(), (first.parent / ".clo-attempt.json").read_bytes()
+    assert output and record
+
+    with scripted_run(
+        search.plugin, {"exp-001": [edit], "exp-002": [edit]}, stop_on=frozenset({"exp-002"})
+    ):
+        continued = optimize_cli(search.plugin, "--run-id", RUN_ID, "--output", "json")
+
+    assert continued.exit_code == 0, continued.stderr
+    assert [leaf.parent.name for leaf in search.leaf_files("out.txt")] == ["attempt-001", "attempt-002"]
+    assert first.read_bytes() == output
+    assert (first.parent / ".clo-attempt.json").read_bytes() == record
+    assert len(search.scratch.submissions()) == 3  # noqa: PLR2004
 
 
 def test_a_halted_execution_keeps_its_record_as_uncertain(
