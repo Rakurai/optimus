@@ -17,7 +17,7 @@ from clo.cli.app import (
     output_error,
     output_result,
 )
-from clo.core.directed import DirectedError, review, run
+from clo.core.directed import DirectedError, discover, reopen, review, run
 from clo.core.git_ops import GitError
 from clo.core.plugin_context import PluginError
 from clo.models.directed import DirectedReview, Iteration
@@ -176,3 +176,52 @@ def run_cmd(
         output_result(result, output)
     else:
         typer.echo(render_iteration(result))
+
+
+@direct_app.command("show")
+def show_cmd(
+    iteration: Annotated[str, typer.Option("--iteration", help="Stable identity of the iteration")],
+    plugin_dir: PluginDirOption = "",
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Read one retained iteration and check its files against their recorded digests.
+
+    Reads only refs already in the repository: nothing is fetched, submitted or written.
+    """
+    project = Path(get_plugin_dir(plugin_dir))
+    try:
+        result = reopen(project, iteration)
+    except DirectedError as e:
+        output_error(e.code, e.message, output)
+        return
+    except GitError as e:
+        output_error("GIT_FAILED", str(e), output)
+        return
+    if output == OutputFormat.json:
+        output_result(result, output)
+    else:
+        typer.echo(render_iteration(result))
+
+
+@direct_app.command("list")
+def list_cmd(
+    plugin_dir: PluginDirOption = "",
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """List retained iterations from local branches and already fetched remote-tracking refs."""
+    project = Path(get_plugin_dir(plugin_dir))
+    try:
+        found = discover(project)
+    except DirectedError as e:
+        output_error(e.code, e.message, output)
+        return
+    except GitError as e:
+        output_error("GIT_FAILED", str(e), output)
+        return
+    if output == OutputFormat.json:
+        output_result([s.model_dump(mode="json") for s in found], output)
+    elif not found:
+        typer.echo("No retained iterations.")
+    else:
+        for s in found:
+            typer.echo(f"{s.iteration_id} {s.outcome} operation {s.operation_id} parent {s.parent.commit}")

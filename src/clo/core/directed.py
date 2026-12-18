@@ -17,10 +17,11 @@ import hashlib
 import json
 import os
 import re
+import stat
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NoReturn
 
 import pydantic
@@ -41,6 +42,7 @@ from clo.models.directed import (
     Grant,
     InputIdentity,
     Iteration,
+    IterationSummary,
     PlatformExecution,
     PlatformPlan,
     ProtectedFile,
@@ -285,6 +287,78 @@ def load_iteration(project: Path, iteration_id: str) -> Iteration | None:
         raise DirectedError(
             "RECORD_INVALID", f"The retained record of {iteration_id} is not a valid iteration"
         ) from None
+
+
+def _recorded_ids(project: Path) -> list[str]:
+    pattern = _branch("iter-*")
+    found = {
+        *git_ops.list_branches(pattern, cwd=project),
+        *(b for _, b in git_ops.list_remote_tracking_branches(pattern, cwd=project)),
+    }
+    return sorted(i for name in found if _ITERATION_ID.fullmatch(i := name.rsplit("/", 1)[-1]))
+
+
+def discover(project: Path) -> list[IterationSummary]:
+    """Every retained iteration on a local branch or an already fetched remote-tracking ref.
+
+    Nothing is fetched or written. A record that cannot be read stops discovery.
+    """
+    summaries: list[IterationSummary] = []
+    for iteration_id in _recorded_ids(project):
+        record = load_iteration(project, iteration_id)
+        if record is not None:
+            summaries.append(
+                IterationSummary(
+                    iteration_id=record.iteration_id,
+                    operation_id=record.operation_id,
+                    outcome=record.outcome,
+                    parent=record.parent,
+                    requested=record.requested,
+                )
+            )
+    return summaries
+
+
+def _media_status(project: Path, evidence: FileEvidence) -> FileEvidence:
+    """``evidence`` against the file as it is now, never following a link or leaving the project.
+
+    A path with a link anywhere along it, or that is not a regular file, is not the recorded
+    file and reads as changed without being opened. A path that is absent or lies outside the
+    project reads as missing.
+    """
+    if evidence.sha256 is None:
+        return evidence
+    rel = PurePosixPath(evidence.path)
+    if rel.is_absolute() or ".." in rel.parts:
+        return evidence.model_copy(update={"status": "missing"})
+    current = project
+    mode = 0
+    for part in rel.parts:
+        current = current / part
+        try:
+            mode = os.lstat(current).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            return evidence.model_copy(update={"status": "missing"})
+        if stat.S_ISLNK(mode):
+            return evidence.model_copy(update={"status": "changed"})
+    status = "verified" if stat.S_ISREG(mode) and _file_sha256(current) == evidence.sha256 else "changed"
+    return evidence.model_copy(update={"status": status})
+
+
+def reopen(project: Path, iteration_id: str) -> Iteration:
+    """The retained iteration with each retained file checked against its recorded digest.
+
+    Reopening is read-only: it starts no work, writes nothing and keeps every other fact as
+    recorded, so missing or changed media change only their own status.
+    """
+    record = load_iteration(project, iteration_id)
+    if record is None:
+        raise DirectedError("ITERATION_NOT_FOUND", f"No retained iteration '{iteration_id}'")
+    attempts = [
+        a.model_copy(update={"files": [_media_status(project, f) for f in a.files]})
+        for a in record.attempts
+    ]
+    return record.model_copy(update={"attempts": attempts})
 
 
 def _retain(project: Path, record: Iteration, tip: str | None) -> str:

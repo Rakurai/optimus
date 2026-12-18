@@ -132,11 +132,12 @@ class PlatformExecution(_Document):
 
 class FileEvidence(_Document):
     """A retained file as Optimus found it when the attempt ended. ``sha256`` is ``None`` only
-    when the file was missing."""
+    when the file was missing. ``changed`` is never stored: it is what reopening reports when the
+    file now differs from the recorded digest."""
 
     path: str
     sha256: str | None
-    status: Literal["verified", "missing"]
+    status: Literal["verified", "missing", "changed"]
 
 
 class Attempt(_Document):
@@ -167,3 +168,13 @@ class Iteration(_Document):
     @property
     def outcome(self) -> Outcome:
         return self.attempts[-1].outcome
+
+
+class IterationSummary(_Document):
+    """One line of discovery: enough to choose an iteration to open."""
+
+    iteration_id: str
+    operation_id: str
+    outcome: Outcome
+    parent: BaseRevision
+    requested: dict[str, object]

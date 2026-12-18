@@ -387,3 +387,93 @@ def test_a_claim_lost_to_a_racing_party_is_refused_and_their_output_is_not_repor
     [ref] = _iteration_refs(project.root)
     [attempt] = _document(project.root, ref)["attempts"]
     assert (attempt["outcome"], attempt["files"]) == ("not_submitted", [])
+
+
+class TestReopenFromRefsAndMedia:
+    def test_a_fresh_clone_lists_and_shows_a_retained_iteration_without_writing(
+        self, world: tuple[ReferenceProject, Scratch, Cli], tmp_path: Path
+    ) -> None:
+        project, scratch, cli = world
+        review_doc = cli.review(REQUEST).json()
+        ran = cli.run(review_doc, grant_for(review_doc), "op-clone").json()
+        clone = _clone(project, tmp_path / "clone")
+        elsewhere = Cli(clone, scratch)
+        before = Repo.capture(clone.root)
+
+        listed = json.loads(elsewhere("direct", "list", "-o", "json").stdout)
+        shown = elsewhere.show(ran["iteration_id"]).json()
+
+        assert [(i["iteration_id"], i["operation_id"], i["outcome"]) for i in listed] == [
+            (ran["iteration_id"], "op-clone", "succeeded")
+        ]
+        assert listed[0]["parent"]["commit"] == project.base
+        assert (shown["parent"], shown["requested"], shown["actual"]) == (
+            ran["parent"],
+            REQUEST,
+            ran["actual"],
+        )
+        assert {f["status"] for f in shown["attempts"][0]["files"]} == {"missing"}
+        assert [f["sha256"] for f in shown["attempts"][0]["files"]] == [
+            f["sha256"] for f in ran["attempts"][0]["files"]
+        ]
+        assert len(scratch.submissions()) == 1
+        assert before.undisturbed_by(Repo.capture(clone.root))
+        assert Repo.capture(clone.root).refs == before.refs
+
+    def test_an_unknown_iteration_and_an_unreadable_record_are_refused(
+        self, world: tuple[ReferenceProject, Scratch, Cli]
+    ) -> None:
+        project, _, cli = world
+        iteration, _ = _operation_ids("op-bad")
+        git(project.root, "remote", "add", "origin", str(project.root))
+        git(project.root, "update-ref", f"refs/remotes/origin/clo/directed/{iteration}", project.tip)
+
+        assert cli.show("iter-0000000000000000").refusal()["code"] == "ITERATION_NOT_FOUND"
+        assert cli.show("../etc").refusal()["code"] == "ITERATION_NOT_FOUND"
+        assert cli.show(iteration).refusal()["code"] == "GIT_FAILED"
+        assert cli("direct", "list", "-o", "json").refusal()["code"] == "GIT_FAILED"
+
+    def test_a_link_in_place_of_retained_media_is_reported_changed_and_never_followed(
+        self, world: tuple[ReferenceProject, Scratch, Cli]
+    ) -> None:
+        project, scratch, cli = world
+        review_doc = cli.review(REQUEST).json()
+        ran = cli.run(review_doc, grant_for(review_doc), "op-link").json()
+        [out] = [f for f in ran["attempts"][0]["files"] if f["path"].endswith("out.txt")]
+        [trace] = [f for f in ran["attempts"][0]["files"] if f["path"].endswith("trace.txt")]
+        same_bytes = scratch.root / "outside.txt"
+        same_bytes.write_bytes((project.root / out["path"]).read_bytes())
+        (project.root / out["path"]).unlink()
+        (project.root / out["path"]).symlink_to(same_bytes)
+        moved = (project.root / trace["path"]).parent
+        moved_to = scratch.root / "moved"
+        shutil.move(moved, moved_to)
+        moved.symlink_to(moved_to)
+
+        shown = cli.show(ran["iteration_id"]).json()
+
+        statuses = {Path(f["path"]).name: f["status"] for f in shown["attempts"][0]["files"]}
+        assert statuses["out.txt"] == "changed"
+        assert statuses["trace.txt"] == "changed"
+        assert shown["outcome"] == "succeeded"
+
+    @pytest.mark.parametrize(
+        ("fault", "outcome", "words"),
+        [("die_after_submit", "uncertain", "UNCERTAIN"), ("fail_with_partial", "failed", "FAILED")],
+    )
+    def test_unknown_and_failed_outcomes_read_the_same_in_both_formats(
+        self, world: tuple[ReferenceProject, Scratch, Cli], fault: str, outcome: str, words: str
+    ) -> None:
+        project, _, cli = world
+        review_doc = cli.review(REQUEST).json()
+        cli.run(review_doc, grant_for(review_doc), "op-x", fault=fault)
+        [iteration] = [r.rsplit("/", 1)[-1] for r in _iteration_refs(project.root)]
+
+        as_json = cli.show(iteration).json()
+        as_text = cli("direct", "show", "--iteration", iteration)
+
+        assert as_json["outcome"] == outcome
+        assert as_text.code == 0
+        assert f"Outcome: {words}" in as_text.stdout
+        assert f"Iteration: {iteration}" in as_text.stdout
+        assert as_json["parent"]["commit"] in as_text.stdout
