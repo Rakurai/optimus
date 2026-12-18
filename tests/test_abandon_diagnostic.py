@@ -59,7 +59,7 @@ class Scenario:
 # Slice 5 re-adds them as ``proposer_malformed`` and ``lesson_malformed`` through the stub gateway.
 SCENARIOS = {
     "check": Scenario(
-        "proposer_check_burnout", "check", {"exp-001": [both(steps(5), REJECTED_FILES)]}
+        "check_burnout", "check", {"exp-001": [both(steps(5), REJECTED_FILES)]}
     ),
     "repair": Scenario(
         "repair_burnout",

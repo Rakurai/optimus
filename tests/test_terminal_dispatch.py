@@ -26,6 +26,7 @@ def test_success_record_carries_the_measured_result() -> None:
             lesson="L",
             evaluation_result=EvaluationResult(aggregate_metrics={"f1": 0.92}),
             surface_tree="tree",
+            attempt_id="attempt-001",
         )
     )
 
@@ -35,11 +36,11 @@ def test_success_record_carries_the_measured_result() -> None:
 
 
 def test_abandoned_record_carries_reason_stage_attempts_and_parent() -> None:
-    record = _record(AbandonSignal("proposer_check_burnout", attempts=3))
+    record = _record(AbandonSignal("check_burnout", attempts=3))
 
     assert record.outcome == "abandoned"
     assert (record.abandon_reason, record.abandon_stage, record.abandon_attempts) == (
-        "proposer_check_burnout",
+        "check_burnout",
         "check",
         3,
     )

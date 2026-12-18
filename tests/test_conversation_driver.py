@@ -19,7 +19,7 @@ from clo.core.conversation import Conversation, TurnFailed, open_conversation
 from clo.core.endpoint import choose_endpoint
 from clo.core.git_ops import create_worktree
 from clo.core.release import CheckFeedback, EvaluationFeedback, OpeningFeedback, release
-from clo.models.conversation import ProposerCheckObjection
+from clo.models.conversation import CheckObjection
 from clo.models.policy import OptimizerConfig
 from tests.git_record_support import Plugin, seed_plugin, steps
 from tests.scripted_run import DEFAULT_HYPOTHESIS, DEFAULT_LESSON, SYNTHETIC_KEY, scripted_run
@@ -35,7 +35,7 @@ def _opening() -> object:
 
 def _check() -> object:
     return release(
-        CheckFeedback(objections=[ProposerCheckObjection(severity="high", message="fix it")])
+        CheckFeedback(objections=[CheckObjection(severity="high", message="fix it")])
     )
 
 

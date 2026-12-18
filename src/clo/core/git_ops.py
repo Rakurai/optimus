@@ -679,15 +679,24 @@ def baseline_worktree_name(run_id: str) -> str:
 def discard_run_worktrees(repo_path: Path, run_id: str) -> list[Path]:
     """Remove the worktrees a killed attempt of ``run_id`` left behind.
 
+    Only worktrees git has registered are evidence of interrupted work; a look-alike directory git
+    does not know is left alone.
+
     Matches ``wt-<run_id>-exp-<n>`` and the baseline worktree exactly, so ``run-1`` never matches ``run-10``.
     """
     worktrees_dir = repo_path / ".clo-worktrees"
     if not worktrees_dir.exists():
         return []
     pattern = re.compile(rf"wt-{re.escape(run_id)}-(?:exp-\d+|baseline)")
+    listing = _repo(repo_path).git.worktree("list", "--porcelain")
+    registered = {
+        Path(line.removeprefix("worktree ")).resolve()
+        for line in listing.splitlines()
+        if line.startswith("worktree ")
+    }
     discarded: list[Path] = []
     for entry in sorted(worktrees_dir.iterdir()):
-        if entry.is_dir() and pattern.fullmatch(entry.name):
+        if entry.is_dir() and pattern.fullmatch(entry.name) and entry.resolve() in registered:
             remove_worktree(repo_path, entry)
             discarded.append(entry)
     return discarded

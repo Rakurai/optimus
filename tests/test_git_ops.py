@@ -218,7 +218,7 @@ class TestExperimentLog:
         commit_abandoned(
             run_id="run-test",
             experiment_id="exp-002",
-            reason="proposer_check_burnout",
+            reason="check_burnout",
             attempts=3,
             branch=BRANCH,
             cwd=git_repo,
@@ -231,7 +231,7 @@ class TestExperimentLog:
         assert records[1].experiment_id == "exp-002"
         assert (records[1].outcome, records[1].abandon_reason) == (
             "abandoned",
-            "proposer_check_burnout",
+            "check_burnout",
         )
         assert records[1].abandon_attempts == 3
 

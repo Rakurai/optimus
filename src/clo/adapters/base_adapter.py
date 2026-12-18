@@ -19,15 +19,93 @@ is one concrete subclass; an external adapter targeting another platform
 from __future__ import annotations
 
 import abc
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from pydantic import BaseModel
 
-from clo.models.conversation import CheckContext, ProposerCheckObjection
+from clo.adapters.base import PlatformAdapter
+from clo.models.conversation import CheckContext, CheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
 RUNNER_STREAM_TRACE_LIMIT = 500
+
+
+class OutputClaimError(FileExistsError):
+    """The output leaf of an execution was already claimed; nothing was changed."""
+
+    code = "OUTPUT_CLAIMED"
+
+    @property
+    def message(self) -> str:
+        return str(self)
+
+
+class PlatformFailure(Exception):  # noqa: N818 -- named for the infrastructure it reports
+    """The platform's runner or evaluator is broken, not the candidate. Raise it with a fixed
+    message that holds no process output or credential.
+
+    A result with an unusable metric or a non-comparable run is not this failure.
+    """
+
+    code = "PLATFORM_FAILED"
+
+    @property
+    def message(self) -> str:
+        return str(self)
+
+
+class EvaluatorFailure(PlatformFailure):
+    """The evaluator did not run, exited abnormally or answered with no evaluation result."""
+
+    code = "EVALUATOR_FAILED"
+
+
+def platform_call[**P, R](
+    failure: type[PlatformFailure], what: str, call: Callable[P, R], *args: P.args, **kwargs: P.kwargs
+) -> R:
+    """Call an adapter method, reporting any exception as ``failure``.
+
+    An exception other than a :class:`PlatformFailure` or :class:`OutputClaimError` is reduced to
+    its type name: its text may carry process output or a credential and must not reach a log or
+    a diagnostic. An interrupt or cancellation is not an ``Exception`` and passes through.
+    """
+    try:
+        return call(*args, **kwargs)
+    except (PlatformFailure, OutputClaimError):
+        raise
+    except Exception as exc:
+        raise failure(f"the {what} raised {type(exc).__name__}") from None
+
+
+def evaluate_checked(
+    adapter: PlatformAdapter,
+    output: RunnerOutput,
+    plugin_dir: Path,
+    manifest: Manifest,
+    config: ExecutionConfig,
+) -> EvaluationResult:
+    return platform_call(
+        EvaluatorFailure, "evaluator", adapter.evaluate, output, plugin_dir, manifest, config
+    )
+
+
+def claim_output_leaf(config: ExecutionConfig) -> Path | None:
+    """Claim the fresh output leaf ``config.output_dir``; ``None`` when there is none (standalone).
+
+    Creates the leaf and its missing parents and refuses a leaf that exists, whatever it holds,
+    so an earlier attempt or unrelated media is never overwritten or removed.
+    """
+    leaf = config.output_dir
+    if leaf is None:
+        return None
+    leaf.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        leaf.mkdir()
+    except FileExistsError as exc:
+        raise OutputClaimError(f"Output leaf already claimed: {leaf}") from exc
+    return leaf
 
 
 def format_runner_stream(stream: str | None, *, limit: int = RUNNER_STREAM_TRACE_LIMIT) -> str:
@@ -63,7 +141,7 @@ class BasePlatformAdapter(abc.ABC):
     def prompt_fragment(self) -> str:
         return ""
 
-    def check(self, _diff: str, _context: CheckContext) -> list[ProposerCheckObjection]:
+    def check(self, _diff: str, _context: CheckContext) -> list[CheckObjection]:
         """No platform-specific objections by default."""
         return []
 
@@ -89,8 +167,10 @@ class BasePlatformAdapter(abc.ABC):
     # --- execution contract: must be overridden ----------------------------
 
     @abc.abstractmethod
-    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
-        """Static plugin-scaffold check (file existence, basic shape)."""
+    def scaffold_check(
+        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
+    ) -> list[ValidationError]:
+        """Static plugin-scaffold check (file existence, basic shape); ``env`` as in the Protocol."""
         ...
 
     @abc.abstractmethod
@@ -111,7 +191,12 @@ class BasePlatformAdapter(abc.ABC):
 
     @abc.abstractmethod
     def evaluate(
-        self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
+        self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
     ) -> EvaluationResult:
-        """Score a run's output. Called only on the success path."""
+        """Score a run's output. Called only on the success path.
+
+        Report a result with an unusable metric as a result (see
+        :class:`~clo.models.evaluation.EvaluationResult`). Raise :class:`EvaluatorFailure` when
+        the evaluator is broken; never return an empty result for that.
+        """
         ...

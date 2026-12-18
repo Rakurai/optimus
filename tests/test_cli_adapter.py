@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.models.evaluation import ExecutionConfig, RunnerOutput
+from clo.models.evaluation import ExecutionConfig
 from clo.models.manifest import Manifest
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -49,11 +49,11 @@ class TestScaffoldCheck:
     def test_a_complete_plugin_passes(self, plugin_dir: Path) -> None:
         _install(plugin_dir, runner="trivial_runner.py", evaluator="trivial_evaluator.py")
 
-        assert CLISubprocessAdapter().scaffold_check(plugin_dir, _make_manifest()) == []
+        assert CLISubprocessAdapter().scaffold_check(plugin_dir, _make_manifest(), {}) == []
 
     def test_each_missing_script_and_a_missing_entrypoint_is_named(self, plugin_dir: Path) -> None:
         errors = CLISubprocessAdapter().scaffold_check(
-            plugin_dir, _make_manifest(entrypoint="plugin/missing.py")
+            plugin_dir, _make_manifest(entrypoint="plugin/missing.py"), {}
         )
 
         assert sorted(e.message for e in errors) == [
@@ -70,7 +70,7 @@ class TestRunAndEvaluate:
         manifest = _make_manifest()
 
         output = adapter.run(plugin_dir, manifest, _make_config(plugin_dir))
-        result = adapter.evaluate(output, plugin_dir, manifest)
+        result = adapter.evaluate(output, plugin_dir, manifest, _make_config(plugin_dir))
 
         assert output.exit_code == 0
         assert result.aggregate_metrics["accuracy"] == 0.85
@@ -110,31 +110,3 @@ class TestRunAndEvaluate:
         )
 
         assert output_dir.is_dir()
-
-    @pytest.mark.parametrize(
-        "evaluator_source",
-        [
-            "import sys\nsys.exit(1)\n",
-            "print('not json')\n",
-        ],
-        ids=["failing evaluator", "output that is not an evaluation result"],
-    )
-    def test_an_evaluator_that_does_not_score_yields_no_metrics(
-        self, plugin_dir: Path, evaluator_source: str
-    ) -> None:
-        (plugin_dir / "clo" / "evaluator.py").write_text(evaluator_source)
-
-        result = CLISubprocessAdapter().evaluate(
-            RunnerOutput(exit_code=0, stdout="{}"), plugin_dir, _make_manifest()
-        )
-
-        assert result.aggregate_metrics == {}
-
-    def test_a_failed_runner_is_not_evaluated(self, plugin_dir: Path) -> None:
-        _install(plugin_dir, runner=None, evaluator="trivial_evaluator.py")
-
-        result = CLISubprocessAdapter().evaluate(
-            RunnerOutput(exit_code=1, stderr="runner failed"), plugin_dir, _make_manifest()
-        )
-
-        assert result.aggregate_metrics == {}

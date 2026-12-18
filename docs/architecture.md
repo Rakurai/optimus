@@ -138,7 +138,7 @@ Pydantic v2 data models shared across all layers. No behavior, no imports from o
 | `policy.py` | `Policy`, `ObjectiveConfig`, `StopConditions`, `SurfaceConstraints`, `OptimizerConfig` (the endpoint, the per-turn deadline and the per-turn SDK turn limit) |
 | `experiment.py` | `ExperimentRecord` and `BaselineRecord` — records parsed from git commit trailers; `outcome: success \| abandoned`. Both carry `constraints` and `evidence_ref` and a `feasible` property (see Git-Backed Experiment Lineage). An abandoned record carries `abandon_reason`, `abandon_attempts`, `abandon_stage` (derived from the reason: `propose`, `check`, `evaluate_success` or `repair`) and `measured_parent`; its `primary_metric` and `primary_before` are the measured parent's score. |
 | `evaluation.py` | `EvaluationResult` (metrics, `constraints`, `evidence_ref`, adapter-private `details`), `ConstraintStatus`, `RunnerOutput`, `ExecutionConfig`, `ValidationError` |
-| `conversation.py` | `TurnReply` — the one structured reply shape the conversation returns (`hypothesis`, `stop`, `lesson`); `CheckContext` — what the loop tells an adapter's `check` about the candidate; `ProposerCheckObjection` — one objection an adapter's `check` returns |
+| `conversation.py` | `TurnReply` — the one structured reply shape the conversation returns (`hypothesis`, `stop`, `lesson`); `CheckContext` — what the loop tells an adapter's `check` about the candidate; `CheckObjection` — one objection an adapter's `check` returns |
 | `cli.py` | `CLIError` |
 
 ### Core (`src/clo/core/`)
@@ -168,17 +168,7 @@ The experimenter's system prompt and one template per turn kind (`opening`, `che
 
 `PlatformAdapter` is the published adapter contract: the protocol an adapter implements so the loop can run, score and review a platform's plugin without forking the optimizer. An external adapter is built against exactly these members and nothing else in `clo`. Optimus names no adapter consumer; the contract is the whole interface.
 
-| Member | Meaning, and what the loop does with the result |
-|---|---|
-| `scaffold_check(plugin_dir, manifest) -> list[ValidationError]` | Static plugin-scaffold check (file existence, basic shape) on the plugin's authored layout. Run by `clo scaffold-check`. Distinct from the per-iteration Check stage: it inspects the plugin, never a candidate diff. |
-| `run(plugin_dir, manifest, config) -> RunnerOutput` | Execute the plugin in the candidate worktree. The runner owns trace capture: it must fill `RunnerOutput.stdout` and `stderr` with the captured streams (`""` when the process produced none, `None` when the platform cannot expose them). The loop also calls it once, in the baseline worktree, to measure the baseline. |
-| `has_comparable_output(output) -> bool` | Whether the run produced output `evaluate` can score. `True` goes to evaluation; `False` starts a repair turn (or abandons when `repair_attempts_cap` is exhausted). Platform-specific. |
-| `describe_runner_output(output) -> str` | The platform's account of why a run produced no comparable output. The loop releases it verbatim as the failure description in the `repair` turn. |
-| `evaluate(output, plugin_dir, manifest) -> EvaluationResult` | Score a comparable run. The loop commits `aggregate_metrics`, `constraints` and `evidence_ref` and releases the same three to the conversation. `details` is adapter-private: it is not committed, released or printed. |
-| `check(diff, context) -> list[ProposerCheckObjection]` | The adapter's part of the Check stage. Runs after the framework floor passes, on the unified diff of the candidate against the measured parent (additions and deletions included). `[]` passes; every returned objection (`severity` of `high`, `medium` or `low`, and a `message`) goes back to the conversation as a `check` turn and counts against `proposer_check_retry_cap`. `context` is a `CheckContext`: worktree path, manifest, policy, run id, experiment id and the attempt number. |
-| `prompt_fragment() -> str` | Platform guidance appended to the opening turn. |
-
-The protocol also declares two optional class attributes, `platform_config_schema` and `platform_policy_schema`, for the adapter's own `manifest.platform_config` and `policy.platform_policy` sections.
+The members, their meaning, the execution context, environment scoping, output claims and failure behavior are owned by [the adapter interface](adapter-interface.md); the typed definitions are `PlatformAdapter` and `ExecutionConfig`. The loop calls `scaffold_check` from `clo scaffold-check`; `run` once in the baseline worktree and once per attempt; `has_comparable_output` and `describe_runner_output` to start a repair turn; `evaluate` on a comparable run; `check` as the adapter's part of the Check stage; and `prompt_fragment` for the opening turn.
 
 The layer splits two concerns explicitly:
 
@@ -220,7 +210,7 @@ Enforced by `tests/test_layer_boundaries.py` — a violation fails CI:
 
 The package holds only these layers. `core/conversation.py` is the only module that imports `claude_agent_sdk`.
 
-Two consequences worth calling out: `adapters/` cannot import `core/`, so the contract types an adapter needs (`CheckContext`, `ProposerCheckObjection`) live in `models/`; and tests substitute at the SDK boundary (a loopback stub gateway, or a fake client) rather than at a function inside the loop.
+Two consequences worth calling out: `adapters/` cannot import `core/`, so the contract types an adapter needs (`CheckContext`, `CheckObjection`) live in `models/`; and tests substitute at the SDK boundary (a loopback stub gateway, or a fake client) rather than at a function inside the loop.
 
 ---
 
@@ -267,7 +257,7 @@ flowchart TD
     Commit --> CleanWT["Close conversation; remove worktree"]
     CleanWT --> CheckStop
 
-    Check -. proposer_check_burnout .-> AbandonCommit
+    Check -. check_burnout .-> AbandonCommit
     Comparable -. repair_burnout .-> AbandonCommit
     Propose -. "proposer_malformed" .-> AbandonCommit
     Lesson -. "lesson_malformed" .-> AbandonCommit
@@ -288,7 +278,7 @@ An iteration is one experimenter conversation on a candidate worktree created at
 
 1. **Open.** The loop opens the conversation (see Seams for the endpoint) and sends the opening turn: the objective's primary metric and direction, the names of the required constraints, the effective surface, the measured parent's metrics and constraint statuses, a released projection of prior experiments (hypothesis, outcome, metrics, constraint statuses, lesson) and the adapter's `prompt_fragment()`. The conversation has no history tool: the projection is all it learns of prior experiments.
 2. **Propose.** The conversation reads and edits the worktree and replies with a structured `TurnReply`: a `hypothesis`, or `stop: true` when no further change is worth trying. A stop decision ends the iteration before any edit is evaluated and ends the run.
-3. **Check.** The loop computes the candidate diff against the measured parent and runs the Check stage: the framework floor (surface compliance, then syntax of each changed file), then, if the floor passes, `adapter.check`. The floor is non-suppressible. Any objection goes back as a `check` turn in the same conversation and counts against `proposer_check_retry_cap`; a cap of `N` allows `N + 1` attempts. Exhaustion abandons with `proposer_check_burnout`.
+3. **Check.** The loop computes the candidate diff against the measured parent and runs the Check stage: the framework floor (surface compliance, then syntax of each changed file), then, if the floor passes, `adapter.check`. The floor is non-suppressible. Any objection goes back as a `check` turn in the same conversation and counts against `check_retry_cap`; a cap of `N` allows `N + 1` attempts. Exhaustion abandons with `check_burnout`.
 4. **Run.** The loop calls `adapter.run`. Output the adapter calls non-comparable goes back as a `repair` turn carrying `describe_runner_output`, counted against `repair_attempts_cap` (`N` repair turns, then `repair_burnout`). After a repair turn the candidate passes through the Check stage again.
 5. **Evaluate.** The loop calls `adapter.evaluate`, snapshots the evaluated surface tree and sends the released result as the `evaluation` turn. The conversation replies with a `lesson`. The loop commits the experiment with the hypothesis and lesson of that attempt and the evaluated tree (ADR-0012), then closes the conversation. The transcript is not kept.
 
@@ -306,7 +296,7 @@ Every turn is bounded by a wall-clock deadline (`optimizer.turn_deadline_seconds
 |---|---|---|---|
 | A failed API call after the CLI's own retries (`is_error`, other than the structured-output retry limit), an authentication failure, a deadline exceeded, an interrupted stream (`error_during_execution` with no application cancel), or an ending the loop cannot classify | Halt: exit 2, `conversation_halt`, `halt_kind` names the ending | Not consumed | Nothing |
 | A missing or malformed structured reply (no reply object, one that fails validation, an empty `hypothesis` on a turn that did not stop, an empty `lesson`), including a turn that reaches its turn limit without one and a turn the CLI ends at its structured-output retry limit (`error_max_structured_output_retries`, which arrives with `is_error` true) | Abandon: `proposer_malformed` on the opening, `check` and `repair` turns, `lesson_malformed` on the `evaluation` turn | Consumed | Marker |
-| The Check retry cap or the repair cap exhausted | Abandon: `proposer_check_burnout` or `repair_burnout` | Consumed | Marker |
+| The Check retry cap or the repair cap exhausted | Abandon: `check_burnout` or `repair_burnout` | Consumed | Marker |
 | The conversation's stop decision | The run ends, exit 0, `stop_reason: agent_stop` | n/a | Nothing |
 | An application cancel (`KeyboardInterrupt`) | Interrupt: exit 130 | Not consumed | Nothing |
 
@@ -337,7 +327,7 @@ gitGraph
     commit id: "baseline (policy snapshot)"
     commit id: "exp-001: field_f1 0.780→0.812 success"
     commit id: "exp-002: field_f1 0.812→0.846 success ★ best"
-    commit id: "exp-003: abandoned (proposer_check_burnout)"
+    commit id: "exp-003: abandoned (check_burnout)"
     commit id: "exp-004: field_f1 0.846→0.839 success"
 ```
 
@@ -366,7 +356,7 @@ gitGraph
 
 Commit messages carry structured CLO trailers (`CLO-Run`, `CLO-Experiment`, `CLO-Outcome`, `CLO-Primary-Metric`, `CLO-Primary-Before`, `CLO-Primary-After`, `CLO-Output-Dir`) for machine-parseable history queries, and a fenced `clo-metrics` block with the full metric vectors. The "best" experiment is derived at query time from feasible `outcome == "success"` commits; abandoned commits are filtered out of selection.
 
-**Abandoned marker.** An abandoned marker says which experiment stopped, at which stage, why and which measured parent stays in effect, and it holds none of the rejected edit or transcript (ADR-0012). It has no body: its tree is the tip's tree and its facts are trailers. `CLO-Abandoned: <reason>` names the reason (`proposer_malformed`, `lesson_malformed`, `proposer_check_burnout`, `repair_burnout`); `CLO-Attempts: <n>` is the number of Check attempts or repairs that ran out, absent for a malformed reply. The *stage* is a pure function of the reason, not stored: `proposer_malformed` is `propose`, `proposer_check_burnout` is `check`, `lesson_malformed` is `evaluate_success`, `repair_burnout` is `repair`. The *measured parent* is recorded by `CLO-Measured-Parent` (its commit: the latest feasible success's, else the baseline record's) and by `CLO-Primary-Before` with `CLO-Primary-Metric` (its score), the same trailers an experiment commit uses.
+**Abandoned marker.** An abandoned marker says which experiment stopped, at which stage, why and which measured parent stays in effect, and it holds none of the rejected edit or transcript (ADR-0012). It has no body: its tree is the tip's tree and its facts are trailers. `CLO-Abandoned: <reason>` names the reason (`proposer_malformed`, `lesson_malformed`, `check_burnout`, `repair_burnout`); `CLO-Attempts: <n>` is the number of Check attempts or repairs that ran out, absent for a malformed reply. The *stage* is a pure function of the reason, not stored: `proposer_malformed` is `propose`, `check_burnout` is `check`, `lesson_malformed` is `evaluate_success`, `repair_burnout` is `repair`. The *measured parent* is recorded by `CLO-Measured-Parent` (its commit: the latest feasible success's, else the baseline record's) and by `CLO-Primary-Before` with `CLO-Primary-Metric` (its score), the same trailers an experiment commit uses.
 
 ---
 
@@ -427,18 +417,18 @@ adapter). Everything else under `clo/` is an adapter convention.
 unconditionally and passes into `adapter.run()` via `ExecutionConfig` —
 adapters inherit these whether they want to or not:
 
-- `policy_path = <worktree>/clo/policy.yaml` — the policy file location is
-  framework-driven (`core/iteration.py`), not adapter-derived; in a run
+- `policy_path` — a copy of the run's selected policy inside the execution
+  checkout (`<worktree>/clo/policy.yaml`; the baseline gets a temporary
+  snapshot of the same bytes). The location is framework-driven
+  (`core/iteration.py`), not adapter-derived; in a run
   started with `--policy` it holds that file's snapshot. Adapters
   that scaffold their own plugin layout MUST keep `policy.yaml` at this
   path. If a future external adapter wants policy elsewhere, this becomes
   an adapter hook.
 - `trace_dir = <worktree>/clo/traces/` — worktree-scoped and intentionally
-  ephemeral, torn down with the worktree. Distinct from
-  `ExecutionConfig.output_dir`, which is plugin-rooted at
-  `<plugin>/clo/output/<run-id>/<exp-id>/` and survives teardown so
-  `clo history` / `clo show` and the adapter can read prior-iteration
-  artifacts.
+  ephemeral, torn down with the worktree. Distinct from the plugin-rooted
+  `ExecutionConfig.experiment_dir`, `<plugin>/clo/output/<run-id>/<exp-id>/`,
+  which survives checkout removal and holds each attempt's output leaf.
 
 ---
 
@@ -448,7 +438,7 @@ The exits that end or halt a run are in Bounds and Exits. These conditions compl
 
 | Category | Trigger | Behavior |
 |---|---|---|
-| **Check failure** | A framework-floor objection (surface, syntax) or an `adapter.check` objection, within `proposer_check_retry_cap` | Every objection goes back to the conversation as a `check` turn. On burnout: abandoned marker with `CLO-Abandoned: proposer_check_burnout` (stage `check`) and `CLO-Attempts`; no objection text. |
+| **Check failure** | A framework-floor objection (surface, syntax) or an `adapter.check` objection, within `check_retry_cap` | Every objection goes back to the conversation as a `check` turn. On burnout: abandoned marker with `CLO-Abandoned: check_burnout` (stage `check`) and `CLO-Attempts`; no objection text. |
 | **Execution failure** | The adapter reports no comparable output (runner timeout, non-zero exit, anything `has_comparable_output` rejects) | A `repair` turn carries `describe_runner_output` back to the conversation, up to `repair_attempts_cap` times. On burnout: abandoned marker with `CLO-Abandoned: repair_burnout` (stage `repair`) and `CLO-Attempts`; no diagnosis. |
 | **Malformed reply** | A missing or invalid structured reply | Abandoned marker with `CLO-Abandoned: proposer_malformed` or `lesson_malformed`; no raw output. |
 | **Infrastructure failure** | Git error, disk full, evaluated-snapshot mismatch at commit time | Abort run. Last committed experiment is the recovery point. |

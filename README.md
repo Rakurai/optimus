@@ -66,7 +66,7 @@ objective:
 stop_conditions:
   max_iterations: 20
   max_abandoned_iterations: 5
-  proposer_check_retry_cap: 2
+  check_retry_cap: 2
   repair_attempts_cap: 3
 ```
 
@@ -110,7 +110,7 @@ optimizer:
 - **Hosted configuration.** `hosted: true` is not supported in this release; `clo optimize` refuses it with `ENDPOINT_UNSUPPORTED`. Leave it `false`.
 - **Turn bounds.** `turn_max_turns` caps the model's steps within one turn (default 30). `turn_deadline_seconds` (default 900) is enforced: a turn that has not ended when it elapses is cut off, its CLI child is ended and the run halts with the halt kind `deadline_exceeded`. Both must be positive integers.
 - **Scratch configuration.** Each conversation gets a fresh scratch configuration directory (under `config_dir` when set) that is removed when the conversation closes, so nothing from your own Claude configuration leaks in.
-- **What the conversation can touch.** The model reads and searches files only inside the candidate worktree, and writes only inside the declared surface, narrowed by `surface_constraints` when the policy sets it. It has no shell or network tool, and it loads no settings, hooks, skills or MCP servers from the plugin or the environment. A call outside these limits is refused and returns to the model as a tool error; a refusal does not count against `proposer_check_retry_cap`. The diff check after each turn is the backstop: a change outside the permitted surface is rejected whatever the tools allowed. One gap remains: `Glob` can list the names, never the contents, of paths outside the worktree.
+- **What the conversation can touch.** The model reads and searches files only inside the candidate worktree, and writes only inside the declared surface, narrowed by `surface_constraints` when the policy sets it. It has no shell or network tool, and it loads no settings, hooks, skills or MCP servers from the plugin or the environment. A call outside these limits is refused and returns to the model as a tool error; a refusal does not count against `check_retry_cap`. The diff check after each turn is the backstop: a change outside the permitted surface is rejected whatever the tools allowed. One gap remains: `Glob` can list the names, never the contents, of paths outside the worktree.
 
 ### The audit log
 
@@ -130,7 +130,7 @@ The log holds identifiers, outcome and timing only, never prompt, response or fi
 ### Ending a run from the conversation
 
 - **`agent_stop`.** When the model replies that no further change is worth trying, the run ends cleanly with stop reason `agent_stop`. That iteration records nothing and does not count as abandoned.
-- **A turn that ends badly.** A turn ends in one of two ways other than a valid reply. A **halt** stops the run with exit code 2 and error code `conversation_halt`; the JSON error's `details.halt_kind` and the text message name the kind: `api_error` (the model call failed after the CLI's own retries), `authentication_failed`, `deadline_exceeded` (the turn outlived `turn_deadline_seconds`), `interrupted_stream` (the response stream was cut) or `unclassified` (an ending that is not understood). A halt records nothing for that iteration and does not consume a `max_abandoned_iterations` slot; continue with `clo optimize --run-id <id>`. An **abandon** records a marker commit and consumes a slot: `proposer_malformed` (the proposal turn, a Check turn or a repair turn ended at the turn limit or at the CLI's structured-output retry limit, or returned a reply that fails validation or is empty), `lesson_malformed` (the same for the evaluation turn that writes the lesson), `proposer_check_burnout` (the proposer's Check retries ran out) and `repair_burnout` (the repair cap was reached). An interrupt (Ctrl-C) exits 130, records nothing and frees the slot.
+- **A turn that ends badly.** A turn ends in one of two ways other than a valid reply. A **halt** stops the run with exit code 2 and error code `conversation_halt`; the JSON error's `details.halt_kind` and the text message name the kind: `api_error` (the model call failed after the CLI's own retries), `authentication_failed`, `deadline_exceeded` (the turn outlived `turn_deadline_seconds`), `interrupted_stream` (the response stream was cut) or `unclassified` (an ending that is not understood). A halt records nothing for that iteration and does not consume a `max_abandoned_iterations` slot; continue with `clo optimize --run-id <id>`. An **abandon** records a marker commit and consumes a slot: `proposer_malformed` (the proposal turn, a Check turn or a repair turn ended at the turn limit or at the CLI's structured-output retry limit, or returned a reply that fails validation or is empty), `lesson_malformed` (the same for the evaluation turn that writes the lesson), `check_burnout` (the proposer's Check retries ran out) and `repair_burnout` (the repair cap was reached). An interrupt (Ctrl-C) exits 130, records nothing and frees the slot.
 
 ## CLI reference
 
@@ -161,7 +161,7 @@ See [Ending a run from the conversation](#ending-a-run-from-the-conversation) fo
 
 ## Writing an adapter
 
-An adapter connects `clo` to a platform: it runs the plugin, scores a run, and can object to a candidate diff. The adapter contract is the `PlatformAdapter` protocol (`scaffold_check`, `run`, `has_comparable_output`, `describe_runner_output`, `evaluate`, `check`, `prompt_fragment`). Subclass `BasePlatformAdapter` for defaults of the optional members, name the class in `manifest.platform`, and let `clo` load it through the registry. The members, their meaning and what the loop does with each result are in [Adapters](docs/architecture.md#adapters). The built-in `CLISubprocessAdapter` serves plugins with a `clo/runner.py` and a `clo/evaluator.py`.
+An adapter connects `clo` to a platform: it runs the plugin, scores a run, and can object to a candidate diff. The adapter contract is the `PlatformAdapter` protocol. Subclass `BasePlatformAdapter` for defaults of the optional members, name the class in `manifest.platform`, and let `clo` load it through the registry. The hooks, a working example, environment scoping, run and output identity, and failure behavior are in the [adapter interface](docs/adapter-interface.md); the loop that calls them is in [Adapters](docs/architecture.md#adapters). The built-in `CLISubprocessAdapter` serves plugins with a `clo/runner.py` and a `clo/evaluator.py`.
 
 ## Development
 

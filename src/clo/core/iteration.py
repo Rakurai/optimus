@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from clo.adapters.base import PlatformAdapter
+from clo.adapters.base_adapter import PlatformFailure, evaluate_checked, platform_call
 from clo.core.audit import AuditLog
 from clo.core.conversation import Conversation, TurnFailed, open_conversation
 from clo.core.endpoint import Endpoint
@@ -32,9 +33,9 @@ from clo.core.release import (
     SurfaceItem,
     release,
 )
-from clo.models.conversation import CheckContext, ProposerCheckObjection, TurnReply
+from clo.models.conversation import CheckContext, CheckObjection, TurnReply
 from clo.models.evaluation import ConstraintStatus, EvaluationResult, ExecutionConfig
-from clo.models.experiment import AbandonReason, ExperimentRecord
+from clo.models.experiment import AbandonReason, ExperimentRecord, primary_problem
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 
@@ -52,7 +53,12 @@ class IterationInput:
     run_id: str
     experiment_id: str
     baseline_ref: str
-    output_dir: Path
+    experiment_dir: Path
+    """Stable evidence directory of the experiment; each execution claims a leaf inside it."""
+    runner_env: dict[str, str] = field(default_factory=dict)
+    evaluator_env: dict[str, str] = field(default_factory=dict)
+    claimed: list[Path] = field(default_factory=list)
+    """Output leaves this iteration created, so an abandoned iteration removes only those."""
     history: list[ExperimentRecord] = field(default_factory=list)
 
 
@@ -64,6 +70,9 @@ class SuccessEvalOutput:
     lesson: str
     evaluation_result: EvaluationResult
     surface_tree: str
+    """The surface tree that entered the measured execution; the commit boundary compares it."""
+    attempt_id: str
+    """The attempt whose output earned the score."""
 
 
 @dataclass(frozen=True)
@@ -71,11 +80,14 @@ class AbandonSignal:
     """Terminal of an iteration whose conversation could not produce an acceptable candidate.
 
     ``attempts`` counts the Check attempts or repairs that ran out; it is ``0`` for a malformed
-    reply.
+    reply or a measurement with no usable primary. A broken evaluator is not an abandonment:
+    :class:`~clo.adapters.base_adapter.PlatformFailure` propagates to the run loop, which halts.
     """
 
     reason: AbandonReason
     attempts: int = 0
+    attempt_id: str | None = None
+    """The last attempt that executed, if any."""
 
 
 IterationTerminal = SuccessEvalOutput | AbandonSignal
@@ -84,6 +96,21 @@ IterationTerminal = SuccessEvalOutput | AbandonSignal
 @dataclass(frozen=True)
 class AgentStop:
     """The conversation chose to stop: no further change is worth trying."""
+
+
+class _Executions:
+    """The executions of one experiment: each actual run gets the next attempt identity."""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def next(self) -> str:
+        self.count += 1
+        return f"attempt-{self.count:03d}"
+
+    @property
+    def last(self) -> str | None:
+        return f"attempt-{self.count:03d}" if self.count else None
 
 
 class _Malformed(Exception):  # noqa: N818 - internal control flow
@@ -157,19 +184,24 @@ def _opening(inp: IterationInput, adapter: PlatformAdapter) -> OpeningFeedback:
 
 def _check_stage(
     inp: IterationInput, adapter: PlatformAdapter, attempt: int
-) -> list[ProposerCheckObjection]:
-    """The framework floor, then the adapter's ``check``, on the candidate diff."""
+) -> list[CheckObjection]:
+    """The framework floor on the effective surface, then the adapter's ``check``, on the diff."""
     worktree = inp.worktree_path
     changed = get_diff_stat(cwd=worktree, baseline=inp.baseline_ref)
+    if not changed:
+        return [
+            CheckObjection(
+                severity="high", message="The candidate changes nothing; make an edit."
+            )
+        ]
     floor = [
-        f"{e.path}: {e.message}" for e in check_surface_compliance(changed, inp.manifest.surface)
+        f"{e.path}: {e.message}"
+        for e in check_surface_compliance(changed, resolve_effective_surface(inp.manifest, inp.policy))
     ]
     for rel in changed:
         floor.extend(f"{rel}: {e.message}" for e in check_syntax(worktree / rel))
     if floor:
-        return [ProposerCheckObjection(severity="high", message=m) for m in floor]
-    if not changed:
-        return []
+        return [CheckObjection(severity="high", message=m) for m in floor]
     context = CheckContext(
         worktree_path=worktree,
         manifest=inp.manifest,
@@ -188,6 +220,7 @@ async def run_conversation_iteration(
     """Run one iteration as one conversation on the candidate worktree ``inp.worktree_path``."""
     adapter = inp.adapter
     stop = inp.policy.stop_conditions
+    executions = _Executions()
     async with open_conversation(
         inp.worktree_path,
         endpoint=endpoint,
@@ -198,10 +231,15 @@ async def run_conversation_iteration(
     ) as conversation:
         try:
             return await _drive(
-                conversation, inp, adapter, stop.proposer_check_retry_cap, stop.repair_attempts_cap
+                conversation,
+                inp,
+                adapter,
+                stop.check_retry_cap,
+                stop.repair_attempts_cap,
+                executions,
             )
         except _Malformed as exc:
-            return AbandonSignal(reason=exc.reason)
+            return AbandonSignal(reason=exc.reason, attempt_id=executions.last)
 
 
 async def _drive(
@@ -210,6 +248,7 @@ async def _drive(
     adapter: PlatformAdapter,
     check_cap: int,
     repair_cap: int,
+    executions: _Executions,
 ) -> IterationTerminal | AgentStop:
     reply = await _send(conversation, release(_opening(inp, adapter)))
     attempt = 0
@@ -225,30 +264,54 @@ async def _drive(
             if not objections:
                 break
             if checks >= check_cap:
-                return AbandonSignal("proposer_check_burnout", attempts=checks + 1)
+                return AbandonSignal(
+                    "check_burnout", attempts=checks + 1, attempt_id=executions.last
+                )
             checks += 1
             reply = await _send(conversation, release(CheckFeedback(objections=objections)))
             hypothesis = _proposal(reply)
             if hypothesis is None:
                 return AgentStop()
 
+        attempt_id = executions.next()
+        measured_tree = snapshot_surface(
+            inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref
+        )
+        leaf = inp.experiment_dir / attempt_id
         config = ExecutionConfig(
             policy_path=inp.worktree_path / "clo" / "policy.yaml",
             trace_dir=inp.worktree_path / "clo" / "traces",
-            output_dir=inp.output_dir,
-            env={},
+            project_dir=inp.repo_path,
+            run_id=inp.run_id,
+            experiment_id=inp.experiment_id,
+            attempt_id=attempt_id,
+            experiment_dir=inp.experiment_dir,
+            output_dir=leaf,
+            env=inp.runner_env,
         )
-        output = adapter.run(inp.worktree_path, inp.manifest, config)
-        if adapter.has_comparable_output(output):
+        fresh = not leaf.exists()
+        try:
+            output = platform_call(
+                PlatformFailure, "runner", adapter.run, inp.worktree_path, inp.manifest, config
+            )
+        finally:
+            if fresh and leaf.exists():
+                inp.claimed.append(leaf)
+        if platform_call(PlatformFailure, "runner", adapter.has_comparable_output, output):
             break
         if repairs >= repair_cap:
-            return AbandonSignal("repair_burnout", attempts=repairs)
+            return AbandonSignal("repair_burnout", attempts=repairs, attempt_id=attempt_id)
         repairs += 1
-        failure = adapter.describe_runner_output(output)
+        failure = platform_call(
+            PlatformFailure, "runner", adapter.describe_runner_output, output
+        )
         reply = await _send(conversation, release(RepairFeedback(runner_failure=failure)))
 
-    result = adapter.evaluate(output, inp.worktree_path, inp.manifest)
-    tree = snapshot_surface(inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref)
+    evaluator_config = config.model_copy(update={"env": inp.evaluator_env})
+    result = evaluate_checked(adapter, output, inp.worktree_path, inp.manifest, evaluator_config)
+    unusable = primary_problem(result, inp.policy.objective.primary_metric)
+    if unusable is not None:
+        return AbandonSignal(unusable, attempt_id=attempt_id)
     lesson_reply = await _send(
         conversation,
         release(
@@ -266,5 +329,6 @@ async def _drive(
         hypothesis=hypothesis,
         lesson=lesson_reply.lesson,
         evaluation_result=result,
-        surface_tree=tree,
+        surface_tree=measured_tree,
+        attempt_id=attempt_id,
     )

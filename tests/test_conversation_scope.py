@@ -83,7 +83,7 @@ def _plugin(root: Path, *, cap: int | None = 0, max_abandoned: int | None = None
     (plugin.repo / "plugin" / "secret_link").symlink_to(outside / "secret.txt")
     add_and_commit("add symlinks", cwd=plugin.repo)
     if cap is not None:
-        append_policy(plugin, f"  proposer_check_retry_cap: {cap}\n")
+        append_policy(plugin, f"  check_retry_cap: {cap}\n")
     return plugin
 
 
@@ -432,7 +432,7 @@ class TestTheRulesFollowTheSurfaceTheRunIsAllowed:
 class TestTheDiffCheckStillCatchesWhatTheRulesAllow:
     """R5, the other layer. The rules allow every write to the surface, so a change they allow
     but the framework floor rejects reaches the Check stage and comes back as an objection that
-    counts against ``proposer_check_retry_cap``. The out-of-surface route (a write the rules did
+    counts against ``check_retry_cap``. The out-of-surface route (a write the rules did
     not stop) stays covered by ``test_conversation_loop.py``, whose stray file is written in the
     stub's own process."""
 

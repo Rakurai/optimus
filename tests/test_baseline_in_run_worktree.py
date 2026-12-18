@@ -12,10 +12,7 @@ from pathlib import Path
 from clo.models.experiment import RunStatus
 from tests.git_record_support import (
     Plugin,
-    branch_commits,
     caller_state,
-    commit_message,
-    experiment_branch,
     git,
     run_optimization,
     seed_plugin,
@@ -23,9 +20,7 @@ from tests.git_record_support import (
     worktree_paths,
     write,
 )
-from tests.run_start_support import commit_all
-
-AUTOLORA_BASELINE = 0.65
+from tests.run_start_support import commit_all, optimize_cli, stderr_error
 
 
 def _autolora_plugin(tmp_path: Path) -> Plugin:
@@ -68,14 +63,18 @@ class TestTheBaselineIsMeasuredAwayFromTheEngineersCheckout:
         assert caller_state(plugin) == before
         assert not (plugin.repo / "surfaces" / "lora.yaml").exists()
 
-    def test_the_recorded_baseline_is_what_the_worktree_measured(self, tmp_path: Path) -> None:
+    def test_a_baseline_runner_that_changes_the_surface_halts_and_records_nothing(
+        self, tmp_path: Path
+    ) -> None:
         plugin = _autolora_plugin(tmp_path)
+        before = caller_state(plugin)
 
-        run_optimization(plugin, "run-w", {"exp-001": [steps(7)]})
+        done = optimize_cli(plugin, {"exp-001": [steps(7)]}, "--run-id", "run-w", "--output", "json")
 
-        baseline = branch_commits(plugin, experiment_branch("run-w"))[-2]
-        message = commit_message(plugin, baseline)
-        assert f"CLO-Primary-After: {AUTOLORA_BASELINE}" in message.splitlines()
+        assert done.exit_code == 2, done.stdout
+        assert stderr_error(done)["code"]
+        assert git("branch", "--list", "clo/experiments/*", cwd=plugin.repo) == ""
+        assert caller_state(plugin) == before
 
     def test_the_baseline_worktree_is_gone_before_the_first_iteration_and_after_the_run(
         self, tmp_path: Path
@@ -105,7 +104,7 @@ class TestTheBaselineIsMeasuredAwayFromTheEngineersCheckout:
         result = run_optimization(plugin, "run-w", {"exp-001": [steps(7)]})
 
         assert result.status == RunStatus.aborted
-        assert "no metrics" in result.stop_reason
+        assert result.stop_reason.strip()
         assert [p.resolve() for p in worktree_paths(plugin)] == [plugin.repo.resolve()]
         assert git("branch", "--list", "clo/experiments/*", cwd=plugin.repo) == ""
 

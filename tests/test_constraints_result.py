@@ -11,8 +11,9 @@ from pathlib import Path
 
 import pytest
 
+from clo.adapters.base_adapter import EvaluatorFailure
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.models.evaluation import EvaluationResult, RunnerOutput
+from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
 
 MANIFEST = Manifest.model_validate(
@@ -30,7 +31,8 @@ def _evaluate(tmp_path: Path, printed: dict[str, object]) -> EvaluationResult:
     (tmp_path / "clo").mkdir()
     (tmp_path / "clo" / "runner.py").write_text("print('ran')\n")
     (tmp_path / "clo" / "evaluator.py").write_text(f"print({json.dumps(json.dumps(printed))})\n")
-    return CLISubprocessAdapter().evaluate(RunnerOutput(stdout="ran\n"), tmp_path, MANIFEST)
+    config = ExecutionConfig(policy_path=tmp_path / "clo" / "policy.yaml", trace_dir=tmp_path)
+    return CLISubprocessAdapter().evaluate(RunnerOutput(stdout="ran\n"), tmp_path, MANIFEST, config)
 
 
 class TestResultShape:
@@ -110,21 +112,15 @@ class TestNothingAddedHoldsProse:
             {"": "passed"},
         ],
     )
-    def test_a_constraint_that_is_not_a_name_with_a_status_makes_the_evaluation_invalid(
+    def test_a_constraint_that_is_not_a_name_with_a_status_is_a_broken_evaluation(
         self, tmp_path: Path, constraints: dict[str, object]
     ) -> None:
-        result = _evaluate(
-            tmp_path, {"aggregate_metrics": {"score": 0.9}, "constraints": constraints}
-        )
-
-        assert result.aggregate_metrics == {}
+        with pytest.raises(EvaluatorFailure):
+            _evaluate(tmp_path, {"aggregate_metrics": {"score": 0.9}, "constraints": constraints})
 
     @pytest.mark.parametrize("evidence", ["two\nlines", "", 17])
-    def test_an_evidence_reference_that_is_not_a_single_line_string_is_invalid(
+    def test_an_evidence_reference_that_is_not_a_single_line_string_is_a_broken_evaluation(
         self, tmp_path: Path, evidence: object
     ) -> None:
-        result = _evaluate(
-            tmp_path, {"aggregate_metrics": {"score": 0.9}, "evidence_ref": evidence}
-        )
-
-        assert result.aggregate_metrics == {}
+        with pytest.raises(EvaluatorFailure):
+            _evaluate(tmp_path, {"aggregate_metrics": {"score": 0.9}, "evidence_ref": evidence})

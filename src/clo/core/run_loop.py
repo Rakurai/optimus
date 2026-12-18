@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shutil
 import tempfile
 from collections.abc import Sequence
@@ -12,6 +13,7 @@ from pydantic import BaseModel
 from pydantic import Field as PydField
 
 from clo.adapters.base import PlatformAdapter
+from clo.adapters.base_adapter import PlatformFailure, evaluate_checked, platform_call
 from clo.core.audit import AuditLog
 from clo.core.conversation import HaltKind, TurnFailed
 from clo.core.endpoint import Endpoint, choose_endpoint
@@ -52,7 +54,12 @@ from clo.core.iteration import (
 )
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
-from clo.core.secrets import SecretsError, load_secrets, scope_secrets_for_plugin
+from clo.core.secrets import (
+    RecipientEnvironments,
+    SecretsError,
+    check_declarations,
+    resolve_environments,
+)
 from clo.core.stop_check import check_stop, target_reached
 from clo.models.evaluation import EvaluationResult, ExecutionConfig
 from clo.models.experiment import (
@@ -61,6 +68,7 @@ from clo.models.experiment import (
     ExperimentRecord,
     RunState,
     RunStatus,
+    primary_problem,
 )
 from clo.models.policy import Policy
 
@@ -76,6 +84,27 @@ class ConversationHalt(BaseModel):
     halt_kind: HaltKind
     subtype: str
     is_error: bool
+    message: str
+
+
+class IntegrityHalt(BaseModel):
+    """Typed signal that the files that entered a measurement differ from the ones to record.
+
+    A halt does not consume an abandoned-iteration slot, and nothing is recorded for it.
+    """
+
+    kind: Literal["integrity"] = "integrity"
+    message: str
+
+
+class InfrastructureHalt(BaseModel):
+    """Typed signal that the evaluator is broken, so nothing could be scored.
+
+    A halt does not consume an abandoned-iteration slot, and nothing is recorded for it. The
+    message is fixed text; it holds no process output and no exception text.
+    """
+
+    kind: Literal["infrastructure"] = "infrastructure"
     message: str
 
 
@@ -130,7 +159,9 @@ class RunResult(BaseModel):
     best_experiment: ExperimentRecord | None = None
     best_metrics: dict[str, float] = PydField(default_factory=dict)
     experiments: list[ExperimentRecord] = PydField(default_factory=list)
-    halt: ConversationHalt | None = None
+    halt: ConversationHalt | IntegrityHalt | InfrastructureHalt | None = PydField(
+        default=None, discriminator="kind"
+    )
     completion_reason: CompletionReason | None = None
 
 
@@ -152,7 +183,7 @@ def _resolve_baseline(
     config: RunConfig,
     run_id: str,
     branch: str,
-    plugin_env: dict[str, str],
+    environments: RecipientEnvironments,
     progress: ProgressEmitter,
 ) -> tuple[BaselineRecord | None, EvaluationResult] | RunResult:
     """Read the run branch's baseline record, or measure and record it on a new branch.
@@ -189,12 +220,18 @@ def _resolve_baseline(
     policy_bytes = config.plugin_ctx.policy_bytes
     if policy_bytes is None:
         raise ValueError("RunConfig requires a PluginContext loaded with PluginContext.load")
-    discard_run_worktrees(repo_path, run_id)
+    run_output = repo_path / "clo" / "output" / run_id
+    _discard_interrupted_output(
+        run_output, run_id, discard_run_worktrees(repo_path, run_id), recorded=set()
+    )
+    baseline_dir = run_output / "baseline"
+    leaf = baseline_dir / "attempt-001"
+    fresh = not leaf.exists()
     head = get_head_sha(cwd=repo_path)
     from_sha = resolve_commit(config.from_rev or "HEAD", cwd=repo_path)
     if from_sha is None:
         raise ValueError(f"Revision {config.from_rev!r} names no commit")
-    start, _ = starting_tree_commit(manifest.surface, rev=from_sha, parent=head, cwd=repo_path)
+    start, start_tree = starting_tree_commit(manifest.surface, rev=from_sha, parent=head, cwd=repo_path)
     with tempfile.TemporaryDirectory(prefix="clo-policy-") as snapshot_dir:
         snapshot = Path(snapshot_dir) / "policy.yaml"
         snapshot.write_bytes(policy_bytes)
@@ -202,11 +239,77 @@ def _resolve_baseline(
             exec_config = ExecutionConfig(
                 policy_path=snapshot,
                 trace_dir=worktree / "clo" / "traces",
-                output_dir=repo_path / "clo" / "output" / run_id / "baseline",
-                env=plugin_env,
+                project_dir=repo_path,
+                run_id=run_id,
+                experiment_id="baseline",
+                attempt_id="attempt-001",
+                experiment_dir=baseline_dir,
+                output_dir=leaf,
+                env=environments.runner,
             )
-            runner_output = adapter.run(worktree, manifest, exec_config)
-            baseline_eval = adapter.evaluate(runner_output, worktree, manifest)
+            baseline_eval: EvaluationResult | None = None
+            failure: PlatformFailure | None = None
+            try:
+                runner_output = platform_call(
+                    PlatformFailure, "runner", adapter.run, worktree, manifest, exec_config
+                )
+                if platform_call(
+                    PlatformFailure, "runner", adapter.has_comparable_output, runner_output
+                ):
+                    baseline_eval = evaluate_checked(
+                        adapter,
+                        runner_output,
+                        worktree,
+                        manifest,
+                        exec_config.model_copy(update={"env": environments.evaluator}),
+                    )
+            except PlatformFailure as exc:
+                failure = exc
+            drifted = snapshot_surface(worktree, manifest.surface, parent=start) != start_tree
+    # Only a leaf this attempt created is its to remove; an earlier one is evidence it never owned.
+    claimed = [leaf] if fresh and leaf.exists() else []
+    if drifted:
+        _discard_claimed(claimed, baseline_dir)
+        message = (
+            "Integrity failure: the baseline changed the surface it was measured on, "
+            "so the measurement cannot be recorded"
+        )
+        progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=message))
+        return RunResult(
+            run_id=run_id,
+            status=RunStatus.aborted,
+            stop_reason=message,
+            halt=IntegrityHalt(message=message),
+            completion_reason=CompletionReason.halted,
+        )
+    if failure is not None:
+        _discard_claimed(claimed, baseline_dir)
+        message = f"Infrastructure failure: {failure.message}"
+        progress.emit(ProgressEvent(run_id=run_id, phase="halt", message=message))
+        return RunResult(
+            run_id=run_id,
+            status=RunStatus.aborted,
+            stop_reason=message,
+            halt=InfrastructureHalt(message=message),
+            completion_reason=CompletionReason.halted,
+        )
+    unusable = (
+        "the run produced no comparable output"
+        if baseline_eval is None
+        else primary_problem(baseline_eval, primary_metric)
+    )
+    if baseline_eval is None or unusable is not None:
+        progress.emit(
+            ProgressEvent(run_id=run_id, phase="baseline", message=f"Baseline unusable: {unusable}")
+        )
+        return RunResult(
+            run_id=run_id,
+            status=RunStatus.aborted,
+            stop_reason=(
+                f"Baseline has no usable primary metric {primary_metric!r} ({unusable}); "
+                "nothing was recorded. Fix the plugin and use a new run id."
+            ),
+        )
     progress.emit(
         ProgressEvent(
             run_id=run_id,
@@ -214,12 +317,6 @@ def _resolve_baseline(
             message=f"Baseline evaluation: metrics={baseline_eval.aggregate_metrics}",
         )
     )
-    if not baseline_eval.aggregate_metrics:
-        return RunResult(
-            run_id=run_id,
-            status=RunStatus.aborted,
-            stop_reason="Baseline evaluation returned no metrics",
-        )
     commit_baseline(
         run_id=run_id,
         primary_metric=primary_metric,
@@ -236,14 +333,26 @@ def _resolve_baseline(
     return derive_baseline(get_raw_experiment_commits(branch, cwd=repo_path)), baseline_eval
 
 
-def _discard_uncommitted_output(run_output: Path, history: Sequence[ExperimentRecord]) -> None:
-    """Remove ``exp-*`` output directories of ``run_output`` that no recorded experiment names."""
-    if not run_output.is_dir():
-        return
-    recorded = {r.experiment_id for r in history}
-    for entry in run_output.glob("exp-*"):
-        if entry.is_dir() and entry.name not in recorded:
-            shutil.rmtree(entry, ignore_errors=True)
+def _discard_interrupted_output(
+    run_output: Path, run_id: str, worktrees: Sequence[Path], *, recorded: set[str]
+) -> None:
+    """Remove the output of each unrecorded experiment a killed process left a worktree for.
+
+    A registered orphaned worktree ``wt-<run>-<experiment>`` is the only evidence of interrupted
+    work; any other directory under ``run_output`` is never touched.
+    """
+    for worktree in worktrees:
+        experiment_id = worktree.name.removeprefix(f"wt-{run_id}-")
+        if experiment_id not in recorded:
+            shutil.rmtree(run_output / experiment_id, ignore_errors=True)
+
+
+def _discard_claimed(claimed: Sequence[Path], experiment_dir: Path) -> None:
+    """Remove the leaves an unrecorded iteration claimed, and its directory if that leaves it empty."""
+    for leaf in claimed:
+        shutil.rmtree(leaf, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        experiment_dir.rmdir()
 
 
 async def _optimize_async(config: RunConfig) -> RunResult:
@@ -255,6 +364,7 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     repo_path = config.plugin_ctx.paths.root
     adapter = config.adapter
 
+    check_declarations(manifest, policy.optimizer)
     dirty = dirty_surface_paths(manifest.surface, cwd=repo_path)
     if dirty:
         raise DirtySurfaceError(dirty)
@@ -265,11 +375,9 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     progress = ProgressEmitter(json_mode=config.json_output)
 
     try:
-        secrets = load_secrets(manifest)
+        environments = resolve_environments(manifest, standalone=False)
     except SecretsError as e:
         return RunResult(run_id=run_id, status=RunStatus.aborted, stop_reason=str(e))
-
-    plugin_env = scope_secrets_for_plugin(secrets, manifest)
 
     branch = experiment_branch_name(run_id)
     primary_metric = policy.objective.primary_metric
@@ -283,16 +391,19 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     )
 
     output_base = repo_path / "clo" / "output"
-    resolved = _resolve_baseline(config, run_id, branch, plugin_env, progress)
+    resolved = _resolve_baseline(config, run_id, branch, environments, progress)
     if isinstance(resolved, RunResult):
         return resolved
     baseline, baseline_eval = resolved
 
-    discard_run_worktrees(repo_path, run_id)
-    cleanup_orphaned_worktrees(repo_path, active_run_id=run_id)
-
     history = get_experiment_log(branch, cwd=repo_path)
-    _discard_uncommitted_output(output_base / run_id, history)
+    _discard_interrupted_output(
+        output_base / run_id,
+        run_id,
+        discard_run_worktrees(repo_path, run_id),
+        recorded={"baseline", *(r.experiment_id for r in history)},
+    )
+    cleanup_orphaned_worktrees(repo_path, active_run_id=run_id)
     best_experiment = derive_best_experiment(history, policy) if history else None
     experiment_count = sum(1 for r in history if r.outcome != "abandoned")
     abandoned_count = sum(1 for r in history if r.outcome == "abandoned")
@@ -300,6 +411,8 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     completion_reason: CompletionReason | None = None
     abort_message: str | None = None
     turn_failure: TurnFailed | None = None
+    integrity_failure = False
+    infrastructure_failure = False
 
     while True:
         reason = check_stop(history, policy, best_experiment)
@@ -317,6 +430,8 @@ async def _optimize_async(config: RunConfig) -> RunResult:
         # carried forward. Before any parent is known it starts from the branch tip.
         baseline_ref = parent[0] if parent is not None else get_branch_tip(branch, cwd=repo_path)
 
+        experiment_dir = output_base / run_id / exp_id
+        claimed: list[Path] = []
         try:
             with worktree_context(repo_path, baseline_ref, f"wt-{run_id}-{exp_id}") as worktree:
                 iteration_input = IterationInput(
@@ -330,7 +445,10 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     run_id=run_id,
                     experiment_id=exp_id,
                     baseline_ref=baseline_ref,
-                    output_dir=output_base / run_id / exp_id,
+                    experiment_dir=experiment_dir,
+                    runner_env=environments.runner,
+                    evaluator_env=environments.evaluator,
+                    claimed=claimed,
                 )
 
                 conversation_result = await run_conversation_iteration(
@@ -342,35 +460,42 @@ async def _optimize_async(config: RunConfig) -> RunResult:
                     progress.emit(
                         ProgressEvent(run_id=run_id, phase="stop", message=f"Stopped: {stop_reason}")
                     )
-                    shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
+                    _discard_claimed(claimed, experiment_dir)
                     break
                 terminal: IterationTerminal = conversation_result
-                if isinstance(terminal, SuccessEvalOutput):
-                    # The evaluated tree must still be the worktree's tree (ADR-0012):
-                    # re-snapshot before teardown and compare.
-                    final_tree = snapshot_surface(
-                        worktree, manifest.surface, parent=baseline_ref
+                if (
+                    isinstance(terminal, SuccessEvalOutput)
+                    and snapshot_surface(worktree, manifest.surface, parent=baseline_ref)
+                    != terminal.surface_tree
+                ):
+                    _discard_claimed(claimed, experiment_dir)
+                    integrity_failure = True
+                    abort_message = (
+                        f"Integrity failure: the surface of {exp_id} differs from the one that "
+                        "entered its measurement, so the measured tree cannot be recorded"
                     )
-                    if final_tree != terminal.surface_tree:
-                        abort_message = (
-                            f"Infrastructure failure: the surface of {exp_id} changed after it "
-                            "was evaluated, so the evaluated tree cannot be recorded"
-                        )
-                        break
+                    break
         except (KeyboardInterrupt, asyncio.CancelledError):
             # An interrupt discards the attempt: the worktree is already gone
             # (``worktree_context``); remove its output and let the interrupt pass.
-            shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
+            _discard_claimed(claimed, experiment_dir)
             raise
+        except PlatformFailure as exc:
+            _discard_claimed(claimed, experiment_dir)
+            abort_message = f"Infrastructure failure: {exc.message}"
+            infrastructure_failure = True
+            break
         except TurnFailed as exc:
             # An experimenter turn ended without a structured reply: halt without consuming an
             # abandoned-iteration slot; nothing is recorded for this iteration.
-            shutil.rmtree(output_base / run_id / exp_id, ignore_errors=True)
+            _discard_claimed(claimed, experiment_dir)
             turn_failure = exc
             abort_message = str(exc)
             break
 
         output_subpath = f"{run_id}/{exp_id}"
+        if terminal.attempt_id is not None:
+            output_subpath += f"/{terminal.attempt_id}"
         measured_parent = parent[0] if parent is not None else None
         primary_before = parent[1] if parent is not None else None
 
@@ -438,8 +563,12 @@ async def _optimize_async(config: RunConfig) -> RunResult:
     if abort_message is not None:
         # A halt (a turn failed) or an infrastructure failure (the evaluated surface changed,
         # ADR-0012): nothing is recorded for the experiment in flight.
-        halt: ConversationHalt | None = None
-        if turn_failure is not None:
+        halt: ConversationHalt | IntegrityHalt | InfrastructureHalt | None = None
+        if integrity_failure:
+            halt = IntegrityHalt(message=abort_message)
+        elif infrastructure_failure:
+            halt = InfrastructureHalt(message=abort_message)
+        elif turn_failure is not None:
             halt = ConversationHalt(
                 subtype=turn_failure.subtype,
                 is_error=turn_failure.is_error,
