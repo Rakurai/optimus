@@ -19,6 +19,7 @@ from clo.cli.app import (
 )
 from clo.core.directed import DirectedError, discover, reopen, review, run
 from clo.core.directed_recovery import recover
+from clo.core.directed_retry import retry
 from clo.core.git_ops import GitError
 from clo.core.plugin_context import PluginError
 from clo.models.directed import DirectedReview, Iteration
@@ -77,6 +78,14 @@ def render_iteration(doc: Iteration) -> str:
         f"Operation: {doc.operation_id}",
         f"Iteration: {doc.iteration_id}",
         f"Attempt: {attempt.attempt_id}",
+        *(
+            [
+                "Earlier attempts (kept):",
+                *(f"  {a.attempt_id}: {a.outcome}" for a in doc.attempts[:-1]),
+            ]
+            if len(doc.attempts) > 1
+            else []
+        ),
         f"Parent: {doc.parent.commit} (requested '{doc.parent.requested}')",
         f"Request: {json.dumps(doc.requested, sort_keys=True)}",
         f"Actual change: {len(doc.actual.files)} file(s)",
@@ -261,6 +270,51 @@ def recover_cmd(
     project = Path(get_plugin_dir(plugin_dir))
     try:
         result = recover(project, iteration, load_adapter)
+    except (PluginError, DirectedError, PlatformFailure) as e:
+        output_error(e.code, e.message, output)
+        return
+    except AdapterLoadError as e:
+        output_error("ADAPTER_LOAD_FAILED", str(e), output)
+        return
+    except GitError as e:
+        output_error("GIT_FAILED", str(e), output)
+        return
+    if output == OutputFormat.json:
+        output_result(result, output)
+    else:
+        typer.echo(render_iteration(result))
+
+
+@direct_app.command("retry")
+def retry_cmd(
+    iteration: Annotated[str, typer.Option("--iteration", help="Stable identity of the iteration")],
+    attempt: Annotated[str, typer.Option("--attempt", help="The failed attempt to retry")],
+    review_file: Annotated[str, typer.Option("--review", help="The review the iteration ran under")],
+    grant_file: Annotated[str, typer.Option("--grant", help="The grant the iteration ran under")],
+    plugin_dir: PluginDirOption = "",
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Start one new attempt under the same iteration after a known failure.
+
+    Only the latest attempt, and only when its outcome is failed, can be retried, with the review
+    and grant the iteration was authorized with, checked again against the project as it is. The
+    new attempt is retained before the platform is called, and every earlier attempt stays. An
+    uncertain or successful attempt is refused. Repeating the command starts nothing more: it
+    returns the retained iteration. Any refusal exits 1 with nothing submitted.
+    """
+    project = Path(get_plugin_dir(plugin_dir))
+    try:
+        review_doc = _read_object(review_file, "review")
+    except ValueError as e:
+        output_error("REVIEW_INVALID", str(e), output)
+        return
+    try:
+        grant_doc = _read_object(grant_file, "grant")
+    except ValueError as e:
+        output_error("GRANT_INVALID", str(e), output)
+        return
+    try:
+        result = retry(project, iteration, attempt, review_doc, grant_doc, load_adapter)
     except (PluginError, DirectedError, PlatformFailure) as e:
         output_error(e.code, e.message, output)
         return

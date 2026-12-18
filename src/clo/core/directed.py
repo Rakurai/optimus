@@ -511,7 +511,7 @@ def _refuse_claimed(project: Path, claim: Iteration, tip: str, leaf: Path) -> No
     """
     detail = "The attempt's output location was already claimed; nothing was submitted"
     refused = claim.attempts[-1].model_copy(update={"outcome": "not_submitted", "detail": detail})
-    _retain(project, claim.model_copy(update={"attempts": [refused]}), tip)
+    _retain(project, claim.model_copy(update={"attempts": [*claim.attempts[:-1], refused]}), tip)
     raise DirectedError(
         "OUTPUT_CLAIMED",
         f"{detail} (kept as {claim.iteration_id}); the occupant of "
@@ -532,7 +532,7 @@ def _dispatch(
     drift = _drift(project, claim.grant, prep.preparation.inputs)
     if drift:
         refused = attempt.model_copy(update={"outcome": "not_submitted", "detail": drift})
-        _retain(project, claim.model_copy(update={"attempts": [refused]}), tip)
+        _retain(project, claim.model_copy(update={"attempts": [*claim.attempts[:-1], refused]}), tip)
         raise DirectedError(
             "NOT_SUBMITTED", f"{drift}; nothing was submitted (kept as {claim.iteration_id})"
         )
@@ -579,9 +579,64 @@ def _dispatch(
         detail=executed.detail,
     )
     actual = {"settings": facts.settings, "seed": facts.seed} if facts else {}
-    done = claim.model_copy(update={"attempts": [final], **actual})
+    done = claim.model_copy(update={"attempts": [*claim.attempts[:-1], final], **actual})
     _retain(project, done, tip)
     return done
+
+
+def pending_attempt(iteration_id: str, number: int) -> Attempt:
+    """The claim a dispatch commits before it calls the platform: uncertain until it is settled."""
+    return Attempt(
+        attempt_id=f"{iteration_id}-attempt-{number:03d}",
+        outcome="uncertain",
+        submissions=[],
+        seeds=[],
+        outputs=[],
+        files=[],
+        detail=_PENDING,
+    )
+
+
+def begin(
+    project: Path,
+    reviewed: DirectedReview,
+    review_doc: dict[str, object],
+    grant: Grant,
+    load: AdapterLoader,
+    claim_of: Callable[[DirectedReview], Iteration],
+    tip: str | None,
+    on_conflict: Callable[[git_ops.RecordConflictError], Iteration],
+) -> Iteration:
+    """Authorize ``reviewed`` against ``grant`` as it is now, claim the attempt, then dispatch it.
+
+    ``claim_of`` builds the iteration whose last attempt is the pending claim from the re-derived
+    review; ``tip`` is the record's tip it was read at (``None`` for a new iteration). The claim is
+    committed to that tip before the platform is called. When the branch moved meanwhile,
+    ``on_conflict`` decides what the caller returns and nothing is dispatched.
+    """
+    with prepared(
+        project, reviewed.base.commit, reviewed.request, load, unchanged=reviewed.unchanged
+    ) as prep:
+        platform = prep.candidate.platform
+        if not isinstance(platform, ExecutablePlatform):
+            raise DirectedError(
+                "DIRECTED_UNSUPPORTED",
+                f"The platform of '{prep.candidate.manifest.id}' cannot execute a directed change",
+            )
+        now = _review_of(project, grant.expected_head, reviewed.base.requested, reviewed.request, prep)
+        _authorize(grant, review_doc, now)
+        paths = PluginPaths.from_root(prep.candidate.directory)
+        try:
+            check_declarations(prep.candidate.manifest, policy_optimizer(paths.policy))
+            env = runner_environment(prep.candidate.manifest)
+        except SecretsError as exc:
+            raise DirectedError("SECRETS_MISSING", str(exc)) from exc
+        claim = claim_of(now)
+        try:
+            claimed_tip = _retain(project, claim, tip)
+        except git_ops.RecordConflictError as exc:
+            return on_conflict(exc)
+        return _dispatch(project, platform, prep, now, claim, claimed_tip, env)
 
 
 def run(
@@ -613,24 +668,9 @@ def run(
     if existing is not None:
         return _replay(project, existing, operation_id, digest)
     _check_starting_point(project, reviewed, grant)
-    with prepared(
-        project, reviewed.base.commit, reviewed.request, load, unchanged=reviewed.unchanged
-    ) as prep:
-        platform = prep.candidate.platform
-        if not isinstance(platform, ExecutablePlatform):
-            raise DirectedError(
-                "DIRECTED_UNSUPPORTED",
-                f"The platform of '{prep.candidate.manifest.id}' cannot execute a directed change",
-            )
-        now = _review_of(project, grant.expected_head, reviewed.base.requested, reviewed.request, prep)
-        _authorize(grant, review_doc, now)
-        paths = PluginPaths.from_root(prep.candidate.directory)
-        try:
-            check_declarations(prep.candidate.manifest, policy_optimizer(paths.policy))
-            env = runner_environment(prep.candidate.manifest)
-        except SecretsError as exc:
-            raise DirectedError("SECRETS_MISSING", str(exc)) from exc
-        claim = Iteration(
+
+    def claim_of(now: DirectedReview) -> Iteration:
+        return Iteration(
             operation_id=operation_id,
             iteration_id=iteration_id,
             parent=now.base,
@@ -641,23 +681,13 @@ def run(
             seed=now.seed,
             grant=grant,
             request_digest=digest,
-            attempts=[
-                Attempt(
-                    attempt_id=f"{iteration_id}-attempt-001",
-                    outcome="uncertain",
-                    submissions=[],
-                    seeds=[],
-                    outputs=[],
-                    files=[],
-                    detail=_PENDING,
-                )
-            ],
+            attempts=[pending_attempt(iteration_id, 1)],
         )
-        try:
-            tip = _retain(project, claim, None)
-        except git_ops.RecordConflictError:
-            raced = load_iteration(project, iteration_id)
-            if raced is None:
-                raise
-            return _replay(project, raced, operation_id, digest)
-        return _dispatch(project, platform, prep, now, claim, tip, env)
+
+    def lost(conflict: git_ops.RecordConflictError) -> Iteration:
+        raced = load_iteration(project, iteration_id)
+        if raced is None:
+            raise conflict
+        return _replay(project, raced, operation_id, digest)
+
+    return begin(project, reviewed, review_doc, grant, load, claim_of, None, lost)
