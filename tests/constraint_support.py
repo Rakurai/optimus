@@ -74,7 +74,7 @@ def state(
     metrics: Mapping[str, float] | None = None,
     **constraints: str,
 ) -> Edit:
-    """A proposer edit that sets the candidate's verdict."""
+    """A scripted edit that sets the candidate's verdict."""
     return write(
         "surfaces/state.yaml", state_text(score, evidence, metrics=metrics, **constraints)
     )

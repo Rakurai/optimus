@@ -1,7 +1,7 @@
 """End-to-end tests for the CLO optimization pipeline.
 
 These tests exercise the full optimization loop with real git operations,
-real CLI adapter subprocess calls, and mock agents — verifying the golden
+real CLI adapter subprocess calls, and the scripted SDK conversation, verifying the golden
 path from plugin setup through experiment commits and state derivation.
 """
 
@@ -60,7 +60,7 @@ def _reword(experiment_id: str) -> Edit:
 
 
 def _run(repo: Path, ctx: PluginContext, run_id: str) -> RunResult:
-    """``optimize`` on the scripted conversation, whose proposer rewords the prompt each time."""
+    """``optimize`` on the scripted conversation, whose edits reword the prompt each time."""
     config = RunConfig(
         plugin_ctx=ctx,
         adapter=load_adapter(ctx.manifest, ctx.policy),

@@ -40,7 +40,7 @@ The slice issue selects an increment and its acceptance criteria against the fea
 
 - `surface_constraints` in `Policy` is `SurfaceConstraints` with `allowed_ids` and `allowed_kinds`.
 - Tests use `tests/conftest.py` fixtures for manifest and policy data. End-to-end tests use `examples/invoice-extractor/` as a real plugin. Tests never make LLM calls; the conversation runs against the offline scripted gateway in `tests/scripted_run.py`, which the real Claude CLI reaches over loopback.
-- The proposer's Check stage runs inline in the iteration conversation. `clo scaffold-check` is the adapter's static plugin-scaffold check and is distinct from the per-iteration Check stage.
+- The Check stage runs inline in the single SDK iteration conversation. `clo scaffold-check` is the adapter's static plugin-scaffold check and is distinct from the per-iteration Check stage.
 - Resolve adapters through `registry.load_adapter`. Never instantiate `CLISubprocessAdapter` directly.
 - Package layering is enforced by `tests/test_layer_boundaries.py`.
 

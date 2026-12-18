@@ -1,7 +1,7 @@
 """Behavior of an interrupted run (slice: an interrupt leaves no trace).
 
-An interrupt is a ``KeyboardInterrupt`` raised from a mocked Role (during the proposal) or from the
-mocked success evaluator (after the platform evaluated the candidate), inside the real ``optimize``.
+An interrupt is a ``KeyboardInterrupt`` raised from a scripted edit (proposal turn) or from
+the after-evaluation step (after the platform evaluated the candidate), inside the real ``optimize``.
 The tests read Git and the file system directly. Expected scores come from the evaluator formula
 in ``tests/git_record_support.py``: baseline 0.55, 7 steps 0.875, 5 steps 0.925.
 """

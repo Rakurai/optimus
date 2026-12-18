@@ -21,7 +21,6 @@ MANIFEST = Manifest.model_validate(
         "id": "p",
         "name": "P",
         "runtime": {"type": "cli", "entrypoint": "python plugin/run.py"},
-        "evaluation": {"evaluator": "clo/evaluator.py"},
         "surface": [{"id": "s", "kind": "yaml_config", "path": "surfaces", "directory": True}],
     }
 )

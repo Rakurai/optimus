@@ -351,7 +351,7 @@ def get_diff_text(*, cwd: Path, baseline: str | None = None) -> str:
 
     Includes committed and uncommitted (working-tree, staged and untracked
     non-ignored) changes, so the Check stage sees the iteration's full
-    proposer-edit state regardless of whether the proposer committed.
+    edit state whether or not the model committed.
     """
     repo = _repo(cwd)
     try:

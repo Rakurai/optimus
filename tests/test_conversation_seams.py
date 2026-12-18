@@ -300,9 +300,9 @@ class TestTheTurnLimitReachesTheSdk:
 
 
 class TestAnAdapterBuiltOnlyAgainstThePublishedContractRuns:
-    """R10: nothing in the loop depends on the Role-era hooks."""
+    """R10: nothing in the loop depends on retired adapter hooks."""
 
-    def test_an_adapter_without_context_provider_role_runner_or_post_process_completes(
+    def test_an_adapter_with_only_the_published_contract_completes(
         self, tmp_path: Path
     ) -> None:
         plugin = seed_plugin(tmp_path / "p", max_iterations=1)

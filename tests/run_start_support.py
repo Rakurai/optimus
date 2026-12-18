@@ -1,7 +1,7 @@
 """Driver for the run-start and run-reading tests (slice 2 of the SDK-native loop).
 
 Everything runs through the ``clo`` commands against the seeded plugin from
-``tests/git_record_support.py``; the scripted proposer edits are played by the stub gateway of
+``tests/git_record_support.py``; the scripted edits are made through the stub gateway of
 ``tests/scripted_run.py``.
 
 Scores are derived by hand from the evaluator formula documented there.

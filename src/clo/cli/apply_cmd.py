@@ -33,7 +33,14 @@ def apply_cmd(
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Install the best experiment's surface if it strictly beats the baseline."""
+    """Install the best eligible experiment's surface.
+
+    Installs it when it strictly beats an eligible baseline.
+
+    When the baseline is ineligible, installs it whatever its score.
+
+    Otherwise reports that nothing improved and changes nothing.
+    """
     base = Path(get_plugin_dir(plugin_dir))
 
     try:

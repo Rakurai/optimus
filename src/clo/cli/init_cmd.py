@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -19,11 +20,18 @@ from clo.cli.plugin_templates import write_plugin_scripts
 
 @app.command()
 def init(
-    runtime: Annotated[str, typer.Option("--runtime", "-r", help="Runtime type")] = "cli",
+    runtime: Annotated[str, typer.Option("--runtime", "-r", help="Runtime label recorded in the manifest")] = "cli",
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Initialize clo/ directory for an existing plugin."""
+    """Initialize clo/ directory for an existing plugin.
+
+    Writes a manifest with an empty surface, a policy, a runner and an evaluator.
+
+    Keeps any file that already exists.
+
+    Declare the surface and replace the evaluator's placeholder score before you optimize.
+    """
     base = Path(get_plugin_dir(plugin_dir))
     clo_dir = base / "clo"
     clo_dir.mkdir(exist_ok=True)
@@ -37,11 +45,11 @@ def init(
     }
 
     manifest_path = clo_dir / "manifest.json"
-    if not manifest_path.exists():
+    if not os.path.lexists(manifest_path):
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
     policy_path = clo_dir / "policy.yaml"
-    if not policy_path.exists():
+    if not os.path.lexists(policy_path):
         policy_path.write_text(
             "objective:\n  primary_metric: accuracy\n  direction: maximize\n\n"
             "stop_conditions:\n  max_iterations: 20\n"

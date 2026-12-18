@@ -66,14 +66,21 @@ HaltKind = Literal[
 
 class TurnFailed(Exception):  # noqa: N818 - the name is fixed by the design
     """A turn did not end in a valid structured reply. ``subtype`` is the SDK result subtype
-    (or ``structured_output_invalid`` / ``no_result``).
+    (or ``structured_output_invalid`` / ``no_result``). A failed disconnect after a usable reply
+    carries its own message, since the reply was not missing.
 
     ``halt_kind`` is ``None`` when the reply is missing or malformed, which the iteration
     abandons; otherwise it names the ending that halts the run.
     """
 
-    def __init__(self, subtype: str, is_error: bool, halt_kind: HaltKind | None = None) -> None:
-        super().__init__(f"turn ended without a structured reply: {subtype}")
+    def __init__(
+        self,
+        subtype: str,
+        is_error: bool,
+        halt_kind: HaltKind | None = None,
+        message: str | None = None,
+    ) -> None:
+        super().__init__(message or f"turn ended without a structured reply: {subtype}")
         self.subtype = subtype
         self.is_error = is_error
         self.halt_kind = halt_kind
@@ -275,6 +282,12 @@ async def open_conversation(
                         "the CLI did not disconnect cleanly (%s); killed it", type(exc).__name__
                     )
                     if not in_flight:
-                        raise TurnFailed("sdk_disconnect_failed", True, "unclassified") from None
+                        raise TurnFailed(
+                            "sdk_disconnect_failed",
+                            True,
+                            "unclassified",
+                            "the SDK failed to disconnect after a usable reply; "
+                            "the reply is not recorded",
+                        ) from None
         finally:
             shutil.rmtree(scratch, ignore_errors=True)

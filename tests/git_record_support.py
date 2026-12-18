@@ -87,7 +87,6 @@ MANIFEST = {
     "id": "record-plugin",
     "name": "Record Plugin",
     "runtime": {"type": "cli", "entrypoint": "python plugin/run.py"},
-    "evaluation": {"evaluator": "clo/evaluator.py"},
     "surface": [{"id": "surfaces", "kind": "yaml_config", "path": SURFACE_DIR, "directory": True}],
 }
 
@@ -189,7 +188,7 @@ def delete(rel: str) -> Edit:
 
 
 def interrupt(_wt: Path) -> None:
-    """Stand in for the engineer pressing Ctrl-C while a Role or the evaluation is running."""
+    """Stand in for the engineer pressing Ctrl-C while a conversation turn or the evaluation is running."""
     raise KeyboardInterrupt
 
 
@@ -202,7 +201,7 @@ def both(*edits: Edit) -> Edit:
 
 
 Script = dict[str, list[Edit]]
-"""Edits per experiment id. The proposer applies the i-th edit on its i-th call within that
+"""Edits per experiment id. The scripted conversation applies the i-th edit on its i-th turn within that
 experiment and repeats the last edit when the Check stage sends it back for more attempts."""
 
 

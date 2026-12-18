@@ -77,7 +77,10 @@ def show(
 
     lines = [f"Experiment: {record.experiment_id}", f"Outcome: {record.outcome}"]
     if record.outcome == "abandoned":
-        lines += [f"Stage: {record.abandon_stage}", f"Reason: {record.abandon_reason}"]
+        lines += [
+            f"Stage: {record.abandon_stage or 'not recorded'}",
+            f"Reason: {record.abandon_reason}",
+        ]
     elif record.hypothesis:
         lines.append(f"Hypothesis: {record.hypothesis}")
     lines.append(f"Measured parent: {measured_parent_text(record, short=False)}")
