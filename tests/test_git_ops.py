@@ -103,6 +103,27 @@ class TestCommitExperiment:
         assert "Hypothesis:" in message
         assert "Preserve table row order" in message
 
+    def test_section_like_narrative_lines_round_trip_exactly(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        hypothesis = "Result:\nkeep rows ordered\n\nLesson:\n\\Lesson:\nHypothesis:  \nend"
+        lesson = "Lesson:\nfirst\n\n\\Result:\nlast line"
+        commit_experiment(
+            run_id="run-1",
+            experiment_id="exp-001",
+            hypothesis=hypothesis,
+            primary_metric="field_f1",
+            primary_before=0.5,
+            primary_after=0.6,
+            metrics_before={"field_f1": 0.5},
+            metrics_after={"field_f1": 0.6},
+            lesson=lesson,
+            branch=BRANCH,
+            cwd=git_repo,
+        )
+        (record,) = get_experiment_log(BRANCH, cwd=git_repo)
+        assert record.hypothesis == hypothesis
+        assert record.lesson == lesson
+
     def test_unscored_experiment_records_na_after(self, git_repo: Path) -> None:
         create_branch(BRANCH, cwd=git_repo)
         commit_experiment(

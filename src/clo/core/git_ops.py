@@ -16,6 +16,7 @@ import git
 from clo.core.experiment_history import (
     RawCommit,
     derive_experiment_log,
+    escape_narrative,
 )
 from clo.core.metrics_envelope import write as write_metrics_envelope
 from clo.models.experiment import ExperimentRecord
@@ -40,7 +41,6 @@ __all__ = [
     "dirty_surface_paths",
     "experiment_branch_name",
     "generate_run_id",
-    "get_branch_tip",
     "get_comparison_diff",
     "get_diff_stat",
     "get_diff_text",
@@ -395,15 +395,6 @@ def _sha(repo: git.Repo, rev: str) -> str:
     return str(repo.git.rev_parse("--verify", rev)).strip()
 
 
-def get_branch_tip(branch: str, *, cwd: Path) -> str:
-    """Return the commit sha ``branch`` points at."""
-    repo = _repo(cwd)
-    try:
-        return _sha(repo, f"refs/heads/{branch}^{{commit}}")
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-
-
 def _commit_on_branch(*, message: str, branch: str, tree: str | None, cwd: Path) -> str:
     """Commit ``tree`` (default: the tip's own tree) on top of ``branch``'s tip.
 
@@ -537,11 +528,11 @@ def commit_experiment(
 
     body_parts = []
     if hypothesis.strip():
-        body_parts.append(f"Hypothesis:\n{hypothesis}")
+        body_parts.append(f"Hypothesis:\n{escape_narrative(hypothesis)}")
     if result_lines:
         body_parts.append("Result:\n" + "\n".join(result_lines))
     if lesson:
-        body_parts.append(f"Lesson:\n{lesson}")
+        body_parts.append(f"Lesson:\n{escape_narrative(lesson)}")
 
     trailer_lines = [
         f"CLO-Run: {run_id}",

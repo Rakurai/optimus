@@ -18,6 +18,7 @@ class RawCommit:
 
 _TRAILER_RE = re.compile(r"^(CLO-[\w-]+):\s*(.+)$")
 _SECTION_RE = re.compile(r"^(Hypothesis|Result|Lesson):\s*$")
+_ESCAPED_RE = re.compile(r"^(\\+)((?:Hypothesis|Result|Lesson):\s*)$")
 _SECTION_ORDER = ("Hypothesis", "Result", "Lesson")
 
 _CONSTRAINT_STATUSES: frozenset[str] = frozenset({"passed", "failed", "unverified"})
@@ -29,6 +30,18 @@ class _Message:
     narrative: list[str]
     trailers: list[str]
     after: str
+
+
+def escape_narrative(text: str) -> str:
+    """Prefix each line that reads as a section header, or as an escaped one, with a backslash.
+
+    Other text is unchanged. ``_sections`` removes one backslash from such a line, so any
+    hypothesis or lesson reads back exactly as written.
+    """
+    return "\n".join(
+        "\\" + line if _SECTION_RE.match(line) or _ESCAPED_RE.match(line) else line
+        for line in text.split("\n")
+    )
 
 
 def _split(message: str) -> _Message:
@@ -85,7 +98,8 @@ def _sections(narrative: list[str]) -> dict[str, str]:
             current = match.group(1)
             sections[current] = []
         elif current is not None:
-            sections[current].append(line)
+            escaped = _ESCAPED_RE.match(line)
+            sections[current].append(line[1:] if escaped else line)
     return {name: "\n".join(lines).strip() for name, lines in sections.items()}
 
 

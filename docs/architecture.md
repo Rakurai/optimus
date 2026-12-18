@@ -326,10 +326,10 @@ gitGraph
     commit id: "main"
     branch clo/experiments/run-20260511-143022
     commit id: "baseline (policy snapshot)"
-    commit id: "exp-001: field_f1 0.780→0.812 success"
-    commit id: "exp-002: field_f1 0.812→0.846 success ★ best"
+    commit id: "exp-001: field_f1 0.780→0.812 measured"
+    commit id: "exp-002: field_f1 0.812→0.846 measured ★ best"
     commit id: "exp-003: abandoned (check_burnout)"
-    commit id: "exp-004: field_f1 0.846→0.839 success"
+    commit id: "exp-004: field_f1 0.846→0.839 measured"
 ```
 
 `clo apply` does not merge the branch. It installs exp-002's surface into the engineer's working tree, for the engineer to review and commit.
