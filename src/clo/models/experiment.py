@@ -98,11 +98,19 @@ class RunStatus(StrEnum):
 
 
 class CompletionReason(StrEnum):
-    """Why a run ended: a stop condition fired, or the chain halted."""
+    """Why a run ended: a stop condition fired, the chain halted, or it stopped before iterating.
+
+    The last three accompany ``aborted`` at exit 0: ``baseline_unusable`` (no usable primary score,
+    nothing recorded), ``run_not_continuable`` (the run branch has no usable baseline record) and
+    ``missing_inputs`` (a required platform value is unset).
+    """
 
     converged = "converged"
     budget_exhausted = "budget_exhausted"
     halted = "halted"
+    baseline_unusable = "baseline_unusable"
+    run_not_continuable = "run_not_continuable"
+    missing_inputs = "missing_inputs"
 
 
 class RunState(BaseModel):
