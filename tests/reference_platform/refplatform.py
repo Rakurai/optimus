@@ -32,7 +32,10 @@ Every execution journals into the output leaf it claimed, in ``.reference-journa
 intent (the attempt identity), and the job reference only once the platform has acknowledged the
 job. The platform keeps each job's result in its own store beside the ledger. ``recover`` reports a
 journaled job from that store without a candidate checkout and never submits; each lookup it makes
-is a ``lookup`` ledger entry. ``REFERENCE_FAULT`` also selects a recovery fault, only for ``recover``:
+is a ``lookup`` ledger entry. A lookup refuses a stored job that is not the one acknowledged to the
+attempt and writes each file once: bytes identical to what the leaf holds are reused and different
+bytes are refused, so overlapping or interrupted recoveries never replace retained evidence.
+``REFERENCE_FAULT`` also selects a recovery fault, only for ``recover``:
 
 =====================  ====================================================================
 ``lookup_unreachable`` the platform cannot be reached for the lookup (raises)
@@ -133,6 +136,44 @@ def _jobs_dir() -> Path:
 
 def _journal(leaf: Path, entry: dict[str, object]) -> None:
     (leaf / JOURNAL).write_text(json.dumps(entry, sort_keys=True) + "\n")
+
+
+def _stored_job(job: object, token: str | None) -> dict[str, Any]:
+    """The platform's record of ``job``, only when it is the job ``token`` was acknowledged.
+
+    Every file name it holds must be a bare name other than the journal, so materializing it
+    cannot reach outside the attempt's leaf or replace the journal.
+    """
+    try:
+        record: dict[str, Any] = json.loads((_jobs_dir() / f"{job}.json").read_text())
+    except (OSError, ValueError):
+        raise PlatformFailure("the platform has no readable record of the journaled job") from None
+    if record.get("job") != job or record.get("token") != token:
+        raise PlatformFailure("the stored job belongs to another attempt")
+    if any(Path(name).name != name or name == JOURNAL for name in record["files"]):
+        raise PlatformFailure("the stored job names output outside the attempt's leaf")
+    return record
+
+
+def _write_once(leaf: Path, name: str, data: bytes) -> None:
+    """Put ``data`` in ``leaf/name`` unless the file exists; identical bytes already there are reused.
+
+    The file appears whole or not at all (a hard link of a finished temporary file), so
+    overlapping recoveries never see or replace each other's half-written bytes. Different bytes
+    already there are evidence and are refused, never overwritten.
+    """
+    descriptor, temporary = tempfile.mkstemp(dir=leaf, prefix=".incoming-")
+    try:
+        with os.fdopen(descriptor, "wb") as fh:
+            fh.write(data)
+        try:
+            os.link(temporary, leaf / name)
+        except FileExistsError:
+            target = leaf / name
+            if target.is_symlink() or not target.is_file() or target.read_bytes() != data:
+                raise PlatformFailure(f"'{name}' already holds different content") from None
+    finally:
+        os.unlink(temporary)
 
 
 def _retained(project: Path, candidate_dir: Path, identities: list[str]) -> bool:
@@ -454,13 +495,13 @@ class ReferenceAdapter:
         )
         if fault == "lookup_unreachable":
             raise PlatformFailure("the render pool is unreachable")
-        record = json.loads((_jobs_dir() / f"{job}.json").read_text())
+        record = _stored_job(job, config.attempt_id)
         failing = fault == "lookup_failed" or record["state"] == "failed"
         for name, hexed in record["files"].items():
             data = bytes.fromhex(hexed)
             if failing and name.startswith("out") and record["state"] != "failed":
                 data = b"partial " + data[:12]
-            (leaf / name).write_bytes(data)
+            _write_once(leaf, name, data)
         slots = [
             OutputSlot(
                 slot=f"replica-{replica}",
