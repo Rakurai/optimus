@@ -18,6 +18,7 @@ Subclass `BasePlatformAdapter`. It leaves `scaffold_check`, `run`, `has_comparab
 - `run(plugin_dir, manifest, config)` executes the plugin in `plugin_dir`, which is the execution checkout, not the original project. It claims `config.output_dir` and captures `stdout` and `stderr` (`""` for none, `None` when the platform cannot expose them).
 - `has_comparable_output(output)` decides whether `evaluate` can score the run. `False` starts a repair turn with `describe_runner_output(output)` as the released failure description.
 - `evaluate(output, plugin_dir, manifest, config)` scores the run. `config` is the context of the execution that produced `output`.
+- `bootstrap(project_name)` is optional, offered by implementing it (the `BootstrapPlatform` protocol). `clo start` calls it on an empty project and commits the returned `Manifest`, so return it in memory and write nothing: no file and no platform state. The manifest must declare this platform in `platform`, validate, and pass the declaration checks. An adapter without the hook is valid and `clo start` on its platform is refused. A raise is reported as `BOOTSTRAP_FAILED` without its text.
 
 A complete synthetic adapter, loaded as `"platform": "render_platform:RenderAdapter"`. Each execution writes one small text file standing in for media, so the example runs offline:
 

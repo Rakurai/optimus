@@ -36,6 +36,7 @@ __all__ = [
     "commit_abandoned",
     "commit_experiment",
     "create_worktree",
+    "delete_branch",
     "generate_run_id",
     "get_card",
     "get_commit_diff",
@@ -44,13 +45,18 @@ __all__ = [
     "get_experiment_log",
     "get_goal_history",
     "get_recent_cards",
+    "is_ancestor",
+    "latest_output_card",
     "read_blob",
+    "refuse_any_checkout",
     "refuse_dirty_checkout",
     "refuse_other_checkout",
     "registered_worktrees",
     "remove_worktree",
+    "repo_root",
     "resolve_commit",
     "snapshot_surface",
+    "tree_of",
     "worktree_context",
 ]
 
@@ -316,6 +322,17 @@ def refuse_dirty_checkout(branch: str, *, cwd: Path) -> None:
         raise DirtyCheckoutError(branch, status)
 
 
+def _checkouts(repo: git.Repo, branch: str) -> list[str]:
+    """The worktrees that have ``branch`` checked out."""
+    listing = str(repo.git.worktree("list", "--porcelain"))
+    found = []
+    for block in listing.split("\n\n"):
+        fields = dict(line.partition(" ")[::2] for line in block.splitlines())
+        if fields.get("branch") == f"refs/heads/{branch}":
+            found.append(fields.get("worktree", ""))
+    return found
+
+
 def refuse_other_checkout(branch: str, *, cwd: Path) -> None:
     """Raise :class:`BranchInUseError` when ``branch`` is checked out in a worktree other than ``cwd``'s.
 
@@ -323,12 +340,54 @@ def refuse_other_checkout(branch: str, *, cwd: Path) -> None:
     """
     repo = _repo(cwd)
     here = Path(repo.working_tree_dir or cwd).resolve()
-    listing = str(repo.git.worktree("list", "--porcelain"))
-    for block in listing.split("\n\n"):
-        fields = dict(line.partition(" ")[::2] for line in block.splitlines())
-        path = fields.get("worktree", "")
-        if fields.get("branch") == f"refs/heads/{branch}" and Path(path).resolve() != here:
+    for path in _checkouts(repo, branch):
+        if Path(path).resolve() != here:
             raise BranchInUseError(branch, path)
+
+
+def refuse_any_checkout(branch: str, *, cwd: Path) -> None:
+    """Raise :class:`BranchInUseError` when ``branch`` is checked out in any worktree."""
+    for path in _checkouts(_repo(cwd), branch):
+        raise BranchInUseError(branch, path)
+
+
+def repo_root(cwd: Path) -> Path:
+    """The working tree directory of the repository that holds ``cwd``."""
+    return Path(_repo(cwd).working_tree_dir or cwd)
+
+
+def tree_of(rev: str, *, cwd: Path) -> str:
+    """The tree sha of commit ``rev``."""
+    return _sha(_repo(cwd), f"{rev}^{{tree}}")
+
+
+def is_ancestor(ancestor: str, descendant: str, *, cwd: Path) -> bool:
+    """Whether commit ``ancestor`` is ``descendant`` or reachable from it."""
+    try:
+        _repo(cwd).git.merge_base("--is-ancestor", ancestor, descendant)
+    except git.GitCommandError:
+        return False
+    return True
+
+
+def latest_output_card(branch: str, base: str, *, cwd: Path) -> tuple[ExperimentRecord, str] | None:
+    """The newest result card with output among the commits ``branch`` adds to ``base``, with its tree.
+
+    An abandoned try is a marker, not a result, and is skipped.
+    """
+    for commit in _repo(cwd).iter_commits(f"{base}..{branch}"):
+        card = parse_commit_message(str(commit.message), sha=commit.hexsha)
+        if card is not None and card.outcome != "abandoned" and card.output_subpath:
+            return card, commit.tree.hexsha
+    return None
+
+
+def delete_branch(branch: str, tip: str, *, cwd: Path) -> None:
+    """Delete ``branch`` only while it still points at ``tip``."""
+    try:
+        _repo(cwd).git.update_ref("-d", f"refs/heads/{branch}", tip)
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
 
 
 def _commit_on_branch(
@@ -386,6 +445,7 @@ def commit_experiment(
     output_subpath: str = "",
     instruction: str | None = None,
     goal: str | None = None,
+    subject: str | None = None,
     branch: str,
     tip: str,
     tree: str,
@@ -394,16 +454,17 @@ def commit_experiment(
     """Record one try on ``branch`` and return the new commit sha.
 
     A try with ``instruction`` is a change (``clo-change:``); one without is an experiment try
-    (``clo-exp:``) and carries ``goal``. A try with no ``primary_after`` is recorded ``unscored``.
-    ``tree`` is the surface tree captured before the render. Narrative sections are written only
+    (``clo-exp:``) and carries ``goal``. An explicit ``subject`` replaces the generated
+    one. A try with no ``primary_after`` is recorded ``unscored``. ``tree`` is the surface tree captured before the render. Narrative sections are written only
     when supplied.
     """
-    if instruction is not None:
-        first_line = instruction.strip().splitlines()[0] if instruction.strip() else ""
-        subject = f"clo-change: {first_line[:60]}"
-    else:
-        first_line = hypothesis.splitlines()[0] if hypothesis.strip() else ""
-        subject = f"clo-exp: {first_line[:60]}"
+    if subject is None:
+        if instruction is not None:
+            first_line = instruction.strip().splitlines()[0] if instruction.strip() else ""
+            subject = f"clo-change: {first_line[:60]}"
+        else:
+            first_line = hypothesis.splitlines()[0] if hypothesis.strip() else ""
+            subject = f"clo-exp: {first_line[:60]}"
 
     result_lines = [f"{key}: {value}" for key, value in (metrics_after or {}).items()]
 

@@ -4,7 +4,7 @@
 
 ## How it works
 
-`clo optimize --branch NAME` adds commits to an existing local branch. Each commit is one **try**. With `--instruction` the command makes one change. Without it, it runs an experiment: tries chained tip to tip until a stop condition in the policy is met. `clo` never creates a branch; you review the branch and integrate it with Git. Each try is one conversation with a model, which edits a candidate copy of the plugin (an isolated git worktree at the branch tip) with file tools:
+`clo optimize --branch NAME` adds commits to an existing local branch. Each commit is one **try**. With `--instruction` the command makes one change. Without it, it runs an experiment: tries chained tip to tip until a stop condition in the policy is met. `clo` never switches a branch; you review the branch and integrate it with `clo integrate` or with Git. Each try is one conversation with a model, which edits a candidate copy of the plugin (an isolated git worktree at the branch tip) with file tools:
 
 1. **Propose** — the model reads the plugin's surface and the latest recorded tries on the branch, edits the candidate, and replies with a hypothesis. In an experiment it can instead reply that no further change is worth trying.
 2. **Check** — `clo` checks the candidate's diff: first the framework's own checks (surface compliance, syntax), then the adapter's `check`. Objections go back to the model for another attempt, within a bounded retry budget. In an experiment a candidate with no edits is also an objection. With an instruction it is not: an instruction can ask for no edit, and the try is a re-run that commits an unchanged tree with new output.
@@ -126,7 +126,13 @@ clo history --branch try/prompt   # every try and abandoned marker on the branch
 clo show <sha>                    # one try's facts and its diff
 ```
 
-Review the branch with Git and integrate what you want to keep.
+Review the branch with Git. To keep it, squash it into another branch as one commit and delete it:
+
+```bash
+clo integrate --branch try/prompt --into main --message "Shorten the system prompt"
+```
+
+The new commit has the target's tip as its only parent and the branch tip's tree, and carries the metrics, evidence and output directory of the branch's latest result, so `clo history --branch main` lists it. The command refuses a branch whose tip is not the tree its latest result was rendered from (`NOT_RENDERED`). A new project starts with `clo start --platform NAME --project TEXT` in an empty directory, when the platform offers a bootstrap.
 
 ## Reading results
 
@@ -196,6 +202,8 @@ An experiment continues where its history left off. The same branch, policy and 
 | `clo scaffold-check` | Plugin-scaffold check: manifest, surface, runner, evaluator, secrets. Loads the adapter and calls its scaffold check, which may probe its platform. Exits 1 when invalid |
 | `clo evaluate` | Run the plugin and score it once. Needs no optimizer credential or experiment commit. Exits nonzero on a failed runner or evaluator |
 | `clo optimize` | Add commits to the branch named by `--branch`: one change with `--instruction`, otherwise an experiment. Refuses a missing branch (`BRANCH_NOT_FOUND`), a checked-out branch with uncommitted changes (`DIRTY_CHECKOUT`), a branch checked out in another worktree (`BRANCH_IN_USE`) and a second concurrent run (`RUN_IN_PROGRESS`). `--file DEST=SOURCE` (repeatable) supplies files; `clo/policy.yaml` supplied this way is the policy for the run |
+| `clo start` | Create the Git repository of an empty directory with one setup commit on `main` holding only the manifest the `--platform` supplies for `--project`. Refuses an existing `.git` or `clo`, and a platform that offers no bootstrap (`START_REFUSED`) |
+| `clo integrate` | Squash `--branch` into `--into` as one `clo-integrate:` commit with `--message`, then delete the branch. Refuses a blank message (`MESSAGE_REQUIRED`), a missing branch (`BRANCH_NOT_FOUND`), a branch that adds nothing (`NOTHING_TO_INTEGRATE`), a moved target (`TARGET_MOVED`), a dirty or in-use checkout (`DIRTY_CHECKOUT`, `BRANCH_IN_USE`) and a result that was never rendered (`NOT_RENDERED`) |
 | `clo history` | List the tries on `--branch` |
 | `clo show` | Full details and diff for the try at a commit SHA |
 

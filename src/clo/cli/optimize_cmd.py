@@ -24,7 +24,8 @@ from clo.core.git_ops import (
     branch_exists,
 )
 from clo.core.plugin_context import PluginContext, PluginError
-from clo.core.run_loop import InfrastructureHalt, RunConfig, RunInProgressError, optimize
+from clo.core.project_lock import RunInProgressError
+from clo.core.run_loop import InfrastructureHalt, RunConfig, optimize
 from clo.core.secrets import DeclarationError
 from clo.models.experiment import CompletionReason
 

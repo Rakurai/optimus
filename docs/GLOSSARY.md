@@ -4,7 +4,7 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 ## Named-branch runs
 
-**Branch.** An existing local branch the operator names with `--branch`. Optimus adds commits to it and never creates, deletes or switches one.
+**Branch.** An existing local branch the operator names with `--branch`. Optimus adds commits to it and never switches one. Only `clo start` creates a branch, and only `clo integrate` deletes one.
 
 **Try.** One pass through build, check, render, repair, evaluate and commit, in one experimenter conversation on a worktree at the branch tip. A try ends in a commit (measured, unscored or abandoned) or in nothing.
 
@@ -15,6 +15,10 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 **Goal.** What an experiment optimizes: the policy and every file supplied with `--file`. `CLO-Goal` is a short hash over their bytes.
 
 **Card.** The recorded try on the branch: one commit with its trailers. The conversation sees the latest 10 cards, whatever made them.
+
+**Integrate.** `clo integrate` squashes an approved branch into a target as one `clo-integrate:` commit, then deletes the branch. The commit has the target's tip as its only parent and the branch tip's tree, and carries the record of the branch's latest result card with output, so it reads as a card. The operator's message is its `Hypothesis:`.
+
+**Start.** `clo start` creates the repository of an empty project with one setup commit on `main` that holds only the platform's manifest. The setup commit is not a card.
 
 ## The iteration
 

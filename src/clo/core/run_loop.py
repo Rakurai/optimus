@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import hashlib
 import re
 import shutil
 import time
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -44,6 +42,7 @@ from clo.core.iteration import (
 )
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
+from clo.core.project_lock import project_lock
 from clo.core.secrets import SecretsError, check_declarations, resolve_environments
 from clo.core.stop_check import check_stop, target_reached
 from clo.models.experiment import (
@@ -55,16 +54,6 @@ from clo.models.policy import Policy
 
 CARD_COUNT = 10
 """Recorded cards on the branch the builder is shown."""
-
-
-class RunInProgressError(Exception):
-    """Another run holds this project's lock."""
-
-    code = "RUN_IN_PROGRESS"
-
-    @property
-    def message(self) -> str:
-        return str(self)
 
 
 class ConversationHalt(BaseModel):
@@ -160,22 +149,9 @@ class RunConfig:
     json_output: bool = False
 
 
-@contextmanager
-def _project_lock(root: Path) -> Iterator[None]:
-    """Hold the project's run lock; the OS drops it when the process dies."""
-    lock_dir = root / ".clo-worktrees"
-    lock_dir.mkdir(exist_ok=True)
-    with (lock_dir / "run.lock").open("w") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RunInProgressError("Another clo run holds this project's lock.") from None
-        yield
-
-
 def optimize(config: RunConfig) -> RunResult:
     root = config.plugin_ctx.paths.root
-    with _project_lock(root):
+    with project_lock(root):
         refuse_other_checkout(config.branch, cwd=root)
         refuse_dirty_checkout(config.branch, cwd=root)
         run_id = generate_run_id()
