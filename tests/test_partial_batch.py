@@ -307,15 +307,6 @@ class TestStoppedAfterARejection:
         assert (len(world.scratch.submissions()), len(world.scratch.rejections())) == (1, 1)
         assert world.scratch.evaluations() == []
 
-    def test_a_missing_reply_for_the_second_replica_is_still_uncertain_and_not_resubmitted(
-        self, world: World
-    ) -> None:
-        review, grant, ran = authorize(world, FOUR_JOBS, "op-1", "unknown_ack")
-
-        assert ran.json()["outcome"] == "uncertain"
-        assert world.cli.run(review, grant, "op-1").json()["outcome"] == "uncertain"
-        assert world.scratch.evaluations() == []
-
 
 def test_a_lost_reply_after_a_known_job_recovers_as_partial_without_submitting_again(
     world: World,

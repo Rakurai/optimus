@@ -289,11 +289,11 @@ def _unknown_instead_of_a_rejection() -> RunnerOutput:
     return stopped(receipts=[receipt(0, "job-1"), receipt(1, None, "unknown")])
 
 
-def _rejection_with_a_job_reference() -> RunnerOutput:
+def _job_reference_on_the_rejected_replica() -> RunnerOutput:
     return stopped(receipts=[receipt(0, "job-1"), receipt(1, "job-2", "rejected")])
 
 
-def _accepted_without_an_identity() -> RunnerOutput:
+def _first_job_accepted_without_an_identity() -> RunnerOutput:
     return stopped(receipts=[receipt(0, None), receipt(1, None, "rejected")])
 
 
@@ -305,15 +305,29 @@ def _output_for_the_rejected_replica() -> RunnerOutput:
     return stopped(slots=[made(0), made(1), lost(2, STOPPED), lost(3, STOPPED)])
 
 
+def _output_for_a_never_submitted_replica() -> RunnerOutput:
+    return stopped(slots=[made(0), lost(1, REFUSED), made(2), lost(3, STOPPED)])
+
+
+def _accepted_job_with_an_unexplained_gap() -> RunnerOutput:
+    return stopped(slots=[lost(0, None), lost(1, REFUSED), lost(2, STOPPED), lost(3, STOPPED)])
+
+
 @pytest.mark.parametrize(
     ("build", "jobs"),
     [
         pytest.param(_unknown_instead_of_a_rejection, 4, id="unknown_acknowledgement"),
-        pytest.param(_rejection_with_a_job_reference, 4, id="rejection_with_a_job"),
-        pytest.param(_accepted_without_an_identity, 4, id="accepted_without_identity"),
+        pytest.param(_job_reference_on_the_rejected_replica, 4, id="rejection_with_a_job"),
+        pytest.param(_first_job_accepted_without_an_identity, 4, id="accepted_without_identity"),
         pytest.param(stopped, 1, id="work_beyond_the_authorized_submissions"),
         pytest.param(_accepted_job_with_no_output_slot, 4, id="job_without_terminal_evidence"),
         pytest.param(_output_for_the_rejected_replica, 4, id="output_from_a_rejected_replica"),
+        pytest.param(
+            _output_for_a_never_submitted_replica, 4, id="output_from_a_never_submitted_replica"
+        ),
+        pytest.param(
+            _accepted_job_with_an_unexplained_gap, 4, id="accepted_job_with_an_unexplained_gap"
+        ),
     ],
 )
 def test_a_failure_without_the_evidence_of_a_known_rejection_stays_uncertain(
