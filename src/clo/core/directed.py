@@ -194,8 +194,10 @@ def prepared(
                     "STRUCTURAL_UNSUPPORTED",
                     f"The platform of '{manifest.id}' declares no structural paths",
                 )
-            structural_paths = _PATHS.validate_python(
-                platform_call(PlatformFailure, "structural path declaration", platform.structural_paths)
+            structural_paths = platform_call(
+                PlatformFailure,
+                "structural path declaration",
+                lambda: _PATHS.validate_python(platform.structural_paths()),
             )
         refusals = (
             []

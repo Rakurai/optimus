@@ -426,6 +426,8 @@ class ReferenceAdapter:
 
     def structural_paths(self) -> list[str]:
         """The files a structural operation may also write: input bindings and their declarations."""
+        if _fault() == "malformed_structural_paths":
+            return [1]  # type: ignore[list-item]
         return [BINDINGS, DECLARATIONS]
 
     def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:

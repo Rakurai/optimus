@@ -102,6 +102,15 @@ class TestReview:
         world.cli.review(REQUEST, base=head, structural=True).refusal()
         assert world.jobs() == 0
 
+    def test_reports_a_malformed_declaration_as_a_platform_failure(self, world: World) -> None:
+        done = world.cli.review(STRUCT, structural=True, fault="malformed_structural_paths")
+
+        error = done.refusal()
+        assert "Traceback" not in done.stderr
+        assert error["code"] == "PLATFORM_FAILED"
+        assert "structural path declaration" in str(error["message"])
+        assert world.jobs() == 0
+
     def test_shows_an_unresolved_input_and_cannot_be_run(self, world: World) -> None:
         review = world.cli.review(
             {"bind": {"source": "inputs/absent.txt"}}, structural=True
