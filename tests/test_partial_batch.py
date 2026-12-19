@@ -202,6 +202,20 @@ class TestDirectedPartialBatch:
         assert "PARTIAL" in shown.stdout
         assert RUNTIME_REASON in shown.stdout
 
+    def test_the_text_report_keeps_a_lost_file_apart_from_a_slot_that_failed_at_execution(
+        self, world: World
+    ) -> None:
+        document = authorize(world, TWO_JOBS, "op-1", "runtime_failure")[2].json()
+        [kept] = [o["file"] for o in document["attempts"][0]["outputs"] if o["file"]]
+        (world.root / kept).unlink()
+
+        shown = world.cli("direct", "show", "--iteration", document["iteration_id"])
+
+        lines = shown.stdout.splitlines()
+        assert f"  replica-0: {kept} (file lost or changed locally since)" in lines
+        assert f"  replica-1: (no file) failed at execution: {RUNTIME_REASON}" in lines
+        assert world.scratch.evaluations() == []
+
     def test_it_is_not_a_known_failure_to_retry_and_nothing_is_resubmitted(
         self, world: World
     ) -> None:
