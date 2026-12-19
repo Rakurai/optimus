@@ -10,7 +10,7 @@ Files the work needs, such as a goal description or a policy, are supplied with 
 
 ## Behavior
 
-- A change commits one child of the branch tip and nothing else. On a branch that is not checked out, only the ref moves. A clean checked-out branch follows the commit. A checked-out branch with uncommitted work is refused (`DIRTY_CHECKOUT`).
+- A change commits one child of the branch tip and nothing else. On a branch that is not checked out, only the ref moves. A clean checked-out branch follows the commit. A checked-out branch with uncommitted work is refused (`DIRTY_CHECKOUT`), as is a branch checked out in another worktree (`BRANCH_IN_USE`).
 - A change that cannot produce output ends with exit 1 `change_abandoned`: no commit and no output directory left.
 - An experiment chains tries from the tip, makes no baseline commit and ignores earlier experiments' cards when it counts its own. Its history is the unbroken run of tries with the same goal at the tip, so a re-run continues the count after a restart. A failed try is an empty marker commit holding the idea, reason and stage.
 - Output that exists is committed. A try whose evaluation has no usable score commits as unscored with its edit and output. A failed lesson turn commits with no lesson. If the evaluator is broken, an experiment commits that try and halts (exit 2); a change commits and reports the scoring error with exit 0.

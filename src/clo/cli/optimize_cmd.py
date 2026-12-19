@@ -17,7 +17,12 @@ from clo.cli.app import (
     output_result,
 )
 from clo.core.endpoint import EndpointError
-from clo.core.git_ops import DirtyCheckoutError, branch_exists
+from clo.core.git_ops import (
+    BranchInUseError,
+    BranchMovedError,
+    DirtyCheckoutError,
+    branch_exists,
+)
 from clo.core.plugin_context import PluginContext, PluginError
 from clo.core.run_loop import InfrastructureHalt, RunConfig, RunInProgressError, optimize
 from clo.core.secrets import DeclarationError
@@ -120,7 +125,14 @@ def optimize_cmd(
     except DeclarationError as e:
         output_error(e.code, e.message, output, {"problems": e.problems})
         return
-    except (EndpointError, OutputClaimError, DirtyCheckoutError, RunInProgressError) as e:
+    except (
+        EndpointError,
+        OutputClaimError,
+        DirtyCheckoutError,
+        BranchInUseError,
+        BranchMovedError,
+        RunInProgressError,
+    ) as e:
         output_error(e.code, e.message, output)
         return
     except KeyboardInterrupt:

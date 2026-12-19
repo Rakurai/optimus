@@ -107,7 +107,7 @@ clo evaluate          # run the plugin and score it once
 
 ### 4. Optimize
 
-Commit your plugin first, in its own Git repository, and name the branch to work on. A run reads the manifest and policy from the branch tip. It refuses with `DIRTY_CHECKOUT` when that branch is checked out here with uncommitted changes.
+Commit your plugin first, in its own Git repository, and name the branch to work on. A run reads the manifest and policy from the branch tip. It refuses with `DIRTY_CHECKOUT` when that branch is checked out here with uncommitted changes, and with `BRANCH_IN_USE` when it is checked out in another worktree. If the branch moves or the operator edits an overlapping file while a try runs, the try's commit cannot reach it: the command exits 1 with `BRANCH_MOVED`, names the created commit and keeps the output, so you can merge that commit.
 
 ```bash
 export ANTHROPIC_API_KEY=...   # or the variable named by optimizer.api_key_env
@@ -176,16 +176,16 @@ The log holds identifiers, outcome and timing only, never prompt, response or fi
 ### Ending a run from the conversation
 
 - **`agent_stop`.** When the model replies that no further change is worth trying, an experiment ends cleanly with stop reason `agent_stop` and records nothing for that try. A change that ends this way exits 1 with `change_abandoned` and no commit.
-- **A turn that ends badly.** A turn that has no valid reply ends in one of two ways. A **halt** stops the run with exit code 2 and error code `conversation_halt`. The JSON error's `details.halt_kind` and the text message name the kind: `api_error` (the model call failed after the CLI's own retries), `authentication_failed`, `deadline_exceeded` (the turn outlived `turn_deadline_seconds`), `interrupted_stream` (the response stream was cut) or `unclassified` (an ending that is not understood, including a failed SDK disconnect after a good reply). A halt commits nothing for that try and does not use a `max_abandoned_iterations` slot.
+- **A turn that ends badly.** A turn that has no valid reply ends in one of two ways. A **halt** stops the run with exit code 2 and error code `conversation_halt`. The JSON error's `details.halt_kind` and the text message name the kind: `api_error` (the model call failed after the CLI's own retries), `authentication_failed`, `deadline_exceeded` (the turn outlived `turn_deadline_seconds`), `interrupted_stream` (the response stream was cut) or `unclassified` (an ending that is not understood, including a failed SDK disconnect after a good reply). A halt before the try has usable output commits nothing. A halt or failed disconnect after output exists commits the try first, then stops the run. A halt does not use a `max_abandoned_iterations` slot.
 - **Abandoned tries.** In an experiment an **abandon** records a marker commit and uses a slot. The reason says what happened and the stage says where. `proposal_malformed` (stage `propose`) covers an opening, Check or repair turn that ended at the turn limit or the CLI's structured-output retry limit, or returned a reply that fails validation or is empty. `check_burnout` (stage `check`) means the Check retries ran out. `repair_burnout` (stage `repair`) means the repair cap was reached. A change has no marker: it ends `change_abandoned` with no commit.
 - **After the output exists.** A missing or unusable score commits the try as unscored. A failed lesson turn commits it with no lesson. If the evaluator itself is broken, an experiment commits that try and halts (exit 2), and a change commits and reports the scoring error in its JSON with exit 0.
-- **Interrupt.** Ctrl-C exits 130, commits nothing for the try in flight, removes its output and uses no slot.
+- **Interrupt.** Ctrl-C exits 130, commits nothing for the try in flight, removes its output, including the run's audit log when no try of the run left output, and uses no slot.
 
 ### Running again
 
 Run the same command again after any halt, interrupt, kill or refusal. The branch holds only what was committed. A killed run's orphaned worktrees and their output are removed at the next start; other directories under `.clo-worktrees` and `clo/output` are left alone. One run at a time per project: while another run holds the lock, `clo optimize` exits 1 with `RUN_IN_PROGRESS`.
 
-An experiment continues where its history left off. The same branch, policy and `--file` inputs count the tries already committed toward `max_iterations` and the other limits. A different goal or policy starts a new experiment with a full budget.
+An experiment continues where its history left off. The same branch, policy and `--file` inputs count the tries already committed toward `max_iterations` and the other limits. A different goal or policy starts a new experiment with a full budget, and so does any commit that is not a try with the same goal, such as an operator merge: the history ends there.
 
 ## CLI reference
 
@@ -195,7 +195,7 @@ An experiment continues where its history left off. The same branch, policy and 
 | `clo scaffold` | Generate a **new** complete example plugin (code + `clo/` metadata) from scratch. Refuses to overwrite |
 | `clo scaffold-check` | Plugin-scaffold check: manifest, surface, runner, evaluator, secrets. Loads the adapter and calls its scaffold check, which may probe its platform. Exits 1 when invalid |
 | `clo evaluate` | Run the plugin and score it once. Needs no optimizer credential or experiment commit. Exits nonzero on a failed runner or evaluator |
-| `clo optimize` | Add commits to the branch named by `--branch`: one change with `--instruction`, otherwise an experiment. Refuses a missing branch (`BRANCH_NOT_FOUND`), a checked-out branch with uncommitted changes (`DIRTY_CHECKOUT`) and a second concurrent run (`RUN_IN_PROGRESS`). `--file DEST=SOURCE` (repeatable) supplies files; `clo/policy.yaml` supplied this way is the policy for the run |
+| `clo optimize` | Add commits to the branch named by `--branch`: one change with `--instruction`, otherwise an experiment. Refuses a missing branch (`BRANCH_NOT_FOUND`), a checked-out branch with uncommitted changes (`DIRTY_CHECKOUT`), a branch checked out in another worktree (`BRANCH_IN_USE`) and a second concurrent run (`RUN_IN_PROGRESS`). `--file DEST=SOURCE` (repeatable) supplies files; `clo/policy.yaml` supplied this way is the policy for the run |
 | `clo history` | List the tries on `--branch` |
 | `clo show` | Full details and diff for the try at a commit SHA |
 
@@ -206,7 +206,7 @@ All commands support `--output json`. Exit 0 = success with bare typed JSON on s
 | Exit | Meaning |
 |------|---------|
 | 0 | A change was committed, or an experiment stopped on a stop condition or the model chose to stop |
-| 1 | The command refused to start (`BRANCH_NOT_FOUND`, `DIRTY_CHECKOUT`, `RUN_IN_PROGRESS`, `missing_inputs` for a required value that is unset or empty, `DECLARATION_CONFLICT` or `ENDPOINT_UNCONFIGURED`), an adapter refused an output leaf that exists (`OUTPUT_CLAIMED`), or a change ended with no commit (`change_abandoned`) |
+| 1 | The command refused to start (`BRANCH_NOT_FOUND`, `DIRTY_CHECKOUT`, `BRANCH_IN_USE`, `RUN_IN_PROGRESS`, `missing_inputs` for a required value that is unset or empty, `DECLARATION_CONFLICT` or `ENDPOINT_UNCONFIGURED`), an adapter refused an output leaf that exists (`OUTPUT_CLAIMED`), a try's commit could not reach the branch (`BRANCH_MOVED`), or a change ended with no commit (`change_abandoned`) |
 | 2 | **Halted**: the run stopped on a conversation or infrastructure failure. Fix the cause and run the command again |
 | 130 | **Interrupted** with Ctrl-C. Nothing is committed for the try in progress |
 

@@ -22,6 +22,7 @@ from clo.core.conversation import HaltKind, TurnFailed
 from clo.core.endpoint import Endpoint, choose_endpoint
 from clo.core.experiment_history import derive_best_experiment
 from clo.core.git_ops import (
+    BranchMovedError,
     branch_tip,
     commit_abandoned,
     commit_experiment,
@@ -29,6 +30,7 @@ from clo.core.git_ops import (
     get_goal_history,
     get_recent_cards,
     refuse_dirty_checkout,
+    refuse_other_checkout,
     registered_worktrees,
     remove_worktree,
     worktree_context,
@@ -174,12 +176,22 @@ def _project_lock(root: Path) -> Iterator[None]:
 def optimize(config: RunConfig) -> RunResult:
     root = config.plugin_ctx.paths.root
     with _project_lock(root):
+        refuse_other_checkout(config.branch, cwd=root)
         refuse_dirty_checkout(config.branch, cwd=root)
         run_id = generate_run_id()
         while (root / "clo" / "output" / run_id).exists():
             time.sleep(0.2)
             run_id = generate_run_id()
-        return asyncio.run(_optimize_async(config, run_id))
+        try:
+            return asyncio.run(_optimize_async(config, run_id))
+        finally:
+            _drop_unused_run_output(root / "clo" / "output" / run_id)
+
+
+def _drop_unused_run_output(run_dir: Path) -> None:
+    """Remove the run's output directory when no try left output, the audit log included."""
+    if run_dir.is_dir() and all(entry.name == "audit.jsonl" for entry in run_dir.iterdir()):
+        shutil.rmtree(run_dir, ignore_errors=True)
 
 
 _WORKTREE_NAME = re.compile(r"wt-(?P<run>.+)-(?P<exp>exp-\d+)")
@@ -249,7 +261,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
     feedback_by_sha: dict[str, str] = {}
     snapshot_paths = list(supplied)
     output_base = repo_path / "clo" / "output"
-    tries = 0
+    tries = len(history)
     stop_reason = ""
     completion_reason: CompletionReason | None = None
     scoring_error: str | None = None
@@ -386,6 +398,10 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
         except (PlatformFailure, TurnFailed) as exc:
             halt = _halt(exc)
             break
+        except BranchMovedError as exc:
+            committed = True
+            exc.output_dir = experiment_dir
+            raise
         finally:
             if not committed:
                 shutil.rmtree(experiment_dir, ignore_errors=True)

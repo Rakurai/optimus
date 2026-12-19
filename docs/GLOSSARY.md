@@ -44,7 +44,7 @@ The terms below describe the loop that makes a try.
 
 **Terminal.** An iteration ends in exactly one of two terminal types: `SuccessEvalOutput` or `AbandonSignal`. (A conversation's stop decision ends the run and is not a terminal.) The run loop builds the `ExperimentRecord` and commits from the terminal. A result with no usable primary is still a `SuccessEvalOutput`, committed as `unscored`.
 
-**Halt.** A classified ending that stops the run: the loop returns a typed `RunResult.halt`, and the CLI reports it as an error on stderr at exit 2 without printing the `RunResult`. Nothing is committed for the attempt, except that a broken evaluator commits its try as `unscored` first. No abandoned slot is consumed. A halt carries a halt kind. Halt is distinct from abandon and from interrupt.
+**Halt.** A classified ending that stops the run: the loop returns a typed `RunResult.halt`, and the CLI reports it as an error on stderr at exit 2 without printing the `RunResult`. Nothing is committed for an attempt without usable output; once output exists the try is committed first (a broken evaluator or a failed disconnect still leaves its try as a commit). No abandoned slot is consumed. A halt carries a halt kind. Halt is distinct from abandon and from interrupt.
 
 **Halt kind.** What ended a conversation turn without a valid structured reply, when the ending is not a malformed reply: `api_error` (a failed API call after the CLI's own retries), `authentication_failed`, `deadline_exceeded`, `interrupted_stream` (the stream ended in error without an application cancel) and `unclassified`. Classification reads the result's `subtype`, `is_error`, the application's own cancel state and the tree, never `subtype` alone. Optimus adds no retry on top of the CLI's.
 

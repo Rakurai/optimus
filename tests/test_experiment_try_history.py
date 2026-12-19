@@ -15,7 +15,8 @@ from tests.git_record_support import (
     steps,
     write,
 )
-from tests.scripted_run import optimize_api, optimize_cli, scripted_run
+from tests.platform_support import DECLARED_SECRET, seed_recording_plugin
+from tests.scripted_run import append_policy, optimize_api, optimize_cli, scripted_run
 
 BRANCH = "try/exp"
 STRAY = write("plugin/stray.txt", "outside the surface\n")
@@ -92,8 +93,10 @@ def test_the_second_try_sees_the_first_and_evaluator_feedback_stays_out_of_commi
         {"exp-001": [steps(10)], "exp-002": [steps(7)]},
         lessons={"exp-001": "LESSON-MARK"},
     ) as run:
-        optimize_api(plugin, "exp")
+        result = optimize_api(plugin, "exp")
 
+    assert "FEEDBACK-MARK" not in result.model_dump_json()
+    assert "FEEDBACK-MARK" not in str(result.model_dump())
     opening = [t for t in run.turns_of("exp-002") if t.kind == "opening"][0].text
     assert "FEEDBACK-MARK" in opening and "LESSON-MARK" in opening
     assert "steps: 10" in opening
@@ -116,8 +119,50 @@ def test_an_interrupt_leaves_no_commit_and_a_restart_counts_the_tries_already_ma
     assert len(branch_commits(plugin, BRANCH)) == before + 1
     assert [p for p in (plugin.repo / ".clo-worktrees").iterdir() if p.name != "run.lock"] == []
 
-    with scripted_run(plugin, {"exp-001": [steps(7)]}):
+    with scripted_run(plugin, {"exp-002": [steps(7)]}):
         again = optimize_cli(plugin, "--branch", BRANCH)
 
     assert again.exit_code == 0, again.stderr
     assert len(branch_commits(plugin, BRANCH)) == before + 2
+
+
+def test_a_restart_after_an_abandoned_try_continues_the_ids_and_a_new_goal_starts_afresh(
+    tmp_path: Path,
+) -> None:
+    plugin = seed_plugin(tmp_path / "p", max_iterations=2, max_abandoned=2)
+    git("branch", BRANCH, "main", cwd=plugin.repo)
+    before = len(branch_commits(plugin, BRANCH))
+
+    with scripted_run(plugin, {"exp-001": [STRAY], "exp-002": [interrupt]}):
+        done = optimize_cli(plugin, "--branch", BRANCH)
+    assert done.exit_code == 130
+    assert commit_message(plugin, BRANCH).startswith("clo-abandoned: exp-001")
+
+    with scripted_run(plugin, {"exp-002": [steps(10)], "exp-003": [steps(7)]}):
+        again = optimize_cli(plugin, "--branch", BRANCH)
+    assert again.exit_code == 0, again.stderr
+    assert len(branch_commits(plugin, BRANCH)) == before + 3
+    assert "CLO-Experiment: exp-003" in commit_message(plugin, BRANCH)
+
+    supplied = tmp_path / "ref.txt"
+    supplied.write_text("a different goal\n")
+    with scripted_run(plugin, {"exp-001": [steps(5)], "exp-002": [steps(4)]}):
+        fresh = optimize_cli(plugin, "--branch", BRANCH, "--file", f"data/ref.txt={supplied}")
+    assert fresh.exit_code == 0, fresh.stderr
+    assert len(branch_commits(plugin, BRANCH)) == before + 5
+    assert "CLO-Experiment: exp-002" in commit_message(plugin, BRANCH)
+
+
+def test_an_unscored_try_counts_as_a_stall_and_is_never_best(tmp_path: Path) -> None:
+    plugin, _ = seed_recording_plugin(tmp_path / "p", max_iterations=3)
+    append_policy(plugin, "  no_improvement_after: 1\n")
+    git("branch", BRANCH, "main", cwd=plugin.repo)
+
+    with scripted_run(
+        plugin, {"exp-001": [steps(7)], "exp-002": [steps(15)]}, env={DECLARED_SECRET: "x"}
+    ):
+        result = optimize_api(plugin, "exp")
+
+    assert [r.outcome for r in result.experiments] == ["measured", "unscored"]
+    assert result.best_experiment is not None and result.best_experiment.experiment_id == "exp-001"
+    assert "no_improvement_after" in result.stop_reason

@@ -26,6 +26,8 @@ from clo.models.experiment import ExperimentRecord
 CLO_SCHEMA_VERSION = 2
 
 __all__ = [
+    "BranchInUseError",
+    "BranchMovedError",
     "DirtyCheckoutError",
     "GitError",
     "RawCommit",
@@ -44,6 +46,7 @@ __all__ = [
     "get_recent_cards",
     "read_blob",
     "refuse_dirty_checkout",
+    "refuse_other_checkout",
     "registered_worktrees",
     "remove_worktree",
     "resolve_commit",
@@ -76,6 +79,40 @@ class DirtyCheckoutError(Exception):
         return str(self)
 
 
+class BranchInUseError(Exception):
+    """The branch is checked out in another worktree, which a commit would leave out of step."""
+
+    code = "BRANCH_IN_USE"
+
+    def __init__(self, branch: str, worktree: str):
+        self.branch = branch
+        super().__init__(f"Branch {branch} is checked out in another worktree: {worktree}")
+
+    @property
+    def message(self) -> str:
+        return str(self)
+
+
+class BranchMovedError(Exception):
+    """A try's commit exists but could not become the branch tip; its output was kept."""
+
+    code = "BRANCH_MOVED"
+
+    def __init__(self, branch: str, sha: str, output_dir: Path | None = None):
+        self.branch = branch
+        self.sha = sha
+        self.output_dir = output_dir
+        super().__init__(branch)
+
+    @property
+    def message(self) -> str:
+        where = f" Its output is in {self.output_dir}." if self.output_dir else ""
+        return (
+            f"Branch {self.branch} moved or changed during the run, so commit {self.sha} "
+            f"was not added to it.{where} Merge that commit to keep the try."
+        )
+
+
 def _wrap_git_error(exc: git.GitCommandError) -> GitError:
     return GitError(
         str(exc),
@@ -96,13 +133,17 @@ def _repo(cwd: Path) -> git.Repo:
 # ---------------------------------------------------------------------------
 
 
-def _add_surface_path(repo: git.Repo, rel: str) -> None:
-    """Stage ``rel`` in the current index without force-adding ignored files.
+def _add_surface_path(repo: git.Repo, rel: str, *, force: bool = False) -> None:
+    """Stage ``rel`` in the current index; ignored files are skipped unless ``force``.
 
     Ignored files inside a surface directory are skipped by ``git add``. An
     explicitly named surface file that is ignored and not tracked is skipped
-    too, so a ``.env`` or cache can never enter the recorded tree.
+    too, so a ``.env`` or cache can never enter the recorded tree. A file the
+    command supplied is forced in.
     """
+    if force:
+        repo.git.add("-f", "-A", "--", rel)
+        return
     try:
         repo.git.add("-A", "--", rel)
     except git.GitCommandError as add_exc:
@@ -112,13 +153,16 @@ def _add_surface_path(repo: git.Repo, rel: str) -> None:
             raise add_exc from None
 
 
-def snapshot_surface(worktree: Path, paths: Sequence[str], *, parent: str) -> str:
+def snapshot_surface(
+    worktree: Path, paths: Sequence[str], *, parent: str, supplied: Sequence[str] = ()
+) -> str:
     """Return the sha of a tree holding ``parent``'s tree with ``paths`` re-read from disk.
 
     Works in a temporary index so the worktree's own index is untouched. Only the given paths
     change: each is staged from the worktree when it still exists and removed from the seeded
     index when it does not, so edits, additions and deletions all follow. Unrelated files, run
-    output and ignored untracked files never enter the tree.
+    output and ignored untracked files never enter the tree, except the ``supplied`` paths, which
+    are always staged.
     """
     repo = _repo(worktree)
     root = Path(repo.working_tree_dir or worktree)
@@ -131,7 +175,7 @@ def snapshot_surface(worktree: Path, paths: Sequence[str], *, parent: str) -> st
             for path in paths:
                 rel = path.rstrip("/")
                 if (root / rel).exists():
-                    _add_surface_path(repo, rel)
+                    _add_surface_path(repo, rel, force=rel in supplied)
                 else:
                     repo.git.rm("-r", "--cached", "--ignore-unmatch", "-q", "--", rel)
             return str(repo.git.write_tree()).strip()
@@ -158,12 +202,15 @@ def branch_exists(branch: str, *, cwd: Path) -> bool:
 _ARTIFACT_EXCLUDES = (":(exclude)clo/traces", ":(exclude)clo/output")
 
 
-def _diff_with_added_files(repo: git.Repo, baseline: str | None, *diff_args: str) -> str:
+def _diff_with_added_files(
+    repo: git.Repo, baseline: str | None, supplied: Sequence[str], *diff_args: str
+) -> str:
     """Diff the working tree against ``baseline`` including untracked, non-ignored files.
 
     The worktree's own index is untouched: the working tree is staged into a
     temporary index, and framework artifacts under ``clo/traces/`` and
-    ``clo/output/`` are left out.
+    ``clo/output/`` are left out. A ``supplied`` file is staged even when ignored, as in
+    :func:`snapshot_surface`.
     """
     with (
         tempfile.TemporaryDirectory() as tmp,
@@ -171,20 +218,27 @@ def _diff_with_added_files(repo: git.Repo, baseline: str | None, *diff_args: str
     ):
         repo.git.read_tree("HEAD")
         repo.git.add("-A", "--", ".", *_ARTIFACT_EXCLUDES)
+        for rel in supplied:
+            if (Path(repo.working_tree_dir or ".") / rel).exists():
+                repo.git.add("-f", "--", rel)
         return str(repo.git.diff("--cached", *diff_args, baseline or "HEAD"))
 
 
-def get_diff_stat(*, cwd: Path, baseline: str | None = None) -> list[str]:
+def get_diff_stat(
+    *, cwd: Path, baseline: str | None = None, supplied: Sequence[str] = ()
+) -> list[str]:
     """Return changed paths against ``baseline`` (or HEAD), including added files."""
     repo = _repo(cwd)
     try:
-        output = _diff_with_added_files(repo, baseline, "--name-only")
+        output = _diff_with_added_files(repo, baseline, supplied, "--name-only")
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
     return output.splitlines() if output else []
 
 
-def get_diff_text(*, cwd: Path, baseline: str | None = None) -> str:
+def get_diff_text(
+    *, cwd: Path, baseline: str | None = None, supplied: Sequence[str] = ()
+) -> str:
     """Return the unified diff text against ``baseline`` (or HEAD if None).
 
     Includes committed and uncommitted (working-tree, staged and untracked
@@ -193,7 +247,7 @@ def get_diff_text(*, cwd: Path, baseline: str | None = None) -> str:
     """
     repo = _repo(cwd)
     try:
-        return _diff_with_added_files(repo, baseline)
+        return _diff_with_added_files(repo, baseline, supplied)
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
 
@@ -262,6 +316,21 @@ def refuse_dirty_checkout(branch: str, *, cwd: Path) -> None:
         raise DirtyCheckoutError(branch, status)
 
 
+def refuse_other_checkout(branch: str, *, cwd: Path) -> None:
+    """Raise :class:`BranchInUseError` when ``branch`` is checked out in a worktree other than ``cwd``'s.
+
+    Detached worktrees, such as the ones ``clo`` makes, do not count.
+    """
+    repo = _repo(cwd)
+    here = Path(repo.working_tree_dir or cwd).resolve()
+    listing = str(repo.git.worktree("list", "--porcelain"))
+    for block in listing.split("\n\n"):
+        fields = dict(line.partition(" ")[::2] for line in block.splitlines())
+        path = fields.get("worktree", "")
+        if fields.get("branch") == f"refs/heads/{branch}" and Path(path).resolve() != here:
+            raise BranchInUseError(branch, path)
+
+
 def _commit_on_branch(
     *, message: str, tree: str | None, tip: str, branch: str, cwd: Path
 ) -> str:
@@ -275,12 +344,15 @@ def _commit_on_branch(
         if tree is None:
             tree = _sha(repo, f"{tip}^{{tree}}")
         sha = str(repo.git.commit_tree(tree, "-p", tip, "-m", message)).strip()
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    try:
         if _checked_out(repo, branch):
             repo.git.merge("--ff-only", sha)
         else:
             repo.git.update_ref(f"refs/heads/{branch}", sha, tip)
     except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
+        raise BranchMovedError(branch, sha) from exc
     return sha
 
 

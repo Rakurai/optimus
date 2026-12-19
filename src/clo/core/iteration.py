@@ -109,7 +109,6 @@ class AbandonSignal:
     """The last attempt that executed, if any."""
     check_retries: int = 0
     repairs: int = 0
-    evidence_ref: str | None = None
 
 
 IterationTerminal = SuccessEvalOutput | AbandonSignal
@@ -209,7 +208,7 @@ def _check_stage(
     ``base`` is the branch tip with the supplied files, the state the candidate is compared with.
     """
     worktree = inp.worktree_path
-    changed = get_diff_stat(cwd=worktree, baseline=base)
+    changed = get_diff_stat(cwd=worktree, baseline=base, supplied=inp.supplied_paths)
     if not changed:
         if inp.instruction is not None:
             return []
@@ -234,7 +233,7 @@ def _check_stage(
         experiment_id=inp.experiment_id,
         attempt=attempt,
     )
-    diff = get_diff_text(cwd=worktree, baseline=base)
+    diff = get_diff_text(cwd=worktree, baseline=base, supplied=inp.supplied_paths)
     return list(adapter.check(diff, context))
 
 
@@ -294,7 +293,9 @@ async def _drive(
     repair_cap: int,
     tally: _Tally,
 ) -> IterationTerminal | AgentStop:
-    base = snapshot_surface(inp.worktree_path, inp.supplied_paths, parent=inp.tip)
+    base = snapshot_surface(
+        inp.worktree_path, inp.supplied_paths, parent=inp.tip, supplied=inp.supplied_paths
+    )
     snapshot_paths = [e.path.rstrip("/") for e in inp.manifest.surface] + inp.supplied_paths
     reply = await _send(conversation, release(_opening(inp, adapter)))
     attempt = 0
@@ -321,7 +322,9 @@ async def _drive(
                 return AgentStop()
             tally.hypothesis = hypothesis
 
-        measured_tree = snapshot_surface(inp.worktree_path, snapshot_paths, parent=inp.tip)
+        measured_tree = snapshot_surface(
+            inp.worktree_path, snapshot_paths, parent=inp.tip, supplied=inp.supplied_paths
+        )
         if failed_tree != measured_tree:
             attempt_id = tally.next()
             config = ExecutionConfig(

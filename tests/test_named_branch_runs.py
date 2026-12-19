@@ -12,6 +12,8 @@ from clo.core.run_loop import RunResult
 from tests.git_helpers import add_and_commit
 from tests.git_record_support import (
     SEVEN_STEPS_SCORE,
+    both,
+    delete,
     branch_commits,
     commit_message,
     file_at,
@@ -39,6 +41,11 @@ def _tip(plugin_repo: Path, branch: str) -> str:
 def _output_files(repo: Path) -> list[Path]:
     out = repo / "clo" / "output"
     return [p for p in out.rglob("*") if p.is_file() and p.name != "audit.jsonl"] if out.exists() else []
+
+
+def _output_entries(repo: Path) -> list[Path]:
+    out = repo / "clo" / "output"
+    return list(out.iterdir()) if out.exists() else []
 
 
 def _make_branch(repo: Path, name: str) -> None:
@@ -101,7 +108,63 @@ class TestAChange:
         assert done.exit_code == 1
         assert stderr_error(done)["code"] == "change_abandoned"
         assert _tip(plugin.repo, "try/feature") == tip
-        assert _output_files(plugin.repo) == []
+        assert _output_entries(plugin.repo) == []
+
+    def test_a_conversation_that_replies_stop_to_a_change_leaves_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        plugin = seed_plugin(tmp_path / "p")
+        _make_branch(plugin.repo, "try/feature")
+        tip = _tip(plugin.repo, "try/feature")
+
+        with scripted_run(plugin, {"exp-001": [steps(7)]}, stop_on=frozenset({"exp-001"})):
+            done = optimize_cli(
+                plugin, "--branch", "try/feature", "--instruction", "x", "--output", "json"
+            )
+
+        assert done.exit_code == 1
+        assert stderr_error(done)["code"] == "change_abandoned"
+        assert _tip(plugin.repo, "try/feature") == tip
+        assert _output_entries(plugin.repo) == []
+
+    def test_a_branch_checked_out_in_another_worktree_is_refused(self, tmp_path: Path) -> None:
+        plugin = seed_plugin(tmp_path / "p")
+        _make_branch(plugin.repo, "try/feature")
+        git("worktree", "add", str(tmp_path / "other"), "try/feature", cwd=plugin.repo)
+        tip = _tip(plugin.repo, "try/feature")
+
+        with scripted_run(plugin, {"exp-001": [steps(7)]}):
+            done = optimize_cli(
+                plugin, "--branch", "try/feature", "--instruction", "x", "--output", "json"
+            )
+
+        assert done.exit_code == 1
+        assert stderr_error(done)["code"] == "BRANCH_IN_USE"
+        assert _tip(plugin.repo, "try/feature") == tip
+        assert _output_entries(plugin.repo) == []
+
+    def test_a_commit_that_cannot_reach_the_branch_keeps_the_output(self, tmp_path: Path) -> None:
+        plugin = seed_plugin(tmp_path / "p")
+        tip = _tip(plugin.repo, "main")
+        sampler = plugin.repo / "surfaces" / "sampler.yaml"
+
+        def operator_edits(_wt: Path) -> None:
+            sampler.write_text("steps: 99\n")
+
+        with scripted_run(plugin, {"exp-001": [steps(7)]}, after_evaluation=operator_edits):
+            done = optimize_cli(
+                plugin, "--branch", "main", "--instruction", "x", "--output", "json"
+            )
+
+        assert done.exit_code == 1
+        error = stderr_error(done)
+        assert error["code"] == "BRANCH_MOVED"
+        message = str(error["message"])
+        sha = next(word for word in message.split() if len(word) == 40)
+        assert git("cat-file", "-t", sha, cwd=plugin.repo) == "commit"
+        assert "clo/output" in message and _output_files(plugin.repo)
+        assert _tip(plugin.repo, "main") == tip
+        assert sampler.read_text() == "steps: 99\n"
 
     def test_an_instruction_with_no_edit_commits_an_unchanged_tree_with_new_output(
         self, tmp_path: Path
@@ -172,6 +235,29 @@ class TestSuppliedFiles:
             ["git", "show", "try/feature:data/blob.bin"], cwd=plugin.repo, capture_output=True
         ).stdout
         assert blob == self.FILES["data/blob.bin"]
+
+    def test_an_ignored_supplied_file_is_committed_with_the_builders_additions_and_deletions(
+        self, tmp_path: Path
+    ) -> None:
+        plugin = seed_plugin(tmp_path / "p")
+        (plugin.repo / ".gitignore").write_text("*.bin\n")
+        add_and_commit("ignore binaries", cwd=plugin.repo)
+        _make_branch(plugin.repo, "try/feature")
+        before = set(tree_files(plugin, "try/feature"))
+        blob = bytes([0, 255, 1, 128])
+        edit = both(write("surfaces/new.yaml", "added: 1\n"), delete("surfaces/extra.yaml"))
+
+        with scripted_run(plugin, {"exp-001": [edit]}):
+            result = optimize_api(plugin, "feature", instruction="x", supplied={"data/blob.bin": blob})
+
+        assert result.completion_reason is not None and result.completion_reason.value == "changed"
+        assert set(tree_files(plugin, "try/feature")) == (
+            before | {"data/blob.bin", "surfaces/new.yaml"}
+        ) - {"surfaces/extra.yaml"}
+        shown = subprocess.run(
+            ["git", "show", "try/feature:data/blob.bin"], cwd=plugin.repo, capture_output=True
+        )
+        assert shown.stdout == blob
 
     def test_the_evaluator_reads_the_supplied_policy(self, tmp_path: Path) -> None:
         plugin = seed_plugin(tmp_path / "p")
