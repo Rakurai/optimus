@@ -216,26 +216,27 @@ def _valid_reference(reference: str | None) -> bool:
     )
 
 
-def _unreliable_receipts(receipts: list[Submission], limits: Work, partial: bool) -> str | None:
+def _unreliable_receipts(receipts: list[Submission], limits: Work, mixed: bool) -> str | None:
     """Why the receipts cannot be believed, or ``None``. Any problem means a job may exist that
     nothing identifies, so the outcome is ``uncertain`` whatever the platform claims.
 
-    Only an explicit ``partial`` report may mix accepted and rejected receipts. A rejection is then
-    a known refusal that has no job reference, and it counts against the authorized submissions
-    beside each distinct accepted job."""
+    Only an explicit ``partial`` report or a failure that stopped the batch (see
+    :func:`_is_stop`) may mix accepted and rejected receipts, which ``mixed`` says. A rejection is
+    then a known refusal that has no job reference, and it counts against the authorized
+    submissions beside each distinct accepted job."""
     replicas = [r.replica for r in receipts]
     states = {r.state for r in receipts}
     accepted = [r for r in receipts if r.state == "accepted"]
     rejected = [r for r in receipts if r.state == "rejected"]
-    submitted = len({r.reference for r in accepted}) + (len(rejected) if partial else 0)
+    submitted = len({r.reference for r in accepted}) + (len(rejected) if mixed else 0)
     problems = [
         ("unknown" in states, "The platform did not acknowledge a submission"),
         (
-            {"accepted", "rejected"} <= states and not partial,
+            {"accepted", "rejected"} <= states and not mixed,
             "The platform acknowledged some submissions and rejected others",
         ),
         (
-            partial and any(r.reference is not None for r in rejected),
+            mixed and any(r.reference is not None for r in rejected),
             "The platform reported a job reference for a rejected submission",
         ),
         (
@@ -295,6 +296,33 @@ def _output_after_rejection(facts: ExecutionFacts) -> str | None:
 def _failure(slot: OutputSlot) -> str | None:
     """The platform's explanation for a missing output. A blank one explains nothing."""
     return (slot.failure or "").strip() or None
+
+
+def _is_stop(facts: ExecutionFacts) -> bool:
+    """A failure report whose receipts hold both an accepted and a rejected submission: the
+    claim that a rejection stopped the batch after work was accepted."""
+    states = {r.state for r in facts.submissions}
+    return facts.outcome == "failed" and {"accepted", "rejected"} <= states
+
+
+def _unestablished_stop(facts: ExecutionFacts, limits: Work, present: set[str]) -> str | None:
+    """Why a stopped batch is not a known one, or ``None``. Every accepted job needs terminal
+    evidence, no output may come from a replica without an accepted receipt, and each slot with
+    no verified file, like each such replica, needs the platform's own terminal explanation. A
+    replica never submitted has no receipt and needs none."""
+    accepted = {r.replica for r in facts.submissions if r.state == "accepted"}
+    unexplained = [o.slot for o in facts.outputs if o.file not in present and _failure(o) is None]
+    explained = {o.replica for o in facts.outputs if _failure(o) is not None}
+    unsent = sorted(set(range(limits.replicas)) - accepted - explained)
+    if any(o.file is not None for o in facts.outputs if o.replica not in accepted):
+        return "The platform reported output for a replica without an accepted submission"
+    if unexplained:
+        return "The platform left these output slots with no file and no failure: " + ", ".join(
+            unexplained
+        )
+    if unsent:
+        return "The platform gave no failed output for replica(s) " + ", ".join(map(str, unsent))
+    return _job_without_output(facts, limits, "a stopped batch")
 
 
 def typed_json(document: object) -> str:
@@ -386,10 +414,13 @@ def _settle(
     could duplicate work. A failure the platform reports with a clear receipt set, or none because
     it never submitted, is ``failed``, and so is a success or partial claim a clear receipt set
     contradicts. A ``partial`` claim settles as such only when it passes every check a success
-    does and also names a failure for each missing output beside at least one verified file."""
+    does and also names a failure for each missing output beside at least one verified file. A
+    failure that mixes accepted and rejected receipts stays ``failed`` only as a known stop, whose
+    jobs, rejections and unsent replicas are all explained; otherwise it is ``uncertain``."""
     if facts is None:
         return "uncertain", f"The platform did not report a result ({reason}). {UNANSWERED}"
-    if problem := _receipt_problem(facts, context.limits):
+    present = {f.path for f in files if f.status == "verified"}
+    if problem := _receipt_problem(facts, context.limits, present):
         return "uncertain", f"{problem}. {UNANSWERED}"
     if misplaced := _misplaced(outside, relocated):
         return "failed", misplaced
@@ -400,13 +431,16 @@ def _settle(
     return ("partial", None) if facts.outcome == "partial" else ("succeeded", None)
 
 
-def _receipt_problem(facts: ExecutionFacts, limits: Work) -> str | None:
+def _receipt_problem(facts: ExecutionFacts, limits: Work, present: set[str]) -> str | None:
     """Why the receipts and the platform's own claim leave the submissions unestablished."""
-    problem = _unreliable_receipts(facts.submissions, limits, facts.outcome == "partial")
+    stop = _is_stop(facts)
+    problem = _unreliable_receipts(facts.submissions, limits, facts.outcome == "partial" or stop)
     if problem:
         return problem
     if facts.outcome == "uncertain":
         return "The platform could not establish how a submitted job ended"
+    if stop:
+        return _unestablished_stop(facts, limits, present)
     if facts.outcome == "succeeded":
         return _missing_receipts(facts.submissions, limits, "success") or _job_without_output(
             facts, limits, "success"
