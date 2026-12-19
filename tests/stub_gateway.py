@@ -7,7 +7,7 @@ returns for the parsed request, and records every request it forwards to that ca
 :class:`EgressTrap` is a localhost HTTP proxy that refuses and records anything sent to it, so
 traffic that would leave the machine is blocked and visible.
 
-Adapted from the research harness in ``plans/conversation/spike-results/harness/stub_gateway.py``.
+Adapted from the research harness in ``plans/conversation/spike-results/harness/stub_gateway.py`` at merge commit ``51e29d8``.
 """
 
 from __future__ import annotations

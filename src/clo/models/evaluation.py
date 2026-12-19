@@ -62,7 +62,10 @@ class EvaluationResult(BaseModel):
     evidence_ref: EvidenceRef | None = None
     evaluator_version: str | None = None
     feedback: str | None = None
-    """The evaluator's written feedback. It goes to the builder only, bounded; ``details`` never does."""
+    """The evaluator's written feedback. It goes to the experimenter only, bounded.
+
+    ``details`` never does.
+    """
     details: dict[str, object] | None = None
 
     @model_validator(mode="before")

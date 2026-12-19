@@ -97,7 +97,7 @@ flowchart TD
 
     Check -. check_burnout .-> Failed
     Comparable -. repair_burnout .-> Failed
-    Propose -. "proposal_malformed" .-> Failed
+    Propose -. "proposal_malformed / response_too_long" .-> Failed
     Failed{"Instruction?"} -->|no| AbandonCommit["Empty marker commit\nCLO-Abandoned / CLO-Stage"]
     Failed -->|yes| NoCommit["change_abandoned, exit 1\nno commit, output removed"]
     AbandonCommit --> CleanWT

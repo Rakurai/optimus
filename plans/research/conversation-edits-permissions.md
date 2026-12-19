@@ -2,7 +2,7 @@
 
 Feature `conversation` (roadmap entry `k-conversation`), branch `feature/conversation/main`, from `main` at `24ecf9d`. Reported 2026-12-15.
 
-Two spikes ran: issue #2 (conversation trace) and issue #4 (permissions and data visibility). Harness, traces and full findings: `plans/conversation/spike-results/` (`findings.md`, `findings-permissions.md`, `traces/`). Reproduce with `uv run python run_spike.py` and `uv run python run_permissions.py` in that directory. `run_spike.py` clears the traces folder, including the permissions traces, so run `run_permissions.py` after it.
+Two spikes ran: issue #2 (conversation trace) and issue #4 (permissions and data visibility). Full findings: `conversation-findings.md` and `conversation-permissions-findings.md` in this directory. The harness and traces were retired with the planning directory and are recoverable from `plans/conversation/spike-results/` at merge commit `51e29d8`, where `uv run python run_spike.py` and `uv run python run_permissions.py` reproduce them. `run_spike.py` clears the traces folder, including the permissions traces, so run `run_permissions.py` after it.
 
 ## Evidence limits
 

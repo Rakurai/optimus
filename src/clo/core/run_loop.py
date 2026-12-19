@@ -53,7 +53,7 @@ from clo.models.experiment import (
 from clo.models.policy import Policy
 
 CARD_COUNT = 10
-"""Recorded cards on the branch the builder is shown."""
+"""Recorded cards on the branch the experimenter is shown."""
 
 
 class ConversationHalt(BaseModel):

@@ -83,7 +83,7 @@ The Check loop of `core/role_loop.py` was mirrored: `cap` is the number of retri
 
 - A cap of 0 allowed one attempt and abandoned on its first rejection. A cap of N allowed N + 1 attempts.
 - The model's behavior did not matter at cap 0, since its first attempt was the same.
-- Hook denial counts: `d-hook-denial` rests on the permissions spike's counts (issue #4; `plans/conversation/spike-results/findings-permissions.md` on `main` today, `plans/research/conversation-permissions-findings.md` once PR #6 merges); they were not repeated.
+- Hook denial counts: `d-hook-denial` rests on the permissions spike's counts (issue #4; `conversation-permissions-findings.md` in this directory); they were not repeated.
 
 ## The whole workload with network access besides the gateway removed
 
