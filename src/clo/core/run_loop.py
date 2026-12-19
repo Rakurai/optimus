@@ -143,7 +143,9 @@ class RunConfig:
     adapter: PlatformAdapter
     branch: str
     instruction: str | None = None
-    """Present: one try that applies it. Absent: the experiment loop."""
+    """Present: one try that applies it, or with ``experiment`` the first try of the loop."""
+    experiment: bool = False
+    """Run the experiment loop even with an instruction, which then applies until a try holds."""
     supplied: dict[str, bytes] = field(default_factory=dict)
     """Repository-relative path to bytes, written into every try's worktree and commit."""
     json_output: bool = False
@@ -211,6 +213,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
     adapter = config.adapter
     branch = config.branch
     instruction = config.instruction
+    experiment = instruction is None or config.experiment
     supplied = config.supplied
 
     check_declarations(manifest, policy.optimizer)
@@ -232,7 +235,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
     _cleanup_orphans(repo_path)
     primary_metric = policy.objective.primary_metric
     goal = goal_hash(policy_bytes, supplied)
-    history = [] if instruction is not None else get_goal_history(branch, goal, cwd=repo_path)
+    history = get_goal_history(branch, goal, cwd=repo_path) if experiment else []
     best_experiment = derive_best_experiment(history, policy) if history else None
     feedback_by_sha: dict[str, str] = {}
     snapshot_paths = list(supplied)
@@ -247,13 +250,13 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
         ProgressEvent(
             run_id=run_id,
             phase="start",
-            message=f"Starting {'change' if instruction is not None else 'experiment'} "
+            message=f"Starting {'experiment' if experiment else 'change'} "
             f"on {branch}: primary_metric={primary_metric}",
         )
     )
 
     while True:
-        if instruction is None:
+        if experiment:
             reason = check_stop(history, policy, best_experiment)
             if reason is not None:
                 stop_reason = _describe_completion(reason, policy, history, best_experiment)
@@ -263,6 +266,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                 )
                 break
 
+        applied = instruction if all(r.outcome == "abandoned" for r in history) else None
         tries += 1
         exp_id = f"exp-{tries:03d}"
         experiment_dir = output_base / run_id / exp_id
@@ -289,7 +293,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                         experiment_id=exp_id,
                         tip=tip,
                         experiment_dir=experiment_dir,
-                        instruction=instruction,
+                        instruction=applied,
                         supplied_paths=snapshot_paths,
                         runner_env=environments.runner,
                         evaluator_env=environments.evaluator,
@@ -303,7 +307,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                 progress.emit(
                     ProgressEvent(run_id=run_id, phase="stop", message=f"Stopped: {stop_reason}")
                 )
-                if instruction is not None:
+                if applied is not None:
                     stop_reason = "The conversation chose to make no change; nothing was committed."
                     completion_reason = CompletionReason.abandoned
                 else:
@@ -315,7 +319,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
             )
 
             if isinstance(terminal, AbandonSignal):
-                if instruction is not None:
+                if not experiment:
                     stop_reason = f"The change was abandoned ({terminal.reason}); nothing was committed."
                     completion_reason = CompletionReason.abandoned
                     break
@@ -363,8 +367,8 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                 evidence_ref=record.evidence_ref,
                 lesson=record.lesson,
                 output_subpath=record.output_subpath,
-                instruction=instruction,
-                goal=goal if instruction is None else None,
+                instruction=applied,
+                goal=goal if experiment else None,
                 branch=branch,
                 tip=tip,
                 tree=terminal.surface_tree,
@@ -384,16 +388,16 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
 
         history.append(record)
         feedback_by_sha[record.commit_sha] = record.evaluator_feedback
-        if instruction is None:
+        if experiment:
             best_experiment = derive_best_experiment(history, policy)
         failure = terminal.failure
         if failure is None:
-            if instruction is not None:
+            if not experiment:
                 stop_reason = "change committed"
                 completion_reason = CompletionReason.changed
                 break
             continue
-        if instruction is not None:
+        if not experiment:
             scoring_error = str(failure)
             stop_reason = "change committed"
             completion_reason = CompletionReason.changed

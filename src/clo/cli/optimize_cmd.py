@@ -76,6 +76,10 @@ def optimize_cmd(
         str | None,
         typer.Option(help="Make one change that follows this instruction; omit to run the experiment loop"),
     ] = None,
+    experiment: Annotated[
+        bool,
+        typer.Option(help="With --instruction, run the experiment loop whose first try follows it"),
+    ] = False,
     file: Annotated[
         list[str] | None,
         typer.Option(
@@ -117,6 +121,7 @@ def optimize_cmd(
         adapter=load_adapter(ctx.manifest, ctx.policy),
         branch=branch,
         instruction=instruction,
+        experiment=experiment,
         supplied=supplied,
         json_output=(output == OutputFormat.json),
     )
