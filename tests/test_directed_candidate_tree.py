@@ -50,6 +50,7 @@ ADDED = "added by the reviewed edit\n"
 FILE_REQUEST = {"set": {"tint.strength": 0.2}, "files": {NEW: ADDED, OLD: None}}
 PREFIX = "refs/heads/clo/directed/"
 NOT_AN_OBJECT = "0" * 39 + "1"
+REVIEWED_TINT_STRENGTH = 0.2
 
 
 @pytest.fixture
@@ -178,7 +179,7 @@ class TestTheReviewedCandidateIsNotEditedAgain:
     def test_it_runs_as_reviewed_when_the_editor_would_not_repeat_itself(self, world: World) -> None:
         world.cli.env["REFERENCE_EDITOR"] = "drifts"
         review = world.cli.review(REQUEST).json()
-        assert review["settings"]["tint.strength"] == 0.2
+        assert review["settings"]["tint.strength"] == REVIEWED_TINT_STRENGTH
         base = world.project.base
 
         ran = world.cli.run(review, grant_for(review), "op-once").json()
