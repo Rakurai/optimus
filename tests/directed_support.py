@@ -314,10 +314,11 @@ def blob(root: Path, rev: str, path: str) -> bytes:
 
 
 def clone_project(project: ReferenceProject, target: Path) -> ReferenceProject:
-    """A fresh clone with every branch as a local branch and no media.
+    """A fresh clone that holds no media and only the history a remote would transfer.
 
-    ``--no-local`` makes Git transfer only the objects the branches reach, as a remote would, so
-    the clone holds the tree only if the history carries it. Ignored inputs are not copied.
+    ``--no-local`` makes Git transfer only the objects the refs reach, as a remote would, so the
+    clone holds the tree only if the history carries it. Iteration history stays on remote-tracking
+    refs, as for a real clone. Ignored inputs are not copied.
     """
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull}
     subprocess.run(
@@ -326,13 +327,6 @@ def clone_project(project: ReferenceProject, target: Path) -> ReferenceProject:
         capture_output=True,
         env=env,
     )
-    subprocess.run(
-        ["git", "-C", str(target), "fetch", "--quiet", "--update-head-ok", "origin",
-         "+refs/heads/*:refs/heads/*"],
-        check=True,
-        capture_output=True,
-        env=env,
-    )  # fmt: skip
     git(target, "config", "user.name", "Reference")
     git(target, "config", "user.email", "reference@example.invalid")
     assert not (target / "inputs").exists(), "the clone must hold no media"
