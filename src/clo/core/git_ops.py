@@ -454,8 +454,8 @@ def commit_experiment(
     """Record one try on ``branch`` and return the new commit sha.
 
     A try with ``instruction`` is a change (``clo-change:``); one without is an experiment try
-    (``clo-exp:``) and carries ``goal``. An explicit ``subject`` replaces the generated one. A try with no ``primary_after`` is recorded ``unscored``.
-    ``tree`` is the surface tree captured before the render. Narrative sections are written only
+    (``clo-exp:``) and carries ``goal``. An explicit ``subject`` replaces the generated
+    one. A try with no ``primary_after`` is recorded ``unscored``. ``tree`` is the surface tree captured before the render. Narrative sections are written only
     when supplied.
     """
     if subject is None:

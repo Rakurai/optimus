@@ -81,6 +81,18 @@ def test_start_refuses_before_writing(tmp_path: Path, existing: str) -> None:
     assert sorted(p.name for p in tmp_path.iterdir()) == before
 
 
+def test_a_start_that_git_rejects_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setenv("GIT_AUTHOR_NAME", "")
+        done = start(tmp_path)
+    assert json.loads(done.stderr)["code"] == "GIT_FAILED"  # type: ignore[attr-defined]
+    assert list(tmp_path.iterdir()) == []
+
+    assert start(tmp_path).exit_code == 0  # type: ignore[attr-defined]
+
+
 def test_the_first_change_on_a_started_project_works(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()

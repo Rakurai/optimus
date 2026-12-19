@@ -1,7 +1,7 @@
 """Start an empty project: the platform's own manifest, committed alone on a checked-out ``main``.
 
-Everything that can refuse runs before the first write, so a refusal leaves the directory as it
-was. An existing Git repository is refused whatever its refs. The commit is built with Git
+Everything that can refuse runs before the first write, and a failed Git step removes what it made,
+so the directory is left as it was. A directory with its own ``.git`` is refused. The commit is built with Git
 plumbing, which runs no hook, and carries no CLO trailer: it marks where the project begins and
 is not a card.
 """
@@ -9,6 +9,7 @@ is not a card.
 from __future__ import annotations
 
 import os
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,7 +62,7 @@ def start_project(root: Path, platform: str, project: str, loader: AdapterLoader
     """Commit ``platform``'s bootstrap manifest for ``project`` as the only file of ``root``'s main.
 
     Raises :class:`PluginError` for a refusal, and the adapter, declaration and Git errors of the
-    steps it runs. A refusal or a failure before the Git steps has written nothing.
+    steps it runs. Either way the directory is left as it was.
     """
     if not project.strip() or not platform.strip():
         raise _refuse("The project and platform names must not be blank")
@@ -87,5 +88,7 @@ def start_project(root: Path, platform: str, project: str, loader: AdapterLoader
         ).strip()
         repo.git.update_ref(_BRANCH, commit, "")
     except (git.GitCommandError, OSError) as e:
+        for made in (root / ".git", root / "clo"):
+            shutil.rmtree(made, ignore_errors=True)
         raise GitError(f"Cannot start the project: {e}") from e
     return Started(commit=commit, platform=platform, project=project)

@@ -114,3 +114,17 @@ def test_a_branch_whose_result_was_never_rendered_is_refused(tmp_path: Path) -> 
     plain_commit(plugin, "try/x", parent=main)
 
     refused(plugin, "NOT_RENDERED")
+
+
+def test_a_hand_edit_after_the_last_result_is_refused(tmp_path: Path) -> None:
+    plugin = seed_plugin(tmp_path)
+    git("branch", "try/x", "main", cwd=plugin.repo)
+    with scripted_run(plugin, {"exp-001": [steps(7)]}):
+        assert optimize_cli(plugin, "--branch", "try/x", "--instruction", "fewer").exit_code == 0
+    card = git("rev-parse", "try/x", cwd=plugin.repo)
+    commit_tree_to_branch(
+        tree=git("rev-parse", "main^{tree}", cwd=plugin.repo),
+        message="hand edit", branch="try/x", parent=card, cwd=plugin.repo,
+    )  # fmt: skip
+
+    refused(plugin, "NOT_RENDERED")

@@ -49,6 +49,8 @@ def integrate(base: Path, branch: str, into: str, message: str) -> Integrated:
     refused. Raises :class:`IntegrateError`, the checkout errors of ``git_ops`` and
     ``BranchMovedError`` when the target cannot move; the branch is kept in that case.
     """
+    if not message.strip():
+        raise IntegrateError("MESSAGE_REQUIRED", "The message must say what the result does")
     root = repo_root(base)
     with project_lock(root):
         for name in (branch, into):
@@ -75,7 +77,7 @@ def integrate(base: Path, branch: str, into: str, message: str) -> Integrated:
                 f"The tip of {branch} is not the tree its latest result was rendered from",
             )
         card = latest[0]
-        first_line = message.strip().splitlines()[0] if message.strip() else ""
+        first_line = message.strip().splitlines()[0]
         sha = commit_experiment(
             run_id=card.run_id,
             experiment_id=card.experiment_id,
@@ -94,4 +96,3 @@ def integrate(base: Path, branch: str, into: str, message: str) -> Integrated:
         )
         delete_branch(branch, tip, cwd=root)
         return Integrated(sha, into, branch, card.output_subpath)
-
