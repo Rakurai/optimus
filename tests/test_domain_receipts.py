@@ -402,6 +402,69 @@ def test_output_slots_are_unique_per_replica_and_within_the_authorized_replicas(
     assert done.facts == output.execution
 
 
+def _two_slots_on_replica_zero(outcome: str, failure: str | None) -> RunnerOutput:
+    output = report([receipt(0, "job-1"), receipt(1, "job-2")], replicas=2, outcome=outcome)
+    return _facts_with(
+        output,
+        [
+            OutputSlot(slot="image", replica=0, file="out/0.txt"),
+            OutputSlot(
+                slot="mask",
+                replica=0,
+                file=None if failure else "out/1.txt",
+                failure=failure,
+            ),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("outcome", "failure"),
+    [
+        pytest.param("succeeded", None, id="two_files"),
+        pytest.param("partial", "mask node crashed", id="one_file_and_one_terminal_gap"),
+    ],
+)
+def test_a_second_accepted_job_with_no_slot_of_its_own_stays_uncertain(
+    tmp_path: Path, sample_manifest_data: dict[str, object], outcome: str, failure: str | None
+) -> None:
+    output = _two_slots_on_replica_zero(outcome, failure)
+
+    done, stub = settled(tmp_path, sample_manifest_data, output, jobs=2, replicas=2)
+
+    assert done.outcome == "uncertain"
+    assert done.detail is not None and "job-2" in done.detail
+    assert done.facts == output.execution
+    assert [(s.replica, s.reference, s.state) for s in done.facts.submissions] == [
+        (0, "job-1", "accepted"),
+        (1, "job-2", "accepted"),
+    ]
+    assert stub.calls == 1
+
+
+@pytest.mark.parametrize(
+    ("outcome", "failure"),
+    [
+        pytest.param("succeeded", None, id="success"),
+        pytest.param("partial", "mask node crashed", id="partial"),
+    ],
+)
+def test_one_shared_job_covers_every_replica_and_named_slot(
+    tmp_path: Path, sample_manifest_data: dict[str, object], outcome: str, failure: str | None
+) -> None:
+    output = _two_slots_on_replica_zero(outcome, failure)
+    assert output.execution is not None
+    shared = output.execution.model_copy(update={"submissions": [receipt(0), receipt(1)]})
+    output = output.model_copy(update={"execution": shared})
+
+    done, _ = settled(tmp_path, sample_manifest_data, output, jobs=1, replicas=2)
+
+    assert (done.outcome, done.detail) == (
+        "succeeded" if outcome == "succeeded" else "partial",
+        None,
+    )
+
+
 class TestStandaloneRoot:
     def _execute(
         self,

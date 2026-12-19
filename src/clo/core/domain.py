@@ -260,6 +260,28 @@ def _missing_receipts(receipts: list[Submission], limits: Work, claim: str) -> s
     return None
 
 
+def _job_without_output(facts: ExecutionFacts, claim: str) -> str | None:
+    """A settled output batch needs terminal evidence from each distinct accepted job: a slot,
+    with a file or a failure, on a replica that job covers. An acknowledgement alone does not
+    settle the job, so the outcome stays uncertain."""
+    if not facts.outputs:
+        return None
+    reported = {o.replica for o in facts.outputs}
+    silent = sorted(
+        {r.reference for r in facts.submissions if r.state == "accepted" and r.reference}
+        - {
+            r.reference
+            for r in facts.submissions
+            if r.state == "accepted" and r.replica in reported
+        }
+    )
+    if silent:
+        return f"The platform reported {claim} without an output slot for job(s) " + ", ".join(
+            silent
+        )
+    return None
+
+
 def _output_after_rejection(facts: ExecutionFacts) -> str | None:
     """A file for a replica whose submission was rejected means work happened that no receipt
     identifies, so a partial report that carries one cannot be believed."""
@@ -385,10 +407,14 @@ def _receipt_problem(facts: ExecutionFacts, limits: Work) -> str | None:
     if facts.outcome == "uncertain":
         return "The platform could not establish how a submitted job ended"
     if facts.outcome == "succeeded":
-        return _missing_receipts(facts.submissions, limits, "success")
+        return _missing_receipts(facts.submissions, limits, "success") or _job_without_output(
+            facts, "success"
+        )
     if facts.outcome == "partial":
-        return _missing_receipts(facts.submissions, limits, "a partial batch") or (
-            _output_after_rejection(facts)
+        return (
+            _missing_receipts(facts.submissions, limits, "a partial batch")
+            or _output_after_rejection(facts)
+            or _job_without_output(facts, "a partial batch")
         )
     return None
 
