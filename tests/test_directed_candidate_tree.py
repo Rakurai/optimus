@@ -301,4 +301,3 @@ class TestACandidateThatCannotBeVerified:
         assert shown["code"] == refused.value.code
         assert world.jobs() == 1
         assert before.undisturbed_by(Repo.capture(root))
-
