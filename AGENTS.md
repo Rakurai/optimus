@@ -1,6 +1,6 @@
 # Project guidance
 
-`clo` (Closed-Loop Plugin Optimizer) is a CLI that autonomously optimizes LLM-based plugins through a closed experiment loop. Git commits are the only state store.
+`clo` (Closed-Loop Plugin Optimizer) is a CLI that makes one change, or runs a closed experiment loop, on a named existing branch of an LLM-based plugin's repository. Each try is a commit on that branch, and Git commits are the only state store.
 
 Read `docs/agents/workflow.md` for repository choices and validation sources. Read `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` for design, implementation, and review; read `docs/DOC_STANDARDS.md` before prose edits. Use these committed documents as the project's operative standards.
 
@@ -20,9 +20,9 @@ Python 3.12+, Ruff lint with line length 100 (no `ruff format`), `mypy --strict`
 ## Document owners
 
 - `docs/intent.md` owns durable product purpose, users, behavior, and boundaries across features.
-- `docs/architecture.md` owns approved engineering structure and architectural constraints: the optimization loop, layer boundaries, the SDK conversation, halt versus abandon semantics, the CLI output contract, and non-goals.
-- `docs/adapter-interface.md` owns what an external platform adapter must do: hooks, discovery, environment scoping, execution identity, output claims and failure behavior.
-- `docs/GLOSSARY.md` owns the canonical terms (Check stage, halt, abandon, conversation, terminal). Use them exactly in code, comments, ADRs and plans.
+- `docs/architecture.md` owns approved engineering structure and architectural constraints: the try and the optimization loop, the named-branch commit format, layer boundaries, the SDK conversation, halt versus abandon semantics, the CLI output contract, and non-goals.
+- `docs/adapter-interface.md` owns what an external platform adapter must do: hooks, discovery, environment scoping, execution identity, output and evidence, and failure behavior.
+- `docs/GLOSSARY.md` owns the canonical terms (try, change, experiment, Check stage, halt, abandon, conversation, terminal). Use them exactly in code, comments, ADRs and plans.
 - `docs/adr/` records consequential decisions and rationale. Operative rules live in their owning documents; superseded decisions are history.
 - `docs/stories/<slug>/story.md` owns a feature's outcome, behavior and acceptance criteria. This project keeps stories in the repository.
 - `plans/roadmap.html` owns project outcomes, the feature sequence, and cross-feature route decisions.

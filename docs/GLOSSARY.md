@@ -2,35 +2,31 @@
 
 Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer). Use these terms exactly; prefer them over synonyms in code, comments, ADRs, and PRDs.
 
-## MVP2 domain terms
+## Named-branch runs
 
-**Main.** The accepted line of project revisions. Its current head, a viewed revision and an editable draft may all differ.
+**Branch.** An existing local branch the operator names with `--branch`. Optimus adds commits to it and never creates, deletes or switches one.
 
-**Workflow version.** A reproducible definition, including structure, exposed controls and binding definitions. An empty project has no starting version.
+**Try.** One pass through build, check, render, repair, evaluate and commit, in one experimenter conversation on a worktree at the branch tip. A try ends in a commit (measured, unscored or abandoned) or in nothing.
 
-**Candidate.** A specific prepared version with its actual changes and input requirements. Editing a draft or preparing a candidate spends no execution.
+**Change.** A single try made with an instruction. It commits one child of the tip, or ends `change_abandoned` with no commit.
 
-**Iteration.** One intentional use of a workflow, identified independently of its content and any run. Its durable record ties the requested change and origin to the starting version, resulting version, actual differences, resolved inputs and settings, execution outcome, outputs, optional measurements and ancestry. A card is a view of that record. A deliberate repeat gets a new identity even with identical bytes.
+**Experiment.** The tries made without an instruction under one goal. Its history is the unbroken run of try commits at the branch tip whose `CLO-Goal` equals the current one, so it continues after a restart. A changed goal or policy, or a change in between, starts a new experiment.
 
-**Operation and attempt.** An operation identifies a request across disconnects. An attempt identifies one actual execution within the iteration. A bounded repair can add an attempt to an experiment. Replaying an operation identifier or checking status creates neither an attempt nor an iteration.
+**Goal.** What an experiment optimizes: the policy and every file supplied with `--file`. `CLO-Goal` is a short hash over their bytes.
 
-**Measurement.** An assessment of a particular retained execution under specified criteria. An iteration may carry several assessments. Zero is a score. Skipped, unavailable and failed assessment each have a distinct meaning.
-
-**Exploration.** A run grouping iterations with a goal, limits, decision history and stopping rules. The comparison parent is the revision actually used, which can differ from the previous chronological result.
-
-**Integration.** A fresh session adapting a selected idea to current Main. The source explains the idea. The starting Main revision is the base for the actual change.
+**Card.** The recorded try on the branch: one commit with its trailers. The conversation sees the latest 10 cards, whatever made them.
 
 ## The iteration
 
-The terms below describe the released search loop. Its experiment outcomes apply to search records, not to every directed execution.
+The terms below describe the loop that makes a try.
 
 **Experimenter conversation.** The one model conversation an iteration opens. It proposes a hypothesis, edits the candidate with built-in file tools, receives the loop's feedback as follow-up turns, and returns a lesson once the result is evaluated. The loop drives it and alone decides what is recorded, retried, abandoned or halted. The transcript is not kept.
 
-**Opening turn.** The first message of a conversation. It carries the goal, the surface, the measured parent's released result, and a released projection of prior experiments (hypothesis, outcome, metrics, constraint statuses, lesson), plus the adapter's `prompt_fragment`. The conversation has no history tool.
+**Opening turn.** The first message of a conversation. It carries the task (an instruction, or the objective), the surface, and a released projection of the latest 10 cards (idea, outcome, failure reason and stage, metrics, constraint statuses, lesson, a bounded diff and, for a try made in this process, the evaluator's feedback), plus the adapter's `prompt_fragment`. The conversation has no history tool.
 
 **Proposal.** The structured reply that ends the first turn: a hypothesis, or a stop decision. A stop decision ends the iteration before any edit is evaluated and stops the run with `stop_reason: agent_stop`.
 
-**Lesson.** The structured reply to the final turn, written after the loop sends the released evaluation result. It is committed with the experiment.
+**Lesson.** The structured reply to the final turn, written after the loop sends the released evaluation result. It is committed with the try. A failed or missing evaluation turn commits the try with no lesson.
 
 **Release.** The one function every piece of feedback a conversation receives passes through: Check objections, the runner failure description, the evaluation result and the history projection. It decides what the conversation may see. The adapter's `details` never pass it.
 
@@ -46,36 +42,36 @@ The terms below describe the released search loop. Its experiment outcomes apply
 
 **Turn bound.** Each turn has a wall-clock deadline (`turn_deadline_seconds`) and an SDK turn limit (`turn_max_turns`), both from policy.
 
-**Terminal.** An iteration ends in exactly one of two terminal types: `SuccessEvalOutput` or `AbandonSignal`. (A conversation's stop decision ends the run and is not a terminal.) The run loop builds the `ExperimentRecord` and commits from the terminal.
+**Terminal.** An iteration ends in exactly one of two terminal types: `SuccessEvalOutput` or `AbandonSignal`. (A conversation's stop decision ends the run and is not a terminal.) The run loop builds the `ExperimentRecord` and commits from the terminal. A result with no usable primary is still a `SuccessEvalOutput`, committed as `unscored`.
 
-**Halt.** A classified ending that stops the run: the loop returns a typed `RunResult.halt`, and the CLI reports it as an error on stderr at exit 2 without printing the `RunResult`. Nothing is recorded for the attempt, and no abandoned slot consumed. A halt carries a halt kind. Halt is distinct from abandon and from interrupt.
+**Halt.** A classified ending that stops the run: the loop returns a typed `RunResult.halt`, and the CLI reports it as an error on stderr at exit 2 without printing the `RunResult`. Nothing is committed for the attempt, except that a broken evaluator commits its try as `unscored` first. No abandoned slot is consumed. A halt carries a halt kind. Halt is distinct from abandon and from interrupt.
 
 **Halt kind.** What ended a conversation turn without a valid structured reply, when the ending is not a malformed reply: `api_error` (a failed API call after the CLI's own retries), `authentication_failed`, `deadline_exceeded`, `interrupted_stream` (the stream ended in error without an application cancel) and `unclassified`. Classification reads the result's `subtype`, `is_error`, the application's own cancel state and the tree, never `subtype` alone. Optimus adds no retry on top of the CLI's.
 
-**Abandon.** The iteration is recorded as `CLO-Outcome: abandoned`, its marker commit is written, the chain continues and the slot counts against `max_abandoned_iterations`. The loop abandons when the iteration cannot produce a measured experiment by its own caps, replies or an evaluation with no usable primary score, never for an infrastructure failure or an interrupt.
+**Abandon.** In an experiment the try is recorded as `CLO-Outcome: abandoned`, its marker commit is written, the loop continues and the slot counts against `max_abandoned_iterations`. In a change there is no marker: the command ends `change_abandoned` with no commit. The loop abandons when the try cannot produce output by its own caps or replies, never for an infrastructure failure, an interrupt or a missing score.
 
-**Abandon reason.** Why an iteration was abandoned. Current reasons: `proposal_malformed` and `lesson_malformed` (a missing or malformed structured reply, including a turn that reaches its turn limit or the CLI's structured-output retry limit without one), `check_burnout`, `repair_burnout`, and `primary_missing`, `primary_malformed` and `primary_nonfinite` (the evaluation has no usable primary score). A marker with any other reason is read as recorded, with no stage.
+**Abandon reason.** Why an iteration was abandoned. Current reasons: `proposal_malformed` (a missing or malformed structured reply, including a turn that reaches its turn limit or the CLI's structured-output retry limit without one), `check_burnout` and `repair_burnout`. A marker with any other reason is read as recorded.
 
-**Interrupt.** The engineer stops a running `clo optimize` with Ctrl-C. The command exits 130 without a `RunResult`, a commit for the interrupted iteration or a consumed slot. It ends the conversation’s child process and removes the worktree. It discards only the interrupted experiment’s current claims. Earlier halted attempts and claimed baseline output stay intact. A restart with the same run ID continues from the last committed measurement or abandonment.
+**Interrupt.** The engineer stops a running `clo optimize` with Ctrl-C. The command exits 130 without a `RunResult`, a commit for the interrupted try or a consumed slot. It ends the conversation's child process, removes the worktree and deletes the try's output. The same command can be run again.
 
-## Experiment record
+## Try records
 
-**Measured tree.** The declared-surface snapshot taken after the Check stage passes, immediately before each `adapter.run`. A measured experiment's commit holds exactly this surface. The run loop snapshots the worktree again before committing and halts if the two differ, so a change made during run, evaluation or the lesson turn is never recorded.
-
-**Measured parent.** The most recent eligible measured experiment, or the baseline when none exists. Its tree is the next iteration's starting tree, and its score and metric vector are the next `primary_before` and `metrics_before`. Each experiment records its full commit id, independent of Git ancestry. A regression and a `0.0` score are both carried forward; an ineligible result is not.
+**Surface tree.** The snapshot of the declared surface and the supplied files taken after the Check stage passes, immediately before each `adapter.run`. A try's commit holds exactly this tree on top of the tip, so a change made during run, evaluation or the lesson turn is never recorded.
 
 **Constraint.** A named required condition an adapter reports with an evaluation, as a status of `passed`, `failed` or `unverified`. The adapter defines what a name means and how it is judged; `clo` carries and honors the status and never interprets the condition. A name is a non-empty token of letters, digits, `_`, `.` and `-`. This is distinct from `SurfaceConstraints`, which restrict what the conversation may edit and say nothing about evaluation results.
 
-**Measured.** The outcome of an iteration whose evaluation had a usable primary score, whether the score improved, stayed the same, regressed or is zero, and whether or not the result is eligible. The baseline is recorded separately and is never an experiment.
+**Measured.** The outcome of a try whose evaluation had a usable primary score, whether the score improved, stayed the same, regressed or is zero, and whether or not the result is eligible.
 
-**Eligible.** A result, experiment or baseline is eligible when every constraint is `passed`, and when it has no constraints. `failed` and `unverified` are both ineligible (infeasible). Eligibility is separate from comparison (score and direction), `clo apply` and the engineer's own choice of a commit. Constraints decide eligibility before score: an ineligible experiment is still a measured experiment that is committed with its metrics and shown by `clo history`, `clo show` and `clo runs`, but it is never a measured parent, a candidate for best or for `clo apply`, or progress toward a stop condition, whatever its score.
+**Unscored.** The outcome of a try whose output exists but has no usable primary score (missing, malformed, nonfinite or unjudged). It keeps the edit, `CLO-Output-Dir` and any evidence, is never eligible and never best, and counts as an iteration and as a stall.
+
+**Eligible.** A result or try is eligible when every constraint is `passed`, and when it has no constraints. `failed` and `unverified` are both ineligible (infeasible). Constraints decide eligibility before score: an ineligible try is still a measured try that is committed with its metrics and shown by `clo history` and `clo show`, but it is never a candidate for best or progress toward a stop condition, whatever its score.
 
 **Evidence reference.** `evidence_ref`: an opaque, adapter-owned, single-line pointer to fuller evidence for an evaluation. `clo` records and shows it and never reads behind it; it only reports whether a relative reference exists in the checkout (evidence availability), which never changes a score.
 
-**Baseline record.** The first commit on a run branch, carrying `CLO-Baseline: measured`, the baseline's primary score, its metrics block, constraints and evidence reference. It is not an experiment and is never a candidate for best among experiments. `clo runs` shows it for each run, or says the run has no baseline record and shows no values for it.
+**Evaluator feedback.** `EvaluationResult.feedback`: the evaluator's written note for the conversation. It reaches the conversation only, bounded to 4000 characters, and no commit holds it.
 
-**Marker commit.** The empty commit for an abandoned iteration. It has its parent's tree, so the starting surface and score are unchanged.
+**Marker commit.** The empty commit for an abandoned try in an experiment. It has its parent's tree, so the branch's surface is unchanged.
 
-**Abandon stage.** Where an abandoned iteration stopped: `propose`, `check` (the Check stage), `evaluate` (the lesson turn or an unusable primary score) or `repair`. It is determined by the abandon reason, so it is derived, not stored.
+**Abandon stage.** Where an abandoned try stopped: `propose`, `check` (the Check stage) or `repair`. It is recorded in `CLO-Stage`.
 
-**Abandoned marker.** What an abandoned iteration records and the CLI shows: the experiment, the abandon reason and stage, the number of attempts that ran out, and the measured parent (commit and score). It holds no rejected edit, objection text, model output or diagnosis.
+**Abandoned marker.** What an abandoned try records and the CLI shows: the hypothesis, the abandon reason and stage, and the number of attempts that ran out. It holds no rejected edit, objection text, model output or diagnosis.

@@ -4,11 +4,9 @@
 
 Accepted. Supersedes ADR-0001, ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0008 and ADR-0009.
 
-## MVP2 clarification
+## Amendment: named-branch runs
 
-Keep one Claude Agent SDK conversation for decisions and edits that benefit from shared context. This avoids losing constraints on handoff. In the revised design, conversational continuity does not require edit permission during planning. Establish the chosen change and limits first, then enable scoped edits. A directed request can supply the choice without a planning turn. An exact operation can use the plugin directly without any conversation.
-
-The original opening turn and mandatory assessment sequence below describe the released search loop. For MVP2, search requests assessment and a lesson when needed. Execution must be durable before either. Starting Integration from a different Main opens a fresh session so earlier edit authority cannot follow the idea. Existing Check, feedback restrictions and audit obligations still apply.
+One conversation per try still holds. A change is one try with an instruction, and an experiment is the same loop without one, so the conversation, the Check stage and the release and audit seams are unchanged. Output that exists is committed even when scoring or the lesson turn fails afterwards.
 
 ## Context
 
