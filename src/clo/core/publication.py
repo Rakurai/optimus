@@ -133,12 +133,10 @@ def preflight(project: Path, *, base: str, tree: str, acceptance: Acceptance) ->
 
 def _paths(project: Path, base: str, tree: str) -> set[str]:
     """The paths publishing ``tree`` onto ``base`` touches."""
-    before = git_ops.committed_file_digests(base, cwd=project)
     try:
-        after = git_ops.committed_file_digests(tree, cwd=project)
+        return git_ops.changed_paths(base, tree, cwd=project)
     except git_ops.GitError:
         raise PublicationError("TREE_NOT_FOUND", f"The project holds no tree {tree}") from None
-    return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
 
 
 def _checkout_guard(project: Path, base: str, tree: str) -> None:
