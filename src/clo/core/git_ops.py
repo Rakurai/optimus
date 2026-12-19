@@ -353,6 +353,30 @@ def branch_checked_out_elsewhere(branch: str, *, cwd: Path) -> list[Path]:
     return found
 
 
+def _obstructing_ancestor(root: Path, path: str, changed: set[str]) -> str | None:
+    """The nearest ancestor of ``path`` that exists as a file or symlink and is not itself replaced.
+
+    An ancestor the result also changes is judged as its own path, so it is not reported here.
+    """
+    parts = path.split("/")[:-1]
+    for depth in range(len(parts), 0, -1):
+        ancestor = "/".join(parts[:depth])
+        where = root / ancestor
+        if os.path.lexists(where) and (where.is_symlink() or not where.is_dir()):
+            return None if ancestor in changed else ancestor
+    return None
+
+
+def _behind_non_directory(root: Path, path: str) -> bool:
+    """Whether a file or symlink lies on the way to ``path``, where Git cannot report on it."""
+    parts = path.split("/")[:-1]
+    return any(
+        (where := root / "/".join(parts[:depth])).is_symlink()
+        or (os.path.lexists(where) and not where.is_dir())
+        for depth in range(1, len(parts) + 1)
+    )
+
+
 def local_work_at(paths: set[str], *, cwd: Path) -> list[str]:
     """The ``paths`` where this checkout holds staged, modified, untracked or ignored work.
 
@@ -362,6 +386,11 @@ def local_work_at(paths: set[str], *, cwd: Path) -> list[str]:
     if not paths:
         return []
     repo = _repo(cwd)
+    root = Path(str(repo.working_tree_dir))
+    obstructed = {path for path in paths if _obstructing_ancestor(root, path, paths) is not None}
+    paths = paths - {path for path in paths if _behind_non_directory(root, path)}
+    if not paths:
+        return sorted(obstructed)
     try:
         with repo.git.custom_environment(GIT_OPTIONAL_LOCKS="0", GIT_LITERAL_PATHSPECS="1"):
             raw = str(
@@ -372,7 +401,6 @@ def local_work_at(paths: set[str], *, cwd: Path) -> list[str]:
             )
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
-    root = Path(str(repo.working_tree_dir))
     records = iter(raw.split("\0"))
     reported: list[str] = []
     for record in records:
@@ -382,7 +410,7 @@ def local_work_at(paths: set[str], *, cwd: Path) -> list[str]:
         reported.append(entry.rstrip("/") if status == "!!" else entry)
         if status[0] in "RC":
             next(records, None)  # the rename or copy source
-    blocked: set[str] = set()
+    blocked: set[str] = set(obstructed)
     for path in paths:
         for entry in reported:
             if (
