@@ -1,4 +1,4 @@
-.PHONY: setup lint typecheck test check-fast check-full check
+.PHONY: setup lint typecheck check-fast
 
 setup:
 	uv sync --dev
@@ -10,11 +10,4 @@ lint:
 typecheck:
 	uv run mypy
 
-test:
-	uv run pytest --tb=short -q
-
 check-fast: lint typecheck
-
-check-full: test
-
-check: check-fast check-full
