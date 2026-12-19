@@ -8,8 +8,9 @@ run result, the record on the run branch, the worktrees, the caller's HEAD,
 the scratch directory and the processes the run started.
 
 Exits table of the spec: a halt (an API failure, a deadline, an interrupted stream) ends the run
-with exit 2 and consumes no slot; a missing or malformed structured reply abandons the iteration
-and consumes one; an application cancel is an interrupt that records nothing.
+with exit 2 and consumes no slot; a missing or malformed structured reply before output abandons the
+iteration and consumes one; one after output commits the try without a lesson; an application
+cancel is an interrupt that records nothing.
 """
 
 from __future__ import annotations
@@ -21,7 +22,8 @@ from pathlib import Path
 
 import pytest
 
-from clo.core.git_ops import get_experiment_log, get_head_sha
+from clo.core.git_ops import get_experiment_log
+from tests.git_helpers import get_head_sha
 from clo.core.run_loop import ConversationHalt, RunResult
 from clo.models.experiment import CompletionReason, RunStatus
 from tests.git_record_support import (
@@ -124,7 +126,7 @@ def _play(root: Path, scenario: Scenario, *, iterations: int = 2) -> Ending:
 def _nothing_left_behind(ending: Ending) -> None:
     plugin = ending.plugin
     assert [p.resolve() for p in worktree_paths(plugin)] == [plugin.repo.resolve()]
-    assert list((plugin.repo / ".clo-worktrees").glob("*")) == []
+    assert [p for p in (plugin.repo / ".clo-worktrees").glob("*") if p.name != "run.lock"] == []
     assert get_head_sha(cwd=plugin.repo) == ending.head
     assert list(ending.config_dir.iterdir()) == []
     assert ending.children_left == set()
@@ -141,11 +143,6 @@ ABANDONS = [
         "invalid_proposal_until_the_retry_limit",
         "proposal_malformed",
         invalid_kinds=frozenset({"opening"}),
-    ),
-    Scenario(
-        "invalid_lesson_until_the_retry_limit",
-        "lesson_malformed",
-        invalid_kinds=frozenset({"evaluation"}),
     ),
 ]
 
@@ -197,6 +194,23 @@ class TestAMissingOrMalformedReplyAbandonsTheIteration:
     def test_nothing_is_left_behind(self, ending: Ending) -> None:
         ending.finished()
 
+        _nothing_left_behind(ending)
+
+
+class TestAMalformedLessonStillCommitsTheTry:
+    """Output exists, so the try is committed without a lesson and consumes an iteration."""
+
+    def test_the_record_is_measured_with_no_lesson(self, tmp_path: Path) -> None:
+        ending = _play(
+            tmp_path, Scenario("lesson", "", invalid_kinds=frozenset({"evaluation"})), iterations=1
+        )
+        result = ending.finished()
+
+        (record,) = get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo)
+
+        assert result.halt is None
+        assert (record.outcome, record.lesson) == ("measured", "")
+        assert record.primary_after is not None
         _nothing_left_behind(ending)
 
 
@@ -264,8 +278,8 @@ class TestAModelThatOnlyAnswersInText:
 
 
 class TestAHaltedRunContinuesWithTheSameSlot:
-    """R6: a halt leaves the chain's slot unconsumed, so continuing the run gives the interrupted
-    experiment's id and a committed experiment."""
+    """R6: a halt leaves no commit, so running again gives the interrupted try's id and a
+    committed experiment."""
 
     def test_the_continued_run_commits_the_experiment_the_halt_did_not_consume(
         self, tmp_path: Path

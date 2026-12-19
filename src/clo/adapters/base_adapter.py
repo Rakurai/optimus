@@ -19,10 +19,6 @@ is one concrete subclass; an external adapter targeting another platform
 from __future__ import annotations
 
 import abc
-import contextlib
-import os
-import re
-import shutil
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -95,89 +91,11 @@ def evaluate_checked(
     )
 
 
-CLAIMS_DIR = ".clo-claims"
-"""Beside a run's experiment directories: one empty file per leaf a claim created."""
-_KEPT = ".kept"
-
-
-def _claims_dir(experiment_dir: Path) -> Path | None:
-    claims = experiment_dir.parent / CLAIMS_DIR
-    return None if claims.is_symlink() else claims
-
-
-def claimed_attempts(experiment_dir: Path) -> list[int]:
-    """The numbers of an experiment's attempts whose leaf a claim created, however they ended.
-
-    Only a recorded claim is proof an attempt was this producer's; a directory that merely
-    exists, whatever its name, proves nothing.
-    """
-    claims = _claims_dir(experiment_dir)
-    if claims is None or not claims.is_dir():
-        return []
-    pattern = re.compile(rf"{re.escape(experiment_dir.name)}\.attempt-(\d{{3,}})")
-    return [
-        int(m.group(1))
-        for p in claims.iterdir()
-        if (m := pattern.fullmatch(p.name)) and p.is_file() and not p.is_symlink()
-    ]
-
-
-def _record_claim(experiment_dir: Path, attempt_id: str) -> None:
-    claims = experiment_dir.parent / CLAIMS_DIR
-    if claims.is_symlink():
-        raise FileExistsError(str(claims))
-    claims.mkdir(exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-    os.close(os.open(claims / f"{experiment_dir.name}.{attempt_id}", flags, 0o600))
-
-
-def revoke_attempt_claim(experiment_dir: Path, attempt_id: str) -> None:
-    """Forget an attempt's claim, keeping any output, so a repeat refuses on that leaf.
-
-    Only the empty record is removed; the next attempt then numbers from the earlier claims and
-    meets a retained leaf, which is never skipped without a claim.
-    """
-    claims = _claims_dir(experiment_dir)
-    if claims is not None:
-        (claims / f"{experiment_dir.name}.{attempt_id}{_KEPT}").unlink(missing_ok=True)
-        (claims / f"{experiment_dir.name}.{attempt_id}").unlink(missing_ok=True)
-
-
-def retain_attempt(leaf: Path) -> None:
-    """Mark a claimed leaf as evidence of a halted experiment, so cleanup never removes it."""
-    claims = _claims_dir(leaf.parent)
-    if claims is not None and (claims / f"{leaf.parent.name}.{leaf.name}").is_file():
-        flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW
-        os.close(os.open(claims / f"{leaf.parent.name}.{leaf.name}{_KEPT}", flags, 0o600))
-
-
-def discard_unretained_attempts(experiment_dir: Path) -> None:
-    """Remove the claimed leaves of an interrupted experiment that no halt retained.
-
-    A leaf without a claim, and a retained one, stay.
-    """
-    claims = _claims_dir(experiment_dir)
-    if claims is None:
-        return
-    for number in claimed_attempts(experiment_dir):
-        attempt_id = f"attempt-{number:03d}"
-        if not (claims / f"{experiment_dir.name}.{attempt_id}{_KEPT}").exists():
-            leaf = experiment_dir / attempt_id
-            if not leaf.is_symlink():
-                shutil.rmtree(leaf, ignore_errors=True)
-            revoke_attempt_claim(experiment_dir, attempt_id)
-    with contextlib.suppress(OSError):
-        experiment_dir.rmdir()
-
-
 def claim_output_leaf(config: ExecutionConfig) -> Path | None:
     """Claim the fresh output leaf ``config.output_dir``; ``None`` when there is none (standalone).
 
     Creates the leaf and its missing parents and refuses a leaf that exists, whatever it holds,
-    so an earlier attempt or unrelated media is never overwritten or removed. A claim that
-    succeeds is also recorded (see :func:`claimed_attempts`), so the attempt keeps its identity
-    after a failure or a kill. A claim that cannot be recorded is refused and its just-created
-    empty leaf removed.
+    so an earlier attempt or unrelated media is never overwritten or removed.
     """
     leaf = config.output_dir
     if leaf is None:
@@ -187,12 +105,6 @@ def claim_output_leaf(config: ExecutionConfig) -> Path | None:
         leaf.mkdir()
     except FileExistsError as exc:
         raise OutputClaimError(f"Output leaf already claimed: {leaf}") from exc
-    if config.experiment_dir and config.attempt_id:
-        try:
-            _record_claim(config.experiment_dir, config.attempt_id)
-        except OSError as exc:
-            leaf.rmdir()
-            raise OutputClaimError(f"Output claim cannot be recorded: {leaf}") from exc
     return leaf
 
 

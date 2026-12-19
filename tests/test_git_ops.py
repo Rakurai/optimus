@@ -1,35 +1,58 @@
 from __future__ import annotations
 
-import os
-import shutil
 from pathlib import Path
 
 import git
 import pytest
 
-from clo.core import git_ops
 from clo.core.git_ops import (
+    DirtyCheckoutError,
     GitError,
     branch_exists,
+    branch_tip,
     commit_abandoned,
-    commit_baseline,
     commit_experiment,
-    experiment_branch_name,
     generate_run_id,
-    get_comparison_diff,
+    get_commit_diff,
     get_diff_stat,
     get_experiment_log,
-    get_head_sha,
-    get_raw_experiment_commits,
-    install_surface,
+    get_goal_history,
+    get_recent_cards,
+    read_blob,
+    refuse_dirty_checkout,
     snapshot_surface,
 )
-from tests.git_helpers import add_and_commit, commit_tree_to_branch, create_branch, create_branch_ref, current_branch
-from clo.core.experiment_history import derive_baseline
 from clo.core.metrics_envelope import read as read_metrics_envelope
-from clo.models.manifest import SurfaceEntry
+from tests.git_helpers import (
+    add_and_commit,
+    commit_tree_to_branch,
+    create_branch,
+    create_branch_ref,
+    current_branch,
+)
 
-BRANCH = "clo/experiments/run-test"
+BRANCH = "try/run-test"
+
+
+def _tip(repo: Path, branch: str = BRANCH) -> str:
+    return branch_tip(branch, cwd=repo)
+
+
+def _try(repo: Path, branch: str = BRANCH, **kwargs: object) -> str:
+    """Record a measured try on ``branch`` at its current tip."""
+    tip = _tip(repo, branch)
+    fields: dict[str, object] = {
+        "run_id": "run-1",
+        "experiment_id": "exp-001",
+        "hypothesis": "h",
+        "primary_metric": "f1",
+        "primary_after": 0.6,
+        "branch": branch,
+        "tip": tip,
+        "tree": str(git.Repo(repo).commit(tip).tree.hexsha),
+        "cwd": repo,
+    }
+    return commit_experiment(**{**fields, **kwargs})  # type: ignore[arg-type]
 
 
 class TestBranchOps:
@@ -41,416 +64,227 @@ class TestBranchOps:
     def test_branch_not_exists(self, git_repo: Path) -> None:
         assert not branch_exists("nonexistent", cwd=git_repo)
 
-    def test_get_head_sha(self, git_repo: Path) -> None:
-        sha = get_head_sha(cwd=git_repo)
-        assert len(sha) == 40
-        assert all(c in "0123456789abcdef" for c in sha)
+    def test_run_ids_are_timestamps(self) -> None:
+        assert generate_run_id().startswith("run-")
 
 
 class TestDiff:
     def test_diff_stat_with_changes(self, git_repo: Path) -> None:
         (git_repo / "new_file.txt").write_text("hello")
-        baseline = get_head_sha(cwd=git_repo)
+        baseline = _tip(git_repo, current_branch(cwd=git_repo))
         add_and_commit("add file", cwd=git_repo)
-        changed = get_diff_stat(cwd=git_repo, baseline=baseline)
-        assert "new_file.txt" in changed
+        assert "new_file.txt" in get_diff_stat(cwd=git_repo, baseline=baseline)
 
     def test_diff_stat_no_changes(self, git_repo: Path) -> None:
-        baseline = get_head_sha(cwd=git_repo)
-        changed = get_diff_stat(cwd=git_repo, baseline=baseline)
-        assert changed == []
+        baseline = _tip(git_repo, current_branch(cwd=git_repo))
+        assert get_diff_stat(cwd=git_repo, baseline=baseline) == []
 
-    def test_comparison_diff_lists_paths_and_hunks_from_the_comparison_commit(
-        self, git_repo: Path
-    ) -> None:
-        parent = get_head_sha(cwd=git_repo)
+    def test_commit_diff_is_the_patch_against_the_first_parent(self, git_repo: Path) -> None:
         (git_repo / "file.txt").write_text("content")
-        add_and_commit("add file", cwd=git_repo)
-        commit = get_head_sha(cwd=git_repo)
-        found = get_comparison_diff(parent, commit, cwd=git_repo)
-        assert found is not None
-        paths, patch = found
-        assert paths == ["file.txt"]
-        assert "+content" in patch
+        sha = add_and_commit("add file", cwd=git_repo)
+        assert "+content" in get_commit_diff(sha, cwd=git_repo)
+
+    def test_the_diff_of_a_root_commit_is_empty(self, git_repo: Path) -> None:
+        root = git.Repo(git_repo).git.rev_list("--max-parents=0", "HEAD")
+        assert get_commit_diff(root, cwd=git_repo) == ""
 
 
 class TestCommitExperiment:
-    def test_success_experiment(self, git_repo: Path) -> None:
+    def test_a_change_card_has_the_change_subject_and_trailers(self, git_repo: Path) -> None:
         create_branch(BRANCH, cwd=git_repo)
-
-        sha = commit_experiment(
-            run_id="run-20260511-143022",
-            experiment_id="exp-001",
-            hypothesis="Preserve table row order in extraction prompt",
-            primary_metric="field_f1",
-            primary_before=0.812,
-            primary_after=0.846,
-            metrics_before={"field_f1": 0.812, "latency_p95_ms": 4200.0},
-            metrics_after={"field_f1": 0.846, "latency_p95_ms": 4350.0},
-            lesson="Table structure instructions help recall.",
-            branch=BRANCH,
-            cwd=git_repo,
+        sha = _try(
+            git_repo,
+            instruction="Lower CFG to 5\nand more",
+            metrics_after={"f1": 0.6, "g": 2.0},
+            check_retries=1,
+            repairs=0,
+            constraints={"c": "passed"},
+            evidence_ref="out/e",
+            lesson="L",
+            output_subpath="run-1/exp-001/attempt-001",
         )
-        assert len(sha) == 40
+        message = str(git.Repo(git_repo).commit(sha).message)
+        assert message.startswith("clo-change: Lower CFG to 5\n")
+        for line in (
+            "CLO-Run: run-1",
+            "CLO-Outcome: measured",
+            "CLO-Primary-After: 0.6",
+            "CLO-Check-Retries: 1",
+            "CLO-Constraint: c=passed",
+            "CLO-Evidence: out/e",
+            "CLO-Output-Dir: run-1/exp-001/attempt-001",
+            "CLO-Schema: 2",
+        ):
+            assert line in message
+        assert "CLO-Goal" not in message and "CLO-Baseline" not in message
+        assert "Result:\nf1: 0.6\ng: 2.0" in message
+        before, after = read_metrics_envelope(message) or ({}, {})
+        assert (before, after) == ({}, {"f1": 0.6, "g": 2.0})
 
-        message = git.Repo(git_repo).head.commit.message
-        assert "CLO-Run: run-20260511-143022" in message
-        assert "CLO-Experiment: exp-001" in message
-        assert "CLO-Outcome: measured" in message
-        assert "CLO-Primary-Metric: field_f1" in message
-        assert "CLO-Primary-Before: 0.812" in message
-        assert "CLO-Primary-After: 0.846" in message
-        assert "Hypothesis:" in message
-        assert "Preserve table row order" in message
+    def test_an_experiment_try_carries_the_goal(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        sha = _try(git_repo, hypothesis="Preserve row order", goal="abc123")
+        message = str(git.Repo(git_repo).commit(sha).message)
+        assert message.startswith("clo-exp: Preserve row order")
+        assert "CLO-Goal: abc123" in message
+
+    def test_a_try_without_a_primary_is_unscored_and_keeps_its_metrics(
+        self, git_repo: Path
+    ) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        sha = _try(git_repo, primary_after=None, metrics_after={"g": 1.0}, evidence_ref="e")
+        message = str(git.Repo(git_repo).commit(sha).message)
+        assert "CLO-Outcome: unscored" in message
+        assert "CLO-Primary-After" not in message
+        (record,) = get_experiment_log(BRANCH, cwd=git_repo)
+        assert (record.outcome, record.primary_after) == ("unscored", None)
+        assert record.metrics_after == {"g": 1.0}
+        assert not record.eligible
 
     def test_section_like_narrative_lines_round_trip_exactly(self, git_repo: Path) -> None:
         create_branch(BRANCH, cwd=git_repo)
         hypothesis = "Result:\nkeep rows ordered\n\nLesson:\n\\Lesson:\nHypothesis:  \nend"
         lesson = "Lesson:\nfirst\n\n\\Result:\nlast line"
-        commit_experiment(
-            run_id="run-1",
-            experiment_id="exp-001",
-            hypothesis=hypothesis,
-            primary_metric="field_f1",
-            primary_before=0.5,
-            primary_after=0.6,
-            metrics_before={"field_f1": 0.5},
-            metrics_after={"field_f1": 0.6},
-            lesson=lesson,
-            branch=BRANCH,
-            cwd=git_repo,
-        )
+        _try(git_repo, hypothesis=hypothesis, lesson=lesson, metrics_after={"f1": 0.6})
         (record,) = get_experiment_log(BRANCH, cwd=git_repo)
         assert record.hypothesis == hypothesis
         assert record.lesson == lesson
 
-    def test_unscored_experiment_records_na_after(self, git_repo: Path) -> None:
-        create_branch(BRANCH, cwd=git_repo)
-        commit_experiment(
-            run_id="run-20260511-143022",
-            experiment_id="exp-003",
-            hypothesis="Reduce extraction temperature",
-            primary_metric="field_f1",
-            primary_before=0.846,
-            primary_after=None,
-            branch=BRANCH,
-            cwd=git_repo,
-        )
-        message = git.Repo(git_repo).head.commit.message
-        assert "CLO-Primary-After: N/A" in message
-
-    def test_writes_metrics_block_and_schema_trailer(self, git_repo: Path) -> None:
-        create_branch(BRANCH, cwd=git_repo)
-        commit_experiment(
-            run_id="run-20260511-143022",
-            experiment_id="exp-001",
-            hypothesis="Preserve table row order",
-            primary_metric="field_f1",
-            primary_before=0.812,
-            primary_after=0.846,
-            metrics_before={"field_f1": 0.812, "latency_p95_ms": 4200.0},
-            metrics_after={"field_f1": 0.846, "latency_p95_ms": 4350.0},
-            branch=BRANCH,
-            cwd=git_repo,
-        )
-        message = str(git.Repo(git_repo).head.commit.message)
-        assert "CLO-Schema: 1" in message
-        assert "```clo-metrics" in message
-        before, after = read_metrics_envelope(message)
-        assert before == {"field_f1": 0.812, "latency_p95_ms": 4200.0}
-        assert after == {"field_f1": 0.846, "latency_p95_ms": 4350.0}
-
-class TestCommitContents:
-    def test_worktree_edits_are_not_swept_into_a_commit(self, git_repo: Path) -> None:
-        create_branch(BRANCH, cwd=git_repo)
-        (git_repo / "stray.txt").write_text("unrelated")
-        tip_tree = git.Repo(git_repo).head.commit.tree.hexsha
-
-        commit_abandoned(
-            run_id="run-test",
-            experiment_id="exp-001",
-            reason="repair_burnout",
-            branch=BRANCH,
-            cwd=git_repo,
-        )
-
-        commit = git.Repo(git_repo).head.commit
-        assert commit.tree.hexsha == tip_tree
-        assert "stray.txt" not in [b.path for b in commit.tree.traverse()]
-
-    def test_success_commits_exactly_the_given_tree(self, git_repo: Path) -> None:
+    def test_it_commits_exactly_the_given_tree(self, git_repo: Path) -> None:
         create_branch(BRANCH, cwd=git_repo)
         (git_repo / "surface.txt").write_text("evaluated")
-        tree = snapshot_surface(
-            git_repo, [SurfaceEntry(id="s", kind="prompt", path="surface.txt")], parent="HEAD"
-        )
+        (git_repo / "stray.txt").write_text("unrelated")
+        tree = snapshot_surface(git_repo, ["surface.txt"], parent="HEAD")
+        (git_repo / "surface.txt").unlink()
 
-        sha = commit_experiment(
-            run_id="run-test",
-            experiment_id="exp-001",
-            hypothesis="h",
-            primary_metric="f1",
-            primary_before=0.5,
-            primary_after=0.6,
-            branch=BRANCH,
-            tree=tree,
-            cwd=git_repo,
-        )
+        sha = _try(git_repo, tree=tree)
 
-        assert git.Repo(git_repo).commit(sha).tree.hexsha == tree
+        commit = git.Repo(git_repo).commit(sha)
+        assert commit.tree.hexsha == tree
+        assert "stray.txt" not in [b.path for b in commit.tree.traverse()]
 
 
-class TestCommitBaseline:
-    def test_creates_the_branch_without_checking_it_out(self, git_repo: Path) -> None:
-        start = get_head_sha(cwd=git_repo)
-        initial = current_branch(cwd=git_repo)
-        sha = commit_baseline(
-            run_id="run-test",
-            primary_metric="f1",
-            metrics={"f1": 0.0},
-            start=start,
-            policy=b"objective: {}\n",
-            branch=BRANCH,
-            cwd=git_repo,
-        )
-
-        repo = git.Repo(git_repo)
-        assert current_branch(cwd=git_repo) == initial
-        assert repo.heads[BRANCH].commit.hexsha == sha
-        assert repo.commit(sha).parents[0].hexsha == start
-        assert repo.commit(sha).tree["clo/policy.yaml"].data_stream.read() == b"objective: {}\n"
-        baseline = derive_baseline(get_raw_experiment_commits(BRANCH, cwd=git_repo))
-        assert baseline is not None
-        assert baseline.primary_score == 0.0
-        assert baseline.metrics == {"f1": 0.0}
-
-
-class TestExperimentLog:
-    def test_get_experiment_log(self, git_repo: Path) -> None:
+class TestCommitAbandoned:
+    def test_the_marker_is_empty_and_records_the_idea_reason_and_stage(
+        self, git_repo: Path
+    ) -> None:
         create_branch(BRANCH, cwd=git_repo)
-        branch = BRANCH
-
-        commit_experiment(
-            run_id="run-test",
-            experiment_id="exp-001",
-            hypothesis="First experiment",
-            primary_metric="accuracy",
-            primary_before=0.5,
-            primary_after=0.7,
-            metrics_before={"accuracy": 0.5},
-            metrics_after={"accuracy": 0.7},
-            branch=BRANCH,
-            cwd=git_repo,
-        )
-        commit_abandoned(
-            run_id="run-test",
-            experiment_id="exp-002",
-            reason="check_burnout",
-            attempts=3,
-            branch=BRANCH,
-            cwd=git_repo,
-        )
-
-        records = get_experiment_log(branch, cwd=git_repo)
-        assert len(records) == 2
-        assert records[0].experiment_id == "exp-001"
-        assert records[0].outcome == "measured"
-        assert records[1].experiment_id == "exp-002"
-        assert (records[1].outcome, records[1].abandon_reason) == (
-            "abandoned",
-            "check_burnout",
-        )
-        assert records[1].abandon_attempts == 3
-
-    def test_empty_log_nonexistent_branch(self, git_repo: Path) -> None:
-        records = get_experiment_log("nonexistent", cwd=git_repo)
-        assert records == []
-
-
-class TestRunBranchCommits:
-    def test_commits_move_the_branch_without_touching_the_checkout(self, git_repo: Path) -> None:
-        create_branch_ref("run-branch", at=get_head_sha(cwd=git_repo), cwd=git_repo)
-        head_before = get_head_sha(cwd=git_repo)
+        (git_repo / "stray.txt").write_text("unrelated")
+        tip = _tip(git_repo)
+        tip_tree = git.Repo(git_repo).commit(tip).tree.hexsha
 
         sha = commit_abandoned(
-            run_id="r", experiment_id="exp-001", reason="repair_burnout", branch="run-branch",
+            run_id="r",
+            experiment_id="exp-004",
+            reason="check_burnout",
+            stage="check",
+            hypothesis="Try a wider net",
+            attempts=3,
+            goal="g1",
+            branch=BRANCH,
+            tip=tip,
             cwd=git_repo,
         )
 
-        assert git.Repo(git_repo).commit("run-branch").hexsha == sha
-        assert get_head_sha(cwd=git_repo) == head_before
+        commit = git.Repo(git_repo).commit(sha)
+        assert commit.tree.hexsha == tip_tree
+        assert commit.parents[0].hexsha == tip
+        message = str(commit.message)
+        assert message.startswith("clo-abandoned: exp-004 (check_burnout)")
+        for line in ("Hypothesis:\nTry a wider net", "CLO-Abandoned: check_burnout",
+                     "CLO-Stage: check", "CLO-Attempts: 3", "CLO-Goal: g1"):
+            assert line in message
+        (record,) = get_experiment_log(BRANCH, cwd=git_repo)
+        assert (record.outcome, record.hypothesis, record.abandon_stage) == (
+            "abandoned", "Try a wider net", "check"
+        )
+
+
+class TestBranchMoves:
+    def test_a_branch_that_is_not_checked_out_moves_without_touching_the_checkout(
+        self, git_repo: Path
+    ) -> None:
+        create_branch_ref("run-branch", at=_tip(git_repo, current_branch(cwd=git_repo)), cwd=git_repo)
+        head_before = git.Repo(git_repo).head.commit.hexsha
+
+        sha = _try(git_repo, "run-branch")
+
+        assert _tip(git_repo, "run-branch") == sha
+        assert git.Repo(git_repo).head.commit.hexsha == head_before
         assert not git.Repo(git_repo).git.status("--porcelain")
 
+    def test_a_clean_checked_out_branch_follows_the_commit(self, git_repo: Path) -> None:
+        branch = current_branch(cwd=git_repo)
+        sha = _try(git_repo, branch)
+        assert git.Repo(git_repo).head.commit.hexsha == sha
+
     def test_a_branch_that_moved_after_its_tip_was_read_is_not_overwritten(
-        self, git_repo: Path, monkeypatch: pytest.MonkeyPatch
+        self, git_repo: Path
     ) -> None:
-        create_branch_ref("run-branch", at=get_head_sha(cwd=git_repo), cwd=git_repo)
-        other = git.Repo(git_repo).head.commit.tree.hexsha
-        real_sha = git_ops._sha
-        moved: list[str] = []
-
-        def sha_then_move(repo: git.Repo, rev: str) -> str:
-            result = real_sha(repo, rev)
-            if rev.startswith("refs/heads/run-branch") and not moved:
-                moved.append(commit_tree_to_branch(
-                    tree=other, message="concurrent", branch="run-branch", parent=result,
-                    cwd=git_repo,
-                ))
-            return result
-
-        monkeypatch.setattr(git_ops, "_sha", sha_then_move)
+        create_branch_ref("run-branch", at=_tip(git_repo, current_branch(cwd=git_repo)), cwd=git_repo)
+        stale = _tip(git_repo, "run-branch")
+        tree = git.Repo(git_repo).commit(stale).tree.hexsha
+        moved = commit_tree_to_branch(
+            tree=tree, message="concurrent", branch="run-branch", parent=stale, cwd=git_repo
+        )
 
         with pytest.raises(GitError):
             commit_abandoned(
                 run_id="r", experiment_id="exp-001", reason="repair_burnout",
-                branch="run-branch", cwd=git_repo,
+                branch="run-branch", tip=stale, cwd=git_repo,
             )
-        assert git.Repo(git_repo).commit("run-branch").hexsha == moved[0]
+        assert _tip(git_repo, "run-branch") == moved
 
 
-class TestInstallSurface:
-    @staticmethod
-    def _winning_commit(repo: Path) -> str:
-        (repo / "surfaces").mkdir()
-        (repo / "surfaces" / "a.yaml").write_text("a: new\n")
-        (repo / "surfaces" / "added.yaml").write_text("added: 1\n")
-        (repo / "surfaces" / "same.yaml").write_text("same: 1\n")
-        (repo / "single.md").write_text("single new\n")
-        return add_and_commit("winner", cwd=repo)
+class TestRefuseDirtyCheckout:
+    def test_a_checked_out_branch_with_changes_is_refused(self, git_repo: Path) -> None:
+        (git_repo / "README.md").write_text("edited\n")
+        with pytest.raises(DirtyCheckoutError):
+            refuse_dirty_checkout(current_branch(cwd=git_repo), cwd=git_repo)
 
-    @staticmethod
-    def _entries() -> list[SurfaceEntry]:
-        return [
-            SurfaceEntry(id="dir", kind="config", path="surfaces/", directory=True),
-            SurfaceEntry(id="one", kind="prompt", path="single.md"),
-        ]
+    def test_untracked_files_count(self, git_repo: Path) -> None:
+        (git_repo / "new.txt").write_text("x")
+        with pytest.raises(DirtyCheckoutError):
+            refuse_dirty_checkout(current_branch(cwd=git_repo), cwd=git_repo)
 
-    def _stale_tree(self, repo: Path) -> str:
-        sha = self._winning_commit(repo)
-        (repo / "surfaces" / "a.yaml").write_text("a: old\n")
-        (repo / "surfaces" / "added.yaml").unlink()
-        (repo / "surfaces" / "gone.yaml").write_text("gone: 1\n")
-        (repo / "single.md").write_text("single old\n")
-        return sha
+    def test_run_output_and_worktrees_are_not_work(self, git_repo: Path) -> None:
+        (git_repo / "clo" / "output").mkdir(parents=True)
+        (git_repo / "clo" / "output" / "x").write_text("x")
+        (git_repo / ".clo-worktrees").mkdir()
+        (git_repo / ".clo-worktrees" / "run.lock").write_text("")
+        refuse_dirty_checkout(current_branch(cwd=git_repo), cwd=git_repo)
 
-    def test_files_are_written_and_reported_and_unchanged_files_are_skipped(
-        self, git_repo: Path
-    ) -> None:
-        sha = self._stale_tree(git_repo)
-        written, _ = install_surface(sha, self._entries(), cwd=git_repo)
-        assert written == ["single.md", "surfaces/a.yaml", "surfaces/added.yaml"]
-        assert (git_repo / "surfaces" / "a.yaml").read_text() == "a: new\n"
-        assert (git_repo / "surfaces" / "added.yaml").read_text() == "added: 1\n"
-        assert (git_repo / "single.md").read_text() == "single new\n"
+    def test_another_branch_is_never_dirty(self, git_repo: Path) -> None:
+        create_branch_ref("other", at=_tip(git_repo, current_branch(cwd=git_repo)), cwd=git_repo)
+        (git_repo / "README.md").write_text("edited\n")
+        refuse_dirty_checkout("other", cwd=git_repo)
 
-    def test_files_under_the_surface_absent_from_the_commit_are_deleted(
-        self, git_repo: Path
-    ) -> None:
-        sha = self._stale_tree(git_repo)
-        _, deleted = install_surface(sha, self._entries(), cwd=git_repo)
-        assert deleted == ["surfaces/gone.yaml"]
-        assert not (git_repo / "surfaces" / "gone.yaml").exists()
 
-    def test_an_ignored_file_under_the_surface_is_kept(self, git_repo: Path) -> None:
-        (git_repo / ".gitignore").write_text("*.cache\n")
-        sha = self._stale_tree(git_repo)
-        (git_repo / "surfaces" / "scratch.cache").write_text("keep\n")
-        _, deleted = install_surface(sha, self._entries(), cwd=git_repo)
-        assert deleted == ["surfaces/gone.yaml"]
-        assert (git_repo / "surfaces" / "scratch.cache").read_text() == "keep\n"
+class TestHistoryReaders:
+    def test_goal_history_is_the_unbroken_run_of_tries_with_that_goal(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        _try(git_repo, experiment_id="exp-001", goal="old")
+        _try(git_repo, experiment_id="exp-002", goal="new")
+        _try(git_repo, experiment_id="exp-003", instruction="a change")
+        _try(git_repo, experiment_id="exp-004", goal="new")
+        _try(git_repo, experiment_id="exp-005", goal="new")
 
-    def test_files_outside_the_surface_are_untouched(self, git_repo: Path) -> None:
-        sha = self._stale_tree(git_repo)
-        (git_repo / "README.md").write_text("engineer edit\n")
-        (git_repo / "NOTES.txt").write_text("scratch\n")
-        (git_repo / "clo" / "traces").mkdir(parents=True)
-        (git_repo / "clo" / "traces" / "t.json").write_text("{}")
-        install_surface(sha, self._entries(), cwd=git_repo)
-        assert (git_repo / "README.md").read_text() == "engineer edit\n"
-        assert (git_repo / "NOTES.txt").read_text() == "scratch\n"
-        assert (git_repo / "clo" / "traces" / "t.json").read_text() == "{}"
+        found = get_goal_history(BRANCH, "new", cwd=git_repo)
 
-    def test_a_second_install_changes_nothing(self, git_repo: Path) -> None:
-        sha = self._stale_tree(git_repo)
-        install_surface(sha, self._entries(), cwd=git_repo)
-        assert install_surface(sha, self._entries(), cwd=git_repo) == ([], [])
+        assert [r.experiment_id for r in found] == ["exp-004", "exp-005"]
+        assert get_goal_history(BRANCH, "old", cwd=git_repo) == []
 
-    def test_a_surface_path_missing_from_the_commit_is_emptied(self, git_repo: Path) -> None:
-        sha = get_head_sha(cwd=git_repo)
-        (git_repo / "surfaces").mkdir()
-        (git_repo / "surfaces" / "x.yaml").write_text("x\n")
-        written, deleted = install_surface(sha, self._entries()[:1], cwd=git_repo)
-        assert (written, deleted) == ([], ["surfaces/x.yaml"])
+    def test_recent_cards_are_the_latest_ones_of_any_kind(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        for n in range(1, 5):
+            _try(git_repo, experiment_id=f"exp-{n:03d}", goal="g")
+            add_and_commit("not a card", cwd=git_repo)  # a plain commit on the checked-out branch
+        found = get_recent_cards(BRANCH, 3, cwd=git_repo)
+        assert [r.experiment_id for r in found] == ["exp-002", "exp-003", "exp-004"]
 
-    def test_an_unknown_commit_raises_git_error(self, git_repo: Path) -> None:
-        with pytest.raises(GitError):
-            install_surface("0" * 40, self._entries(), cwd=git_repo)
+    def test_the_log_of_a_missing_branch_is_empty(self, git_repo: Path) -> None:
+        assert get_experiment_log("nonexistent", cwd=git_repo) == []
 
-    def test_a_file_where_the_commit_has_a_directory_is_replaced(self, git_repo: Path) -> None:
-        (git_repo / "surfaces" / "sub").mkdir(parents=True)
-        (git_repo / "surfaces" / "sub" / "deep.yaml").write_text("deep: 1\n")
-        sha = add_and_commit("nested", cwd=git_repo)
-        shutil.rmtree(git_repo / "surfaces" / "sub")
-        (git_repo / "surfaces" / "sub").write_text("in the way\n")
-        written, _ = install_surface(sha, self._entries()[:1], cwd=git_repo)
-        assert written == ["surfaces/sub/deep.yaml"]
-        assert (git_repo / "surfaces" / "sub" / "deep.yaml").read_text() == "deep: 1\n"
-
-    def test_a_directory_where_the_commit_has_a_file_is_replaced(self, git_repo: Path) -> None:
-        (git_repo / "surfaces").mkdir()
-        (git_repo / "surfaces" / "a.yaml").write_text("a: 1\n")
-        sha = add_and_commit("file", cwd=git_repo)
-        (git_repo / "surfaces" / "a.yaml").unlink()
-        (git_repo / "surfaces" / "a.yaml").mkdir()
-        (git_repo / "surfaces" / "a.yaml" / "stray.txt").write_text("stray\n")
-        written, _ = install_surface(sha, self._entries()[:1], cwd=git_repo)
-        assert written == ["surfaces/a.yaml"]
-        assert (git_repo / "surfaces" / "a.yaml").read_text() == "a: 1\n"
-
-    def test_the_executable_bit_follows_the_commit(self, git_repo: Path) -> None:
-        (git_repo / "surfaces").mkdir()
-        script = git_repo / "surfaces" / "run.sh"
-        script.write_text("#!/bin/sh\n")
-        script.chmod(0o755)
-        sha = add_and_commit("script", cwd=git_repo)
-        script.chmod(0o644)
-        written, _ = install_surface(sha, self._entries()[:1], cwd=git_repo)
-        assert written == ["surfaces/run.sh"]
-        assert script.stat().st_mode & 0o111
-
-    def test_a_symlink_in_the_commit_is_installed_as_a_symlink(self, git_repo: Path) -> None:
-        (git_repo / "surfaces").mkdir()
-        (git_repo / "surfaces" / "real.yaml").write_text("real: 1\n")
-        os.symlink("real.yaml", git_repo / "surfaces" / "link.yaml")
-        sha = add_and_commit("link", cwd=git_repo)
-        (git_repo / "surfaces" / "link.yaml").unlink()
-        install_surface(sha, self._entries()[:1], cwd=git_repo)
-        assert (git_repo / "surfaces" / "link.yaml").is_symlink()
-        assert os.readlink(git_repo / "surfaces" / "link.yaml") == "real.yaml"
-
-    def test_a_working_tree_symlink_is_replaced_and_its_target_is_not_written(
-        self, git_repo: Path, tmp_path: Path
-    ) -> None:
-        (git_repo / "surfaces").mkdir()
-        (git_repo / "surfaces" / "a.yaml").write_text("a: 1\n")
-        sha = add_and_commit("file", cwd=git_repo)
-        outside = tmp_path / "outside.txt"
-        outside.write_text("OUTSIDE")
-        (git_repo / "surfaces" / "a.yaml").unlink()
-        os.symlink(outside, git_repo / "surfaces" / "a.yaml")
-        install_surface(sha, self._entries()[:1], cwd=git_repo)
-        assert outside.read_text() == "OUTSIDE"
-        assert not (git_repo / "surfaces" / "a.yaml").is_symlink()
-        assert (git_repo / "surfaces" / "a.yaml").read_text() == "a: 1\n"
-
-    def test_a_surface_path_with_glob_characters_matches_only_itself(
-        self, git_repo: Path
-    ) -> None:
-        (git_repo / "a*").mkdir()
-        (git_repo / "a*" / "x.yaml").write_text("x: 1\n")
-        sha = add_and_commit("glob", cwd=git_repo)
-        (git_repo / "ab").mkdir()
-        (git_repo / "ab" / "y.yaml").write_text("keep\n")
-        entries = [SurfaceEntry(id="g", kind="config", path="a*/", directory=True)]
-        install_surface(sha, entries, cwd=git_repo)
-        assert (git_repo / "ab" / "y.yaml").read_text() == "keep\n"
+    def test_read_blob(self, git_repo: Path) -> None:
+        assert read_blob("HEAD", "README.md", cwd=git_repo) == b"# Test\n"
+        assert read_blob("HEAD", "missing", cwd=git_repo) is None

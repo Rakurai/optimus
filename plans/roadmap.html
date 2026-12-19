@@ -14,15 +14,15 @@
   <p class="project">Project roadmap</p>
   <h1>Optimus</h1>
   <dl>
-    <div><dt>Reconciled</dt><dd><time datetime="2026-12-18">18 Dec 2026</time></dd></div>
+    <div><dt>Reconciled</dt><dd><time datetime="2026-12-19">19 Dec 2026</time></dd></div>
     <div><dt>Revision</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/4252427">4252427</a></dd></div>
   </dl>
 </header>
 
 <section class="outcome" id="outcome">
   <h2>Project outcome</h2>
-  <p class="goal">Direct one workflow change or delegate an exploration. Reopen any iteration, understand what ran and choose what reaches Main.</p>
-  <p>The released SDK loop isolates child runs and keeps output when a baseline halts. The next proof is a directed edit that the operator can reopen without a score. Verify the installed producer and consumer together before settling the adapter interface.</p>
+  <p class="goal">Make one change or run an experiment on a branch you name, then review the branch and decide what to keep.</p>
+  <p>The released SDK loop records every try as a commit on a branch the operator names. The next outcomes are a change or experiment on a named branch, then squash integration of a finished branch, then project start.</p>
 </section>
 
 <section class="route" id="route">
@@ -50,54 +50,44 @@
 
     <li class="slice" id="s-sdk-only" data-state="delivered">
       <h3>Show what the SDK experiment actually measured</h3>
-      <p><a href="https://github.com/Rakurai/optimus/pull/151">#151</a> records the comparison revision, metrics and evidence. A fresh clone can show the real diff across an intervening ineligible result. <a href="https://github.com/Rakurai/optimus/pull/158">#158</a> isolates each child run’s baseline, history and budget. These are search foundations. A directed iteration still needs its own identity.</p>
+      <p><a href="https://github.com/Rakurai/optimus/pull/151">#151</a> records the comparison revision, metrics and evidence. A fresh clone can show the real diff across an intervening ineligible result. <a href="https://github.com/Rakurai/optimus/pull/158">#158</a> isolates each child run. Each try is a commit on the branch.</p>
       <aside>
         <p class="requires"><a href="#s-sdk-loop">SDK-native experiment loop</a></p>
         <p class="links"><a href="https://github.com/Rakurai/optimus/issues/99">#99</a> · <a href="../docs/stories/sdk-only/story.md">Story, agreement and slice plan</a></p>
       </aside>
     </li>
 
-    <li class="slice" id="s-baseline-evidence" data-state="delivered">
-      <h3>Keep evidence when a baseline halts</h3>
-      <p><a href="https://github.com/Rakurai/optimus/pull/172">#172</a> keeps each claimed baseline attempt after a halt. A new command can retry under the same run ID while preserving earlier files. The recorded measurement references the successful attempt.</p>
-      <p>An installed adapter verified both halt categories, conflicting claims and recovery after a real interrupt. Keep <a href="#d-restart">experiment restart</a> and <a href="#d-failed-edits">failed edit</a> decisions separate.</p>
-      <aside>
-        <p class="requires"><a href="#s-sdk-only">Released SDK contract</a></p>
-        <p class="links"><a href="https://github.com/Rakurai/comfy-opt/issues/126#issuecomment-7844929738">Consumer report</a> · <a href="../docs/stories/baseline-evidence/plan.md">Verification and limits</a></p>
-      </aside>
-    </li>
-
     <li class="slice" id="s-consumer" data-state="active">
       <h3>Verify the installed consumer</h3>
-      <p><a href="https://github.com/Rakurai/comfy-opt/pull/135">comfy-opt #135</a> owns the installed port and its evidence. Verify an unjudged output, measurement of retained media and a bounded exploration against the released producer. Recheck run isolation with the installed pair. This does not settle the MVP2 interface.</p>
-      <aside><p class="requires"><a href="#s-sdk-only">Released SDK contract and child run isolation</a>, plus <a href="#s-baseline-evidence">baseline evidence retention</a> before release.</p></aside>
+      <p><a href="https://github.com/Rakurai/comfy-opt/pull/135">comfy-opt #135</a> owns the installed port and its evidence. Verify an unjudged output, measurement of retained media and a bounded exploration against the released producer.</p>
+      <aside><p class="requires"><a href="#s-sdk-only">Released SDK contract and child run isolation</a></p></aside>
     </li>
 
-    <li class="slice" id="s-iterations" data-state="active" data-next>
-      <h3>Direct one iteration without scoring</h3>
-      <p class="why">An operator can verify a proposed change before spending a submission. <a href="https://github.com/Rakurai/optimus/issues/170">The first offline slice</a> must preserve the unscored result and prevent replay from submitting twice.</p>
-      <p>Agree the domain operations and evidence boundary with comfy-opt before fixing API shapes. Prove preparation, authorization, durable execution and independent assessment with the same change under directed and search drivers.</p>
+    <li class="slice" id="s-named-branch" data-state="active" data-next>
+      <h3>Change or experiment on a named branch</h3>
+      <p class="why">An operator names a branch and gets one change as a commit, or an experiment as a chain of commits. Output that exists is committed even when scoring fails, and Optimus never creates a branch.</p>
+      <p>Supply goal and policy files with <code>--file</code>, run one project at a time, and leave nothing behind after an interrupt or a halt.</p>
       <aside>
-        <p class="requires"><a href="#s-sdk-only">Run isolation</a> and <a href="#s-consumer">consumer evidence</a> for the installed proof. Design and offline reference work can proceed independently.</p>
-        <p class="links"><a href="../docs/stories/iterations/story.md">Iteration story and four proofs</a> · <a href="https://github.com/Rakurai/optimus/issues/169">Execution agreement</a></p>
+        <p class="requires"><a href="#s-sdk-only">Run isolation</a></p>
+        <p class="links"><a href="../docs/stories/named-branch-runs/story.md">Story</a></p>
       </aside>
-    </li>
-
-    <li class="slice" id="s-main" data-state="proposed">
-      <h3>Create, rerun and publish Main</h3>
-      <p>Prepare an empty project, bind inputs and establish the first accepted revision. Give deliberate reruns separate history. Verify recovery after interrupted submission and publication, including stale Main.</p>
-      <aside><p class="requires"><a href="#s-iterations">Independent directed execution</a>, plugin construction support and agreement with Trellis on handing every Main write to Optimus.</p></aside>
     </li>
 
     <li class="slice" id="s-integration" data-state="proposed">
-      <h3>Adapt one explored change to current Main</h3>
-      <p>Reuse the same operations for search and a fresh Integration session. Accept a selected adaptation while preserving unrelated Main edits and the source branch.</p>
-      <aside><p class="requires"><a href="#s-main">Guarded Main publication</a>, platform structural operations and a client that can compare the source, base and candidate.</p></aside>
+      <h3>Squash integration of a finished branch</h3>
+      <p>Take a reviewed branch and bring its net change into another branch as one commit, keeping the source branch and its tries.</p>
+      <aside><p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p></aside>
+    </li>
+
+    <li class="slice" id="s-project-start" data-state="proposed">
+      <h3>Project start</h3>
+      <p>Prepare a new project from existing work so that the first change or experiment has a branch to run on.</p>
+      <aside><p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p></aside>
     </li>
 
     <li class="slice" id="k-value" data-kind="spike" data-state="proposed" data-tentative>
       <h3>Can a local model find a useful edit?</h3>
-      <p class="why">First show offline that a known allowed edit changes the score. The invoice example ignores both declared surfaces. Choose a small nonconfidential task, measure its baseline and reserve unseen cases.</p>
+      <p class="why">First show offline that a known allowed edit changes the score. The invoice example ignores both declared surfaces. Choose a small nonconfidential task, measure its starting score and reserve unseen cases.</p>
       <p>A live run needs separate approval. Give the model the goal and diagnostic feedback while withholding the repair. Record a distinct eligible edit if found, reproducibility on held-out cases, time, model calls and available cost evidence. This investigation is independent of contract verification. If it fails, check the feedback, choice of edit and evaluation. A single result applies only to that task.</p>
       <aside><p class="requires"><a href="#s-sdk-loop">SDK-native experiment loop</a></p></aside>
     </li>
@@ -113,7 +103,7 @@
     <li class="slice" id="s-run-control" data-state="proposed" data-tentative>
       <h3 id="f-run-control">Concurrent runs and run control</h3>
       <p>Let an engineer pause, resume or cancel one exploration without disturbing others. A paused run should stop at a safe point and resume from the last completed experiment.</p>
-      <p>Use one run per project today. Each run measures its baseline in a separate worktree and leaves the caller’s HEAD alone, but startup cleanup can still remove another run’s worktree. Automatic run IDs can collide within a second. Resolve both before allowing concurrent execution.</p>
+      <p>One run per project is enforced by a lock. Each run works in separate worktrees and leaves the caller’s HEAD alone, but startup cleanup treats every registered worktree as an orphan and run ids are timestamps. Resolve both before allowing concurrent execution.</p>
       <aside>
         <p class="requires"><a href="#s-sdk-loop">SDK-native experiment loop</a>, which avoids deepening the shared-HEAD and single-run assumptions, and <a href="#s-cancel">run cancellation</a>. Independent of the consumer port.</p>
         <p class="awaits">Define pause and resume through the CLI, including the status and durable state visible to callers.</p>
@@ -145,7 +135,6 @@
 
     <li class="decision" id="d-follow-up">
       <h3>What happens if conditions change during a run?</h3>
-      <p>A continued run and <code>clo apply</code> can read the caller’s current policy. Before changing that behavior, compare selection under opposing objectives. Using the saved policy preserves the run’s criteria. Using the current policy allows deliberate reassessment.</p>
       <p>A disconnect error after a successful reply can lose an uncommitted iteration. Decide whether to retain the result or halt and repeat the slot. The <a href="#s-sdk-only">SDK contract</a> requires an observable failure and checks the policy-narrowed surface before execution.</p>
       <aside><p class="links"><a href="../docs/stories/sdk-native-loop/plan.md">Follow-up cases</a></p></aside>
     </li>
@@ -202,7 +191,7 @@
     <ol>
       <li class="decision" id="d-conversation">
         <h3>Conversation lifetime</h3>
-        <p class="findings">One conversation carries feedback across an iteration. Starting over at each turn lost a standing constraint in a scripted trial.</p>
+        <p class="findings">One conversation carries feedback across a try. Starting over at each turn lost a standing constraint in a scripted trial.</p>
       </li>
       <li class="decision" id="d-hook-denial">
         <h3>Denied tools</h3>
@@ -220,11 +209,6 @@
         <h3>Failure accounting</h3>
         <p class="findings">A halt preserves completed work. An unrecorded attempt may be discarded on restart. An abandoned iteration consumes a slot. The turn limit bounds tool use. For an endpoint that keeps failing, the deadline bounds elapsed time but leaves the request count uncapped.</p>
       </li>
-      <li class="decision" id="d-baseline-dirty">
-        <h3>What happens to uncommitted surface edits when a run starts?</h3>
-        <p class="findings">On 2026-12-16 the project coordinator, acting under delegation, chose to refuse new runs with uncommitted edits on the declared surface. Revisit this if runs must include uncommitted edits. Measuring a dirty surface while recording HEAD could make the baseline irreproducible. The selected policy is captured separately at validation.</p>
-        <aside><p class="affects"><a href="#s-sdk-loop">SDK-native experiment loop</a>, <a href="#s-run-control">Concurrent runs and run control</a></p></aside>
-      </li>
       <li class="decision" id="d-hosted-need">
         <h3>Is hosted reasoning required for the first useful comfy-opt deployment?</h3>
         <p class="findings"><strong>Settled</strong> by the engineer, 2026-12-16: no. The first useful demo uses no confidential inputs, so comfy-opt ports onto the local release in single-tier mode and does not wait for the hosted feature. comfy-opt's mixed-trust operation (frontier reasoning with local evaluation of confidential inputs) lands later with the <a href="#s-hosted">hosted endpoint release boundary</a>, and plans on both sides keep that path open. Reopens if a consumer needs hosted reasoning on confidential inputs before then.</p>
@@ -232,7 +216,7 @@
       </li>
       <li class="decision" id="d-failed-edits">
         <h3>What must an engineer be able to explain from a fresh clone after an abandonment?</h3>
-        <p class="findings"><strong>Settled:</strong> which experiment was abandoned, at what stage, why it stopped, and which measured parent remains in effect. A releasable diagnostic sufficient to answer those questions is recorded in Git. The rejected bytes and the transcript are discarded, and the 7-versus-20 defect, which made a completed measurement false, is a different need from forensic inspection. The audit record a hosted deployment requires remains open under <a href="#d-transcripts">transcript lifetime</a>.</p>
+        <p class="findings"><strong>Settled:</strong> which try was abandoned, at what stage and why it stopped. A releasable diagnostic sufficient to answer those questions is recorded in Git. The rejected bytes and the transcript are discarded, and the 7-versus-20 defect, which made a completed measurement false, is a different need from forensic inspection. The audit record a hosted deployment requires remains open under <a href="#d-transcripts">transcript lifetime</a>.</p>
         <aside><p class="affects"><a href="#d-transcripts">Transcript lifetime</a>, <a href="#s-record">Git-recorded experiments</a></p></aside>
       </li>
       <li class="decision" id="d-current-fix">
@@ -246,17 +230,12 @@
         <aside><p class="links"><a href="research/findings.md">Git-truth findings</a></p></aside>
       </li>
       <li class="decision" id="d-next-tree">
-        <h3>Which tree does the next experiment start from?</h3>
-        <p class="findings">The provisional starting point is the most recent feasible comparable result, falling back to the baseline. A feasible regression can still become the parent. Whether a model can recover from it remains unmeasured.</p>
-      </li>
-      <li class="decision" id="d-best">
-        <h3>What counts as best, and what does <code>clo apply</code> do when nothing beats the baseline?</h3>
-        <p class="findings">Only feasible experiments qualify. A feasible experiment beats an infeasible baseline regardless of score. Against a feasible baseline the objective must improve strictly. Otherwise the working tree stays unchanged.</p>
-        <aside><p class="links"><a href="research/findings.md">Apply findings</a></p></aside>
+        <h3>Which tree does the next try start from?</h3>
+        <p class="findings">The branch tip, whatever the last try scored. A regression, an ineligible result and an unscored try are all carried forward, and the operator chooses what to keep by choosing the branch. Whether a model can recover from a carried regression remains unmeasured.</p>
       </li>
       <li class="decision" id="d-restart">
         <h3>What happens to an interrupted iteration on restart?</h3>
-        <p class="findings"><strong>Settled:</strong> restart from the last completed experiment. The in-flight attempt is discarded, every completed result is kept, and the next attempt begins in a fresh conversation, so transcripts are not part of recovery. Recovering a pending patch stays available if a measured cost of lost work justifies it, and the cost of lost work is still unmeasured.</p>
+        <p class="findings"><strong>Settled:</strong> restart from the last commit. The in-flight try is discarded with its output, every committed result is kept, and the next try begins in a fresh conversation, so transcripts are not part of recovery. Recovering a pending patch stays available if a measured cost of lost work justifies it, and the cost of lost work is still unmeasured.</p>
       </li>
     </ol>
   </details>
@@ -268,7 +247,7 @@
         <h3>Research: Git records the tree that was evaluated</h3>
         <p class="findings">Before the Git record repair, a seven-step candidate scored 0.875 but the commit retained 20 steps. Applying it restored the baseline. A single commit of the evaluated tree and a patch-plus-metadata pair both let a fresh checkout recover the change and reproduce the recorded scores in every traced case, including a regression, zero score, added file and deletion. Other faults appear under every shape, and bulky run output committed by broad staging makes a fresh clone about 50 times larger. Evidence is a synthetic evaluator and a simulator of the commit shapes, not an implementation.</p>
         <aside>
-          <p class="informs"><a href="#d-commit-shape">Commit shape</a>, <a href="#d-next-tree">Inherited tree</a>, <a href="#d-best">What counts as best</a></p>
+          <p class="informs"><a href="#d-commit-shape">Commit shape</a>, <a href="#d-next-tree">Inherited tree</a></p>
           <p class="informs"><a href="#d-restart">Restart behavior</a></p>
           <p class="informs"><a href="#d-failed-edits">Failed edits</a></p>
           <p class="informs"><a href="#d-current-fix">Git record repair</a></p>

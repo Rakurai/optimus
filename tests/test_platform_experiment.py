@@ -18,6 +18,7 @@ from clo.models.experiment import ExperimentRecord
 from tests.fixtures.platform_adapter import FIRST, FRAGMENT, SECOND, CountingCheckAdapter
 from tests.git_helpers import add_and_commit
 from tests.git_record_support import (
+    BASELINE_SCORE,
     SEVEN_STEPS_SCORE,
     Plugin,
     both,
@@ -86,7 +87,6 @@ def experiment(tmp_path_factory: pytest.TempPathFactory) -> Experiment:
         done = optimize_cli(plugin, "--run-id", RUN, "--policy", str(selected), "--output", "json")
         assert done.exit_code == 0, done.stderr
         (record,) = get_experiment_log(experiment_branch(RUN), cwd=plugin.repo)
-        optimize_cli(plugin, "--run-id", RUN, "--output", "json")
     return Experiment(plugin, executions, run, record)
 
 
@@ -109,7 +109,9 @@ class TestEachExecutionKeepsItsOwnOutput:
     def test_every_execution_gets_a_distinct_fresh_leaf_inside_the_experiment_directory(
         self, experiment: Experiment
     ) -> None:
-        experiment_dir = (experiment.plugin.repo / "clo" / "output" / RUN / "exp-001").resolve()
+        experiment_dir = (
+            experiment.plugin.repo / "clo" / "output" / experiment.record.run_id / "exp-001"
+        ).resolve()
         first, second = experiment.candidate_runs()
 
         for each in (first, second):
@@ -118,16 +120,7 @@ class TestEachExecutionKeepsItsOwnOutput:
             assert each.leaf_at_start in (None, [])
         assert first.output_dir != second.output_dir
 
-    def test_the_baseline_keeps_its_own_entry_in_the_run_directory(
-        self, experiment: Experiment
-    ) -> None:
-        (baseline,) = experiment.executions.runners(within="-baseline")
-
-        assert baseline.output_dir is not None
-        entry = (experiment.plugin.repo / "clo" / "output" / RUN / "baseline").resolve()
-        assert entry in (baseline.output_dir.resolve(), *baseline.output_dir.resolve().parents)
-
-    def test_earlier_attempts_survive_the_checkout_and_a_restart_and_the_record_names_the_last(
+    def test_earlier_attempts_survive_the_checkout_and_the_record_names_the_last(
         self, experiment: Experiment
     ) -> None:
         first, second = experiment.candidate_runs()
@@ -138,7 +131,9 @@ class TestEachExecutionKeepsItsOwnOutput:
         assert (second.output_dir / "media.txt").read_text() == "steps=7"
         referenced = experiment.plugin.repo / "clo" / "output" / experiment.record.output_subpath
         assert referenced.resolve() == second.output_dir.resolve()
-        assert not list((experiment.plugin.repo / ".clo-worktrees").glob("*"))
+        assert not [
+            p for p in (experiment.plugin.repo / ".clo-worktrees").glob("*") if p.name != "run.lock"
+        ]
 
 
 class TestChildrenReceiveOnlyWhatTheyNeed:
@@ -147,22 +142,22 @@ class TestChildrenReceiveOnlyWhatTheyNeed:
     ) -> None:
         children = experiment.executions.all()
 
-        assert [c.role for c in children].count("evaluator") == 2
+        assert [c.role for c in children].count("evaluator") == 1
         for child in children:
             assert "PATH" in child.env
             assert FORBIDDEN_IN_CHILDREN.isdisjoint(child.env), child.role
 
-    def test_every_runner_receives_the_declared_value_baseline_and_candidates_alike(
+    def test_every_runner_receives_the_declared_value(
         self, experiment: Experiment
     ) -> None:
         runners = experiment.executions.runners()
 
-        assert len(runners) == 3
+        assert len(runners) == 2  # noqa: PLR2004
         assert {r.env.get(DECLARED_SECRET) for r in runners} == {DECLARED_VALUE}
 
 
 class TestTheSelectedWorkingPolicyReachesEveryExecution:
-    def test_the_baseline_and_both_candidates_read_the_policy_the_run_was_started_with(
+    def test_both_candidate_runs_read_the_policy_supplied_with_the_command(
         self, experiment: Experiment
     ) -> None:
         for runner in experiment.executions.runners():
@@ -270,7 +265,7 @@ class TestAnUnchangedCandidateIsNeverCheckedByThePlatformOrRun:
         )
         assert (record.check_retries, record.repairs) == (1, 0)
         assert CountingCheckAdapter.checked == []
-        assert {e.plugin_dir.name.rsplit("-", 1)[1] for e in executions.all()} == {"baseline"}
+        assert executions.all() == []
 
 
 class TestAnAbandonmentCountsWhatRanAndKeepsTheEvidenceItHas:
@@ -290,10 +285,10 @@ class TestAnAbandonmentCountsWhatRanAndKeepsTheEvidenceItHas:
         assert (record.abandon_reason, record.abandon_attempts) == ("check_burnout", 2)
         assert (record.check_retries, record.repairs) == (1, 1)
 
-    def test_exhausted_repairs_are_counted_and_an_unusable_score_keeps_its_evidence(
+    def test_exhausted_repairs_are_counted_and_an_unscored_try_keeps_its_evidence(
         self, tmp_path: Path
     ) -> None:
-        plugin, _ = seed_recording_plugin(tmp_path / "p", max_iterations=3, max_abandoned=2)
+        plugin, _ = seed_recording_plugin(tmp_path / "p", max_iterations=1, max_abandoned=2)
         append_policy(plugin, "  repair_attempts_cap: 1\n")
         script = {"exp-001": [steps(0)], "exp-002": [steps(17)]}
 
@@ -304,34 +299,14 @@ class TestAnAbandonmentCountsWhatRanAndKeepsTheEvidenceItHas:
         exhausted, unscored = get_experiment_log(experiment_branch("run-gone"), cwd=plugin.repo)
         assert (exhausted.abandon_reason, exhausted.abandon_attempts) == ("repair_burnout", 1)
         assert (exhausted.check_retries, exhausted.repairs, exhausted.evidence_ref) == (0, 1, None)
-        assert unscored.abandon_reason == "primary_missing"
+        assert (unscored.outcome, unscored.primary_after) == ("unscored", None)
         assert (unscored.check_retries, unscored.repairs) == (0, 0)
         assert unscored.evidence_ref is not None
         assert Path(unscored.evidence_ref).read_text() == "steps=17"
 
 
-class TestABaselineFailureNeverRemovesEvidenceItDidNotClaim:
-    @pytest.mark.parametrize("adapter", [None, "tests.fixtures.platform_adapter:RunnerRaisesAdapter"])
-    def test_a_preexisting_attempt_survives_a_runner_that_raises_before_claiming_or_conflicts(
-        self, tmp_path: Path, adapter: str | None
-    ) -> None:
-        plugin, _ = seed_recording_plugin(tmp_path / "p", max_iterations=1)
-        if adapter is not None:
-            _use_platform(plugin, adapter)
-        evidence = plugin.repo / "clo" / "output" / "run-keep" / "baseline" / "attempt-001"
-        evidence.mkdir(parents=True)
-        (evidence / "media.txt").write_text("earlier evidence")
-
-        with scripted_run(plugin, {"exp-001": [steps(7)]}, env={DECLARED_SECRET: DECLARED_VALUE}):
-            done = optimize_cli(plugin, "--run-id", "run-keep", "--output", "json")
-
-        assert done.exit_code != 0
-        assert (evidence / "media.txt").read_text() == "earlier evidence"
-        assert get_experiment_log(experiment_branch("run-keep"), cwd=plugin.repo) == []
-
-
 SAMPLER = "surfaces/sampler.yaml"
-FLAT_AS_BASELINE = write(SAMPLER, "steps: 20\n# same score as the baseline\n")
+FLAT_AS_SEED = write(SAMPLER, "steps: 20\n# same score as the seed\n")
 
 
 def _no_edit(_wt: Path) -> None:
@@ -360,7 +335,8 @@ class TestARepairThatChangesNothingSpendsNoExecution:
         assert run.kinds("exp-001") == ["opening", "repair", "repair", "evaluation"]
         assert "sampler steps must be positive" in run.turns_of("exp-001")[2].text
         assert [e.steps for e in executions.runners(within="-exp-001")] == [0, 7]
-        assert _leaves(plugin, "run-twice") == ["attempt-001", "attempt-002"]
+        run_id = json.loads(done.stdout)["run_id"]
+        assert _leaves(plugin, run_id) == ["attempt-001", "attempt-002"]
         (record,) = get_experiment_log(experiment_branch("run-twice"), cwd=plugin.repo)
         assert (record.outcome, record.primary_after) == ("measured", SEVEN_STEPS_SCORE)
         assert (record.check_retries, record.repairs) == (0, 2)
@@ -390,7 +366,7 @@ class TestARepairThatChangesNothingSpendsNoExecution:
         self, tmp_path: Path
     ) -> None:
         plugin, executions = seed_recording_plugin(tmp_path / "p", max_iterations=1)
-        script: Steps = {"exp-001": [steps(0), _no_edit, FLAT_AS_BASELINE]}
+        script: Steps = {"exp-001": [steps(0), _no_edit, FLAT_AS_SEED]}
 
         with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}) as run:
             done = optimize_cli(plugin, "--run-id", "run-flat", "--output", "json")
@@ -400,7 +376,7 @@ class TestARepairThatChangesNothingSpendsNoExecution:
         assert [e.steps for e in executions.runners(within="-exp-001")] == [0, 20]
         (record,) = get_experiment_log(experiment_branch("run-flat"), cwd=plugin.repo)
         assert record.outcome == "measured"
-        assert record.primary_after == record.primary_before
+        assert record.primary_after == BASELINE_SCORE
 
     def test_only_the_immediately_failed_candidate_is_skipped_so_a_return_to_an_earlier_one_runs(
         self, tmp_path: Path

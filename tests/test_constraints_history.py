@@ -10,18 +10,15 @@ import pytest
 
 from clo.core.experiment_history import (
     RawCommit,
-    derive_apply_target,
-    derive_baseline,
-    derive_comparison,
     derive_best_experiment,
     derive_experiment_log,
     derive_stall_count,
     parse_commit_message,
 )
 from clo.core.stop_check import check_stop
-from clo.models.experiment import BaselineRecord, CompletionReason, ExperimentRecord
+from clo.models.experiment import CompletionReason, ExperimentRecord
 from clo.models.policy import ObjectiveConfig, Policy, StopConditions
-from tests.constraint_support import baseline_message, commit_message
+from tests.constraint_support import commit_message
 
 PASSED = {"quality": "passed"}
 FAILED = {"quality": "failed"}
@@ -41,10 +38,6 @@ def _policy(
 
 def _log(*messages: str) -> list[ExperimentRecord]:
     return derive_experiment_log([RawCommit(sha=f"sha{i}", message=m) for i, m in enumerate(messages)])
-
-
-def _baseline(after: float, constraints: dict[str, str] | None = None) -> BaselineRecord | None:
-    return derive_baseline([RawCommit(sha="base", message=baseline_message(after, constraints))])
 
 
 class TestTheRecordCarriesConstraintsAndEvidence:
@@ -74,12 +67,6 @@ class TestTheRecordCarriesConstraintsAndEvidence:
         assert record is not None
         assert record.constraints == {}
         assert record.evidence_ref is None
-
-    def test_the_baseline_record_carries_its_constraints(self) -> None:
-        baseline = _baseline(0.8, UNVERIFIED)
-
-        assert baseline is not None
-        assert baseline.constraints == UNVERIFIED
 
 
 class TestBestIsChosenAmongFeasibleExperiments:
@@ -130,83 +117,6 @@ class TestBestIsChosenAmongFeasibleExperiments:
 
         assert best is not None
         assert best.experiment_id == "exp-002"
-
-
-class TestTheMeasuredParentIsTheLatestFeasibleResult:
-    """R4."""
-
-    def test_an_infeasible_latest_result_is_skipped_for_the_baseline(self) -> None:
-        history = _log(commit_message("exp-001", after=0.9, constraints=FAILED))
-
-        parent = derive_comparison(history, _baseline(0.4, PASSED))
-
-        assert (parent.commit_sha, parent.primary) == ("base", 0.4)
-
-    def test_the_latest_feasible_result_is_the_parent_even_after_an_infeasible_one(self) -> None:
-        history = _log(
-            commit_message("exp-001", after=0.6, constraints=PASSED),
-            commit_message("exp-002", after=0.9, constraints=UNVERIFIED),
-        )
-
-        parent = derive_comparison(history, _baseline(0.4, PASSED))
-
-        assert (parent.commit_sha, parent.primary) == ("sha0", 0.6)
-
-    def test_an_infeasible_baseline_is_still_the_parent_when_nothing_feasible_exists(self) -> None:
-        history = _log(commit_message("exp-001", after=0.9, constraints=FAILED))
-
-        parent = derive_comparison(history, _baseline(0.8, UNVERIFIED))
-
-        assert (parent.commit_sha, parent.primary) == ("base", 0.8)
-
-
-class TestApplyInstallsOnlyFeasibleExperiments:
-    """R5."""
-
-    def test_a_feasible_experiment_beats_an_infeasible_baseline_whatever_the_scores(self) -> None:
-        history = _log(commit_message("exp-001", after=0.3, constraints=PASSED))
-
-        target = derive_apply_target(history, _baseline(0.8, UNVERIFIED), _policy())
-
-        assert isinstance(target, ExperimentRecord)
-        assert target.experiment_id == "exp-001"
-
-    def test_an_infeasible_experiment_that_outscores_the_baseline_is_not_installed(self) -> None:
-        history = _log(commit_message("exp-001", after=0.9, constraints=FAILED))
-
-        target = derive_apply_target(history, _baseline(0.4, PASSED), _policy())
-
-        assert not isinstance(target, ExperimentRecord)
-        assert target is not None
-        assert target.best is None
-
-    def test_a_feasible_experiment_must_still_strictly_beat_a_feasible_baseline(self) -> None:
-        history = _log(commit_message("exp-001", after=0.4, constraints=PASSED))
-
-        target = derive_apply_target(history, _baseline(0.4, PASSED), _policy())
-
-        assert not isinstance(target, ExperimentRecord)
-
-    def test_nothing_feasible_improving_names_infeasibility_as_the_reason(self) -> None:
-        history = _log(
-            commit_message("exp-001", after=0.9, constraints=FAILED),
-            commit_message("exp-002", after=0.8, constraints=UNVERIFIED),
-        )
-
-        target = derive_apply_target(history, _baseline(0.4, PASSED), _policy())
-
-        assert target is not None
-        assert not isinstance(target, ExperimentRecord)
-        assert "infeasible" in target.detail.lower()
-
-    def test_a_plain_regression_does_not_blame_infeasibility(self) -> None:
-        history = _log(commit_message("exp-001", after=0.3, constraints=PASSED))
-
-        target = derive_apply_target(history, _baseline(0.4, PASSED), _policy())
-
-        assert target is not None
-        assert not isinstance(target, ExperimentRecord)
-        assert "infeasible" not in target.detail.lower()
 
 
 class TestStopConditionsCountOnlyFeasibleResults:

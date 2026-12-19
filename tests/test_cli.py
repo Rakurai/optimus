@@ -7,6 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from clo.cli import app
+from tests.git_helpers import add_and_commit, create_branch, init_repo
 
 runner = CliRunner()
 
@@ -133,6 +134,9 @@ class TestOptimizeHalt:
         from clo.models.experiment import RunStatus
 
         runner.invoke(app, ["scaffold", "halt-plugin"])
+        init_repo(work_dir / "halt-plugin")
+        add_and_commit("scaffold", cwd=work_dir / "halt-plugin")
+        create_branch("tuning", cwd=work_dir / "halt-plugin")
         halted = RunResult(
             run_id="run-halt-cli",
             status=RunStatus.aborted,
@@ -146,7 +150,15 @@ class TestOptimizeHalt:
         with patch("clo.cli.optimize_cmd.optimize", return_value=halted):
             result = split_runner.invoke(
                 app,
-                ["optimize", "--plugin-dir", str(work_dir / "halt-plugin"), "--output", "json"],
+                [
+                    "optimize",
+                    "--plugin-dir",
+                    str(work_dir / "halt-plugin"),
+                    "--branch",
+                    "tuning",
+                    "--output",
+                    "json",
+                ],
             )
 
         assert result.exit_code == 2

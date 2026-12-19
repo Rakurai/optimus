@@ -39,7 +39,6 @@ class OptimizerConfig(BaseModel):
     api_key_env: str = "ANTHROPIC_API_KEY"
     config_dir: Path | None = None
     endpoint_name: str = "default"
-    hosted: bool = False
     turn_max_turns: PositiveInt = 30
     turn_deadline_seconds: PositiveInt = 900
 

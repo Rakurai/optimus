@@ -41,24 +41,25 @@ def primary_problem(result: EvaluationResult, primary_metric: str) -> AbandonRea
 class ExperimentRecord(BaseModel):
     run_id: str
     experiment_id: str
-    outcome: Literal["measured", "abandoned"] = "measured"
+    outcome: Literal["measured", "unscored", "abandoned"] = "measured"
     hypothesis: str = ""
-    metrics_before: dict[str, float] = Field(default_factory=dict)
     metrics_after: dict[str, float] = Field(default_factory=dict)
     lesson: str = ""
     primary_metric: str = ""
-    primary_before: float | None = None
     primary_after: float | None = None
     commit_sha: str = ""
     abandon_reason: str = ""
     abandon_attempts: int = 0
     check_retries: int | None = None
     repairs: int | None = None
-    measured_parent: str | None = None
     output_subpath: str = ""
     schema_version: int | None = None
     constraints: dict[str, ConstraintStatus] = Field(default_factory=dict)
     evidence_ref: str | None = None
+    goal: str = ""
+    """``CLO-Goal`` of an experiment try; empty for a change."""
+    evaluator_feedback: str = Field(default="", exclude=True)
+    """The evaluator's feedback for a try made in this process. Never written to a commit."""
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -73,24 +74,6 @@ class ExperimentRecord(BaseModel):
         return self.outcome == "measured" and is_feasible(self.constraints)
 
 
-class BaselineRecord(BaseModel):
-    """The measured baseline recorded by a run branch's first commit."""
-
-    run_id: str
-    primary_metric: str = ""
-    primary_score: float | None = None
-    metrics: dict[str, float] = Field(default_factory=dict)
-    commit_sha: str = ""
-    constraints: dict[str, ConstraintStatus] = Field(default_factory=dict)
-    evidence_ref: str | None = None
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def eligible(self) -> bool:
-        """True when every recorded constraint passed; no constraints is eligible."""
-        return is_feasible(self.constraints)
-
-
 class RunStatus(StrEnum):
     running = "running"
     completed = "completed"
@@ -98,27 +81,15 @@ class RunStatus(StrEnum):
 
 
 class CompletionReason(StrEnum):
-    """Why a run ended: a stop condition fired, the chain halted, or it stopped before iterating.
+    """Why a run ended: a stop condition fired, a change was made, or it ended with no commit.
 
-    The last three accompany ``aborted`` at exit 0: ``baseline_unusable`` (no usable primary score,
-    nothing recorded), ``run_not_continuable`` (the run branch has no usable baseline record) and
-    ``missing_inputs`` (a required platform value is unset).
+    ``abandoned`` (a change that could not produce a candidate) and ``missing_inputs`` (a required
+    platform value is unset) accompany ``aborted``.
     """
 
     converged = "converged"
     budget_exhausted = "budget_exhausted"
     halted = "halted"
-    baseline_unusable = "baseline_unusable"
-    run_not_continuable = "run_not_continuable"
+    changed = "changed"
+    abandoned = "abandoned"
     missing_inputs = "missing_inputs"
-
-
-class RunState(BaseModel):
-    run_id: str
-    status: RunStatus
-    branch: str
-    total_experiments: int = 0
-    best_experiment: ExperimentRecord | None = None
-    best_metrics: dict[str, float] = Field(default_factory=dict)
-    iterations_remaining: int | None = None
-    stall_count: int = 0

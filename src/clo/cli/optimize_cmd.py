@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import shlex
+import posixpath
 from pathlib import Path
+from typing import Annotated
 
 import typer
 
@@ -16,97 +17,107 @@ from clo.cli.app import (
     output_result,
 )
 from clo.core.endpoint import EndpointError
-from clo.core.git_ops import DirtySurfaceError
+from clo.core.git_ops import (
+    BranchInUseError,
+    BranchMovedError,
+    DirtyCheckoutError,
+    branch_exists,
+)
 from clo.core.plugin_context import PluginContext, PluginError
-from clo.core.run_loop import InfrastructureHalt, IntegrityHalt, RunConfig, optimize
+from clo.core.run_loop import InfrastructureHalt, RunConfig, RunInProgressError, optimize
 from clo.core.secrets import DeclarationError
+from clo.models.experiment import CompletionReason
+
+_POLICY_DEST = "clo/policy.yaml"
+_FORBIDDEN = ("clo/output", ".git", ".clo-worktrees")
 
 
-def _how_to_continue(
-    run_id: str, plugin_dir: str, from_rev: str, policy: str, base: Path
-) -> str:
-    """The command that continues ``run_id``, shell-quoted from the supplied values.
+class _FileError(Exception):
+    pass
 
-    ``--from`` and ``--policy`` apply only to a new run, so they are repeated only while the run
-    has no branch (a baseline that failed before it recorded one) and the retry starts it again.
-    """
-    from clo.core.git_ops import branch_exists, experiment_branch_name
 
-    parts = ["clo", "optimize", "--run-id", run_id]
-    if plugin_dir:
-        parts += ["--plugin-dir", plugin_dir]
-    startup = [
-        arg for flag, value in (("--from", from_rev), ("--policy", policy)) if value
-        for arg in (flag, value)
-    ]
-    if startup and not branch_exists(experiment_branch_name(run_id), cwd=base):
-        command = shlex.join([*parts, *startup])
-        return f"No run branch exists yet; start the run again with: {command}"
-    return f"Continue with: {shlex.join(parts)}"
+def _dest(raw: str) -> str:
+    """The normalized repository-relative destination, or :class:`_FileError`."""
+    path = posixpath.normpath(raw) if raw else "."
+    if (
+        path in (".", "..")
+        or path.startswith(("/", "../"))
+        or any(path == f or path.startswith(f"{f}/") for f in _FORBIDDEN)
+    ):
+        raise _FileError(f"Refusing --file destination {raw!r}: it must be a path inside the repository")
+    return path
+
+
+def _supplied(specs: list[str]) -> tuple[dict[str, bytes], Path | None]:
+    """The files ``DEST=SOURCE`` names, and the source of the supplied policy if there is one."""
+    files: dict[str, bytes] = {}
+    policy_source: Path | None = None
+    for spec in specs:
+        dest_raw, separator, source = spec.partition("=")
+        if not separator or not source:
+            raise _FileError(f"--file expects DEST=SOURCE, got {spec!r}")
+        dest = _dest(dest_raw)
+        try:
+            files[dest] = Path(source).read_bytes()
+        except OSError as exc:
+            raise _FileError(f"Cannot read --file source {source}: {exc.strerror}") from exc
+        if dest == _POLICY_DEST:
+            policy_source = Path(source)
+    return files, policy_source
 
 
 @app.command(name="optimize")
 def optimize_cmd(
+    branch: Annotated[str, typer.Option("--branch", help="Existing local branch to commit on")],
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
-    run_id: str = typer.Option("", help="Name a new run or continue this one"),
-    from_rev: str = typer.Option(
-        "", "--from", help="Start a new run from the surface at this revision (default HEAD)"
-    ),
-    policy: str = typer.Option(
-        "", "--policy", help="Use this policy file for a new run instead of clo/policy.yaml"
-    ),
+    instruction: Annotated[
+        str | None,
+        typer.Option(help="Make one change that follows this instruction; omit to run the experiment loop"),
+    ] = None,
+    file: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--file",
+            help="DEST=SOURCE: write SOURCE's bytes to the repository path DEST in every try and "
+            "its commit; repeatable. clo/policy.yaml supplied this way is the run's policy",
+        ),
+    ] = None,
 ) -> None:
-    """Run the optimization loop on a committed surface.
+    """Optimize a named branch: one change with --instruction, else the experiment loop.
 
-    Needs the credential named by the policy's optimizer.api_key_env.
+    Needs the credential named by the policy's optimizer.api_key_env. The manifest and policy are
+    read from the branch tip. Each try commits one card on top of the branch.
 
-    Exit 0 means the run ended. An aborted run also exits 0, so read status and stop_reason.
+    Exit 0: a change was committed, or the experiment stopped on a stop condition.
 
-    Exit 1 means the command refused to start. Nothing was measured.
+    Exit 1: the command refused to start, or a change ended with no commit.
 
-    Exit 2 means a halt and exit 130 an interrupt. Neither records the current iteration.
-
-    Continue either with --run-id.
+    Exit 2: a halt. Exit 130: an interrupt. A try in flight leaves no commit.
     """
     base = Path(get_plugin_dir(plugin_dir))
-
+    if not branch_exists(branch, cwd=base):
+        output_error("BRANCH_NOT_FOUND", f"Branch not found: {branch}", output)
+        return
     try:
-        ctx = PluginContext.load(base, Path(policy) if policy else None)
+        supplied, policy_source = _supplied(file or [])
+        ctx = PluginContext.load(base, rev=f"refs/heads/{branch}", policy_path=policy_source)
+    except _FileError as e:
+        output_error("INVALID_FILE", str(e), output)
+        return
     except PluginError as e:
         output_error(e.code, e.message, output)
         return
 
     from clo.adapters.registry import load_adapter
-    from clo.core.git_ops import (
-        branch_exists,
-        experiment_branch_name,
-        generate_run_id,
-        resolve_commit,
-    )
 
-    effective_run_id = run_id or generate_run_id()
-    if (from_rev or policy) and branch_exists(
-        experiment_branch_name(effective_run_id), cwd=base
-    ):
-        output_error(
-            "RUN_EXISTS",
-            f"Run {effective_run_id} already exists; --from and --policy apply only to a new run",
-            output,
-        )
-        return
-    from_sha: str | None = None
-    if from_rev:
-        from_sha = resolve_commit(from_rev, cwd=base)
-        if from_sha is None:
-            output_error("INVALID_REV", f"Revision does not name a commit: {from_rev}", output)
-            return
     config = RunConfig(
         plugin_ctx=ctx,
         adapter=load_adapter(ctx.manifest, ctx.policy),
-        run_id=effective_run_id,
+        branch=branch,
+        instruction=instruction,
+        supplied=supplied,
         json_output=(output == OutputFormat.json),
-        from_rev=from_sha,
     )
 
     try:
@@ -114,17 +125,18 @@ def optimize_cmd(
     except DeclarationError as e:
         output_error(e.code, e.message, output, {"problems": e.problems})
         return
-    except DirtySurfaceError as e:
-        output_error("DIRTY_SURFACE", str(e), output, {"paths": e.paths})
-        return
-    except (EndpointError, OutputClaimError) as e:
+    except (
+        EndpointError,
+        OutputClaimError,
+        DirtyCheckoutError,
+        BranchInUseError,
+        BranchMovedError,
+        RunInProgressError,
+    ) as e:
         output_error(e.code, e.message, output)
         return
     except KeyboardInterrupt:
-        message = (
-            "Interrupted: the current iteration was discarded and nothing was recorded "
-            f"for it. {_how_to_continue(effective_run_id, plugin_dir, from_rev, policy, base)}"
-        )
+        message = "Interrupted: the try in flight left no commit."
         if output == OutputFormat.json:
             from clo.models.cli import CLIError
 
@@ -133,23 +145,14 @@ def optimize_cmd(
             typer.echo(message, err=True)
         raise typer.Exit(code=130) from None
     if result.halt is not None:
-        # The run halted (conversation, infrastructure or integrity). Exit 2 so orchestration
-        # layers (cron, CI, runbooks) can tell a halt from model-output quality failures (which
-        # surface as ``max_abandoned_iterations reached``).
         halt = result.halt
-        if isinstance(halt, IntegrityHalt):
-            code, message, details = "integrity_halt", halt.message, None
-        elif isinstance(halt, InfrastructureHalt):
+        if isinstance(halt, InfrastructureHalt):
             code, message, details = "infrastructure_halt", halt.message, None
         else:
             code = "conversation_halt"
             message = f"{halt.message} (halt kind: {halt.halt_kind})"
             details = {"halt_kind": halt.halt_kind}
-        message = (
-            f"{message.rstrip('.')}. Nothing was recorded for the iteration in flight. "
-            f"Fix the cause first. "
-            f"{_how_to_continue(effective_run_id, plugin_dir, from_rev, policy, base)}"
-        )
+        message = f"{message.rstrip('.')}. Fix the cause first."
         if output == OutputFormat.json:
             from clo.models.cli import CLIError
 
@@ -158,4 +161,13 @@ def optimize_cmd(
         else:
             typer.echo(f"Error: {code}: {message}", err=True)
         raise typer.Exit(code=2)
+    if result.completion_reason in (CompletionReason.abandoned, CompletionReason.missing_inputs):
+        code = (
+            "change_abandoned"
+            if result.completion_reason is CompletionReason.abandoned
+            else "missing_inputs"
+        )
+        text = result.stop_reason if output == OutputFormat.json else f"{code}: {result.stop_reason}"
+        output_error(code, text, output)
+        return
     output_result(result, output)

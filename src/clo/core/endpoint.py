@@ -1,8 +1,7 @@
 """The endpoint seam: one function chooses where the experimenter conversation's model calls go.
 
 ``choose_endpoint`` is the only place the base URL, model and credential are decided. This
-release has one endpoint, built from the policy's ``optimizer`` settings; hosted configuration is
-refused.
+release has one endpoint, built from the policy's ``optimizer`` settings.
 """
 
 from __future__ import annotations
@@ -38,8 +37,7 @@ _SUPPRESSED = (
 
 
 class EndpointError(Exception):
-    """The configured endpoint cannot be used. ``code`` is ``ENDPOINT_UNSUPPORTED`` or
-    ``ENDPOINT_UNCONFIGURED``."""
+    """The configured endpoint cannot be used. ``code`` is ``ENDPOINT_UNCONFIGURED``."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -73,15 +71,9 @@ def choose_endpoint(
 ) -> Endpoint:
     """Choose the endpoint for the experimenter conversation from the ``optimizer`` settings.
 
-    Raises :class:`EndpointError` when the configuration is hosted or the credential variable is
-    unset or empty. ``environ`` defaults to the process environment.
+    Raises :class:`EndpointError` when the credential variable is unset or empty. ``environ`` defaults to the process environment.
     """
     source = os.environ if environ is None else environ
-    if optimizer.hosted:
-        raise EndpointError(
-            "ENDPOINT_UNSUPPORTED",
-            "optimizer.hosted is not supported in this release; set it to false.",
-        )
     api_key = source.get(optimizer.api_key_env, "")
     if not api_key:
         raise EndpointError(

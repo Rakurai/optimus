@@ -2,7 +2,7 @@
 
 Each scenario is produced by the real ``optimize`` and read back from a fresh clone through
 ``clo show`` and ``clo history`` and from Git directly. Expected scores come from the evaluator
-formula in ``tests/git_record_support.py``: baseline 0.55, 7 steps 0.875.
+formula in ``tests/git_record_support.py``.
 """
 
 from __future__ import annotations
@@ -18,15 +18,12 @@ from typer.testing import CliRunner
 from clo.cli.app import app
 from clo.core.git_ops import get_experiment_log
 from tests.git_record_support import (
-    BASELINE_SCORE,
-    SEVEN_STEPS_SCORE,
     Edit,
     Plugin,
     both,
     branch_commits,
     commit_message,
     experiment_branch,
-    fresh_clone,
     git,
     run_optimization,
     seed_plugin,
@@ -39,7 +36,7 @@ runner = CliRunner()
 REJECTED = "SENTINEL_REJECTED_EDIT"
 RAW = "SENTINEL_RAW_MODEL_OUTPUT"
 RUNNER_FAILURE = "SENTINEL_RUNNER_FAILURE"
-NEVER_RELEASED = [REJECTED, RAW, RUNNER_FAILURE, "scripted hypothesis"]
+NEVER_RELEASED = [REJECTED, RAW, RUNNER_FAILURE]
 
 REJECTED_FILES = both(
     write("surfaces/broken.yaml", f"key: [{REJECTED}\n"),
@@ -72,54 +69,55 @@ def _run(tmp_path: Path, scenario: Scenario) -> tuple[Plugin, str]:
     return plugin, experiment_branch("run-abandon")
 
 
-def _baseline_sha(plugin: Plugin, branch: str) -> str:
-    (sha,) = [
-        s for s in branch_commits(plugin, branch) if "CLO-Baseline:" in commit_message(plugin, s)
-    ]
-    return sha
-
-
 def _cli(clone: Path, *args: str) -> Result:
     result = runner.invoke(app, [*args, "--plugin-dir", str(clone)])
     assert result.exit_code == 0, result.output
     return result
 
 
+def _clone(plugin: Plugin, scratch: Path) -> Path:
+    """A real ``file://`` clone: its cards are read from Git alone."""
+    scratch.mkdir(parents=True, exist_ok=True)
+    clone = scratch / "fresh-clone"
+    git("clone", "--quiet", f"file://{plugin.repo}", str(clone), cwd=scratch)
+    return clone
+
+
 @pytest.mark.parametrize("name", SCENARIOS)
 class TestAnAbandonedMarkerNamesWhatStopped:
-    """R1: experiment, stage, reason and measured parent, from the marker alone."""
+    """R1: experiment, stage, reason and the idea, from the marker alone."""
 
     def test_show_json_from_a_fresh_clone(self, tmp_path: Path, name: str) -> None:
         scenario = SCENARIOS[name]
         plugin, branch = _run(tmp_path, scenario)
-        clone = fresh_clone(plugin, tmp_path / "scratch")
+        (marker,) = get_experiment_log(branch, cwd=plugin.repo)
+        clone = _clone(plugin, tmp_path / "scratch")
 
-        shown = json.loads(_cli(clone, "show", "exp-001", "--output", "json").output)
+        shown = json.loads(_cli(clone, "show", marker.commit_sha, "--output", "json").output)
 
         assert shown["experiment_id"] == "exp-001"
         assert shown["outcome"] == "abandoned"
         assert shown["abandon_reason"] == scenario.reason
         assert shown["abandon_stage"] == scenario.stage
-        assert shown["measured_parent"] == _baseline_sha(plugin, branch)
-        assert (shown["primary_metric"], shown["primary_before"]) == ("score", BASELINE_SCORE)
+        assert shown["hypothesis"] == "scripted hypothesis"
+        assert "measured_parent" not in shown
 
     def test_show_and_history_text_from_a_fresh_clone(self, tmp_path: Path, name: str) -> None:
         scenario = SCENARIOS[name]
         plugin, branch = _run(tmp_path, scenario)
-        parent = _baseline_sha(plugin, branch)
-        clone = fresh_clone(plugin, tmp_path / "scratch")
+        (marker,) = get_experiment_log(branch, cwd=plugin.repo)
+        clone = _clone(plugin, tmp_path / "scratch")
 
-        shown = _cli(clone, "show", "exp-001").output
-        listed = _cli(clone, "history").output
+        shown = _cli(clone, "show", marker.commit_sha).output
+        listed = _cli(clone, "history", "--branch", f"origin/{branch}").output
 
         assert "Experiment: exp-001" in shown
         assert f"Stage: {scenario.stage}" in shown
         assert f"Reason: {scenario.reason}" in shown
-        assert f"Measured parent: {parent} (score 0.55)" in shown
         (line,) = [ln for ln in listed.splitlines() if "exp-001" in ln]
         assert scenario.stage in line
         assert scenario.reason in line
-        assert parent[:7] in line
+        assert marker.commit_sha[:7] in line
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -128,17 +126,17 @@ class TestAnAbandonedMarkerReleasesNothingOfTheEditOrTheTranscript:
 
     def test_neither_the_marker_nor_any_output_carries_it(self, tmp_path: Path, name: str) -> None:
         plugin, branch = _run(tmp_path, SCENARIOS[name])
-        clone = fresh_clone(plugin, tmp_path / "scratch")
+        clone = _clone(plugin, tmp_path / "scratch")
         marker = get_experiment_log(branch, cwd=plugin.repo)[0]
 
         released = "\n".join(
             [
                 commit_message(plugin, marker.commit_sha),
                 git("show", marker.commit_sha, cwd=plugin.repo),
-                _cli(clone, "show", "exp-001").output,
-                _cli(clone, "show", "exp-001", "--output", "json").output,
-                _cli(clone, "history").output,
-                _cli(clone, "history", "--output", "json").output,
+                _cli(clone, "show", marker.commit_sha).output,
+                _cli(clone, "show", marker.commit_sha, "--output", "json").output,
+                _cli(clone, "history", "--branch", f"origin/{branch}").output,
+                _cli(clone, "history", "--branch", f"origin/{branch}", "--output", "json").output,
                 marker.model_dump_json(),
             ]
         )
@@ -152,9 +150,9 @@ class TestAnAbandonedMarkerReleasesNothingOfTheEditOrTheTranscript:
     ) -> None:
         plugin, branch = _run(tmp_path, SCENARIOS[name])
 
-        _, baseline, marker = branch_commits(plugin, branch)
+        *_, parent, marker = branch_commits(plugin, branch)
 
-        assert git("diff", "--name-only", baseline, marker, cwd=plugin.repo) == ""
+        assert git("diff", "--name-only", parent, marker, cwd=plugin.repo) == ""
         assert [r.commit_sha for r in get_experiment_log(branch, cwd=plugin.repo)] == [marker]
 
     def test_the_run_result_records_no_content_either(self, tmp_path: Path, name: str) -> None:
@@ -168,30 +166,8 @@ class TestAnAbandonedMarkerReleasesNothingOfTheEditOrTheTranscript:
             assert secret not in dumped
 
 
-class TestTheMeasuredParentIsTheLatestSuccess:
-    def test_a_marker_after_a_success_names_that_success_and_its_score(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
-        run_optimization(
-            plugin,
-            "run-abandon",
-            {"exp-001": [steps(7)], "exp-002": [both(steps(5), REJECTED_FILES)]},
-        )
-        branch = experiment_branch("run-abandon")
-        first, marker = get_experiment_log(branch, cwd=plugin.repo)
-        clone = fresh_clone(plugin, tmp_path / "scratch")
-
-        shown = json.loads(_cli(clone, "show", "exp-002", "--output", "json").output)
-
-        assert marker.outcome == "abandoned"
-        assert shown["measured_parent"] == first.commit_sha
-        assert shown["primary_before"] == SEVEN_STEPS_SCORE
-        assert shown["abandon_stage"] == "check"
-
-
 class TestMarkersWrittenBeforeTheDiagnosticStayReadable:
-    """R5: an old marker has no measured parent and may carry content; neither breaks reading."""
+    """R5: an old marker has no idea or stage and may carry content; neither breaks reading."""
 
     @pytest.mark.parametrize(
         ("reason", "stage"),
@@ -219,14 +195,12 @@ class TestMarkersWrittenBeforeTheDiagnosticStayReadable:
         marker = git("commit-tree", tree, "-p", tip, "-m", message, cwd=plugin.repo)
         git("update-ref", f"refs/heads/{branch}", marker, tip, cwd=plugin.repo)
 
-        shown = _cli(plugin.repo, "show", "exp-002").output
-        shown_json = json.loads(_cli(plugin.repo, "show", "exp-002", "--output", "json").output)
-        listed = _cli(plugin.repo, "history").output
+        shown = _cli(plugin.repo, "show", marker).output
+        shown_json = json.loads(_cli(plugin.repo, "show", marker, "--output", "json").output)
+        listed = _cli(plugin.repo, "history", "--branch", branch).output
 
         assert f"Reason: {reason}" in shown
-        assert "Measured parent: not recorded" in shown
         assert shown_json["abandon_reason"] == reason
-        assert shown_json["measured_parent"] is None
         assert shown_json["abandon_stage"] == stage
         if stage is not None:
             assert f"Stage: {stage}" in shown
@@ -239,8 +213,8 @@ class TestALabelNamesWhatHappenedNotWhoActed:
         plugin, branch = _run(tmp_path, SCENARIOS["check"])
         (marker,) = get_experiment_log(branch, cwd=plugin.repo)
 
-        shown = _cli(plugin.repo, "show", "exp-001").output
-        listed = _cli(plugin.repo, "history").output
+        shown = _cli(plugin.repo, "show", marker.commit_sha).output
+        listed = _cli(plugin.repo, "history", "--branch", branch).output
 
         (detail,) = [ln for ln in shown.splitlines() if ln.startswith("Detail:")]
         assert str(marker.abandon_attempts) in detail

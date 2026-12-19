@@ -23,8 +23,7 @@ from clo.models.manifest import Manifest
 from tests.fixtures.scoped_adapter import ContextRecordingAdapter
 from tests.git_helpers import add_and_commit
 from tests.git_record_support import Plugin, experiment_branch, seed_plugin, steps
-from tests.run_start_support import run_branches, stderr_error
-from tests.scripted_run import configure_optimizer, optimize_cli, scripted_run
+from tests.scripted_run import configure_optimizer, optimize_cli, scripted_run, stderr_error
 
 cli = CliRunner(mix_stderr=False)
 ADAPTER = "tests.fixtures.scoped_adapter:ContextRecordingAdapter"
@@ -170,7 +169,7 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
         assert ANALYST in str(stderr_error(done)["message"])
         assert _children(log, "runner") == []
 
-    def test_optimize_with_a_required_input_unset_is_aborted_for_missing_inputs_and_starts_nothing(
+    def test_optimize_with_a_required_input_unset_is_refused_for_missing_inputs_and_starts_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         plugin, log = _plugin(tmp_path)
@@ -179,13 +178,13 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
         with scripted_run(plugin, {}):
             done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
 
-        shown = json.loads(done.stdout)
-        assert done.exit_code == 0, done.stderr
-        assert (shown["status"], shown["completion_reason"]) == ("aborted", "missing_inputs")
-        assert RUNNER_KEY in shown["stop_reason"]
-        assert VALUES[ANALYST] not in done.stdout
+        error = stderr_error(done)
+        assert done.exit_code == 1, done.stdout
+        assert error["code"] == "missing_inputs"
+        assert RUNNER_KEY in str(error["message"])
+        assert VALUES[ANALYST] not in done.stdout + done.stderr
         assert _children(log, "runner") == []
-        assert run_branches(plugin) == []
+        assert get_experiment_log(experiment_branch("run-scope"), cwd=plugin.repo) == []
 
     def test_a_required_value_of_zero_is_a_value_and_an_unset_optional_one_stays_absent(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -244,8 +243,8 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
             done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
 
         assert done.exit_code == 0, done.stderr
-        assert _seen(log, "runner") == [{k: VALUES[k] for k in (RUNNER_KEY, ENDPOINT)}] * 2
-        assert _seen(log, "evaluator") == [{ANALYST: VALUES[ANALYST]}] * 2
+        assert _seen(log, "runner") == [{k: VALUES[k] for k in (RUNNER_KEY, ENDPOINT)}]
+        assert _seen(log, "evaluator") == [{ANALYST: VALUES[ANALYST]}]
 
     def test_the_scaffold_probe_gets_the_shared_endpoint_and_no_runner_credential(
         self, tmp_path: Path
@@ -262,21 +261,20 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
 
 @pytest.mark.usefixtures("ambient")
 class TestEveryExecutionHasItsOwnIdentityAndLeaf:
-    def test_the_baseline_and_each_attempt_get_stable_ids_and_fresh_leaves(
-        self, tmp_path: Path
-    ) -> None:
+    def test_each_attempt_gets_its_own_id_and_a_fresh_leaf(self, tmp_path: Path) -> None:
         plugin, log = _plugin(tmp_path)
 
         with scripted_run(plugin, {"exp-001": [steps(0), steps(7)]}):
             done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
 
         assert done.exit_code == 0, done.stderr
-        output = plugin.repo / "clo" / "output" / "run-scope"
+        run_id = json.loads(done.stdout)["run_id"]
+        output = plugin.repo / "clo" / "output" / run_id
         contexts = ContextRecordingAdapter.runs
-        assert [c.experiment_id for _, c in contexts] == ["baseline", "exp-001", "exp-001"]
-        assert len({(c.experiment_id, c.attempt_id) for _, c in contexts}) == 3
+        assert [c.experiment_id for _, c in contexts] == ["exp-001", "exp-001"]
+        assert len({(c.experiment_id, c.attempt_id) for _, c in contexts}) == 2  # noqa: PLR2004
         for checkout, config in contexts:
-            assert (config.run_id, config.project_dir) == ("run-scope", plugin.repo)
+            assert (config.run_id, config.project_dir) == (run_id, plugin.repo)
             assert checkout != plugin.repo
             assert config.experiment_dir == output / str(config.experiment_id)
             assert config.output_dir is not None
@@ -286,7 +284,7 @@ class TestEveryExecutionHasItsOwnIdentityAndLeaf:
         (record,) = get_experiment_log(experiment_branch("run-scope"), cwd=plugin.repo)
         assert leaves[-1] is not None
         assert record.output_subpath == str(leaves[-1].relative_to(output.parent))
-        assert (leaves[1] / "media.txt").read_text() == "steps=0"
+        assert (leaves[0] / "media.txt").read_text() == "steps=0"
         assert (leaves[-1] / "media.txt").read_text() == "steps=7"
 
     def test_a_second_claim_of_a_leaf_is_refused_and_nothing_is_deleted(
@@ -323,34 +321,7 @@ class TestEveryExecutionHasItsOwnIdentityAndLeaf:
 
 
 @pytest.mark.usefixtures("ambient")
-class TestOutputThatIsNotThisExecutionsIsNeverRemoved:
-    @pytest.mark.parametrize("experiment", ["baseline", "exp-001"])
-    def test_a_foreign_claim_stops_the_execution_and_keeps_every_file(
-        self, tmp_path: Path, experiment: str
-    ) -> None:
-        plugin, log = _plugin(tmp_path)
-        with scripted_run(plugin, {"exp-001": [steps(7)]}):
-            optimize_cli(plugin, "--run-id", "run-probe", "--output", "json")
-        leaf = next(
-            c.output_dir.name
-            for _, c in ContextRecordingAdapter.runs
-            if c.experiment_id == experiment and c.output_dir
-        )
-        before = len(_children(log, "runner"))
-        claimed = plugin.repo / "clo" / "output" / "run-z" / experiment / leaf
-        claimed.mkdir(parents=True)
-        (claimed / "keep.bin").write_bytes(b"keep")
-        (claimed.parent / "sibling.bin").write_bytes(b"sibling")
-
-        with scripted_run(plugin, {"exp-001": [steps(7)]}):
-            done = optimize_cli(plugin, "--run-id", "run-z", "--output", "json")
-
-        assert done.exit_code == 1, done.stdout
-        assert stderr_error(done)["code"] == "OUTPUT_CLAIMED"
-        assert (claimed / "keep.bin").read_bytes() == b"keep"
-        assert (claimed.parent / "sibling.bin").read_bytes() == b"sibling"
-        assert len(_children(log, "runner")) == before + (0 if experiment == "baseline" else 1)
-
+class TestOutputThatIsNotThisRunsIsNeverRemoved:
     def test_a_look_alike_directory_git_does_not_know_does_not_authorize_deleting_output(
         self, tmp_path: Path
     ) -> None:
@@ -405,7 +376,7 @@ class TestConflictingDeclarationsAreRefusedBeforeAnythingLaunches:
         assert done.exit_code == 1, done.stdout
         assert stderr_error(done)["code"] == "DECLARATION_CONFLICT"
         assert run.conversations == 0
-        assert run_branches(plugin) == []
+        assert get_experiment_log(experiment_branch("run-scope"), cwd=plugin.repo) == []
         assert not log.exists()
 
     def test_a_custom_named_optimizer_credential_cannot_be_declared_and_no_value_is_printed(

@@ -4,13 +4,13 @@ Ideas and planned enhancements beyond the current implementation. Items are not 
 
 ## Multi-branch experiment exploration
 
-Currently each optimization run uses a single linear branch. Future work:
+An experiment adds commits to one named branch, tip to tip. Future work:
 
-- Each new hypothesis creates a branch from any prior experiment state.
+- Each new hypothesis starts a branch from any prior try.
 - Within a hypothesis branch, experiments remain linear.
 - `max_active_branches` and `max_branch_depth` bound exploration.
 - Cherry-pick combines ideas from separate branches. Conflicts abandon the combination (not agent-resolved).
-- Experiment graph visualization showing branch structure, metric trajectories, and best experiments per branch.
+- Experiment graph visualization showing branch structure, metric trajectories, and best tries per branch.
 
 ## Docker container isolation
 
@@ -37,9 +37,8 @@ Runner and evaluator scripts are subprocess-only (two-script contract: `runner.p
 
 ## History compaction
 
-Experiment lineage is append-only on the experiment branch. Future:
+A finished branch keeps every try. Squash integration of a branch into another is planned work. Future:
 
-- Commit squashing on experiment branches.
 - Branch pruning for abandoned exploration paths.
 
 ## Staleness detection
@@ -52,7 +51,7 @@ Detect when cached evaluation results may be invalid:
 
 ## Multi-provider and hosted endpoints
 
-`clo optimize` reads one API-key environment variable and refuses `optimizer.hosted: true`. Future:
+`clo optimize` reads one API-key environment variable and has no hosted configuration. Future:
 
 - Bedrock, Vertex and token-authenticated credentials.
 - Hosted configuration: a different release rule and audit sink behind the existing release and audit seams (ADR-0013).

@@ -20,11 +20,11 @@ from clo.adapters.registry import load_adapter
 from clo.core.git_ops import branch_exists, get_experiment_log
 from tests.git_helpers import add_and_commit, init_repo
 from clo.core.plugin_context import PluginContext
-from clo.core.run_loop import RunConfig, RunResult, derive_run_state, optimize
+from clo.core.run_loop import RunConfig, RunResult, optimize
 from clo.models.experiment import RunStatus
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
-from tests.git_record_support import Edit, Plugin
+from tests.git_record_support import Edit, Plugin, ensure_branch, experiment_branch
 from tests.scripted_run import scripted_run
 
 
@@ -61,12 +61,12 @@ def _reword(experiment_id: str) -> Edit:
 
 def _run(repo: Path, ctx: PluginContext, run_id: str) -> RunResult:
     """``optimize`` on the scripted conversation, whose edits reword the prompt each time."""
+    plugin = Plugin(repo=repo, evaluator_calls=repo.parent / "evaluator-calls.log")
     config = RunConfig(
         plugin_ctx=ctx,
         adapter=load_adapter(ctx.manifest, ctx.policy),
-        run_id=run_id,
+        branch=ensure_branch(plugin, experiment_branch(run_id)),
     )
-    plugin = Plugin(repo=repo, evaluator_calls=repo.parent / "evaluator-calls.log")
     steps: dict[str, list[Edit]] = {
         f"exp-{n:03d}": [_reword(f"exp-{n:03d}")] for n in range(1, MAX_SCRIPTED_EXPERIMENTS + 1)
     }
@@ -75,7 +75,7 @@ def _run(repo: Path, ctx: PluginContext, run_id: str) -> RunResult:
 
 
 class TestGoldenPath:
-    """Full optimization run: baseline → experiments → stop → verify git state."""
+    """Full optimization run: experiments → stop → verify git state."""
 
     def test_full_run_creates_branch_and_commits(self, tmp_path: Path) -> None:
         repo = _setup_plugin_repo(tmp_path)
@@ -85,11 +85,11 @@ class TestGoldenPath:
         result = _run(repo, ctx, "e2e-golden-001")
 
         assert result.status == RunStatus.completed
-        assert result.run_id == "e2e-golden-001"
+        assert result.branch == experiment_branch("e2e-golden-001")
         assert result.total_experiments == 3
         assert "max_iterations" in result.stop_reason
 
-        branch = "clo/experiments/e2e-golden-001"
+        branch = experiment_branch("e2e-golden-001")
         assert branch_exists(branch, cwd=repo)
 
     def test_experiment_history_parseable_from_git(self, tmp_path: Path) -> None:
@@ -99,28 +99,14 @@ class TestGoldenPath:
 
         _run(repo, ctx, "e2e-history-001")
 
-        branch = "clo/experiments/e2e-history-001"
+        branch = experiment_branch("e2e-history-001")
         records = get_experiment_log(branch, cwd=repo)
 
         assert len(records) >= 1
         for record in records:
-            assert record.run_id == "e2e-history-001"
+            assert record.run_id.startswith("run-")
             assert record.experiment_id.startswith("exp-")
             assert record.primary_metric == "field_f1"
-
-    def test_derive_run_state_after_optimization(self, tmp_path: Path) -> None:
-        repo = _setup_plugin_repo(tmp_path)
-        ctx = PluginContext.load(repo)
-        ctx.policy.stop_conditions.max_iterations = 3
-
-        _run(repo, ctx, "e2e-state-001")
-
-        branch = "clo/experiments/e2e-state-001"
-        state = derive_run_state(branch, ctx.policy, cwd=repo)
-
-        assert state.run_id == "e2e-state-001"
-        assert state.total_experiments == 3
-        assert state.branch == branch
 
     def test_planner_state_stays_in_git(self, tmp_path: Path) -> None:
         """The conversation learns of prior experiments only from the released
@@ -135,7 +121,7 @@ class TestGoldenPath:
 
         from tests.git_helpers import checkout_branch
 
-        checkout_branch("clo/experiments/e2e-planner-state-001", cwd=repo)
+        checkout_branch(experiment_branch("e2e-planner-state-001"), cwd=repo)
         assert not (repo / "clo" / "memory").exists()
 
 
@@ -172,23 +158,18 @@ class TestOutputDirSurvival:
         ctx = PluginContext.load(repo)
         ctx.policy.stop_conditions.max_iterations = 2
 
-        _run(repo, ctx, "e2e-output-001")
+        result = _run(repo, ctx, "e2e-output-001")
 
         # Worktrees torn down after each iteration
         worktrees_dir = repo / ".clo-worktrees"
-        remaining = list(worktrees_dir.iterdir()) if worktrees_dir.exists() else []
+        remaining = [p for p in worktrees_dir.iterdir() if p.is_dir()] if worktrees_dir.exists() else []
         assert remaining == [], f"Worktrees should be cleaned up, found: {remaining}"
 
-        # output_dir contents are committed to the experiment branch (rooted outside worktrees)
-        from tests.git_helpers import checkout_branch
-
-        checkout_branch("clo/experiments/e2e-output-001", cwd=repo)
-        output_base = repo / "clo" / "output" / "e2e-output-001"
-        assert output_base.exists(), "output_dir root should be on experiment branch"
-        # Per-iteration artifacts persist
+        # Per-iteration artifacts persist under the invocation's output directory
+        output_base = repo / "clo" / "output" / result.run_id
         assert (output_base / "exp-001").exists(), "exp-001 artifacts should persist"
         assert list((output_base / "exp-001").rglob("runner_output.json"))
-        assert (output_base / "baseline").exists(), "baseline artifacts should persist"
+        assert not (output_base / "baseline").exists()
 
 
 class TestExamplePluginStandalone:

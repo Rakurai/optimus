@@ -194,13 +194,9 @@ def seed_recording_plugin(
     *,
     max_iterations: int = 1,
     max_abandoned: int | None = None,
-    baseline_steps: int | None = None,
     secrets: tuple[str, ...] = (DECLARED_SECRET,),
 ) -> tuple[Plugin, Executions]:
-    """The seeded plugin with the recording runner and evaluator and ``secrets`` declared.
-
-    ``baseline_steps`` replaces the baseline sampler's step count (the seed is 20).
-    """
+    """The seeded plugin with the recording runner and evaluator and ``secrets`` declared."""
     plugin = seed_plugin(tmp_path, max_iterations, max_abandoned)
     log = tmp_path / "executions.jsonl"
     clo = plugin.repo / "clo"
@@ -219,8 +215,5 @@ def seed_recording_plugin(
     manifest = json.loads(manifest_path.read_text())
     manifest["secrets"] = {"required": list(secrets), "optional": []}
     manifest_path.write_text(json.dumps(manifest, indent=2))
-    if baseline_steps is not None:
-        sampler = plugin.repo / "surfaces" / "sampler.yaml"
-        sampler.write_text(f"steps: {baseline_steps}\n")
     add_and_commit("recording runner and evaluator", cwd=plugin.repo)
     return plugin, Executions(log)

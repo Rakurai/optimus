@@ -52,3 +52,7 @@ def commit_tree_to_branch(*, tree: str, message: str, branch: str, parent: str, 
     sha = str(repo.git.commit_tree(tree, "-p", parent, "-m", message)).strip()
     repo.git.update_ref(f"refs/heads/{branch}", sha, parent)
     return sha
+
+
+def get_head_sha(*, cwd: Path) -> str:
+    return _repo(cwd).head.commit.hexsha

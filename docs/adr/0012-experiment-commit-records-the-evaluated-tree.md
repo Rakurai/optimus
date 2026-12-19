@@ -24,6 +24,10 @@ The run loop committed in the primary checkout after the iteration worktree was 
 
 **Abandoned marker (amendment).** An abandoned marker has no body. It records the measured parent's commit (`CLO-Measured-Parent`) and score (`CLO-Primary-Before`, `CLO-Primary-Metric`), the reason (`CLO-Abandoned`) and, when a retry cap ran out, the attempt count (`CLO-Attempts`). The stage is derived from the reason, not stored. No rejected edit, objection text or model output is written.
 
+## Amendment: named-branch runs
+
+The tree captured before the render is committed directly, on the tip of a named branch the operator chose. The second snapshot comparison after the evaluation guarded against a runner, evaluator or lesson that changed the surface; the tree committed is already the one snapshotted before the render, so the comparison is redundant and the integrity halt is removed. The baseline commit, the run branch and the measured-parent trailers are removed with it: a try is a child of the tip, an abandoned marker is an empty commit on the tip, and `CLO-Schema: 2` marks the layout.
+
 ## Consequences
 
 - `commit_experiment` and `commit_abandoned` take the target branch and tree and no longer stage anything. Callers and tests that relied on `git add -A` move to explicit trees.

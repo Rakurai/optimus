@@ -9,15 +9,10 @@ from clo.core.plugin_context import (
     InvalidManifestError,
     InvalidPolicyError,
     ManifestNotFoundError,
-    NoBranchesError,
     PluginContext,
     PluginPaths,
     PolicyNotFoundError,
-    find_experiment_branches,
-    find_latest_experiment_branch,
 )
-import git
-
 from tests.git_helpers import add_and_commit, init_repo
 
 
@@ -101,100 +96,36 @@ class TestPluginContextLoadManifestOnly:
             PluginContext.load_manifest_only(tmp_path)
 
 
-class TestBranchDiscovery:
-    def test_no_branches(self, tmp_path: Path) -> None:
+class TestLoadFromRevision:
+    def test_reads_manifest_and_policy_from_the_revision_not_the_working_tree(
+        self, tmp_path: Path
+    ) -> None:
+        init_repo(tmp_path)
+        _setup_plugin(tmp_path)
+        add_and_commit("plugin", cwd=tmp_path)
+        (tmp_path / "clo" / "policy.yaml").write_text(POLICY_YAML.replace("5", "9"))
+
+        ctx = PluginContext.load(tmp_path, rev="HEAD")
+
+        assert ctx.policy is not None and ctx.policy.stop_conditions.max_iterations == 5
+        assert ctx.policy_bytes == POLICY_YAML.encode()
+
+    def test_a_policy_path_wins_over_the_revision(self, tmp_path: Path) -> None:
+        init_repo(tmp_path)
+        _setup_plugin(tmp_path)
+        add_and_commit("plugin", cwd=tmp_path)
+        supplied = tmp_path / "supplied.yaml"
+        supplied.write_text(POLICY_YAML.replace("5", "7"))
+
+        ctx = PluginContext.load(tmp_path, rev="HEAD", policy_path=supplied)
+
+        assert ctx.policy is not None and ctx.policy.stop_conditions.max_iterations == 7
+
+    def test_a_revision_without_the_manifest_is_refused(self, tmp_path: Path) -> None:
         init_repo(tmp_path)
         (tmp_path / "f.txt").write_text("x")
         add_and_commit("init", cwd=tmp_path)
+        _setup_plugin(tmp_path)
 
-        assert find_experiment_branches(tmp_path) == []
-
-    def test_find_branches(self, tmp_path: Path) -> None:
-        init_repo(tmp_path)
-        (tmp_path / "f.txt").write_text("x")
-        add_and_commit("init", cwd=tmp_path)
-
-        repo = git.Repo(tmp_path)
-        repo.create_head("clo/experiments/run-aaa")
-        repo.create_head("clo/experiments/run-zzz")
-
-        branches = find_experiment_branches(tmp_path)
-        assert len(branches) == 2
-        assert branches[0] == "clo/experiments/run-aaa"
-        assert branches[1] == "clo/experiments/run-zzz"
-
-    def test_find_latest(self, tmp_path: Path) -> None:
-        init_repo(tmp_path)
-        (tmp_path / "f.txt").write_text("x")
-        add_and_commit("init", cwd=tmp_path)
-
-        repo = git.Repo(tmp_path)
-        repo.create_head("clo/experiments/run-001")
-        repo.create_head("clo/experiments/run-002")
-
-        assert find_latest_experiment_branch(tmp_path) == "clo/experiments/run-002"
-
-    def test_find_latest_no_branches(self, tmp_path: Path) -> None:
-        init_repo(tmp_path)
-        (tmp_path / "f.txt").write_text("x")
-        add_and_commit("init", cwd=tmp_path)
-
-        with pytest.raises(NoBranchesError):
-            find_latest_experiment_branch(tmp_path)
-
-
-def _repo_with_remotes(tmp_path: Path, remotes: list[str]) -> git.Repo:
-    init_repo(tmp_path)
-    (tmp_path / "f.txt").write_text("x")
-    add_and_commit("init", cwd=tmp_path)
-    repo = git.Repo(tmp_path)
-    for name in remotes:
-        repo.create_remote(name, f"https://example.invalid/{name}.git")
-    return repo
-
-
-def _track(repo: git.Repo, remote: str, run_id: str) -> None:
-    repo.git.update_ref(f"refs/remotes/{remote}/clo/experiments/{run_id}", "HEAD")
-
-
-class TestRemoteTrackingDiscovery:
-    def test_remote_only_run_is_found(self, tmp_path: Path) -> None:
-        repo = _repo_with_remotes(tmp_path, ["origin"])
-        _track(repo, "origin", "run-001")
-
-        assert find_latest_experiment_branch(tmp_path) == "origin/clo/experiments/run-001"
-
-    def test_greatest_run_id_wins_across_local_and_remote(self, tmp_path: Path) -> None:
-        repo = _repo_with_remotes(tmp_path, ["origin"])
-        repo.create_head("clo/experiments/run-001")
-        _track(repo, "origin", "run-002")
-
-        assert find_latest_experiment_branch(tmp_path) == "origin/clo/experiments/run-002"
-
-    def test_local_head_beats_remote_of_same_run_id(self, tmp_path: Path) -> None:
-        repo = _repo_with_remotes(tmp_path, ["origin"])
-        repo.create_head("clo/experiments/run-001")
-        _track(repo, "origin", "run-001")
-
-        assert find_latest_experiment_branch(tmp_path) == "clo/experiments/run-001"
-
-    def test_origin_beats_other_remotes_for_same_run_id(self, tmp_path: Path) -> None:
-        repo = _repo_with_remotes(tmp_path, ["alpha", "origin"])
-        _track(repo, "alpha", "run-001")
-        _track(repo, "origin", "run-001")
-
-        assert find_latest_experiment_branch(tmp_path) == "origin/clo/experiments/run-001"
-
-    def test_other_remotes_are_alphabetical(self, tmp_path: Path) -> None:
-        repo = _repo_with_remotes(tmp_path, ["zeta", "beta"])
-        _track(repo, "zeta", "run-001")
-        _track(repo, "beta", "run-001")
-
-        assert find_latest_experiment_branch(tmp_path) == "beta/clo/experiments/run-001"
-
-    def test_unrelated_remote_branches_are_ignored(self, tmp_path: Path) -> None:
-        repo = _repo_with_remotes(tmp_path, ["origin"])
-        repo.git.update_ref("refs/remotes/origin/main", "HEAD")
-
-        with pytest.raises(NoBranchesError):
-            find_latest_experiment_branch(tmp_path)
+        with pytest.raises(ManifestNotFoundError):
+            PluginContext.load(tmp_path, rev="HEAD")

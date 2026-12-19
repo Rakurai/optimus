@@ -1,4 +1,4 @@
-"""The endpoint seam: the two refusals, the base URL order and the CLI environment."""
+"""The endpoint seam: the refusal, the base URL order and the CLI environment."""
 
 from __future__ import annotations
 
@@ -10,13 +10,6 @@ from clo.core.endpoint import EndpointError, choose_endpoint
 from clo.models.policy import OptimizerConfig
 
 KEY = "test-credential"
-
-
-def test_hosted_configuration_is_refused() -> None:
-    with pytest.raises(EndpointError) as caught:
-        choose_endpoint(OptimizerConfig(hosted=True), {"ANTHROPIC_API_KEY": KEY})
-
-    assert caught.value.code == "ENDPOINT_UNSUPPORTED"
 
 
 @pytest.mark.parametrize("environ", [{}, {"MY_KEY": ""}])

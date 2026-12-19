@@ -5,7 +5,7 @@ from typing import Annotated
 
 import typer
 
-from clo.cli.abandon_render import format_detail, format_score, measured_parent_text
+from clo.cli.abandon_render import format_detail, format_score
 from clo.cli.app import (
     OutputFormat,
     OutputOption,
@@ -18,84 +18,56 @@ from clo.cli.app import (
 from clo.cli.constraint_render import constraint_line
 from clo.cli.evidence import evidence_available
 from clo.cli.record_json import record_json
-from clo.core.git_ops import get_comparison_diff, get_experiment_log
-from clo.core.plugin_context import PluginError, resolve_run_branch
-from clo.models.experiment import ExperimentRecord
+from clo.core.git_ops import get_card, get_commit_diff, resolve_commit
 
 
 def _vector(values: dict[str, float]) -> str:
     return ", ".join(f"{name}={value:g}" for name, value in values.items())
 
 
-def _comparison(record: ExperimentRecord, base: Path) -> tuple[list[str], str] | None:
-    """Paths and patch against the recorded comparison commit, from Git alone.
-
-    An abandonment made no candidate change; an unrecorded or unknown comparison gives ``None``.
-    """
-    if record.measured_parent is None:
-        return None
-    if record.outcome == "abandoned":
-        return [], ""
-    return get_comparison_diff(record.measured_parent, record.commit_sha, cwd=base)
-
-
 @app.command()
 def show(
-    experiment_id: Annotated[str, typer.Argument(help="Experiment ID (e.g., exp-001)")],
+    sha: Annotated[str, typer.Argument(help="Commit that recorded the card")],
     plugin_dir: PluginDirOption = "",
-    run: Annotated[str | None, typer.Option(help="Run id to read (default: latest run)")] = None,
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Show one experiment's recorded facts and its changes against its comparison commit."""
+    """Show one card's recorded facts and its changes against its parent commit."""
     base = Path(get_plugin_dir(plugin_dir))
 
-    try:
-        branch = resolve_run_branch(base, run)
-    except PluginError as e:
-        output_error(e.code, e.message, output)
+    full = resolve_commit(sha, cwd=base)
+    record = get_card(full, cwd=base) if full else None
+    if full is None or record is None:
+        output_error("NOT_FOUND", f"No card recorded by '{sha}'.", output)
         return
 
-    records = get_experiment_log(branch, cwd=base)
-    match = [r for r in records if r.experiment_id == experiment_id]
-
-    if not match:
-        output_error("NOT_FOUND", f"Experiment '{experiment_id}' not found.", output)
-        return
-
-    record = match[0]
     available = evidence_available(record.evidence_ref, base)
-    comparison = _comparison(record, base)
+    diff = get_commit_diff(full, cwd=base)
 
     if output == OutputFormat.json:
         data = record_json(record, available)
-        if comparison is not None:
-            data["changed_paths"], diff = comparison
-            if diff:
-                data["diff"] = diff
+        if diff:
+            data["diff"] = diff
         output_result(data, output)
         return
 
-    lines = [f"Experiment: {record.experiment_id}", f"Outcome: {record.outcome}"]
+    lines = [
+        f"Commit: {full}",
+        f"Experiment: {record.experiment_id}",
+        f"Outcome: {record.outcome}",
+    ]
     if record.outcome == "abandoned":
         lines += [
             f"Stage: {record.abandon_stage or 'not recorded'}",
             f"Reason: {record.abandon_reason}",
+            f"Detail: {format_detail(record)}",
         ]
-    elif record.hypothesis:
-        lines.append(f"Hypothesis: {record.hypothesis}")
-    lines.append(f"Measured parent: {measured_parent_text(record, short=False)}")
-    if record.outcome == "abandoned":
-        lines.append(f"Detail: {format_detail(record)}")
     else:
-        lines.append(
-            f"Primary: {record.primary_metric} {format_score(record.primary_before)}"
-            f" → {format_score(record.primary_after)}"
-        )
-        if record.metrics_before:
-            lines.append(f"Metrics before: {_vector(record.metrics_before)}")
+        lines.append(f"Primary: {record.primary_metric} {format_score(record.primary_after)}")
         if record.metrics_after:
-            lines.append(f"Metrics after: {_vector(record.metrics_after)}")
+            lines.append(f"Metrics: {_vector(record.metrics_after)}")
         lines.append(f"Eligible: {'yes' if record.eligible else 'no'}")
+    if record.hypothesis:
+        lines.append(f"Hypothesis: {record.hypothesis}")
     if (constraints := constraint_line(record.constraints)) is not None:
         lines.append(constraints)
     if record.evidence_ref is not None:
@@ -108,8 +80,6 @@ def show(
         lines.append(f"Repairs: {record.repairs}")
     if record.lesson:
         lines.append(f"Lesson: {record.lesson}")
-    if comparison is not None and comparison[0]:
-        paths, diff = comparison
-        lines += ["Changed paths:", *(f"  {p}" for p in paths)]
+    if diff:
         lines += ["", f"Diff:\n{diff}"]
     typer.echo("\n".join(lines))

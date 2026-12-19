@@ -18,6 +18,11 @@ from clo.models.evaluation import ConstraintStatus
 
 TurnKind = Literal["opening", "check", "repair", "evaluation"]
 
+DIFF_LIMIT = 4000
+"""Characters of a prior card's diff the conversation sees."""
+FEEDBACK_LIMIT = 4000
+"""Characters of the evaluator's written feedback the conversation sees."""
+
 
 class _Input(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -40,16 +45,17 @@ class PriorExperiment(_Input):
     metrics: dict[str, float] = Field(default_factory=dict)
     constraints: dict[str, ConstraintStatus] = Field(default_factory=dict)
     lesson: str = ""
+    failure: str = ""
+    diff: str = ""
+    feedback: str = ""
 
 
 class OpeningFeedback(_Input):
     kind: Literal["opening"] = "opening"
     primary_metric: str
     direction: str
-    constraint_names: list[str] = Field(default_factory=list)
+    instruction: str | None = None
     surface: list[SurfaceItem] = Field(default_factory=list)
-    parent_metrics: dict[str, float] = Field(default_factory=dict)
-    parent_constraints: dict[str, ConstraintStatus] = Field(default_factory=dict)
     prior_experiments: list[PriorExperiment] = Field(default_factory=list)
     prompt_fragment: str = ""
 
@@ -69,6 +75,7 @@ class EvaluationFeedback(_Input):
     metrics: dict[str, float]
     constraints: dict[str, ConstraintStatus] = Field(default_factory=dict)
     evidence_ref: str | None = None
+    feedback: str = ""
 
 
 Feedback = OpeningFeedback | CheckFeedback | RepairFeedback | EvaluationFeedback
@@ -91,6 +98,10 @@ def _numbers(values: dict[str, float]) -> str:
     return "\n".join(f"- {name}: {value}" for name, value in values.items()) or "- (none)"
 
 
+def _bounded(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + "\n(cut)"
+
+
 def _statuses(values: dict[str, ConstraintStatus]) -> str:
     return "\n".join(f"- {name}: {status}" for name, status in values.items()) or "- (none)"
 
@@ -100,24 +111,37 @@ def _opening(f: OpeningFeedback) -> dict[str, str]:
         f"- {s.id} (kind {s.kind}, path {s.path})" + (f": {s.description}" if s.description else "")
         for s in f.surface
     )
-    prior = "\n\n".join(
-        f"Experiment {i}: {p.hypothesis}\n"
-        f"- outcome: {p.outcome}\n"
-        f"- metrics: {', '.join(f'{k}={v}' for k, v in p.metrics.items()) or 'none'}\n"
-        f"- constraints: {', '.join(f'{k}={v}' for k, v in p.constraints.items()) or 'none'}\n"
-        f"- lesson: {p.lesson or 'none'}"
-        for i, p in enumerate(f.prior_experiments, start=1)
+    prior = "\n\n".join(_card(i, p) for i, p in enumerate(f.prior_experiments, start=1))
+    task = (
+        _load("task_instruction.md").format_map({"instruction": f.instruction})
+        if f.instruction is not None
+        else _load("task_experiment.md")
     )
     return {
         "primary_metric": f.primary_metric,
         "direction": f.direction,
-        "constraint_names": ", ".join(f.constraint_names) or "none",
         "surface": surface or "- (none)",
-        "parent_metrics": _numbers(f.parent_metrics),
-        "parent_constraints": _statuses(f.parent_constraints),
         "prior_experiments": prior or "None yet.",
         "prompt_fragment": f.prompt_fragment,
+        "task": task,
     }
+
+
+def _card(index: int, p: PriorExperiment) -> str:
+    lines = [
+        f"Card {index}: {p.hypothesis or '(no idea recorded)'}",
+        f"- outcome: {p.outcome}",
+        f"- metrics: {', '.join(f'{k}={v}' for k, v in p.metrics.items()) or 'none'}",
+        f"- constraints: {', '.join(f'{k}={v}' for k, v in p.constraints.items()) or 'none'}",
+        f"- lesson: {p.lesson or 'none'}",
+    ]
+    if p.failure:
+        lines.append(f"- failure: {p.failure}")
+    if p.feedback:
+        lines.append(f"- evaluator feedback: {_bounded(p.feedback, FEEDBACK_LIMIT)}")
+    if p.diff:
+        lines.append(f"- diff:\n{_bounded(p.diff, DIFF_LIMIT)}")
+    return "\n".join(lines)
 
 
 def _check(f: CheckFeedback) -> dict[str, str]:
@@ -133,6 +157,7 @@ def _evaluation(f: EvaluationFeedback) -> dict[str, str]:
         "metrics": _numbers(f.metrics),
         "constraints": _statuses(f.constraints),
         "evidence_ref": f.evidence_ref or "none",
+        "feedback": _bounded(f.feedback, FEEDBACK_LIMIT) if f.feedback else "none",
     }
 
 

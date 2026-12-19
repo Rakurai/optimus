@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from clo.core.git_ops import (
-    cleanup_orphaned_worktrees,
     create_worktree,
+    registered_worktrees,
     remove_worktree,
     worktree_context,
 )
@@ -50,33 +50,16 @@ class TestWorktreeLifecycle:
         assert not wt.exists()
 
 
-class TestCleanupOrphaned:
-    def test_removes_stale_worktrees(self, git_repo: Path) -> None:
+class TestRegisteredWorktrees:
+    def test_lists_only_worktrees_git_registered(self, git_repo: Path) -> None:
         initial = current_branch(cwd=git_repo)
         create_branch("stale-branch", cwd=git_repo)
         checkout_branch(initial, cwd=git_repo)
 
-        wt = create_worktree(git_repo, "stale-branch", "stale-run-old")
-        assert wt.exists()
+        wt = create_worktree(git_repo, "stale-branch", "wt-run-old-exp-001")
+        (git_repo / ".clo-worktrees" / "look-alike").mkdir()
 
-        cleaned = cleanup_orphaned_worktrees(git_repo, active_run_id="run-current")
-        assert len(cleaned) == 1
-        assert not wt.exists()
-
-    def test_preserves_active_worktrees(self, git_repo: Path) -> None:
-        initial = current_branch(cwd=git_repo)
-        create_branch("active-branch", cwd=git_repo)
-        checkout_branch(initial, cwd=git_repo)
-
-        wt = create_worktree(git_repo, "active-branch", "wt-run-current")
-        assert wt.exists()
-
-        cleaned = cleanup_orphaned_worktrees(git_repo, active_run_id="run-current")
-        assert len(cleaned) == 0
-        assert wt.exists()
-
-        remove_worktree(git_repo, wt)
+        assert registered_worktrees(git_repo) == [wt]
 
     def test_empty_directory(self, git_repo: Path) -> None:
-        cleaned = cleanup_orphaned_worktrees(git_repo)
-        assert cleaned == []
+        assert registered_worktrees(git_repo) == []
