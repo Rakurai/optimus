@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from tests.git_helpers import add_and_commit
-from tests.git_record_support import Edit, Plugin, git, seed_plugin, write
+from tests.git_record_support import Edit, Plugin, seed_plugin, write
 
 EVALUATOR = '''\
 import argparse, json
@@ -112,10 +112,6 @@ def seed_constrained(
     (plugin.repo / "surfaces" / "state.yaml").write_text(baseline)
     add_and_commit("constrained evaluator and baseline verdict", cwd=plugin.repo)
     return plugin
-
-
-def message_of(plugin: Plugin, rev: str) -> str:
-    return git("log", "-1", "--format=%B", rev, cwd=plugin.repo)
 
 
 def commit_message(

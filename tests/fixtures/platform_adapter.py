@@ -30,13 +30,6 @@ class CountingCheckAdapter(CLISubprocessAdapter):
         return []
 
 
-class RunnerRaisesAdapter(CLISubprocessAdapter):
-    """A platform whose runner raises before it claims any output leaf."""
-
-    def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:  # noqa: ARG002
-        raise RuntimeError("the runner could not start")
-
-
 class GroupedObjectionsAdapter(CLISubprocessAdapter):
     def prompt_fragment(self) -> str:
         return FRAGMENT

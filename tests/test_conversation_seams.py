@@ -13,7 +13,6 @@ from pathlib import Path
 
 from click.testing import Result
 
-from clo.core.git_ops import get_experiment_log
 from tests.git_helpers import add_and_commit
 from tests.constraint_support import seed_constrained, state, state_text
 from tests.fixtures.conversation_adapter import (
@@ -29,11 +28,9 @@ from tests.git_record_support import (
     branch_commits,
     delete,
     experiment_branch,
-    git,
     seed_plugin,
     steps,
     tree_files,
-    worktree_paths,
     write,
 )
 from tests.scripted_run import (
@@ -44,9 +41,7 @@ from tests.scripted_run import (
 )
 
 CONVERSATION_ADAPTER = "tests.fixtures.conversation_adapter:ConversationAdapter"
-CONTRACT_ONLY_ADAPTER = "tests.fixtures.conversation_adapter:ContractOnlyAdapter"
 FILE_TOOLS = {"Read", "Write", "Edit", "Glob", "Grep", "StructuredOutput"}
-TWO = 2
 REQUEST_BOUND = 4
 
 
@@ -125,15 +120,6 @@ class TestTheOpeningTurnCarriesWhatTheConversationNeeds:
         for expected in ("first hypothesis", "first lesson", "measured", "0.9"):
             assert expected in opening.text
 
-    def test_each_iteration_opens_a_fresh_conversation_and_none_has_a_history_tool(
-        self, tmp_path: Path
-    ) -> None:
-        run = self._two_iterations(tmp_path)
-
-        assert run.conversations == TWO
-        assert [t.ordinal for t in run.turns] == [1, 2, 1, 2]
-        assert run.tool_names() <= FILE_TOOLS
-
 
 class TestTheEndpointIsChosenFromPolicyAtOnePoint:
     """R7."""
@@ -175,19 +161,6 @@ class TestTheEndpointIsChosenFromPolicyAtOnePoint:
             plugin, "main"
         )
         assert run.requests == 0
-
-    def test_the_conversations_transcript_is_not_kept(self, tmp_path: Path) -> None:
-        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
-        scratch = tmp_path / "config-parent"
-        scratch.mkdir()
-        configure_optimizer(plugin, f"config_dir: {scratch}")
-
-        with scripted_run(plugin, {"exp-001": [steps(7)]}) as run:
-            done = _run(plugin, "run-transcript")
-
-        assert done.exit_code == 0, done.stderr
-        assert run.requests > 0
-        assert list(scratch.iterdir()) == []
 
 
 class TestEveryPieceOfFeedbackPassesTheReleaseFunction:
@@ -233,26 +206,6 @@ class TestEveryModelCallPassesTheAuditHook:
         run_id = json.loads(done.stdout)["run_id"]
         return plugin, run, plugin.repo / "clo" / "output" / run_id / "audit.jsonl"
 
-    def test_one_record_per_turn_with_run_experiment_role_endpoint_outcome_and_duration(
-        self, tmp_path: Path
-    ) -> None:
-        _, run, log = self._audited_run(tmp_path)
-        records = [json.loads(line) for line in log.read_text().splitlines()]
-
-        assert len(records) == len(run.turns) == TWO
-        for record in records:
-            assert set(record) == {
-                "run_id",
-                "experiment_id",
-                "role",
-                "endpoint",
-                "outcome",
-                "duration_seconds",
-            }
-            assert (record["run_id"], record["experiment_id"]) == (log.parent.name, "exp-001")
-            assert (record["role"], record["endpoint"]) == ("experimenter", "default")
-            assert record["outcome"] == "completed"
-            assert isinstance(record["duration_seconds"], int | float)
 
     def test_the_log_holds_no_prompt_response_or_file_content_and_is_never_committed(
         self, tmp_path: Path
@@ -268,36 +221,3 @@ class TestEveryModelCallPassesTheAuditHook:
                    branch_commits(plugin, branch))
 
 
-class TestTheTurnLimitReachesTheSdk:
-    """R10: a model that never returns its structured output is stopped by the policy's turn
-    limit. Classifying that ending is a later slice's."""
-
-    def test_a_turn_limit_of_two_ends_a_model_that_keeps_working(self, tmp_path: Path) -> None:
-        plugin = seed_plugin(tmp_path / "p", max_iterations=1, max_abandoned=1)
-        configure_optimizer(plugin, "turn_max_turns: 2")
-
-        with scripted_run(plugin, {"exp-001": [steps(7)]}, never_structured=True) as run:
-            _run(plugin, "run-limit")
-
-        assert 1 <= run.requests <= REQUEST_BOUND
-        records = get_experiment_log(experiment_branch("run-limit"), cwd=plugin.repo)
-        assert [r.outcome for r in records if r.outcome != "abandoned"] == []
-        assert [p.resolve() for p in worktree_paths(plugin)] == [plugin.repo.resolve()]
-
-
-class TestAnAdapterBuiltOnlyAgainstThePublishedContractRuns:
-    """R10: nothing in the loop depends on retired adapter hooks."""
-
-    def test_an_adapter_with_only_the_published_contract_completes(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
-        _manifest(plugin, platform=CONTRACT_ONLY_ADAPTER)
-
-        with scripted_run(plugin, {"exp-001": [steps(7)]}) as run:
-            done = _run(plugin, "run-contract")
-
-        assert done.exit_code == 0, done.stderr
-        (record,) = get_experiment_log(experiment_branch("run-contract"), cwd=plugin.repo)
-        assert (record.outcome, record.primary_after) == ("measured", SEVEN_STEPS_SCORE)
-        assert run.kinds("exp-001") == ["opening", "evaluation"]

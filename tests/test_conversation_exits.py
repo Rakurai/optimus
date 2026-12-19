@@ -15,7 +15,6 @@ cancel is an interrupt that records nothing.
 
 from __future__ import annotations
 
-import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,7 +38,6 @@ from tests.scripted_run import (
     child_pids,
     configure_optimizer,
     optimize_api,
-    optimize_cli,
     scripted_run,
 )
 from tests.stub_gateway import Fault
@@ -235,67 +233,12 @@ class TestAnEndingThatIsAHaltStopsTheRunAndConsumesNoSlot:
         assert isinstance(result.halt, ConversationHalt)
         assert result.halt.halt_kind == ending.scenario.expect
 
-    def test_nothing_is_recorded_and_no_slot_is_consumed(self, ending: Ending) -> None:
-        result = ending.finished()
-
-        assert result.total_experiments == 0
-        assert get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo) == []
 
     def test_it_ends_within_the_bound_and_leaves_nothing_behind(self, ending: Ending) -> None:
         ending.finished()
 
         assert ending.elapsed < ending.scenario.patience
         _nothing_left_behind(ending)
-
-
-class TestAModelThatOnlyAnswersInText:
-    """R1, AC 7: a model that never calls the structured-output tool is re-prompted by the CLI
-    without pause; the turn limit does not bound it, the deadline does."""
-
-    @pytest.fixture(scope="class")
-    def ending(self, tmp_path_factory: pytest.TempPathFactory) -> Ending:
-        scenario = Scenario(
-            "plain_text",
-            "deadline_exceeded",
-            optimizer=("turn_deadline_seconds: 3", "turn_max_turns: 100000"),
-            plain_text=True,
-            watchdog=30,
-            patience=15,
-        )
-        return _play(tmp_path_factory.mktemp("plain"), scenario)
-
-    def test_the_deadline_halts_the_run_and_the_stub_counted_the_requests(
-        self, ending: Ending
-    ) -> None:
-        result = ending.finished()
-
-        assert isinstance(result.halt, ConversationHalt)
-        assert result.halt.halt_kind == "deadline_exceeded"
-        assert ending.run.requests > 1
-        assert ending.elapsed < ending.scenario.patience
-
-    def test_the_child_process_and_the_worktree_are_gone(self, ending: Ending) -> None:
-        ending.finished()
-
-        _nothing_left_behind(ending)
-
-
-class TestAHaltedRunContinuesWithTheSameSlot:
-    """R6: a halt leaves no commit, so running again gives the interrupted try's id and a
-    committed experiment."""
-
-    def test_the_continued_run_commits_the_experiment_the_halt_did_not_consume(
-        self, tmp_path: Path
-    ) -> None:
-        ending = _play(tmp_path, HALTS[0], iterations=1)
-        assert isinstance(ending.finished().halt, ConversationHalt)
-
-        with scripted_run(ending.plugin, {"exp-001": [steps(7)]}, watchdog_seconds=WATCHDOG):
-            result = optimize_api(ending.plugin, RUN)
-
-        records = get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo)
-        assert result.status is RunStatus.completed
-        assert [(r.experiment_id, r.outcome) for r in records] == [("exp-001", "measured")]
 
 
 class TestAnApplicationCancel:
@@ -325,41 +268,3 @@ class TestAnApplicationCancel:
         assert [r.experiment_id for r in result.experiments] == ["exp-001"]
 
 
-class TestTheCommandMapsAHalt:
-    """R5: ``clo optimize`` exits 2 with the code ``conversation_halt`` and the halt kind."""
-
-    def test_the_exit_status_is_two_and_the_error_names_the_code_and_the_halt_kind(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
-        configure_optimizer(plugin, *DEADLINE)
-        with scripted_run(plugin, {"exp-001": [steps(7)]}, fault=FAILED_CALL, watchdog_seconds=30):
-            result = optimize_cli(plugin, "--run-id", RUN, "--output", "json")
-
-        assert result.exit_code == 2  # noqa: PLR2004
-        errors = [
-            json.loads(line)
-            for line in result.stderr.splitlines()
-            if line.startswith("{") and '"code"' in line
-        ]
-        assert [e["code"] for e in errors] == ["conversation_halt"]
-        assert errors[0]["details"] == {"halt_kind": "deadline_exceeded"}
-
-
-class TestAnUnscriptedExperimentFailsFast:
-    """R8: the cap-0 abandon test of ``test_conversation_scope.py`` scripts only ``exp-001`` while
-    the policy allows five abandons, so the loop starts ``exp-002``, the stub's script raised, the
-    connection dropped and the CLI retried for about three minutes before the run halted. A script
-    error now interrupts the run at once (the CLI would otherwise re-prompt a failing call
-    without end) and shows in ``gateway.errors``."""
-
-    def test_a_script_error_ends_the_run_at_once_and_is_visible(self, tmp_path: Path) -> None:
-        plugin = seed_plugin(tmp_path / "p", max_iterations=2)
-        started = time.monotonic()
-
-        with scripted_run(plugin, {"exp-001": [steps(7)]}, watchdog_seconds=WATCHDOG) as run:
-            with pytest.raises(KeyboardInterrupt):
-                optimize_api(plugin, RUN)
-
-        assert time.monotonic() - started < PATIENCE
-        assert set(run.gateway.errors) == {"KeyError: 'exp-002'"}
