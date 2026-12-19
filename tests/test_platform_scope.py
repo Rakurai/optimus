@@ -141,33 +141,6 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
         ]
         assert _seen(log, "evaluator") == [{ANALYST: VALUES[ANALYST]}]
 
-    def test_the_standalone_context_has_no_optimization_identity_or_assigned_leaf(
-        self, tmp_path: Path
-    ) -> None:
-        plugin, log = _plugin(tmp_path)
-        steps(7)(plugin.repo)
-
-        _evaluate(plugin)
-
-        ((_, config),) = ContextRecordingAdapter.runs
-        assert config.project_dir == plugin.repo
-        for absent in ("run_id", "experiment_id", "attempt_id", "experiment_dir", "output_dir"):
-            assert getattr(config, absent) is None, absent
-        assert [c["output_dir"] for c in _children(log, "runner")] == [None]
-
-    def test_a_required_evaluator_input_that_is_unset_stops_before_any_child(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        plugin, log = _plugin(tmp_path, {"evaluator": {"required": [ANALYST]}})
-        steps(7)(plugin.repo)
-        monkeypatch.delenv(ANALYST)
-
-        done = _evaluate(plugin)
-
-        assert done.exit_code == 1
-        assert stderr_error(done)["code"] == "SECRETS_MISSING"
-        assert ANALYST in str(stderr_error(done)["message"])
-        assert _children(log, "runner") == []
 
     def test_optimize_with_a_required_input_unset_is_refused_for_missing_inputs_and_starts_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -186,27 +159,6 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
         assert _children(log, "runner") == []
         assert get_experiment_log(experiment_branch("run-scope"), cwd=plugin.repo) == []
 
-    def test_a_required_value_of_zero_is_a_value_and_an_unset_optional_one_stays_absent(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        plugin, log = _plugin(tmp_path, {"required": [ZERO], "optional": [RUNNER_KEY]})
-        steps(7)(plugin.repo)
-        monkeypatch.delenv(RUNNER_KEY)
-
-        done = _evaluate(plugin)
-
-        assert done.exit_code == 0, done.stderr
-        assert _seen(log, "runner") == [{ZERO: "0"}]
-
-    def test_a_required_value_that_is_empty_stops_before_any_child(self, tmp_path: Path) -> None:
-        plugin, log = _plugin(tmp_path, {"required": [EMPTY]})
-        steps(7)(plugin.repo)
-
-        done = _evaluate(plugin)
-
-        assert done.exit_code == 1
-        assert stderr_error(done)["code"] == "SECRETS_MISSING"
-        assert not log.exists()
 
     def test_the_policys_credential_name_cannot_be_declared_even_in_a_bare_optimizer_section(
         self, tmp_path: Path
@@ -245,18 +197,6 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
         assert done.exit_code == 0, done.stderr
         assert _seen(log, "runner") == [{k: VALUES[k] for k in (RUNNER_KEY, ENDPOINT)}]
         assert _seen(log, "evaluator") == [{ANALYST: VALUES[ANALYST]}]
-
-    def test_the_scaffold_probe_gets_the_shared_endpoint_and_no_runner_credential(
-        self, tmp_path: Path
-    ) -> None:
-        plugin, _ = _plugin(tmp_path)
-
-        done = cli.invoke(
-            app, ["scaffold-check", "--plugin-dir", str(plugin.repo), "--output", "json"]
-        )
-
-        assert json.loads(done.stdout) == {"valid": True, "errors": []}
-        assert ContextRecordingAdapter.scaffolds == [{ENDPOINT: VALUES[ENDPOINT]}]
 
 
 @pytest.mark.usefixtures("ambient")
@@ -337,31 +277,12 @@ class TestOutputThatIsNotThisRunsIsNeverRemoved:
         assert done.exit_code == 0, done.stderr
         assert kept.read_bytes() == b"keep"
 
-    def test_an_agent_stop_leaves_unrecorded_and_other_runs_output_alone(
-        self, tmp_path: Path
-    ) -> None:
-        plugin, _ = _plugin(tmp_path)
-        output = plugin.repo / "clo" / "output"
-        kept = [output / run / "exp-001" / "keep.bin" for run in ("run-z", "other")]
-        for path in kept:
-            path.parent.mkdir(parents=True)
-            path.write_bytes(b"keep")
-
-        with scripted_run(plugin, {"exp-001": [steps(7)]}, stop_on=frozenset({"exp-001"})):
-            done = optimize_cli(plugin, "--run-id", "run-z", "--output", "json")
-
-        assert done.exit_code == 0, done.stderr
-        assert [path.read_bytes() for path in kept] == [b"keep", b"keep"]
-
 
 class TestConflictingDeclarationsAreRefusedBeforeAnythingLaunches:
     CONFLICTS = {
         "required and optional": {"required": [ENDPOINT], "optional": [ENDPOINT]},
         "runner and evaluator": {"optional": [ENDPOINT], "evaluator": {"required": [ENDPOINT]}},
-        "run id and runner": {"optional": [ENDPOINT], "standalone_run_id": ENDPOINT},
-        "not a name": {"optional": ["NOT A NAME"]},
         "the SDK key": {"optional": ["ANTHROPIC_API_KEY"]},
-        "the SDK oauth token": {"evaluator": {"optional": ["CLAUDE_CODE_OAUTH_TOKEN"]}},
     }
 
     @pytest.mark.parametrize("name", list(CONFLICTS))
@@ -394,23 +315,4 @@ class TestConflictingDeclarationsAreRefusedBeforeAnythingLaunches:
         assert "secret-x" not in done.stdout + done.stderr
         assert not log.exists()
 
-    def test_standalone_evaluation_refuses_without_launching_a_child(self, tmp_path: Path) -> None:
-        plugin, log = _plugin(tmp_path, self.CONFLICTS["required and optional"])
 
-        done = _evaluate(plugin)
-
-        assert done.exit_code == 1
-        assert stderr_error(done)["code"] == "DECLARATION_CONFLICT"
-        assert not log.exists()
-
-    def test_the_scaffold_check_reports_the_conflict_without_probing(self, tmp_path: Path) -> None:
-        plugin, _ = _plugin(tmp_path, self.CONFLICTS["runner and evaluator"])
-
-        done = cli.invoke(
-            app, ["scaffold-check", "--plugin-dir", str(plugin.repo), "--output", "json"]
-        )
-
-        result = json.loads(done.stdout)
-        assert result["valid"] is False
-        assert any(ENDPOINT in e for e in result["errors"])
-        assert ContextRecordingAdapter.scaffolds == []

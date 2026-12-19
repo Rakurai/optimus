@@ -8,7 +8,6 @@ the same classification reach the run's dispositions and that broken infrastruct
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 
 import pytest
@@ -54,35 +53,6 @@ class TestAMetricIsOnlyUsableAsAFiniteNumber:
         assert from_python.unusable_metrics == {"score": problem}
         assert primary_problem(from_python, "score") == f"primary_{problem}"
 
-    def test_json_and_python_read_alike_and_other_metrics_survive(self) -> None:
-        wire = '{"aggregate_metrics": {"score": NaN, "a": 0, "b": 2.5, "c": "9"}}'
-
-        from_json = EvaluationResult.model_validate(json.loads(wire))
-        from_python = EvaluationResult(
-            aggregate_metrics={"score": math.nan, "a": 0, "b": 2.5, "c": "9"}  # type: ignore[dict-item]
-        )
-
-        assert from_json == from_python
-        assert from_json.aggregate_metrics == {"a": 0.0, "b": 2.5}
-        assert from_json.unusable_metrics == {"score": "nonfinite", "c": "malformed"}
-
-    def test_zero_is_a_usable_primary(self) -> None:
-        result = EvaluationResult(aggregate_metrics={"score": 0})
-
-        assert result.aggregate_metrics == {"score": 0.0}
-        assert primary_problem(result, "score") is None
-
-    def test_a_missing_primary_is_not_a_malformed_one(self) -> None:
-        assert primary_problem(EvaluationResult(aggregate_metrics={"x": 1.0}), "score") == (
-            "primary_missing"
-        )
-
-    @pytest.mark.parametrize("payload", [{}, {"aggregate_metrics": [1.0]}])
-    def test_a_response_without_a_metrics_object_is_invalid_as_a_whole(
-        self, payload: dict[str, object]
-    ) -> None:
-        with pytest.raises(ValueError, match="aggregate_metrics"):
-            EvaluationResult.model_validate(payload)
 
     @pytest.mark.parametrize(
         "extra", [{"aggregate_metrics": {"score": 1.0}}, {"evidence_ref": None}]

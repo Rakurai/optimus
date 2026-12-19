@@ -6,7 +6,7 @@ from pathlib import Path
 
 import git
 
-from clo.core.git_ops import GitError, _repo
+from clo.core.git_ops import _repo
 
 
 def init_repo(path: Path) -> None:
@@ -33,13 +33,6 @@ def create_branch(branch: str, *, cwd: Path) -> None:
 def create_branch_ref(branch: str, *, at: str, cwd: Path) -> None:
     """Create ``branch`` at commit ``at`` without checking it out; fails if it exists."""
     _repo(cwd).git.update_ref(f"refs/heads/{branch}", at, "0" * 40)
-
-
-def checkout_branch(branch: str, *, cwd: Path) -> None:
-    repo = _repo(cwd)
-    if branch not in repo.heads:
-        raise GitError(f"Branch not found: {branch}")
-    repo.heads[branch].checkout()
 
 
 def current_branch(*, cwd: Path) -> str:

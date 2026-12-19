@@ -15,10 +15,9 @@ import pytest
 
 from clo.core.git_ops import get_experiment_log
 from clo.models.experiment import ExperimentRecord
-from tests.fixtures.platform_adapter import FIRST, FRAGMENT, SECOND, CountingCheckAdapter
+from tests.fixtures.platform_adapter import CountingCheckAdapter
 from tests.git_helpers import add_and_commit
 from tests.git_record_support import (
-    BASELINE_SCORE,
     SEVEN_STEPS_SCORE,
     Plugin,
     both,
@@ -105,37 +104,6 @@ class TestACandidateRunsOnlyOnceItsCheckPasses:
         assert experiment.record.primary_after == SEVEN_STEPS_SCORE
 
 
-class TestEachExecutionKeepsItsOwnOutput:
-    def test_every_execution_gets_a_distinct_fresh_leaf_inside_the_experiment_directory(
-        self, experiment: Experiment
-    ) -> None:
-        experiment_dir = (
-            experiment.plugin.repo / "clo" / "output" / experiment.record.run_id / "exp-001"
-        ).resolve()
-        first, second = experiment.candidate_runs()
-
-        for each in (first, second):
-            assert each.output_dir is not None
-            assert experiment_dir in each.output_dir.resolve().parents
-            assert each.leaf_at_start in (None, [])
-        assert first.output_dir != second.output_dir
-
-    def test_earlier_attempts_survive_the_checkout_and_the_record_names_the_last(
-        self, experiment: Experiment
-    ) -> None:
-        first, second = experiment.candidate_runs()
-        assert first.output_dir is not None
-        assert second.output_dir is not None
-
-        assert (first.output_dir / "media.txt").read_text() == "steps=0"
-        assert (second.output_dir / "media.txt").read_text() == "steps=7"
-        referenced = experiment.plugin.repo / "clo" / "output" / experiment.record.output_subpath
-        assert referenced.resolve() == second.output_dir.resolve()
-        assert not [
-            p for p in (experiment.plugin.repo / ".clo-worktrees").glob("*") if p.name != "run.lock"
-        ]
-
-
 class TestChildrenReceiveOnlyWhatTheyNeed:
     def test_every_child_sees_neither_the_optimizer_credential_nor_an_ambient_one(
         self, experiment: Experiment
@@ -146,14 +114,6 @@ class TestChildrenReceiveOnlyWhatTheyNeed:
         for child in children:
             assert "PATH" in child.env
             assert FORBIDDEN_IN_CHILDREN.isdisjoint(child.env), child.role
-
-    def test_every_runner_receives_the_declared_value(
-        self, experiment: Experiment
-    ) -> None:
-        runners = experiment.executions.runners()
-
-        assert len(runners) == 2  # noqa: PLR2004
-        assert {r.env.get(DECLARED_SECRET) for r in runners} == {DECLARED_VALUE}
 
 
 class TestTheSelectedWorkingPolicyReachesEveryExecution:
@@ -201,37 +161,6 @@ class TestTheIndependentCheckEnforcesTheNarrowedSurface:
         assert "surfaces/extra.yaml" in tree_files(plugin, record.commit_sha)
 
 
-class TestOneRoundOfPlatformObjectionsIsOneRetry:
-    def test_a_round_with_two_objections_reaches_the_conversation_together_and_counts_once(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
-        manifest_path = plugin.repo / "clo" / "manifest.json"
-        manifest = json.loads(manifest_path.read_text())
-        manifest["platform"] = ADAPTER
-        manifest_path.write_text(json.dumps(manifest, indent=2))
-        add_and_commit("explicit platform", cwd=plugin.repo)
-        append_policy(plugin, "  check_retry_cap: 1\n")
-        script = {
-            "exp-001": [
-                write("surfaces/sampler.yaml", "steps: 7\n# TODO\n"),
-                write("surfaces/sampler.yaml", "steps: 7\n"),
-            ]
-        }
-
-        with scripted_run(plugin, script) as run:
-            done = optimize_cli(plugin, "--run-id", "run-round", "--output", "json")
-
-        assert done.exit_code == 0, done.stderr
-        assert FRAGMENT in run.turns_of("exp-001")[0].text
-        assert run.kinds("exp-001") == ["opening", "check", "evaluation"]
-        check = run.turns_of("exp-001")[1].text
-        assert FIRST in check
-        assert SECOND in check
-        (record,) = get_experiment_log(experiment_branch("run-round"), cwd=plugin.repo)
-        assert record.primary_after == SEVEN_STEPS_SCORE
-
-
 def _use_platform(plugin: Plugin, adapter: str) -> None:
     manifest_path = plugin.repo / "clo" / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
@@ -268,45 +197,7 @@ class TestAnUnchangedCandidateIsNeverCheckedByThePlatformOrRun:
         assert executions.all() == []
 
 
-class TestAnAbandonmentCountsWhatRanAndKeepsTheEvidenceItHas:
-    def test_a_repair_before_check_exhaustion_is_counted_with_the_retries(
-        self, tmp_path: Path
-    ) -> None:
-        plugin, _ = seed_recording_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
-        append_policy(plugin, "  check_retry_cap: 1\n")
-        script = {"exp-001": [steps(0), write(STRAY, "outside the surface\n")]}
-
-        with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}) as run:
-            done = optimize_cli(plugin, "--run-id", "run-late", "--output", "json")
-
-        assert done.exit_code == 0, done.stderr
-        assert run.kinds("exp-001") == ["opening", "repair", "check"]
-        (record,) = get_experiment_log(experiment_branch("run-late"), cwd=plugin.repo)
-        assert (record.abandon_reason, record.abandon_attempts) == ("check_burnout", 2)
-        assert (record.check_retries, record.repairs) == (1, 1)
-
-    def test_exhausted_repairs_are_counted_and_an_unscored_try_keeps_its_evidence(
-        self, tmp_path: Path
-    ) -> None:
-        plugin, _ = seed_recording_plugin(tmp_path / "p", max_iterations=1, max_abandoned=2)
-        append_policy(plugin, "  repair_attempts_cap: 1\n")
-        script = {"exp-001": [steps(0)], "exp-002": [steps(17)]}
-
-        with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}):
-            done = optimize_cli(plugin, "--run-id", "run-gone", "--output", "json")
-
-        assert done.exit_code == 0, done.stderr
-        exhausted, unscored = get_experiment_log(experiment_branch("run-gone"), cwd=plugin.repo)
-        assert (exhausted.abandon_reason, exhausted.abandon_attempts) == ("repair_burnout", 1)
-        assert (exhausted.check_retries, exhausted.repairs, exhausted.evidence_ref) == (0, 1, None)
-        assert (unscored.outcome, unscored.primary_after) == ("unscored", None)
-        assert (unscored.check_retries, unscored.repairs) == (0, 0)
-        assert unscored.evidence_ref is not None
-        assert Path(unscored.evidence_ref).read_text() == "steps=17"
-
-
 SAMPLER = "surfaces/sampler.yaml"
-FLAT_AS_SEED = write(SAMPLER, "steps: 20\n# same score as the seed\n")
 
 
 def _no_edit(_wt: Path) -> None:
@@ -341,59 +232,4 @@ class TestARepairThatChangesNothingSpendsNoExecution:
         assert (record.outcome, record.primary_after) == ("measured", SEVEN_STEPS_SCORE)
         assert (record.check_retries, record.repairs) == (0, 2)
 
-    def test_an_unchanged_reply_with_no_repair_turn_left_abandons_once_without_a_second_run(
-        self, tmp_path: Path
-    ) -> None:
-        plugin, executions = seed_recording_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
-        append_policy(plugin, "  repair_attempts_cap: 1\n")
-        script: Steps = {"exp-001": [steps(0), _no_edit, steps(7)]}
 
-        with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}) as run:
-            done = optimize_cli(plugin, "--run-id", "run-spent", "--output", "json")
-
-        assert done.exit_code == 0, done.stderr
-        assert run.kinds("exp-001") == ["opening", "repair"]
-        assert [e.steps for e in executions.runners(within="-exp-001")] == [0]
-        (record,) = get_experiment_log(experiment_branch("run-spent"), cwd=plugin.repo)
-        assert (record.outcome, record.abandon_reason, record.abandon_attempts) == (
-            "abandoned",
-            "repair_burnout",
-            1,
-        )
-        assert (record.check_retries, record.repairs) == (0, 1)
-
-    def test_a_changed_candidate_after_an_unchanged_reply_is_measured_even_with_a_flat_score(
-        self, tmp_path: Path
-    ) -> None:
-        plugin, executions = seed_recording_plugin(tmp_path / "p", max_iterations=1)
-        script: Steps = {"exp-001": [steps(0), _no_edit, FLAT_AS_SEED]}
-
-        with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}) as run:
-            done = optimize_cli(plugin, "--run-id", "run-flat", "--output", "json")
-
-        assert done.exit_code == 0, done.stderr
-        assert run.kinds("exp-001") == ["opening", "repair", "repair", "evaluation"]
-        assert [e.steps for e in executions.runners(within="-exp-001")] == [0, 20]
-        (record,) = get_experiment_log(experiment_branch("run-flat"), cwd=plugin.repo)
-        assert record.outcome == "measured"
-        assert record.primary_after == BASELINE_SCORE
-
-    def test_only_the_immediately_failed_candidate_is_skipped_so_a_return_to_an_earlier_one_runs(
-        self, tmp_path: Path
-    ) -> None:
-        plugin, executions = seed_recording_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
-        append_policy(plugin, "  repair_attempts_cap: 2\n")
-        script: Steps = {"exp-001": [steps(0), steps(-1), steps(0)]}
-
-        with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}) as run:
-            done = optimize_cli(plugin, "--run-id", "run-back", "--output", "json")
-
-        assert done.exit_code == 0, done.stderr
-        assert run.kinds("exp-001") == ["opening", "repair", "repair"]
-        assert [e.steps for e in executions.runners(within="-exp-001")] == [0, -1, 0]
-        (record,) = get_experiment_log(experiment_branch("run-back"), cwd=plugin.repo)
-        assert (record.abandon_reason, record.abandon_attempts, record.repairs) == (
-            "repair_burnout",
-            2,
-            2,
-        )

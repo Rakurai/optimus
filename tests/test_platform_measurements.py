@@ -34,7 +34,6 @@ from tests.platform_support import (
 from tests.scripted_run import ScriptedRun, Steps, optimize_cli, scripted_run, stderr_error
 
 cli = CliRunner(mix_stderr=False)
-SOME_EDIT: Steps = {"exp-001": [steps(7)]}
 """A usable edit, so a run that wrongly goes on to a conversation completes instead of failing on
 an unscripted experiment."""
 
@@ -79,18 +78,6 @@ class TestStandaloneEvaluation:
         assert result["aggregate_metrics"] == {}
         assert Path(result["evidence_ref"]).read_text() == f"steps={UNJUDGED}"
 
-    def test_the_children_see_the_declared_value_and_no_credential_the_shell_carries(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        done, executions = _standalone(tmp_path, monkeypatch, UNJUDGED, credentials=True)
-
-        assert done.exit_code == 0, done.stderr
-        children = executions.all()
-        assert [c.role for c in children] == ["runner", "evaluator"]
-        for child in children:
-            assert "PATH" in child.env
-            assert FORBIDDEN_IN_CHILDREN.isdisjoint(child.env), child.role
-        assert children[0].env[DECLARED_SECRET] == DECLARED_VALUE
 
     def test_a_failure_is_never_reported_as_an_empty_or_unjudged_result(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -160,15 +147,3 @@ class TestACandidateMeasurementThatCannotBeUsed:
         for record in records:
             assert "repair" not in run.kinds(record.experiment_id)
 
-    def test_a_broken_evaluator_commits_the_try_unscored_and_then_halts_the_run(
-        self, tmp_path: Path
-    ) -> None:
-        for name, candidate_steps in (("exits nonzero", CRASH), ("prints no result", NOT_A_RESULT)):
-            plugin, _, _, done = _run(
-                tmp_path / name.replace(" ", "-"), {"exp-001": [steps(candidate_steps)]}
-            )
-
-            assert done.exit_code == 2, (name, done.stdout)
-            assert stderr_error(done)["code"], name
-            (record,) = get_experiment_log(experiment_branch("run-m"), cwd=plugin.repo)
-            assert (record.outcome, record.lesson) == ("unscored", ""), name

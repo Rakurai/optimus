@@ -23,10 +23,7 @@ from clo.core.run_loop import RunResult
 from tests.git_helpers import add_and_commit, init_repo
 
 SURFACE_DIR = "surfaces"
-BASELINE_SCORE = 0.55
 SEVEN_STEPS_SCORE = 0.875
-SEVEN_STEPS_WITH_LORA_SCORE = 0.975
-FIFTEEN_STEPS_SCORE = 0.625
 
 RUNNER = '''\
 import argparse, os, sys
@@ -109,12 +106,6 @@ def policy_yaml(max_iterations: int, max_abandoned: int | None = None) -> str:
 class Plugin:
     repo: Path
     evaluator_calls: Path
-
-    def evaluated_dirs(self) -> list[Path]:
-        """Every ``--plugin-dir`` the evaluator was run against, in order."""
-        if not self.evaluator_calls.exists():
-            return []
-        return [Path(line) for line in self.evaluator_calls.read_text().splitlines()]
 
 
 def seed_plugin(
@@ -231,15 +222,6 @@ def ensure_branch(plugin: Plugin, branch: str) -> str:
     if not git("branch", "--list", branch, cwd=plugin.repo):
         git("branch", branch, "main", cwd=plugin.repo)
     return branch
-
-
-def working_tree_bytes(root: Path) -> dict[str, bytes]:
-    """Every file under ``root`` outside ``.git``, by relative path."""
-    return {
-        str(p.relative_to(root)): p.read_bytes()
-        for p in sorted(root.rglob("*"))
-        if p.is_file() and ".git" not in p.relative_to(root).parts
-    }
 
 
 def commit_message(plugin: Plugin, rev: str) -> str:

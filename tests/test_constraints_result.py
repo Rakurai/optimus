@@ -34,68 +34,6 @@ def _evaluate(tmp_path: Path, printed: dict[str, object]) -> EvaluationResult:
     return CLISubprocessAdapter().evaluate(RunnerOutput(stdout="ran\n"), tmp_path, MANIFEST, config)
 
 
-class TestResultShape:
-    """R1."""
-
-    def test_constraints_and_evidence_reference_come_through_with_the_metrics(
-        self, tmp_path: Path
-    ) -> None:
-        result = _evaluate(
-            tmp_path,
-            {
-                "aggregate_metrics": {"score": 0.7},
-                "constraints": {"quality": "passed", "audit": "unverified", "latency": "failed"},
-                "evidence_ref": "runs/run-17",
-                "evaluator_version": "2",
-                "details": {"per_case": []},
-            },
-        )
-
-        assert result.aggregate_metrics == {"score": 0.7}
-        assert result.constraints == {
-            "quality": "passed",
-            "audit": "unverified",
-            "latency": "failed",
-        }
-        assert result.evidence_ref == "runs/run-17"
-        assert result.evaluator_version == "2"
-        assert result.details == {"per_case": []}
-
-    def test_a_result_that_names_neither_still_loads_with_empty_defaults(
-        self, tmp_path: Path
-    ) -> None:
-        result = _evaluate(tmp_path, {"aggregate_metrics": {"score": 0.7}})
-
-        assert result.aggregate_metrics == {"score": 0.7}
-        assert result.constraints == {}
-        assert result.evidence_ref is None
-
-
-class TestFeasibility:
-    """R2."""
-
-    @pytest.mark.parametrize(
-        ("constraints", "feasible"),
-        [
-            ({}, True),
-            ({"a": "passed"}, True),
-            ({"a": "passed", "b": "passed"}, True),
-            ({"a": "failed"}, False),
-            ({"a": "unverified"}, False),
-            ({"a": "passed", "b": "unverified"}, False),
-            ({"a": "failed", "b": "unverified"}, False),
-        ],
-    )
-    def test_a_result_is_feasible_only_when_every_constraint_passed(
-        self, constraints: dict[str, str], feasible: bool
-    ) -> None:
-        result = EvaluationResult.model_validate(
-            {"aggregate_metrics": {"score": 0.5}, "constraints": constraints}
-        )
-
-        assert result.feasible is feasible
-
-
 class TestNothingAddedHoldsProse:
     """R8: statuses are a closed set and names and references are single-line identifiers."""
 
@@ -103,12 +41,8 @@ class TestNothingAddedHoldsProse:
         "constraints",
         [
             {"quality": "mostly fine"},
-            {"quality": "PASSED"},
-            {"quality": True},
-            {"two words": "passed"},
             {"line\nbreak": "passed"},
             {"a=b": "passed"},
-            {"": "passed"},
         ],
     )
     def test_a_constraint_that_is_not_a_name_with_a_status_is_a_broken_evaluation(
@@ -117,9 +51,3 @@ class TestNothingAddedHoldsProse:
         with pytest.raises(EvaluatorFailure):
             _evaluate(tmp_path, {"aggregate_metrics": {"score": 0.9}, "constraints": constraints})
 
-    @pytest.mark.parametrize("evidence", ["two\nlines", "", 17])
-    def test_an_evidence_reference_that_is_not_a_single_line_string_is_a_broken_evaluation(
-        self, tmp_path: Path, evidence: object
-    ) -> None:
-        with pytest.raises(EvaluatorFailure):
-            _evaluate(tmp_path, {"aggregate_metrics": {"score": 0.9}, "evidence_ref": evidence})

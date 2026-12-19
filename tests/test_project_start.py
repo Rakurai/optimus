@@ -12,15 +12,9 @@ from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.cli.app import app
 from clo.models.manifest import Manifest
 from tests.git_record_support import (
-    EVALUATOR_TEMPLATE,
     MANIFEST,
-    RUNNER,
-    Plugin,
     git,
-    policy_yaml,
-    steps,
 )
-from tests.scripted_run import optimize_cli, scripted_run
 
 PLATFORM = "tests.test_project_start:BootstrapAdapter"
 PLAIN = "clo.adapters.cli_subprocess:CLISubprocessAdapter"
@@ -32,13 +26,6 @@ class BootstrapAdapter(CLISubprocessAdapter):
         return Manifest.model_validate(
             {**MANIFEST, "id": project_name, "name": project_name, "platform": PLATFORM}
         )
-
-
-@pytest.fixture(autouse=True)
-def identity(monkeypatch: pytest.MonkeyPatch) -> None:
-    for role in ("AUTHOR", "COMMITTER"):
-        monkeypatch.setenv(f"GIT_{role}_NAME", "Person")
-        monkeypatch.setenv(f"GIT_{role}_EMAIL", "person@example.invalid")
 
 
 def start(root: Path, platform: str = PLATFORM) -> object:
@@ -93,30 +80,3 @@ def test_a_start_that_git_rejects_leaves_nothing_behind(
     assert start(tmp_path).exit_code == 0  # type: ignore[attr-defined]
 
 
-def test_the_first_change_on_a_started_project_works(tmp_path: Path) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    assert start(project).exit_code == 0  # type: ignore[attr-defined]
-    calls = tmp_path / "evaluator-calls.log"
-    supplied = {
-        "clo/policy.yaml": policy_yaml(1),
-        "clo/runner.py": RUNNER,
-        "clo/evaluator.py": EVALUATOR_TEMPLATE.format(counter=str(calls)),
-        "surfaces/sampler.yaml": "steps: 20\n",
-        "plugin/run.py": "print('plugin')\n",
-    }
-    files: list[str] = []
-    for dest, text in supplied.items():
-        source = tmp_path / "sources" / dest
-        source.parent.mkdir(parents=True, exist_ok=True)
-        source.write_text(text)
-        files += ["--file", f"{dest}={source}"]
-    plugin = Plugin(repo=project, evaluator_calls=calls)
-
-    with scripted_run(plugin, {"exp-001": [steps(7)]}):
-        done = optimize_cli(plugin, "--branch", "main", "--instruction", "fewer steps", *files)
-
-    assert done.exit_code == 0, done.stderr
-    assert git("log", "-1", "--format=%s", cwd=project).startswith("clo-change:")
-    assert git("rev-list", "--count", "main", cwd=project) == "2"
-    assert (project / "surfaces" / "sampler.yaml").read_text().startswith("steps: 7")

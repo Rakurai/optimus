@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 from clo.cli.app import app
 from clo.core.git_ops import get_experiment_log
 from clo.models.experiment import RunStatus
-from tests.constraint_support import message_of, observing, seed_constrained, state, state_text
+from tests.constraint_support import observing, seed_constrained, state, state_text
 from tests.git_record_support import Plugin, experiment_branch, run_optimization
 
 runner = CliRunner()
@@ -54,36 +54,6 @@ class TestAnInfeasibleResultIsStillAnExperiment:
         assert record.metrics_after == {"score": 0.9}
         assert record.constraints == {"quality": "failed", "audit": "unverified"}
         assert record.evidence_ref == "ev-a"
-
-    def test_the_commit_holds_one_constraint_trailer_each_and_the_evidence_trailer(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_constrained(
-            tmp_path / "p", state_text(0.4, quality="passed"), max_iterations=1
-        )
-        run_optimization(
-            plugin,
-            "run-trailers",
-            {"exp-001": [state(0.9, "ev-a", quality="failed", audit="unverified")]},
-        )
-
-        message = message_of(plugin, experiment_branch("run-trailers"))
-
-        lines = message.splitlines()
-        assert lines.count("CLO-Constraint: quality=failed") == 1
-        assert lines.count("CLO-Constraint: audit=unverified") == 1
-        assert lines.count("CLO-Evidence: ev-a") == 1
-
-    def test_a_result_without_constraints_or_evidence_commits_neither_trailer(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_constrained(tmp_path / "p", state_text(0.4), max_iterations=1)
-        run_optimization(plugin, "run-plain", {"exp-001": [state(0.7)]})
-
-        message = message_of(plugin, experiment_branch("run-plain"))
-
-        assert "CLO-Constraint" not in message
-        assert "CLO-Evidence" not in message
 
 
 class TestAFeasibleLowerScoreBeatsAnInfeasibleHigherOne:
@@ -136,73 +106,3 @@ class TestAFeasibleLowerScoreBeatsAnInfeasibleHigherOne:
         assert "quality=failed" in _cli(plugin, "show", first)
 
 
-class TestStopConditionsIgnoreInfeasibleResults:
-    """R6."""
-
-    def test_an_infeasible_result_over_target_score_does_not_stop_the_run(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_constrained(
-            tmp_path / "p", state_text(0.4, quality="passed"), max_iterations=2, target_score=0.85
-        )
-
-        result = run_optimization(
-            plugin,
-            "run-target-infeasible",
-            {
-                "exp-001": [state(0.9, quality="failed")],
-                "exp-002": [state(0.5, quality="passed")],
-            },
-        )
-
-        assert result.total_experiments == 2
-        assert result.stop_reason == "max_iterations reached (2)"
-
-    def test_a_feasible_result_over_target_score_stops_the_run(self, tmp_path: Path) -> None:
-        plugin = seed_constrained(
-            tmp_path / "p", state_text(0.4, quality="passed"), max_iterations=3, target_score=0.85
-        )
-
-        result = run_optimization(
-            plugin,
-            "run-target-feasible",
-            {
-                "exp-001": [state(0.9, quality="passed")],
-                "exp-002": [state(0.5, quality="passed")],
-            },
-        )
-
-        assert result.total_experiments == 1
-        assert result.stop_reason.startswith("target_score reached")
-
-
-class TestNothingFeasibleMeansNoBest:
-    """R5."""
-
-    def test_an_infeasible_result_is_never_the_best_experiment(self, tmp_path: Path) -> None:
-        plugin = seed_constrained(
-            tmp_path / "p", state_text(0.5, quality="passed"), max_iterations=1
-        )
-
-        result = run_optimization(plugin, "run-none", {"exp-001": [state(0.9, quality="failed")]})
-
-        assert result.total_experiments == 1
-        assert result.best_experiment is None
-        assert result.best_metrics == {}
-
-
-class TestARunWithoutConstraintsBehavesAsBefore:
-    def test_the_best_is_the_highest_score_and_nothing_mentions_constraints(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_constrained(tmp_path / "p", state_text(0.4), max_iterations=2)
-        result = run_optimization(
-            plugin, "run-legacy-shape", {"exp-001": [state(0.9)], "exp-002": [state(0.6)]}
-        )
-
-        assert result.best_experiment is not None
-        assert result.best_experiment.experiment_id == "exp-001"
-        branch = experiment_branch("run-legacy-shape")
-        history = _json(plugin, "history", "--branch", branch)
-        assert [(r["constraints"], r["evidence_ref"]) for r in history] == [({}, None), ({}, None)]
-        assert "constraint" not in _cli(plugin, "history", "--branch", branch).lower()

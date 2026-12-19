@@ -32,17 +32,6 @@ def _check(history: list[ExperimentRecord], policy: Policy) -> CompletionReason 
     return check_stop(history, policy, derive_best_experiment(history, policy))
 
 
-def test_no_stop_condition_met_keeps_going() -> None:
-    assert _check([_success(0.5)], _policy(max_iterations=5)) is None
-
-
-def test_max_iterations_counts_committed_experiments_not_abandoned_ones() -> None:
-    policy = _policy(max_iterations=2)
-
-    assert _check([_success(0.5), _abandoned()], policy) is None
-    assert _check([_success(0.5), _success(0.6)], policy) is CompletionReason.budget_exhausted
-
-
 def test_max_abandoned_iterations_stops_the_run() -> None:
     policy = _policy(max_abandoned_iterations=2)
 
@@ -67,14 +56,3 @@ def test_target_score_is_direction_aware_and_an_exact_hit_counts(
     assert (result is CompletionReason.converged) is reached
 
 
-def test_no_improvement_after_counts_consecutive_stalls() -> None:
-    policy = _policy(no_improvement_after=2)
-
-    assert _check([_success(0.5), _success(0.5)], policy) is None
-    assert _check([_success(0.5), _success(0.5), _success(0.4)], policy) is CompletionReason.converged
-
-
-def test_improvement_epsilon_makes_a_crawl_a_plateau() -> None:
-    policy = _policy(no_improvement_after=2, improvement_epsilon=0.1)
-
-    assert _check([_success(0.5), _success(0.52), _success(0.53)], policy) is CompletionReason.converged

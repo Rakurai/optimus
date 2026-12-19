@@ -4,7 +4,7 @@ These standards govern what to test, at which boundary, and how much evidence a 
 
 ## What a test must protect
 
-Judge a new or retained test by the invariant it protects, the consequence of failure, the credible regression and the protection already present. Unique coverage alone does not earn a test its lifetime cost. Later contributors copy the nearest test, so a weak oracle or needless mock spreads.
+Judge a new or retained test by the invariant it protects, the consequence of failure, the credible regression and the protection already present. Unique coverage alone does not earn a test its lifetime cost. Later contributors copy the nearest test, so a weak oracle or needless mock spreads. A test that pins behavior no requirement intends becomes an unintended specification and a bad example. When in doubt, prefer missing coverage to an extra test.
 
 State expected results independently of the implementation. A round trip can hide symmetrical mistakes, and a test of a Pydantic-derived relation only proves the library derived it. Assert observable outcomes: terminal types, commit trailers, exit codes, `CLIError` output, written files. Keep values central to the claim visible at the assertion.
 
@@ -26,7 +26,7 @@ This product defines its failure behavior, so those paths are specified and are 
 
 ## Mechanical invariants
 
-`tests/test_layer_boundaries.py` enforces package layering. Treat it as a check that happens to run under pytest. Do not edit its rules without an approved architecture decision. Add a similar check when a new invariant is enforceable by scanning source.
+`tests/test_layer_boundaries.py` enforces package layering. Treat it as a check that happens to run under pytest. Do not edit its rules without an approved architecture decision.
 
 ## Incremental protection
 
