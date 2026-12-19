@@ -24,6 +24,7 @@ from clo.core.directed import (
     load_iteration,
     load_local_iteration,
     pending_attempt,
+    verify_candidate_tree,
 )
 from clo.models.directed import DirectedReview, Grant, Iteration
 
@@ -57,6 +58,7 @@ def retry(
             "RETRY_REFUSED", f"{iteration_id} is not retained on a local branch to retry from"
         )
     record, tip = local
+    verify_candidate_tree(project, record)
     if _request_digest(review_doc, grant_doc) != record.request_digest:
         raise _refused(
             "RETRY_REQUEST_CHANGED",

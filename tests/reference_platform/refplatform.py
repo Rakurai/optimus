@@ -30,6 +30,10 @@ baseline and fault on its first experiment:
                        ends before it can answer (a lost reply after a known job)
 =====================  ====================================================================
 
+``REFERENCE_EDITOR=drifts`` makes the editor unrepeatable and composes with any fault: each call
+after the first adds 0.01 per earlier call to every number it sets. Every editor call is an
+``edit`` entry in the ledger, so a test sees how often the editor really ran.
+
 ``REFERENCE_MEMBER`` selects what happens to the last member of a multi-member execution and
 composes with any fault above. It never changes what a review or preparation reports, and it does
 nothing when the execution has a single member:
@@ -116,6 +120,8 @@ BINDINGS = "workflow/bindings.json"
 DECLARATIONS = "workflow/inputs.json"
 SEED_LOCATION = "sampler.seed"
 JOURNAL = ".reference-journal.json"
+ADDABLE = "workflow/extras/new.txt"
+REMOVABLE = "workflow/extras/old.txt"
 RUNTIME_REASON = "the sampler crashed on the last replica after its job was accepted"
 REJECT_REASON = "the render pool refused the submission of the last replica"
 OUTPUT_REASON = "the mask stage failed on the last output"
@@ -156,12 +162,15 @@ def log_entry(entry: dict[str, object]) -> None:
         fh.write(json.dumps(entry) + "\n")
 
 
-def _jobs() -> int:
+def _ledger_entries() -> list[dict[str, Any]]:
     ledger = _ledger()
     if not ledger.exists():
-        return 0
-    lines = (json.loads(line) for line in ledger.read_text().splitlines())
-    return sum(1 for entry in lines if entry["kind"] == "submit")
+        return []
+    return [json.loads(line) for line in ledger.read_text().splitlines()]
+
+
+def _jobs() -> int:
+    return sum(1 for entry in _ledger_entries() if entry["kind"] == "submit")
 
 
 def _jobs_dir() -> Path:
@@ -431,6 +440,10 @@ class ReferenceAdapter:
         return [BINDINGS, DECLARATIONS]
 
     def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:
+        """Edit the candidate. ``set`` changes pipeline controls; ``files`` writes (text) or
+        removes (``None``) other files. Every call is an ``edit`` ledger entry. Under
+        ``REFERENCE_EDITOR=drifts`` each call after the first adds a little more to each number
+        it sets, as an editor that is not repeatable would."""
         path = candidate_dir / PIPELINE
         pipeline = json.loads(path.read_text())
         changes = request.get("set", {})
@@ -447,12 +460,26 @@ class ReferenceAdapter:
             manifest = json.loads(manifest_path.read_text())
             manifest["surface"].append({"id": "bindings", "kind": "json_config", "path": BINDINGS})
             manifest_path.write_text(dump(manifest))
+        files = request.get("files", {})
+        assert isinstance(files, dict)
+        for name, text in files.items():
+            if name != (ADDABLE if text is not None else REMOVABLE):
+                raise PlatformFailure("the editor writes or removes only its fixed test files")
+        earlier = sum(1 for e in _ledger_entries() if e["kind"] == "edit")
+        log_entry({"kind": "edit", "request": request})
+        drift = 0.01 * earlier if os.environ.get("REFERENCE_EDITOR") == "drifts" else 0.0
         if _fault() == "pinned_control" and "tint.strength" in changes:
             return [Blocker(code="control_pinned", message="tint.strength is pinned and cannot change")]
         for dotted, value in changes.items():
             node, _, key = dotted.partition(".")
-            pipeline["nodes"][node][key] = value
+            pipeline["nodes"][node][key] = round(value + drift, 4) if drift else value
         path.write_text(dump(pipeline))
+        for name, text in files.items():
+            if text is None:
+                (candidate_dir / name).unlink()
+            else:
+                (candidate_dir / name).parent.mkdir(parents=True, exist_ok=True)
+                (candidate_dir / name).write_text(text)
         if _fault() == "widen_scope":
             bindings = candidate_dir / BINDINGS
             document = json.loads(bindings.read_text())

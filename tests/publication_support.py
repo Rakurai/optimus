@@ -135,8 +135,6 @@ def candidate_tree(
         )
     tree = git(project.root, "write-tree", env=env)
     index.unlink()
-    keeper = git(project.root, "commit-tree", tree, "-m", f"candidate {tree}")
-    git(project.root, "update-ref", f"refs/candidates/{tree}", keeper)
     return tree, recorded
 
 
@@ -166,6 +164,7 @@ def retain_execution(
     attempt_id = f"{iteration_id}-attempt-001"
     record = Iteration(
         operation_id=name,
+        candidate_tree=tree,
         iteration_id=iteration_id,
         parent=BaseRevision(requested=base, commit=base),
         requested={"set": changes},
@@ -203,6 +202,7 @@ def retain_execution(
         files={"iteration.json": (record.model_dump_json(indent=2) + "\n").encode()},
         message=f"clo-directed: {iteration_id} {outcome}",
         tip=None,
+        trees={"candidate": tree},
         cwd=project.root,
     )
     return Execution(iteration_id, attempt_id, tree, base)

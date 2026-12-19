@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -96,6 +97,64 @@ def build(root: Path) -> ReferenceProject:
     git(root, "add", "-A")
     git(root, "commit", "--quiet", "-m", "tip: thirty steps", date="2026-01-02T00:00:00+00:00")
     return ReferenceProject(root=root, base=base, tip=git(root, "rev-parse", "HEAD"))
+
+
+EXTRAS = "workflow/extras/"
+KEEP, OLD, NEW = f"{EXTRAS}keep.txt", f"{EXTRAS}old.txt", f"{EXTRAS}new.txt"
+TOOL = "tools/run.sh"
+SELECTED_BRANCH = "selected"
+
+
+def select_richer_version(project: ReferenceProject) -> str:
+    """Commit a version on the side branch ``selected``, a child of the base, and return its id.
+
+    It differs from the base by a second surface entry (the directory ``workflow/extras/``) that
+    holds an unchanged and a to-be-removed file, and by an executable ``tools/run.sh`` outside the
+    scope. The checked-out branch, its index and the tip are untouched, so a directed change
+    "on an older version" can add, change and remove files and must keep the file modes.
+    """
+    root = project.root
+    manifest = json.loads(git(root, "show", f"{project.base}:clo/manifest.json"))
+    manifest["surface"].append(
+        {"id": "extras", "kind": "text", "path": EXTRAS.rstrip("/"), "directory": True}
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {
+            **os.environ,
+            **_IDENTITY,
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_INDEX_FILE": str(Path(tmp) / "index"),
+            "GIT_AUTHOR_DATE": "2026-01-01T12:00:00+00:00",
+            "GIT_COMMITTER_DATE": "2026-01-01T12:00:00+00:00",
+        }
+
+        def plumb(*args: str, data: str | None = None) -> str:
+            done = subprocess.run(
+                ["git", "-C", str(root), *args],
+                env=env,
+                input=data,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return done.stdout.strip()
+
+        plumb("read-tree", project.base)
+        files = {
+            "clo/manifest.json": ("100644", json.dumps(manifest, indent=2) + "\n"),
+            KEEP: ("100644", "kept as it is\n"),
+            OLD: ("100644", "to be removed\n"),
+            TOOL: ("100755", "#!/bin/sh\necho outside the scope\n"),
+        }
+        for name, (mode, text) in files.items():
+            blob = plumb("hash-object", "-w", "--stdin", data=text)
+            plumb("update-index", "--add", "--cacheinfo", f"{mode},{blob},{name}")
+        commit = plumb(
+            "commit-tree", plumb("write-tree"), "-p", project.base, "-m", "selected: richer version"
+        )
+    git(root, "update-ref", f"refs/heads/{SELECTED_BRANCH}", commit)
+    return commit
 
 
 if __name__ == "__main__":
