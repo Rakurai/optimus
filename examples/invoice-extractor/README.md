@@ -12,7 +12,7 @@ A small plugin in the built-in runner and evaluator layout. It shows how the pie
 
 ## Try it
 
-Run these in this directory, or pass `--plugin-dir`. `clo optimize` also needs a copy of the plugin in a Git repository with its surface committed.
+Run these in this directory, or pass `--plugin-dir`. `clo optimize` also needs a copy of the plugin in a Git repository with a branch to work on, for example `clo optimize --branch try/prompt`.
 
 ```bash
 clo scaffold-check
@@ -24,11 +24,11 @@ clo evaluate
 ## What this example can show
 
 - The manifest, surface, policy, runner and evaluator contract, and the commands that check and measure it offline.
-- A real measurement. The baseline is the plugin's actual output scored by the evaluator, and a failure is reported instead of becoming a score.
-- The recording rules for an experiment whose score does not improve. Because the plugin ignores the surface, every edit leaves `field_f1` unchanged. Such an experiment is still measured and recorded, and `clo apply` reports that nothing improved.
+- A real measurement. The score is the plugin's actual output scored by the evaluator, and a failure is reported instead of becoming a score.
+- The recording rules for an experiment whose score does not improve. Because the plugin ignores the surface, every edit leaves `field_f1` unchanged. Such a try is still measured and recorded, and it never beats an earlier one.
 
 ## What it cannot show
 
-- Whether a model can improve a plugin. The baseline already scores 1.0, and editing the prompt or the config cannot change the output of `plugin/run.py`.
+- Whether a model can improve a plugin. The plugin already scores 1.0, and editing the prompt or the config cannot change the output of `plugin/run.py`.
 - How a score responds to a prompt change. Use a plugin whose output depends on its surface for that.
 - Any claim about a particular model or endpoint. `clo optimize` on this example needs a reachable endpoint and its credential, like any other plugin.

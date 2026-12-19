@@ -6,7 +6,7 @@ _Story stub from project planning, 2026-12-16. Feature intake expands the behavi
 
 An engineer runs `clo optimize` on a plugin and the loop runs on the Claude Agent SDK, with every exit bounded and accounted for. The loop drives the agent; the agent does not drive the loop. Each iteration gives one experimenter conversation the goal, the surface and the feedback the loop chooses to release. The conversation edits the candidate with built-in file tools, the loop runs the deterministic Checks and the adapter's evaluation, and the loop alone decides what is recorded, retried, abandoned or halted. Turns are bounded by deadline and turn limit. The Role runner, `typed_call`, the Microsoft Agent Framework workflow and the direct Azure client are retired with their last callers.
 
-The run refuses to start on a surface with uncommitted edits. A run can start from any recorded revision of the surface with the criteria the caller gives, not only from the current head. A run's experiment records can be read through `clo` while it continues, each completed experiment visible once recorded. Turns are structured so a later feature can interrupt them. New code adds no reliance on the shared checkout's HEAD or on one run per repository.
+The run refuses to start on a surface with uncommitted edits. A run starts from the tip of a branch the caller names, with the criteria the caller gives. A branch's recorded tries can be read through `clo` while a run continues, each visible once committed. Turns are structured so a later feature can interrupt them. New code adds no reliance on the shared checkout's HEAD or on one run per repository.
 
 ## Integration boundary
 
