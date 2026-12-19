@@ -4,7 +4,7 @@
 
 `clo optimize` adds commits to a named, existing local branch. Each commit is one **try**: one pass of build, check, render, repair, evaluate and commit. With an instruction the command makes one try, a **change**. Without one it loops over tries, an **experiment**, until a stop condition in the policy is met. Each try opens one experimenter conversation on the Claude Agent SDK, bound to a worktree at the branch tip. The conversation edits files and replies with structured output. The loop owns everything else: the Check stage, the runner, the evaluation, the commit, and the decision to retry, abandon or halt. The adapter supplies the platform-specific parts through the published contract (see Adapters).
 
-Optimus never creates, deletes or switches a branch. The operator names the branch and chooses what to do with its commits.
+Optimus never switches a branch. It creates one only when `clo start` starts an empty project, and deletes one only when `clo integrate` integrates it. Otherwise the operator names the branch and chooses what to do with its commits.
 
 ```mermaid
 graph TB
@@ -13,6 +13,7 @@ graph TB
         evaluate["clo evaluate"]
         scaffold_check["clo scaffold-check"]
         history["clo history / show"]
+        startcmd["clo start / integrate"]
     end
 
     subgraph Core["Core Layer"]
@@ -114,6 +115,12 @@ Thin Typer commands. Each command loads the manifest and policy, delegates to co
 | `optimize_cmd.py` | `clo optimize` |
 | `history_cmd.py` | `clo history` |
 | `show_cmd.py` | `clo show` |
+| `start_cmd.py` | `clo start` |
+| `integrate_cmd.py` | `clo integrate` |
+
+**`clo start`.** `clo start --platform NAME --project TEXT [--plugin-dir DIR]` creates the Git repository of an empty project with one setup commit on `main` that holds only `clo/manifest.json`, which the platform's optional `bootstrap(project_name)` hook supplies in memory. The commit has no CLO trailers and is not a card. Everything that can refuse runs before the first write: a platform without the hook, an invalid manifest, a blank name, and an existing `.git` or `clo` leave the directory as it was (`START_REFUSED`). `clo/output/` and `.clo-worktrees/` are listed in the new repository's `.git/info/exclude`, so the first `clo optimize --branch main` finds a clean checkout.
+
+**`clo integrate`.** `clo integrate --branch NAME --into NAME --message TEXT [--plugin-dir DIR]` is for a branch the operator approved. It involves no model, render, evaluation or policy and runs under the project lock. It refuses with exit 1 and changes nothing when either branch is missing (`BRANCH_NOT_FOUND`), when the branch is the target or adds nothing (`NOTHING_TO_INTEGRATE`), when the target's tip is not an ancestor of the branch (`TARGET_MOVED`), when the target is checked out here with uncommitted work (`DIRTY_CHECKOUT`), when the branch is checked out anywhere or the target in another worktree (`BRANCH_IN_USE`), and when the latest non-abandoned card with output among the commits the branch adds does not have exactly the branch tip's tree, so the result was never rendered (`NOT_RENDERED`). The new commit has the target's tip as its only parent and the branch tip's tree. Its subject is `clo-integrate: <first line of the message, at most 60 characters>` and the whole message is the `Hypothesis:` section. The metrics, constraints, evidence, output directory, run and experiment trailers are those of that latest card, and there is no `CLO-Goal`, so `clo history` and `clo show` read it as a card. A checked-out target follows the commit as it does for a change. The branch is deleted only after the target moved, by compare-and-swap on its tip; when the target cannot move the command reports `BRANCH_MOVED` and keeps the branch. The JSON result is `commit_sha`, `into`, `deleted_branch` and `output_subpath`.
 
 ### Models (`src/clo/models/`)
 
@@ -324,7 +331,7 @@ gitGraph
     commit id: "clo-exp: field_f1 0.839 measured"
 ```
 
-**Advancing the branch.** Each try's commit is a child of the branch tip. It is created by plumbing from an explicit tree (`git commit-tree`, ADR-0012), and the ref is advanced by compare-and-swap `update-ref`. When the branch is checked out in this repository (the run requires it clean), the commit is followed by `git merge --ff-only`, which refuses to overwrite local changes, so HEAD, the index and the files match the tip. Otherwise only the ref moves and no checkout changes. No production code creates or switches a branch.
+**Advancing the branch.** Each try's commit is a child of the branch tip. It is created by plumbing from an explicit tree (`git commit-tree`, ADR-0012), and the ref is advanced by compare-and-swap `update-ref`. When the branch is checked out in this repository (the run requires it clean), the commit is followed by `git merge --ff-only`, which refuses to overwrite local changes, so HEAD, the index and the files match the tip. Otherwise only the ref moves and no checkout changes. No production code switches a branch; `clo start` and `clo integrate` are the only code that creates or deletes one.
 
 **What a try commit holds.** Its tree is the tip's tree with the declared surface and the supplied files replaced by the surface tree, additions and deletions included. Nothing outside those paths is staged, so run output (`clo/output`), traces and unrelated files cannot enter the record. The plain `git show` of the commit is the edit. Subject and sections: `clo-change: <instruction line 1>` for a change and `clo-exp: <hypothesis line 1>` for an experiment try, then `Hypothesis:`, `Result:` and `Lesson:` sections, one trailer paragraph and a fenced `clo-metrics` block with the metric vector. A hypothesis or lesson is written only when the try has one. A trailer-less or older commit is not a try. `CLO-Schema: 2` marks this layout.
 
@@ -449,7 +456,7 @@ Explicit non-goals — things `clo` deliberately does not attempt and which a de
 
 - **No mutable promotion state.** The "best" try is derived from history at query time. There is no `best.json` or `current.txt`.
 - **No database.** History and lineage live entirely in git commits.
-- **No branch management.** Optimus never creates, deletes, merges or switches a branch, and has no command that installs a result into a checkout. The operator integrates a finished branch with Git.
+- **No general branch management.** Optimus never switches a branch and has no command that installs a result into a checkout. It creates a branch only in `clo start` and deletes one only in `clo integrate`, which squashes the branch into a named target. It never merges, rebases or pushes.
 - **No regression detection across non-surface files.** The optimizer only reasons about files declared in `manifest.surface`. Behavioral regressions in protected files (schemas, contracts) are out of scope by design — surface boundary is a hard constraint.
 - **No cost or token-budget enforcement.** Observability and budget enforcement are adapter-side and endpoint-side concerns. The audit record holds durations and outcomes, not tokens or spend; the framework does not aggregate token usage or stop runs on USD spend.
 - **No parallel tries and one run per project.** The loop is strictly sequential — each try sees the previous commit before it begins — and the lock admits one run at a time.

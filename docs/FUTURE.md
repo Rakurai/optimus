@@ -37,7 +37,7 @@ Runner and evaluator scripts are subprocess-only (two-script contract: `runner.p
 
 ## History compaction
 
-A finished branch keeps every try. Squash integration of a branch into another is planned work. Future:
+A finished branch keeps every try until `clo integrate` squashes it into another branch. Future:
 
 - Branch pruning for abandoned exploration paths.
 

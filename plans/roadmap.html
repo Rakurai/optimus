@@ -22,7 +22,7 @@
 <section class="outcome" id="outcome">
   <h2>Project outcome</h2>
   <p class="goal">Make one change or run an experiment on a branch you name, then review the branch and decide what to keep.</p>
-  <p>The released SDK loop records every try as a commit on a branch the operator names. The next outcomes are a change or experiment on a named branch, then squash integration of a finished branch, then project start.</p>
+  <p>The released SDK loop records every try as a commit on a branch the operator names. The next outcomes are a change or experiment on a named branch, then project start and squash integration of a finished branch.</p>
 </section>
 
 <section class="route" id="route">
@@ -73,16 +73,13 @@
       </aside>
     </li>
 
-    <li class="slice" id="s-integration" data-state="proposed">
-      <h3>Squash integration of a finished branch</h3>
-      <p>Take a reviewed branch and bring its net change into another branch as one commit, keeping the source branch and its tries.</p>
-      <aside><p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p></aside>
-    </li>
-
-    <li class="slice" id="s-project-start" data-state="proposed">
-      <h3>Project start</h3>
-      <p>Prepare a new project from existing work so that the first change or experiment has a branch to run on.</p>
-      <aside><p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p></aside>
+    <li class="slice" id="s-start-integrate" data-state="active">
+      <h3>Start a project and integrate a finished branch</h3>
+      <p class="why">An operator starts an empty project with its platform's manifest, so the first change has a branch to run on, and squashes an approved branch into another as one commit that reads as a card. These two commands are the only places Optimus creates or deletes a branch.</p>
+      <aside>
+        <p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p>
+        <p class="links"><a href="../docs/stories/start-and-integrate/story.md">Story</a></p>
+      </aside>
     </li>
 
     <li class="slice" id="k-value" data-kind="spike" data-state="proposed" data-tentative>
