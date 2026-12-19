@@ -3,17 +3,17 @@
 The interface is ``clo.core.publication``::
 
     preflight(project, *, base, tree, acceptance) -> None
-    publish(project, *, iteration_id, attempt_id, tree, acceptance) -> Receipt
+    publish(project, *, iteration_id, attempt_id, expected_main, acceptance) -> Receipt
     receipt(project, *, iteration_id, attempt_id) -> Receipt | None
 
 ``acceptance`` is ``"first"`` for the first accepted result of a project, whose Main may already
 hold a marker commit, and ``"advance"`` for an established Main. The expected base is the
-retained iteration's parent. Refusals are :class:`PublicationError` with a ``code``; a ref that
-moved while the checkout could not follow raises :class:`CheckoutObstructed`, which carries the
+retained iteration's parent and must be the actual Main (``expected_main``). Refusals are
+:class:`PublicationError` with a ``code``; a ref that moved while the checkout could not follow raises :class:`CheckoutObstructed`, which carries the
 ``receipt`` and the ``paths`` still out of step. A :class:`Receipt` has ``commit``, ``parent``,
 ``tree``, ``iteration_id`` and ``attempt_id``. A publication already recorded in Main's history
-for an identity is consulted first: the same request returns its receipt, another tree is an
-``IDENTITY_CONFLICT``.
+for an identity is consulted first: the same approval returns its receipt, another expected Main
+or acceptance mode is an ``IDENTITY_CONFLICT``.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from clo.core.directed import load_iteration, reopen
+from clo.core.directed import DirectedError, load_iteration, reopen
 from clo.core.publication import (
     CheckoutObstructed,
     PublicationError,
@@ -34,6 +34,7 @@ from clo.core.publication import (
     publish,
     receipt,
 )
+from tests.directed_support import rewrite_record
 from tests.publication_support import Execution, Project, git, make_project, retain_execution
 
 
@@ -47,7 +48,7 @@ def accept(project: Project, execution: Execution, acceptance: str = "advance") 
         project.root,
         iteration_id=execution.iteration_id,
         attempt_id=execution.attempt_id,
-        tree=execution.tree,
+        expected_main=execution.base,
         acceptance=acceptance,
     ).commit
 
@@ -84,7 +85,7 @@ def test_first_acceptance_writes_the_exact_tree_as_one_child_of_the_actual_tip(
         project.root,
         iteration_id=execution.iteration_id,
         attempt_id=execution.attempt_id,
-        tree=execution.tree,
+        expected_main=execution.base,
         acceptance="first",
     )
 
@@ -147,17 +148,16 @@ def test_an_execution_nobody_retained_authorizes_nothing(project: Project) -> No
     assert project.main() == tip
 
 
-def test_the_tree_must_be_exactly_the_change_the_iteration_retained(project: Project) -> None:
-    first_main(project)
-    tip = project.main()
+def test_a_record_whose_tree_contradicts_its_grant_publishes_nothing(project: Project) -> None:
+    tip = first_main(project)
     retained = retain_execution(project, "reviewed", base=tip, changes={"app.txt": "reviewed\n"})
-    wider = retain_execution(
-        project, "wider", base=tip, changes={"app.txt": "reviewed\n", "extra.txt": "sneaked\n"}
-    )
+    wider = retain_execution(project, "wider", base=tip, changes={"extra.txt": "sneaked\n"})
+    rewrite_record(project.root, retained.iteration_id, candidate_tree=wider.tree)
 
-    swapped = Execution(retained.iteration_id, retained.attempt_id, wider.tree, tip)
+    with pytest.raises(DirectedError) as refused:
+        accept(project, retained)
 
-    assert refusal(project, swapped) == "TREE_MISMATCH"
+    assert refused.value.code == "CANDIDATE_TREE_MISMATCH"
     assert project.main() == tip
 
 
@@ -319,7 +319,7 @@ def test_the_original_request_recovers_its_receipt_after_main_moved_on(project: 
         project.root,
         iteration_id=chosen.iteration_id,
         attempt_id=chosen.attempt_id,
-        tree=chosen.tree,
+        expected_main=chosen.base,
         acceptance="advance",
     )
     later = accept(
@@ -331,7 +331,7 @@ def test_the_original_request_recovers_its_receipt_after_main_moved_on(project: 
         project.root,
         iteration_id=chosen.iteration_id,
         attempt_id=chosen.attempt_id,
-        tree=chosen.tree,
+        expected_main=chosen.base,
         acceptance="advance",
     )
 
@@ -350,7 +350,7 @@ def test_a_fresh_process_recovers_the_same_receipt_and_an_unpublished_one_is_abs
         project.root,
         iteration_id=chosen.iteration_id,
         attempt_id=chosen.attempt_id,
-        tree=chosen.tree,
+        expected_main=chosen.base,
         acceptance="advance",
     )
     accept(
@@ -378,15 +378,32 @@ def test_a_fresh_process_recovers_the_same_receipt_and_an_unpublished_one_is_abs
     assert reopen(unpublished) is None
 
 
-def test_an_identity_cannot_publish_a_different_tree_or_publish_twice(project: Project) -> None:
+def test_an_identity_cannot_publish_twice_on_other_approval_content(project: Project) -> None:
     tip = first_main(project)
     chosen = retain_execution(project, "chosen", base=tip, changes={"app.txt": "chosen\n"})
-    other = retain_execution(project, "other", base=tip, changes={"app.txt": "other\n"})
     published = accept(project, chosen)
     refs_before = project.refs()
 
-    reused = Execution(chosen.iteration_id, chosen.attempt_id, other.tree, tip)
+    other_main = Execution(chosen.iteration_id, chosen.attempt_id, chosen.tree, project.marker)
 
-    assert refusal(project, reused) == "IDENTITY_CONFLICT"
+    assert refusal(project, other_main) == "IDENTITY_CONFLICT"
     assert accept(project, chosen) == published
+    assert project.refs() == refs_before
+
+
+def test_a_replay_with_the_other_acceptance_mode_is_not_the_original_approval(
+    project: Project,
+) -> None:
+    first = retain_execution(
+        project, "first", base=project.marker, changes={"app.txt": "app v1\n"}
+    )
+    published = accept(project, first, "first")
+    advanced = retain_execution(project, "next", base=published, changes={"keep.txt": "k\n"})
+    second = accept(project, advanced)
+    refs_before = project.refs()
+
+    assert refusal(project, first, "advance") == "IDENTITY_CONFLICT"
+    assert refusal(project, advanced, "first") == "IDENTITY_CONFLICT"
+    assert accept(project, first, "first") == published
+    assert accept(project, advanced) == second
     assert project.refs() == refs_before

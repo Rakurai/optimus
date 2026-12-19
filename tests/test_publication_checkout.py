@@ -23,7 +23,7 @@ def _publish(project: Project, name: str, changes: dict[str, str | None], accept
         project.root,
         iteration_id=execution.iteration_id,
         attempt_id=execution.attempt_id,
-        tree=execution.tree,
+        expected_main=execution.base,
         acceptance=acceptance,
     ).commit
 
@@ -44,7 +44,7 @@ def test_acceptance_outside_the_typed_modes_is_refused_before_anything_moves(
             project.root,
             iteration_id=execution.iteration_id,
             attempt_id=execution.attempt_id,
-            tree=execution.tree,
+            expected_main=execution.base,
             acceptance=acceptance,
         )
 
@@ -70,7 +70,7 @@ def test_main_held_by_a_linked_worktree_blocks_publication(project: Project, tmp
             project.root,
             iteration_id=execution.iteration_id,
             attempt_id=execution.attempt_id,
-            tree=execution.tree,
+            expected_main=execution.base,
             acceptance="first",
         )
     assert at_publish.value.code == "CHECKOUT_CONFLICT"
@@ -127,7 +127,7 @@ def _assert_refused_untouched(project: Project, changes: dict[str, str | None]) 
             project.root,
             iteration_id=execution.iteration_id,
             attempt_id=execution.attempt_id,
-            tree=execution.tree,
+            expected_main=execution.base,
             acceptance="first",
         )
 
