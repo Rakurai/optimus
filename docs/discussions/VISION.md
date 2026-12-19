@@ -36,17 +36,17 @@ You would migrate the knowledge into the next problem but never the artifact. Th
 
 ## The layering
 
-- **Executor — Optimus.** Mode-agnostic. Autonomously pursues **one research direction to a terminal it judges for itself**, then reports back. Usable standalone (a human dispatches a direction) and under orchestration (the meta-layer does). Its v1 world model is simply the branch history it reads — "I tried X, got Y, now I'll try Z."
+- **Executor — Optimus.** Mode-agnostic. Autonomously pursues **one research direction to a terminal it judges for itself**, then reports back. Usable standalone (a human dispatches a direction) and under orchestration (the meta-layer does). Its world model is simply the branch history it reads — "I tried X, got Y, now I'll try Z."
 - **World model + epistemics — the KG.** Beliefs carry **provenance** and a **confidence** computed from their evidentiary basis. Beliefs are actionable but discounted until verified; load-bearing unverified beliefs are high-value verification targets.
 - **Decision / orchestration — the meta-layer.** A decision-value planner trades epistemic against pragmatic value; a verification step converts believed-good structural changes into committed decisions; a portfolio allocator distributes effort and risk across branches and intents and prunes unproductive directions.
 
 ## Where understanding comes from, and where it goes
 
-The world model rarely starts empty. It is typically **seeded** — from distilled documentation, user priors, or knowledge migrated from a related solved problem — and every seeded claim carries its provenance so the system knows how much to trust it and how hard to work to verify it. Within a single branch, the planner's reading of git history is already a minimal implicit world model; the KG is that same function made cross-branch, persistent, and structured.
+The world model rarely starts empty. It is typically **seeded** — from distilled documentation, user priors, or knowledge migrated from a related solved problem — and every seeded claim carries its provenance so the system knows how much to trust it and how hard to work to verify it. Within a single branch, the conversation's reading of the recent branch history is already a minimal implicit world model; the KG is that same function made cross-branch, persistent, and structured.
 
 ## Trajectory
 
-- **v1 (now):** Optimus as an autonomous single-branch optimizer. Terminal semantics = metric-trajectory convergence. No KG required. A real standalone tool.
-- **Meta-layer (next):** multi-branch scientific exploration — accumulated, transferable understanding; intent-driven discover/verify/tune; a knowledge graph updated in-loop; portfolio-level planning of experiments → understanding → goal.
+- **Today:** Optimus as an autonomous single-branch optimizer. Terminal semantics = metric-trajectory convergence. No KG required. A real standalone tool.
+- **Meta-layer (planned):** multi-branch scientific exploration — accumulated, transferable understanding; intent-driven discover/verify/tune; a knowledge graph updated in-loop; portfolio-level planning of experiments → understanding → goal.
 
 Optimus is the primitive. The meta-layer is the scientist that wields it.

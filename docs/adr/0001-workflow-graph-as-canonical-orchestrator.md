@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by ADR-0013. An iteration is one conversation that the run loop drives; there is no workflow graph. The current structure is in `docs/architecture.md` (The Iteration, Optimization Loop).
+Superseded by ADR-0013. An iteration is one conversation that the run loop drives; there is no workflow graph.
 
 ## Context
 
