@@ -46,9 +46,15 @@ nothing when the execution has a single member:
                        no explanation
 ``unknown_ack``        the platform claims a partial batch, but the last replica's
                        acknowledgement never arrived (needs ``sampler.dispatch`` ``per_replica``)
+``stopped_after_rejection``
+                       the first replica was accepted and decoded, the second was refused (no
+                       job exists) and the platform submitted none of the others. It reports the
+                       outcome ``failed`` with one receipt per attempted submission and a reason
+                       for every empty slot (needs ``sampler.dispatch`` ``per_replica`` and
+                       three or more replicas)
 =====================  ====================================================================
 
-Every member scenario reports the outcome ``partial``. ``REFERENCE_COMPARE=declines_partial``
+Every member scenario but ``stopped_after_rejection`` reports the outcome ``partial``. ``REFERENCE_COMPARE=declines_partial``
 makes the platform decline to compare a partial result, and ``REFERENCE_EVAL=no_metric`` makes its
 evaluator report no metric. ``sampler.dispatch`` is ``batch`` (one job for every replica, the
 default) or ``per_replica`` (one job each). ``sampler.outputs`` is the number of named outputs per
@@ -118,6 +124,8 @@ REMOVABLE = "workflow/extras/old.txt"
 RUNTIME_REASON = "the sampler crashed on the last replica after its job was accepted"
 REJECT_REASON = "the render pool refused the submission of the last replica"
 OUTPUT_REASON = "the mask stage failed on the last output"
+STOP_REASON = "the batch stopped after the render pool refused an earlier replica"
+STOPPED = "stopped_after_rejection"
 LABELS = ("image", "mask")
 
 Slot = tuple[int, str, str | None, str | None]
@@ -345,6 +353,9 @@ def _plan(pipeline: dict[str, dict[str, dict[str, object]]]) -> list[Slot]:
             slots.append((replica, f"replica-{replica}.{label}", f"{label}-{replica}.txt", None))
     member = _member()
     last = slots[-1]
+    if _replicas(pipeline) > 2 and member == STOPPED:  # noqa: PLR2004
+        reasons = [None, REJECT_REASON, *[STOP_REASON] * (_replicas(pipeline) - 2)]
+        return [(r, s, n if reasons[r] is None else None, reasons[r]) for r, s, n, _ in slots]
     if _replicas(pipeline) > 1 and member in ("runtime_failure", "rejected", "unknown_ack"):
         reason = REJECT_REASON if member == "rejected" else RUNTIME_REASON
         return [(r, s, None, reason) if r == last[0] else (r, s, n, f) for r, s, n, f in slots]
@@ -497,6 +508,7 @@ class ReferenceAdapter:
             slots = [*slots[:-1], (slots[-1][0], slots[-1][1], None, None)]
         groups = [[r] for r in range(replicas)] if _per_replica(pipeline) else [list(range(replicas))]
         last, member = replicas - 1, _member() if replicas > 1 else ""
+        stopping = member == STOPPED and replicas > 2  # noqa: PLR2004
         _journal(leaf, {"token": config.attempt_id})
         receipts: list[Submission] = []
         contents: dict[str, bytes] = {}
@@ -506,6 +518,10 @@ class ReferenceAdapter:
                 log_entry({"kind": "reject", "token": config.attempt_id, "replica": last})
                 receipts.append(Submission(replica=last, reference=None, state="rejected"))
                 continue
+            if stopping and index == 1:
+                log_entry({"kind": "reject", "token": config.attempt_id, "replica": index})
+                receipts.append(Submission(replica=index, reference=None, state="rejected"))
+                break
             job = f"job-{_jobs() + 1:04d}"
             log_entry(
                 {
@@ -552,7 +568,11 @@ class ReferenceAdapter:
         ]
         claimed_success = fault == "gap_in_last_output" or all(o.file for o in outputs)
         facts = ExecutionFacts(
-            outcome="failed" if failing else "succeeded" if claimed_success else "partial",
+            outcome="failed"
+            if failing or stopping
+            else "succeeded"
+            if claimed_success
+            else "partial",
             settings=_flat_settings(pipeline),
             seed=_seed(pipeline),
             submissions=sorted(receipts, key=lambda receipt: receipt.replica),
@@ -563,7 +583,8 @@ class ReferenceAdapter:
                 for name in [*contents, JOURNAL]
             ],
         )
-        return RunnerOutput(exit_code=1 if failing else 0, stdout="", stderr="", execution=facts)
+        failed = failing or stopping
+        return RunnerOutput(exit_code=1 if failed else 0, stdout="", stderr="", execution=facts)
 
     def recover(self, _manifest: object, config: ExecutionConfig) -> RunnerOutput:
         """Report what the platform recorded for the attempt's journaled job.
