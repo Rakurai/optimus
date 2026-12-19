@@ -24,7 +24,6 @@ Candidate isolation uses git worktrees. For untrusted plugins or strict sandboxi
 
 Each try is one Claude Agent SDK conversation against the single endpoint the policy's `optimizer` settings name. Future:
 
-- A local-model endpoint reached through SDK-compatible deployment configuration.
 - Thin adapter wrappers for Codex, VS Code, Cursor.
 - Agent Skills wrapping CLI subcommands for use inside coding agents.
 

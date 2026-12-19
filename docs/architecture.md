@@ -2,7 +2,7 @@
 
 ## System overview
 
-`clo optimize` adds commits to a named, existing local branch. Each commit is one **try**: one pass of build, check, render, repair, evaluate and commit. With an instruction the command makes one try, a **change**. Without one it loops over tries, an **experiment**, until a stop condition in the policy is met. With `--experiment` an instruction instead directs the experiment's first try. Each try opens one experimenter conversation on the Claude Agent SDK, bound to a worktree at the branch tip. The conversation edits files and replies with structured output. The loop owns everything else: the Check stage, the runner, the evaluation, the commit, and the decision to retry, abandon or halt. The adapter supplies the platform-specific parts through the published contract.
+`clo optimize` adds commits to a named, existing local branch. Each commit is one **try**: one pass of build, check, render, repair, evaluate and commit. With an instruction the command makes one try, a **change**. Without one it loops over tries, an **experiment**, until a stop condition in the policy is met. With `--experiment` an instruction instead directs the experiment's first try. Each try opens one experimenter conversation on the Claude Agent SDK, bound to a worktree at the branch tip. The conversation edits files and replies with structured output. The loop owns everything else: the Check stage, the runner, the evaluation, the commit, and the decision to retry, abandon or halt. No further agent role is added without evidence that the single conversation cannot do its job. The adapter supplies the platform-specific parts through the published contract.
 
 Optimus never switches a branch. It creates one only when `clo start` starts an empty project, and deletes one only when `clo integrate` integrates it. Otherwise the operator names the branch and chooses what to do with its commits.
 
@@ -16,7 +16,7 @@ Optimus never switches a branch. It creates one only when `clo start` starts an 
 | `cli/` | anything | Thin Typer commands: load the manifest and policy, delegate, print the declared output. No business logic |
 | `prompts/` | | The experimenter's system prompt and one template per turn kind, as package data |
 
-`tests/test_layer_boundaries.py` enforces the import rules of the first four layers. `core/conversation.py` is the only module that imports `claude_agent_sdk`. `adapters/` cannot import `core/`, so the contract types an adapter needs (`CheckContext`, `CheckObjection`) live in `models/`. The core knows no platform file names.
+`core/conversation.py` is the only module that imports `claude_agent_sdk`. `adapters/` cannot import `core/`, so the contract types an adapter needs (`CheckContext`, `CheckObjection`) live in `models/`. The core knows no platform file names.
 
 ## CLI contract
 
@@ -52,7 +52,7 @@ A run that exits 1, 2 or 130 can be repeated as is: the branch holds only what w
 
 ## Adapters
 
-`PlatformAdapter` is the published adapter contract: the protocol an adapter implements so the loop can run, score and review a platform's plugin without forking the optimizer. An external adapter is built against exactly these members and nothing else in `clo`. Optimus names no adapter consumer; the contract is the whole interface. The adapter interface document owns the members, their meaning, the execution context, environment scoping, output and failure behavior.
+`PlatformAdapter` is the published adapter contract: the protocol an adapter implements so the loop can run, score and review a platform's plugin without forking the optimizer. An external adapter is built against exactly these members and nothing else in `clo`. Optimus names no adapter consumer; the contract is the whole interface.
 
 The loop calls `scaffold_check` from `clo scaffold-check`; `run` once per attempt; `has_comparable_output` and `describe_runner_output` to start a repair turn; `evaluate` on a comparable run; `check` as the adapter's part of the Check stage; and `prompt_fragment` for the opening turn.
 

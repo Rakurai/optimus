@@ -9,7 +9,7 @@ Read `docs/agents/workflow.md` for repository choices and validation sources. Re
 ```bash
 make setup                                   # install (editable) and enable the pre-commit hook
 make check-fast                              # lint + typecheck (pre-commit hook, every PR)
-uv run pytest tests/test_x.py::test_y        # a named test; docs/TEST_STANDARDS.md says which tests run
+uv run pytest tests/test_x.py::test_y        # a named test; never the full suite
 uv run clo --help                            # CLI entry point
 ```
 

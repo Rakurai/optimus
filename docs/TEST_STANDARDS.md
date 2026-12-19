@@ -1,10 +1,6 @@
 # Test standards
 
-These standards govern what to test, at which boundary, and how much evidence a change needs.
-
-## Which tests run
-
-No full test run happens anywhere, locally or in GitHub checks. Run `make check-fast` (lint and type checks) and only the named tests a change touches: `uv run pytest <path>::<test>`. After a failure, rerun only what failed. A documentation-only change runs no tests. `uv run pytest -m smoke` makes real LLM calls and needs the engineer's explicit authorization each time because it has cost and external dependencies. Report which checks ran and which evidence was unavailable.
+These standards govern what to test, at which boundary, and how much evidence a change needs. The repository primer's validation policy selects the checks that run. `uv run pytest -m smoke` makes real LLM calls and needs the engineer's explicit authorization each time because it has cost and external dependencies. Report which checks ran and which evidence was unavailable.
 
 ## What a test must protect
 
