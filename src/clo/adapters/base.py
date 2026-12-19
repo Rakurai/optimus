@@ -20,6 +20,7 @@ __all__ = [
     "PlatformAdapter",
     "RecoverablePlatform",
     "RequestEditor",
+    "StructuralPlatform",
 ]
 
 
@@ -92,6 +93,21 @@ class BootstrapPlatform(Protocol):
 
         Write nothing: no file, no platform state. The manifest must declare this platform in
         ``platform`` and pass the ordinary manifest declaration checks.
+        """
+        ...
+
+
+@runtime_checkable
+class StructuralPlatform(Protocol):
+    """Optional capability to declare the extra paths an explicit structural review may change. An
+    adapter without it stays a valid :class:`PlatformAdapter`; a structural review is refused."""
+
+    def structural_paths(self) -> list[str]:
+        """Return the paths, beyond the manifest's editable surface, that a structural change may
+        write.
+
+        Declare them independently of any candidate: never derive them from changed files,
+        inferred targets or an edited manifest. Only an explicit structural review offers them.
         """
         ...
 

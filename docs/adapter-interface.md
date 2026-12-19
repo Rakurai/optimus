@@ -106,6 +106,16 @@ A platform can offer `bootstrap(project_name: str) -> Manifest` (`BootstrapPlatf
 - The registry, the declared identity and the ordinary declaration checks (see [Environment](#environment)) govern the manifest as they do any other. A raised hook failure is redacted like any other platform failure.
 - A platform that omits the hook cannot start an empty project, and `clo direct start` refuses it. Every other hook is unaffected.
 
+## Structural edits
+
+A platform can offer `structural_paths() -> list[str]` (`StructuralPlatform`, optional and not part of `PlatformAdapter`) so a directed change may write files the plugin's editable surface excludes, such as input declarations and image bindings that a new workflow needs. The hook declares repository paths for a structural operation independently of any candidate: never derive them from changed files, inferred targets or an edited manifest.
+
+- **Selection.** Only a caller that passes `--structural` to `clo direct review` gets the paths. The review lists them beside the ordinary editable files and records that it is structural. Ordinary review, unchanged regeneration (which cannot be structural) and search permissions are unchanged, and the hook is not called for them.
+- **Grant.** The operator supplies the grant separately from the review. `run` and `retry` re-derive the candidate under the review's mode, from the platform and project as they are, never from the supplied review. The grant must cover every file the candidate changes and every target the platform reports, and may name no path beyond the editable surface plus the declared structural paths. A forged review, a missing permission or an edit outside that set submits nothing.
+- **Targets.** A target is an opaque string the platform names. `clo` compares it with the grant by equality and never interprets it.
+- **Inputs.** A review shows unresolved inputs, and an unresolved input blocks submission as it does for an ordinary change.
+- **Without the hook.** `clo direct review --structural` is refused with `STRUCTURAL_UNSUPPORTED`, and every other command is unaffected.
+
 ## Environment
 
 `manifest.secrets` (`SecretsConfig`) declares environment variable names, never values, by recipient.

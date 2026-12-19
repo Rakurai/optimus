@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import ConfigDict, computed_field, model_validator
+from pydantic import ConfigDict, Field, computed_field, model_validator
 
 from clo.models.domain import (
     Blocker,
@@ -45,6 +45,8 @@ class ProtectedFile(DomainDocument):
 
 class Scope(DomainDocument):
     allowed_paths: list[str]
+    structural_paths: list[str] = Field(default_factory=list)
+    """The platform's extra paths, offered only by a structural review."""
 
 
 class DirectedReview(DomainDocument):
@@ -66,10 +68,19 @@ class DirectedReview(DomainDocument):
     unchanged: bool = False
     """The operator chose to run the base as it is: no request was made and none was edited in."""
 
+    structural: bool = False
+    """The operator asked for the platform's structural paths; run and retry re-derive under it."""
+
     @model_validator(mode="after")
     def _unchanged_has_no_request(self) -> DirectedReview:
         if self.unchanged and self.request:
             raise ValueError("an unchanged review carries no request")
+        return self
+
+    @model_validator(mode="after")
+    def _structural_edits(self) -> DirectedReview:
+        if self.unchanged and self.structural:
+            raise ValueError("an unchanged review cannot be structural")
         return self
 
 
