@@ -28,6 +28,28 @@ baseline and fault on its first experiment:
                        ends before it can answer (a lost reply after a known job)
 =====================  ====================================================================
 
+``REFERENCE_MEMBER`` selects what happens to the last member of a multi-member execution and
+composes with any fault above. It never changes what a review or preparation reports, and it does
+nothing when the execution has a single member:
+
+=====================  ====================================================================
+``runtime_failure``    the last replica was acknowledged, then failed at runtime
+``rejected``           the platform refused the last replica's own submission: no job exists
+                       (needs ``sampler.dispatch`` ``per_replica``)
+``output_failed``      the last named output of the last replica has an explicit terminal
+                       failure beside the files that were decoded (needs ``sampler.outputs`` 2)
+``naked_gap``          the platform claims a partial batch, but the last slot has no file and
+                       no explanation
+``unknown_ack``        the platform claims a partial batch, but the last replica's
+                       acknowledgement never arrived (needs ``sampler.dispatch`` ``per_replica``)
+=====================  ====================================================================
+
+Every member scenario reports the outcome ``partial``. ``REFERENCE_COMPARE=declines_partial``
+makes the platform decline to compare a partial result, and ``REFERENCE_EVAL=no_metric`` makes its
+evaluator report no metric. ``sampler.dispatch`` is ``batch`` (one job for every replica, the
+default) or ``per_replica`` (one job each). ``sampler.outputs`` is the number of named outputs per
+replica, 1 (the default) or 2 (``image`` and ``mask``).
+
 Every execution journals into the output leaf it claimed, in ``.reference-journal.json``: first its
 intent (the attempt identity), and the job reference only once the platform has acknowledged the
 job. The platform keeps each job's result in its own store beside the ledger. ``recover`` reports a
@@ -91,6 +113,13 @@ PIPELINE = "workflow/pipeline.json"
 BINDINGS = "workflow/bindings.json"
 SEED_LOCATION = "sampler.seed"
 JOURNAL = ".reference-journal.json"
+RUNTIME_REASON = "the sampler crashed on the last replica after its job was accepted"
+REJECT_REASON = "the render pool refused the submission of the last replica"
+OUTPUT_REASON = "the mask stage failed on the last output"
+LABELS = ("image", "mask")
+
+Slot = tuple[int, str, str | None, str | None]
+"""One expected output: replica, slot name, file name (``None`` when there is none), reason."""
 
 
 def dump(document: Mapping[str, object]) -> str:
@@ -286,33 +315,63 @@ def _targets(candidate: Path, base_commit: str | None) -> list[str]:
     return sorted(found)
 
 
+def _outputs(pipeline: dict[str, dict[str, dict[str, object]]]) -> int:
+    value = pipeline["nodes"]["sampler"].get("outputs", 1)
+    assert isinstance(value, int)
+    return value
+
+
+def _per_replica(pipeline: dict[str, dict[str, dict[str, object]]]) -> bool:
+    return pipeline["nodes"]["sampler"].get("dispatch", "batch") == "per_replica"
+
+
+def _member() -> str:
+    return os.environ.get("REFERENCE_MEMBER", "")
+
+
+def _plan(pipeline: dict[str, dict[str, dict[str, object]]]) -> list[Slot]:
+    """Every expected output with what the selected member scenario makes of it."""
+    slots: list[Slot] = []
+    for replica in range(_replicas(pipeline)):
+        if _outputs(pipeline) == 1:
+            slots.append((replica, f"replica-{replica}", _output_name(replica), None))
+            continue
+        for label in LABELS[: _outputs(pipeline)]:
+            slots.append((replica, f"replica-{replica}.{label}", f"{label}-{replica}.txt", None))
+    member = _member()
+    last = slots[-1]
+    if _replicas(pipeline) > 1 and member in ("runtime_failure", "rejected", "unknown_ack"):
+        reason = REJECT_REASON if member == "rejected" else RUNTIME_REASON
+        return [(r, s, None, reason) if r == last[0] else (r, s, n, f) for r, s, n, f in slots]
+    if _outputs(pipeline) > 1 and member == "output_failed":
+        return [*slots[:-1], (last[0], last[1], None, OUTPUT_REASON)]
+    if len(slots) > 1 and member == "naked_gap":
+        return [*slots[:-1], (last[0], last[1], None, None)]
+    return slots
+
+
 def _results(
-    pipeline_bytes: bytes, source: bytes, job: str, failing: bool, gap: bool
-) -> tuple[dict[str, bytes], list[tuple[int, str | None]]]:
-    """The files one job produces and the output slot each replica fills, by file name."""
+    pipeline_bytes: bytes, source: bytes, job: str, failing: bool, slots: list[Slot], first: bool
+) -> dict[str, bytes]:
+    """The files one job produces for ``slots``; the first job also keeps the settings."""
     pipeline = json.loads(pipeline_bytes)
     rendered = render_bytes(pipeline_bytes, source)
-    contents = {
-        "settings.json": dump(_flat_settings(pipeline)).encode(),
-        "trace.txt": f"{job} replica 0\n".encode(),
-    }
-    slots: list[tuple[int, str | None]] = []
-    replicas = _replicas(pipeline)
-    for replica in range(replicas):
-        if gap and replica == replicas - 1:
-            slots.append((replica, None))
-            continue
-        contents[_output_name(replica)] = b"partial " + rendered[:12] if failing else rendered
-        slots.append((replica, _output_name(replica)))
-    return contents, slots
+    lead = min(replica for replica, _, _, _ in slots)
+    contents = {"trace.txt" if first else f"trace-{lead}.txt": f"{job} replica {lead}\n".encode()}
+    if first:
+        contents["settings.json"] = dump(_flat_settings(pipeline)).encode()
+    for _, _, name, _ in slots:
+        if name is not None:
+            contents[name] = b"partial " + rendered[:12] if failing else rendered
+    return contents
 
 
 def _store_job(
     job: str,
     token: str | None,
-    failing: bool,
+    state: str,
     contents: dict[str, bytes],
-    slots: list[tuple[int, str | None]],
+    slots: list[Slot],
     pipeline: dict[str, dict[str, dict[str, object]]],
     realized: list[RealizedSeed],
 ) -> None:
@@ -320,7 +379,7 @@ def _store_job(
     record = {
         "job": job,
         "token": token,
-        "state": "failed" if failing else "done",
+        "state": state,
         "files": {name: data.hex() for name, data in contents.items()},
         "slots": slots,
         "settings": _flat_settings(pipeline),
@@ -394,7 +453,11 @@ class ReferenceAdapter:
             targets=_targets(candidate_dir, context.base_commit),
             settings=_flat_settings(pipeline),
             seed=_seed(pipeline),
-            expected_work=Work(submissions=1, replicas=replicas, outputs=replicas),
+            expected_work=Work(
+                submissions=replicas if _per_replica(pipeline) else 1,
+                replicas=replicas,
+                outputs=replicas * _outputs(pipeline),
+            ),
             facts={"domain_sha256": _domain_identity(candidate_dir)},
         )
 
@@ -411,58 +474,78 @@ class ReferenceAdapter:
         if leaf is None:
             leaf = Path(tempfile.mkdtemp(prefix="standalone-", dir=_standalone_root(project_dir)))
         identities = [i for i in (config.run_id, config.experiment_id, config.attempt_id) if i]
-        job_number = _jobs() + 1
-        job = f"job-{job_number:04d}"
-        fault = _execution_fault(job_number)
         pipeline_bytes = (plugin_dir / PIPELINE).read_bytes()
         pipeline = json.loads(pipeline_bytes)
+        replicas = _replicas(pipeline)
+        fault = _execution_fault(_jobs() + 1)
         source = (project_dir / _inputs(plugin_dir)["source"]).read_bytes()
         realized = _realized(pipeline, config.run_id, config.experiment_id)
         retained = _retained(project_dir, plugin_dir, identities)
-        _journal(leaf, {"token": config.attempt_id})
-        log_entry(
-            {
-                "kind": "submit",
-                "token": config.attempt_id,
-                "job": job,
-                "retained_at_submit": retained,
-                "pipeline_sha256": hashlib.sha256(pipeline_bytes).hexdigest(),
-                "source_sha256": hashlib.sha256(source).hexdigest(),
-                "seeds": [seed.model_dump() for seed in realized],
-                "env": _declared_names(config.env),
-            }
-        )
         failing = fault == "fail_with_partial"
-        contents, slots = _results(
-            pipeline_bytes, source, job, failing, fault == "gap_in_last_output"
-        )
-        _store_job(job, config.attempt_id, failing, contents, slots, pipeline, realized)
+        slots = _plan(pipeline)
+        if fault == "gap_in_last_output":
+            slots = [*slots[:-1], (slots[-1][0], slots[-1][1], None, None)]
+        groups = [[r] for r in range(replicas)] if _per_replica(pipeline) else [list(range(replicas))]
+        last, member = replicas - 1, _member() if replicas > 1 else ""
+        _journal(leaf, {"token": config.attempt_id})
+        receipts: list[Submission] = []
+        contents: dict[str, bytes] = {}
+        acknowledged: list[str] = []
+        for index, group in enumerate(groups):
+            if member == "rejected" and last in group:
+                log_entry({"kind": "reject", "token": config.attempt_id, "replica": last})
+                receipts.append(Submission(replica=last, reference=None, state="rejected"))
+                continue
+            job = f"job-{_jobs() + 1:04d}"
+            log_entry(
+                {
+                    "kind": "submit",
+                    "token": config.attempt_id,
+                    "job": job,
+                    "retained_at_submit": retained,
+                    "pipeline_sha256": hashlib.sha256(pipeline_bytes).hexdigest(),
+                    "source_sha256": hashlib.sha256(source).hexdigest(),
+                    "seeds": [seed.model_dump() for seed in realized],
+                    "env": _declared_names(config.env),
+                }
+            )
+            mine = [slot for slot in slots if slot[0] in group]
+            made = _results(pipeline_bytes, source, job, failing, mine, index == 0)
+            state = "failed" if failing else "partial" if any(s[2] is None for s in mine) else "done"
+            _store_job(job, config.attempt_id, state, made, mine, pipeline, realized)
+            contents.update(made)
+            if member == "unknown_ack" and last in group:
+                receipts.append(Submission(replica=last, reference=None, state="unknown"))
+                continue
+            acknowledged.append(job)
+            receipts += [Submission(replica=r, reference=job, state="accepted") for r in group]
         if fault == "die_after_submit":
             os._exit(75)
         if fault == "raise_after_submit":
             raise RuntimeError("the render pool dropped the connection")
-        _journal(leaf, {"token": config.attempt_id, "job": job})
+        ack: dict[str, object] = (
+            {"job": acknowledged[0]} if len(groups) == 1 else {"jobs": acknowledged}
+        )
+        _journal(leaf, {"token": config.attempt_id, **ack})
         if fault == "die_after_ack":
             os._exit(75)
         for name, data in contents.items():
             (leaf / name).write_bytes(data)
-        replicas = _replicas(pipeline)
         outputs = [
             OutputSlot(
-                slot=f"replica-{replica}",
+                slot=slot,
                 replica=replica,
                 file=None if name is None else (leaf / name).relative_to(project_dir).as_posix(),
+                failure=reason,
             )
-            for replica, name in slots
+            for replica, slot, name, reason in slots
         ]
+        claimed_success = fault == "gap_in_last_output" or all(o.file for o in outputs)
         facts = ExecutionFacts(
-            outcome="failed" if failing else "succeeded",
+            outcome="failed" if failing else "succeeded" if claimed_success else "partial",
             settings=_flat_settings(pipeline),
             seed=_seed(pipeline),
-            submissions=[
-                Submission(replica=replica, reference=job, state="accepted")
-                for replica in range(replicas)
-            ],
+            submissions=sorted(receipts, key=lambda receipt: receipt.replica),
             seeds=realized,
             outputs=outputs,
             files=[
@@ -519,24 +602,29 @@ class ReferenceAdapter:
             if failing and name.startswith("out") and record["state"] != "failed":
                 data = b"partial " + data[:12]
             _write_once(leaf, name, data)
+        last = len(record["slots"]) - 1
         slots = [
             OutputSlot(
-                slot=f"replica-{replica}",
+                slot=slot,
                 replica=replica,
                 file=None
-                if name is None or (fault == "lookup_incomplete" and replica == len(record["slots"]) - 1)
+                if name is None or (fault == "lookup_incomplete" and index == last)
                 else project_relative(leaf / name, project),
+                failure=reason,
             )
-            for replica, name in record["slots"]
+            for index, (replica, slot, name, reason) in enumerate(record["slots"])
         ]
-        receipts = [Submission(replica=0, reference=job, state="accepted")]
+        receipts = [
+            Submission(replica=replica, reference=job, state="accepted")
+            for replica in sorted({slot[0] for slot in record["slots"]})
+        ]
         if fault == "lookup_conflict":
             receipts.append(Submission(replica=0, reference="job-9999", state="accepted"))
         files = [project_relative(leaf / name, project) for name in [*record["files"], JOURNAL]]
         if fault == "lookup_foreign":
             files.append("NOTES.md")
         facts = ExecutionFacts(
-            outcome="failed" if failing else "succeeded",
+            outcome="failed" if failing else "partial" if record["state"] == "partial" else "succeeded",
             settings=record["settings"],
             seed=record["seed"],
             submissions=receipts,
@@ -557,8 +645,14 @@ class ReferenceAdapter:
     ) -> list[object]:
         return []
 
-    def has_comparable_output(self, _output: object) -> bool:
-        return True
+    def has_comparable_output(self, output: RunnerOutput) -> bool:
+        """A partial result is comparable when it holds a decoded output, unless the platform
+        declines to compare one. Everything else is as before."""
+        facts = output.execution
+        if facts is None or facts.outcome != "partial":
+            return True
+        declined = os.environ.get("REFERENCE_COMPARE") == "declines_partial"
+        return not declined and any(slot.file for slot in facts.outputs)
 
     def describe_runner_output(self, _output: object) -> str:
         return "the reference platform reported no usable output"
@@ -569,6 +663,8 @@ class ReferenceAdapter:
         """Score the pipeline the candidate holds: ``1 - tint.strength``. Never reads a file the
         execution wrote, so a score does not depend on how a driver located its output."""
         log_entry({"kind": "evaluate", "env": _declared_names(config.env)})
+        if os.environ.get("REFERENCE_EVAL") == "no_metric":
+            return EvaluationResult(aggregate_metrics={})
         strength = json.loads((plugin_dir / PIPELINE).read_text())["nodes"]["tint"]["strength"]
         return EvaluationResult(aggregate_metrics={"score": round(1.0 - float(strength), 4)})
 
