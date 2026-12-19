@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from clo.core.directed import load_iteration
+from clo.core.directed import load_iteration, reopen
 from clo.core.publication import (
     CheckoutObstructed,
     PublicationError,
@@ -63,6 +63,14 @@ def first_main(project: Project) -> str:
         project, "first", base=project.marker, changes={"app.txt": "app v1\n", "new.txt": "n\n"}
     )
     return accept(project, execution, "first")
+
+
+def test_a_retained_fixture_execution_is_one_the_producers_reader_verifies(
+    project: Project,
+) -> None:
+    execution = retain_execution(project, "sound", base=project.marker, changes={"app.txt": "x\n"})
+
+    assert reopen(project.root, execution.iteration_id).candidate_tree == execution.tree
 
 
 def test_first_acceptance_writes_the_exact_tree_as_one_child_of_the_actual_tip(
