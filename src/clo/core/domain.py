@@ -260,11 +260,12 @@ def _missing_receipts(receipts: list[Submission], limits: Work, claim: str) -> s
     return None
 
 
-def _job_without_output(facts: ExecutionFacts, claim: str) -> str | None:
+def _job_without_output(facts: ExecutionFacts, limits: Work, claim: str) -> str | None:
     """A settled output batch needs terminal evidence from each distinct accepted job: a slot,
     with a file or a failure, on a replica that job covers. An acknowledgement alone does not
-    settle the job, so the outcome stays uncertain."""
-    if not facts.outputs:
+    settle the job, so the outcome stays uncertain. Planned work with no output slots has none
+    to report, so only it is exempt."""
+    if limits.outputs == 0:
         return None
     reported = {o.replica for o in facts.outputs}
     silent = sorted(
@@ -408,13 +409,13 @@ def _receipt_problem(facts: ExecutionFacts, limits: Work) -> str | None:
         return "The platform could not establish how a submitted job ended"
     if facts.outcome == "succeeded":
         return _missing_receipts(facts.submissions, limits, "success") or _job_without_output(
-            facts, "success"
+            facts, limits, "success"
         )
     if facts.outcome == "partial":
         return (
             _missing_receipts(facts.submissions, limits, "a partial batch")
             or _output_after_rejection(facts)
-            or _job_without_output(facts, "a partial batch")
+            or _job_without_output(facts, limits, "a partial batch")
         )
     return None
 
