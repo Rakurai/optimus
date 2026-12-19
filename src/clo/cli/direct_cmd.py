@@ -22,6 +22,7 @@ from clo.core.directed_recovery import recover
 from clo.core.directed_retry import retry
 from clo.core.git_ops import GitError
 from clo.core.plugin_context import PluginError
+from clo.core.project_start import start_project
 from clo.models.directed import Attempt, DirectedReview, Iteration
 
 direct_app = typer.Typer(
@@ -136,6 +137,43 @@ def _read_object(path: str, what: str) -> dict[str, object]:
     if not isinstance(document, dict):
         raise ValueError(f"The {what} must be a JSON object")
     return document
+
+
+@direct_app.command("start")
+def start_cmd(
+    platform: Annotated[str, typer.Option("--platform", help="Registered platform to start on")],
+    project: Annotated[str, typer.Option("--project", help="Name of the new project")],
+    plugin_dir: PluginDirOption = "",
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Start an empty project: commit the platform's own manifest alone on main.
+
+    The platform supplies the manifest in memory. Nothing is submitted, executed or assessed, and
+    the starting commit is not an accepted result. A refusal exits 1 and leaves the directory as
+    it was; an existing project is never overwritten.
+    """
+    root = Path(get_plugin_dir(plugin_dir))
+    try:
+        started = start_project(root, platform, project, load_adapter)
+    except (PluginError, PlatformFailure) as e:
+        output_error(e.code, e.message, output)
+        return
+    except AdapterLoadError as e:
+        output_error("ADAPTER_LOAD_FAILED", str(e), output)
+        return
+    except GitError as e:
+        output_error("GIT_FAILED", str(e), output)
+        return
+    if output == OutputFormat.json:
+        output_result(
+            {"commit": started.commit, "platform": started.platform, "project": started.project},
+            output,
+        )
+    else:
+        typer.echo(
+            f"Started project {started.project} on platform {started.platform} "
+            f"at commit {started.commit}"
+        )
 
 
 @direct_app.command("review")

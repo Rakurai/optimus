@@ -12,6 +12,7 @@ from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutpu
 from clo.models.manifest import Manifest
 
 __all__ = [
+    "BootstrapPlatform",
     "CheckContext",
     "CheckObjection",
     "DomainPlatform",
@@ -77,6 +78,20 @@ class RecoverablePlatform(Protocol):
         recorded in its leaf and look it up. Raise a :class:`PlatformFailure` when the job cannot
         be established or the platform cannot be asked, and report ``uncertain`` when the attempt
         recorded an intent to submit but never a job. ``config.domain`` holds what was approved.
+        """
+        ...
+
+
+@runtime_checkable
+class BootstrapPlatform(Protocol):
+    """Optional capability to supply the manifest of an empty project. An adapter without it stays
+    a valid :class:`PlatformAdapter`; starting a project on its platform is refused."""
+
+    def bootstrap(self, project_name: str) -> Manifest:
+        """Return the initial manifest for ``project_name``, in memory.
+
+        Write nothing: no file, no platform state. The manifest must declare this platform in
+        ``platform`` and pass the ordinary manifest declaration checks.
         """
         ...
 

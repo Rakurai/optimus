@@ -35,7 +35,8 @@ journaled job from that store without a candidate checkout and never submits; ea
 is a ``lookup`` ledger entry. A lookup refuses a stored job that is not the one acknowledged to the
 attempt and writes each file once: bytes identical to what the leaf holds are reused and different
 bytes are refused, so overlapping or interrupted recoveries never replace retained evidence.
-``REFERENCE_FAULT`` also selects a recovery fault, only for ``recover``:
+``bootstrap_foreign_platform`` makes ``bootstrap`` declare a platform other than the one it was
+selected as. ``REFERENCE_FAULT`` also selects a recovery fault, only for ``recover``:
 
 =====================  ====================================================================
 ``lookup_unreachable`` the platform cannot be reached for the lookup (raises)
@@ -82,7 +83,10 @@ from clo.models.domain import (
     Work,
 )
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput
+from clo.models.manifest import Manifest, SecretsConfig
 
+REGISTERED_NAME = "reference"
+"""The name this platform is installed under in the ``clo.platforms`` group."""
 PIPELINE = "workflow/pipeline.json"
 BINDINGS = "workflow/bindings.json"
 SEED_LOCATION = "sampler.seed"
@@ -344,6 +348,19 @@ def _verify_approval(context: DomainContext, candidate_dir: Path, project_dir: P
 class ReferenceAdapter:
     platform_config_schema = None
     platform_policy_schema = None
+
+    def bootstrap(self, project_name: str) -> Manifest:
+        """The platform's defaults for an empty project, in memory only. Writes nothing.
+
+        ``bootstrap_foreign_platform`` makes it declare another platform than the registered one.
+        """
+        declared = "elsewhere" if _fault() == "bootstrap_foreign_platform" else REGISTERED_NAME
+        return Manifest(
+            id=project_name,
+            name=project_name,
+            platform=declared,
+            secrets=SecretsConfig(optional=["REF_RUNNER_KEY"]),
+        )
 
     def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:
         path = candidate_dir / PIPELINE
