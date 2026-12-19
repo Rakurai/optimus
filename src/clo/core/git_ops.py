@@ -9,6 +9,7 @@ import shutil
 import tempfile
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -34,8 +35,10 @@ _POLICY_PATH = "clo/policy.yaml"
 __all__ = [
     "DirtySurfaceError",
     "GitError",
+    "HistoryCommit",
     "RawCommit",
     "RecordConflictError",
+    "advance_branch",
     "branch_exists",
     "candidate_changes",
     "cleanup_orphaned_worktrees",
@@ -48,6 +51,8 @@ __all__ = [
     "detached_worktree",
     "dirty_surface_paths",
     "experiment_branch_name",
+    "first_parent_commits",
+    "follow_checked_out_branch",
     "generate_run_id",
     "get_comparison_diff",
     "get_diff_stat",
@@ -375,7 +380,7 @@ def candidate_changes(
 
 
 def committed_file_digests(rev: str, *, cwd: Path) -> dict[str, str]:
-    """Return the SHA-256 of every file's bytes at commit ``rev``, keyed by path.
+    """Return the SHA-256 of every file's bytes at the commit or tree ``rev``, keyed by path.
 
     A symlink's bytes are its target text. Submodules are not files and are left out.
     """
@@ -383,7 +388,7 @@ def committed_file_digests(rev: str, *, cwd: Path) -> dict[str, str]:
     try:
         return {
             str(item.path): hashlib.sha256(item.data_stream.read()).hexdigest()
-            for item in repo.commit(rev).tree.traverse()
+            for item in git.Tree(repo, repo.rev_parse(f"{rev}^{{tree}}").binsha, path="").traverse()
             if isinstance(item, git.Blob)
         }
     except (git.GitCommandError, git.BadName, ValueError) as exc:
@@ -485,6 +490,66 @@ def _commit_on_branch(*, message: str, branch: str, tree: str | None, cwd: Path)
 
 class RecordConflictError(GitError):
     """The record branch was not at the tip the caller expected, or already existed."""
+
+
+def advance_branch(*, branch: str, tree: str, expected: str, message: str, cwd: Path) -> str:
+    """Commit ``tree`` as the only child of ``expected`` and make it the tip of ``branch``.
+
+    The move is a compare-and-swap against ``expected``: when the branch is anywhere else,
+    :class:`RecordConflictError` is raised and no ref changes. The checkout's HEAD, index and
+    working tree are never touched.
+    """
+    repo = _repo(cwd)
+    try:
+        sha = str(repo.git.commit_tree(tree, "-p", expected, "-m", message)).strip()
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    try:
+        repo.git.update_ref(f"refs/heads/{branch}", sha, expected)
+    except git.GitCommandError as exc:
+        raise RecordConflictError(f"Branch '{branch}' is not at the expected tip") from exc
+    return sha
+
+
+def follow_checked_out_branch(branch: str, *, old: str, new: str, cwd: Path) -> None:
+    """Bring the index and working tree from ``old`` to ``new`` when ``branch`` is checked out.
+
+    A two-way merge, so edits to files the two commits share are kept and a file that would be
+    overwritten makes it fail with :class:`GitError`. Nothing happens when another branch or no
+    branch is checked out.
+    """
+    repo = _repo(cwd)
+    try:
+        if repo.head.is_detached or repo.head.reference.path != f"refs/heads/{branch}":
+            return
+        repo.git.read_tree("-m", "-u", old, new)
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+
+
+@dataclass(frozen=True)
+class HistoryCommit:
+    sha: str
+    parent: str | None
+    tree: str
+    message: str
+
+
+def first_parent_commits(ref: str, *, cwd: Path) -> list[HistoryCommit]:
+    """The commits reachable from ``ref`` through first parents only, newest first."""
+    repo = _repo(cwd)
+    try:
+        return [
+            HistoryCommit(
+                sha=c.hexsha,
+                parent=c.parents[0].hexsha if c.parents else None,
+                tree=c.tree.hexsha,
+                message=str(c.message),
+            )
+            for c in repo.iter_commits(ref, first_parent=True)
+        ]
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
 
 
 def commit_record(
