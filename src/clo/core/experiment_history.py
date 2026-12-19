@@ -18,9 +18,9 @@ class RawCommit:
 
 
 _TRAILER_RE = re.compile(r"^(CLO-[\w-]+):\s*(.+)$")
-_SECTION_RE = re.compile(r"^(Hypothesis|Result|Lesson):\s*$")
-_ESCAPED_RE = re.compile(r"^(\\+)((?:Hypothesis|Result|Lesson):\s*)$")
-_SECTION_ORDER = ("Hypothesis", "Result", "Lesson")
+_SECTION_RE = re.compile(r"^(Request|Hypothesis|Result|Lesson):\s*$")
+_ESCAPED_RE = re.compile(r"^(\\+)((?:Request|Hypothesis|Result|Lesson):\s*)$")
+_SECTION_ORDER = ("Request", "Hypothesis", "Result", "Lesson")
 
 _CONSTRAINT_STATUSES: frozenset[str] = frozenset({"passed", "failed", "unverified"})
 _CONSTRAINT_PREFIX = "CLO-Constraint:"
@@ -37,7 +37,7 @@ def escape_narrative(text: str) -> str:
     """Prefix each line that reads as a section header, or as an escaped one, with a backslash.
 
     Other text is unchanged. ``_sections`` removes one backslash from such a line, so any
-    hypothesis or lesson reads back exactly as written.
+    request, hypothesis or lesson reads back exactly as written.
     """
     return "\n".join(
         "\\" + line if _SECTION_RE.match(line) or _ESCAPED_RE.match(line) else line
@@ -124,6 +124,7 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         run_id=trailers.get("CLO-Run", ""),
         experiment_id=trailers.get("CLO-Experiment", ""),
         outcome=outcome,
+        request=sections.get("Request", ""),
         hypothesis=sections.get("Hypothesis", ""),
         metrics_after=metrics_after,
         lesson=sections.get("Lesson", ""),

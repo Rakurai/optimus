@@ -66,6 +66,8 @@ def show(
         if record.metrics_after:
             lines.append(f"Metrics: {_vector(record.metrics_after)}")
         lines.append(f"Eligible: {'yes' if record.eligible else 'no'}")
+    if record.request:
+        lines.append(f"Request: {record.request}")
     if record.hypothesis:
         lines.append(f"Hypothesis: {record.hypothesis}")
     if (constraints := constraint_line(record.constraints)) is not None:
