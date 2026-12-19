@@ -36,6 +36,7 @@ __all__ = [
     "GitError",
     "RawCommit",
     "RecordConflictError",
+    "apply_patch",
     "branch_exists",
     "candidate_changes",
     "candidate_tree",
@@ -338,6 +339,7 @@ def _diff_with_added_files(
     baseline: str | None,
     *diff_args: str,
     excludes: tuple[str, ...] = _ARTIFACT_EXCLUDES,
+    strip_newline: bool = True,
 ) -> str:
     """Diff the working tree against ``baseline`` including untracked, non-ignored files.
 
@@ -351,7 +353,14 @@ def _diff_with_added_files(
     ):
         repo.git.read_tree("HEAD")
         repo.git.add("-A", "--", ".", *excludes)
-        return str(repo.git.diff("--cached", *diff_args, baseline or "HEAD"))
+        return str(
+            repo.git.diff(
+                "--cached",
+                *diff_args,
+                baseline or "HEAD",
+                strip_newline_in_stdout=strip_newline,
+            )
+        )
 
 
 def candidate_changes(
@@ -367,7 +376,15 @@ def candidate_changes(
         listing = _diff_with_added_files(
             repo, baseline, "--name-status", "--no-renames", "-z", excludes=()
         )
-        patch = _diff_with_added_files(repo, baseline, "--no-renames", excludes=())
+        patch = _diff_with_added_files(
+            repo,
+            baseline,
+            "--no-renames",
+            "--binary",
+            "--full-index",
+            excludes=(),
+            strip_newline=False,
+        )
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
     tokens = [t for t in listing.split("\0") if t]
@@ -375,6 +392,23 @@ def candidate_changes(
     for code, path in zip(tokens[::2], tokens[1::2], strict=True):
         changes[path] = "added" if code[0] == "A" else "deleted" if code[0] == "D" else "modified"
     return changes, patch
+
+
+def apply_patch(patch: str, *, cwd: Path) -> None:
+    """Apply ``patch`` (as :func:`candidate_changes` writes it) to the working tree at ``cwd``.
+
+    Git refuses a path outside the checkout, under ``.git`` or beyond a symbolic link, and a patch
+    that does not apply exactly, so nothing outside ``cwd`` is written. The index and refs are
+    untouched.
+    """
+    repo = _repo(cwd)
+    with tempfile.TemporaryDirectory(prefix="clo-patch-") as tmp:
+        file = Path(tmp) / "candidate.patch"
+        file.write_bytes(patch.encode())
+        try:
+            repo.git.apply("--whitespace=nowarn", str(file))
+        except git.GitCommandError as exc:
+            raise _wrap_git_error(exc) from exc
 
 
 def candidate_tree(*, cwd: Path) -> str:
