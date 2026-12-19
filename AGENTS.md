@@ -9,9 +9,7 @@ Read `docs/agents/workflow.md` for repository choices and validation sources. Re
 ```bash
 make setup                                   # install (editable) and enable the pre-commit hook
 make check-fast                              # lint + typecheck (pre-commit hook, every PR)
-make check-full                              # offline tests (PRs into main)
-make check                                   # both
-uv run pytest                                # tests only (no LLM calls)
+uv run pytest tests/test_x.py::test_y        # only the tests a task names; never the full suite
 uv run pytest -m smoke                       # real LLM calls, not run in CI; needs explicit authorization
 uv run ruff check src/ tests/ examples/      # lint only
 uv run clo --help                            # CLI entry point

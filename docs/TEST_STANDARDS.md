@@ -1,6 +1,6 @@
 # Test standards
 
-These standards govern what to test, at which boundary, and how much evidence a change needs. `make check` runs everything routine; the primer's validation policy (`docs/agents/workflow.md`) selects which checks a task, a slice and a feature PR need. `uv run pytest -m smoke` makes real LLM calls and needs the engineer's explicit authorization each time because it has cost and external dependencies. Report which checks ran and which evidence was unavailable.
+These standards govern what to test, at which boundary, and how much evidence a change needs. The primer's validation policy (`docs/agents/workflow.md`) selects the checks and allows no full test run. `uv run pytest -m smoke` makes real LLM calls and needs the engineer's explicit authorization each time because it has cost and external dependencies. Report which checks ran and which evidence was unavailable.
 
 ## What a test must protect
 

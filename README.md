@@ -231,8 +231,8 @@ An adapter connects `clo` to a platform: it runs the plugin, scores a run, and c
 ```bash
 uv sync --dev                                    # install in editable mode
 make setup                                       # install and enable the pre-commit hook
-make check                                       # lint + types + tests
-uv run pytest                                    # run tests (no LLM calls)
+make check-fast                                  # lint + types
+uv run pytest tests/test_x.py                    # run selected tests (no LLM calls)
 uv run ruff check src/ tests/ examples/          # lint
 ```
 
