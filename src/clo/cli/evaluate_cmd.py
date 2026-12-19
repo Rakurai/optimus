@@ -71,7 +71,7 @@ def evaluate(
     try:
         if isinstance(adapter, domain.DomainExecutor):
             executed = domain.run_standalone(adapter, base, ctx.manifest, config)
-            if executed.outcome != "succeeded" or executed.output is None:
+            if executed.outcome not in ("succeeded", "partial") or executed.output is None:
                 details: dict[str, object] = {
                     "outcome": executed.outcome,
                     "facts": executed.facts.model_dump(mode="json") if executed.facts else None,
