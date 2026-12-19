@@ -24,6 +24,14 @@ from clo.core.directed_retry import retry
 from clo.core.git_ops import GitError
 from clo.core.plugin_context import PluginError
 from clo.core.project_start import start_project
+from clo.core.publication import (
+    Acceptance,
+    CheckoutObstructed,
+    PublicationError,
+    Receipt,
+    publish,
+    receipt,
+)
 from clo.models.directed import Attempt, DirectedReview, Iteration
 from clo.models.domain import OutputSlot
 
@@ -418,3 +426,100 @@ def retry_cmd(
         output_result(result, output)
     else:
         typer.echo(render_iteration(result))
+
+
+def _emit_receipt(found: Receipt, output: OutputFormat) -> None:
+    if output == OutputFormat.json:
+        output_result(found, output)
+    else:
+        typer.echo(
+            "\n".join(
+                [
+                    f"Commit: {found.commit}",
+                    f"Parent: {found.parent}",
+                    f"Tree: {found.tree}",
+                    f"Iteration: {found.iteration_id}",
+                    f"Attempt: {found.attempt_id}",
+                ]
+            )
+        )
+
+
+@direct_app.command("accept")
+def accept_cmd(
+    iteration: Annotated[str, typer.Option("--iteration", help="Stable identity of the iteration")],
+    attempt: Annotated[str, typer.Option("--attempt", help="The successful attempt to accept")],
+    expected_main: Annotated[
+        str, typer.Option("--expected-main", help="The Main commit this approval was made against")
+    ],
+    acceptance: Annotated[
+        Acceptance,
+        typer.Option(
+            "--acceptance",
+            help="'first' for a project's first accepted result, 'advance' for an established Main",
+        ),
+    ],
+    plugin_dir: PluginDirOption = "",
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Advance Main once to the exact result a successful attempt retained.
+
+    Takes no tree: the commit holds the iteration's own retained candidate tree, and it is made
+    only when --expected-main is both the actual Main and the iteration's starting commit.
+    Exit 0 prints the publication receipt. Repeating an accepted identity with the same approval
+    returns its receipt and changes nothing. Any refusal exits 1 and moves nothing. When the
+    checkout cannot follow the advance the exit is 1 with CHECKOUT_OBSTRUCTED, naming the
+    published commit and the obstructed paths. Nothing is submitted, edited or evaluated.
+    """
+    project = Path(get_plugin_dir(plugin_dir))
+    try:
+        found = publish(
+            project,
+            iteration_id=iteration,
+            attempt_id=attempt,
+            expected_main=expected_main,
+            acceptance=acceptance,
+        )
+    except CheckoutObstructed as e:
+        output_error(
+            "CHECKOUT_OBSTRUCTED",
+            f"Main was advanced to {e.receipt.commit}, but the checkout could not follow at: "
+            + ", ".join(e.paths),
+            output,
+        )
+        return
+    except (PublicationError, DirectedError) as e:
+        output_error(e.code, e.message, output)
+        return
+    except GitError as e:
+        output_error("GIT_FAILED", str(e), output)
+        return
+    _emit_receipt(found, output)
+
+
+@direct_app.command("receipt")
+def receipt_cmd(
+    iteration: Annotated[str, typer.Option("--iteration", help="Stable identity of the iteration")],
+    attempt: Annotated[str, typer.Option("--attempt", help="The attempt that was accepted")],
+    plugin_dir: PluginDirOption = "",
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Read back the publication Main's history records for an accepted attempt.
+
+    Reads only the project's own history, whatever Main has become since. An identity Main does
+    not record exits 1 with RECEIPT_NOT_FOUND.
+    """
+    project = Path(get_plugin_dir(plugin_dir))
+    try:
+        found = receipt(project, iteration_id=iteration, attempt_id=attempt)
+    except GitError as e:
+        output_error("GIT_FAILED", str(e), output)
+        return
+    if found is None:
+        output_error(
+            "RECEIPT_NOT_FOUND",
+            f"Main records no publication of attempt '{attempt}' of iteration '{iteration}'",
+            output,
+        )
+        return
+    _emit_receipt(found, output)

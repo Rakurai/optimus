@@ -40,6 +40,17 @@ additional paths in ``scope.structural_paths``, beside ``scope.allowed_paths``, 
 grant lists every path it allows, structural ones included, in ``allowed_paths``. An ordinary
 review shows no structural path.
 
+Acceptance of a retained successful attempt (spelling provisional like the rest)::
+
+    clo direct accept --iteration ID --attempt ATTEMPT --expected-main COMMIT
+        --acceptance first|advance -o json
+    clo direct receipt --iteration ID --attempt ATTEMPT -o json
+
+Both answer with the receipt ``{commit, parent, tree, iteration_id, attempt_id}``, ``accept`` for
+the advance it made or the one already made for that identity, ``receipt`` for an existing one only
+(a refusal ``RECEIPT_NOT_FOUND`` otherwise). The tree is always the iteration's own
+``candidate_tree``; the command takes none.
+
 ``recover`` answers with the iteration document, as does ``retry``. ``--unchanged`` reviews the
 base as it is, with no request and no edit.
 
@@ -60,6 +71,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from clo.core import git_ops
 from tests.reference_platform.project import ReferenceProject, build, git
 
 PLATFORM_DIR = Path(__file__).parent / "reference_platform"
@@ -253,6 +265,23 @@ class Cli:
     def show(self, iteration_id: str) -> Completed:
         return self("direct", "show", "--iteration", iteration_id, "-o", "json")
 
+    def accept(
+        self,
+        iteration_id: str,
+        attempt_id: str,
+        expected_main: str,
+        acceptance: str = "advance",
+    ) -> Completed:
+        return self(
+            "direct", "accept", "--iteration", iteration_id, "--attempt", attempt_id,
+            "--expected-main", expected_main, "--acceptance", acceptance, "-o", "json",
+        )  # fmt: skip
+
+    def receipt(self, iteration_id: str, attempt_id: str) -> Completed:
+        return self(
+            "direct", "receipt", "--iteration", iteration_id, "--attempt", attempt_id, "-o", "json"
+        )
+
 
 def grant_for(review: dict[str, object]) -> dict[str, object]:
     """What an operator who reviewed ``review`` would authorize: exactly that, nothing wider."""
@@ -338,6 +367,22 @@ def clone_project(project: ReferenceProject, target: Path) -> ReferenceProject:
     git(target, "config", "user.email", "reference@example.invalid")
     assert not (target / "inputs").exists(), "the clone must hold no media"
     return ReferenceProject(root=target, base=project.base, tip=project.tip)
+
+
+def rewrite_record(root: Path, iteration: str, **changes: object) -> None:
+    """Commit a tampered copy of the iteration's record on top of its branch, as a forged or
+    damaged history would present it."""
+    branch = f"clo/directed/{iteration}"
+    tip = git(root, "rev-parse", f"refs/heads/{branch}")
+    document = json.loads(git(root, "show", f"{tip}:iteration.json"))
+    document.update(changes)
+    git_ops.commit_record(
+        branch=branch,
+        files={"iteration.json": (json.dumps(document, indent=2) + "\n").encode()},
+        message="rewritten by the test",
+        tip=tip,
+        cwd=root,
+    )
 
 
 def tree_after(root: Path, base: str, edits: dict[str, bytes | None]) -> str:

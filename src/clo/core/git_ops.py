@@ -45,6 +45,7 @@ __all__ = [
     "branch_exists",
     "candidate_changes",
     "candidate_tree",
+    "changed_paths",
     "cleanup_orphaned_worktrees",
     "commit_abandoned",
     "commit_baseline",
@@ -554,6 +555,33 @@ def committed_file_digests(rev: str, *, cwd: Path) -> dict[str, str]:
         }
     except (git.GitCommandError, git.BadName, ValueError) as exc:
         raise GitError(f"Cannot read the files of {rev}: {exc}") from exc
+
+
+def changed_paths(before: str, after: str, *, cwd: Path) -> set[str]:
+    """The paths whose entry differs between the commits or trees ``before`` and ``after``.
+
+    Git compares the two trees, so a change of mode alone, of file type or of a submodule is
+    listed with a change of content. A rename lists both its old and new path. Unchanged files are
+    not read.
+    """
+    repo = _repo(cwd)
+    try:
+        raw = str(
+            repo.git.diff_tree(
+                "-r", "-M", "--no-ext-diff", "--name-status", "-z", before, after,
+                strip_newline_in_stdout=False,
+            )
+        )
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    tokens = [token for token in raw.split("\0") if token]
+    paths: set[str] = set()
+    index = 0
+    while index < len(tokens):
+        width = 2 if tokens[index][0] in "RC" else 1
+        paths.update(tokens[index + 1 : index + 1 + width])
+        index += 1 + width
+    return paths
 
 
 def read_committed_file(rev: str, path: str, *, cwd: Path) -> bytes | None:

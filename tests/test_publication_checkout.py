@@ -23,7 +23,7 @@ def _publish(project: Project, name: str, changes: dict[str, str | None], accept
         project.root,
         iteration_id=execution.iteration_id,
         attempt_id=execution.attempt_id,
-        tree=execution.tree,
+        expected_main=execution.base,
         acceptance=acceptance,
     ).commit
 
@@ -44,7 +44,7 @@ def test_acceptance_outside_the_typed_modes_is_refused_before_anything_moves(
             project.root,
             iteration_id=execution.iteration_id,
             attempt_id=execution.attempt_id,
-            tree=execution.tree,
+            expected_main=execution.base,
             acceptance=acceptance,
         )
 
@@ -70,7 +70,7 @@ def test_main_held_by_a_linked_worktree_blocks_publication(project: Project, tmp
             project.root,
             iteration_id=execution.iteration_id,
             attempt_id=execution.attempt_id,
-            tree=execution.tree,
+            expected_main=execution.base,
             acceptance="first",
         )
     assert at_publish.value.code == "CHECKOUT_CONFLICT"
@@ -127,7 +127,7 @@ def _assert_refused_untouched(project: Project, changes: dict[str, str | None]) 
             project.root,
             iteration_id=execution.iteration_id,
             attempt_id=execution.attempt_id,
-            tree=execution.tree,
+            expected_main=execution.base,
             acceptance="first",
         )
 
@@ -179,3 +179,24 @@ def test_ignored_directory_content_blocks_a_result_that_puts_a_file_there(
     _assert_refused_untouched(project, {"out": "a file\n"})
 
     assert (project.root / "out" / "mine.bin").read_text() == "my build output\n"
+
+
+def test_a_local_edit_to_a_file_whose_only_change_is_its_mode_blocks_publication(
+    project: Project,
+) -> None:
+    index = {"GIT_INDEX_FILE": str(project.root / ".git" / "mode-index")}
+    git(project.root, "read-tree", project.main(), env=index)
+    blob = git(project.root, "rev-parse", f"{project.main()}:app.txt")
+    git(project.root, "update-index", "--cacheinfo", f"100755,{blob},app.txt", env=index)
+    tree = git(project.root, "write-tree", env=index)
+    preflight(project.root, base=project.main(), tree=tree, acceptance="first")
+    (project.root / "app.txt").write_text("my edit\n")
+    before = (project.refs(), project.status())
+
+    with pytest.raises(PublicationError) as refused:
+        preflight(project.root, base=project.main(), tree=tree, acceptance="first")
+
+    assert refused.value.code == "CHECKOUT_CONFLICT"
+    assert "app.txt" in refused.value.message
+    assert (project.refs(), project.status()) == before
+    assert (project.root / "app.txt").read_text() == "my edit\n"

@@ -9,6 +9,7 @@ test, so the guard is exercised on the facts the directed record already owns.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import subprocess
 from dataclasses import dataclass
@@ -59,6 +60,21 @@ def _blob(root: Path, rev: str, path: str) -> str | None:
 
 def sha256(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def candidate_digest(
+    base: str, request: dict[str, object], files: list[FileChange], tree: str
+) -> str:
+    """The identity a grant authorizes for a candidate: the starting commit, the request, each
+    change's path, kind and resulting digest, and the tree. The producer's own verification
+    recomputes it, so a retained iteration built here is one ``reopen`` accepts."""
+    payload = {
+        "base": base,
+        "request": request,
+        "files": [[f.path, f.change, f.after_sha256] for f in files],
+        "tree": tree,
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -173,7 +189,7 @@ def retain_execution(
         reviewed_settings={},
         reviewed_seed={},
         grant=Grant(
-            candidate_digest=sha256(tree),
+            candidate_digest=candidate_digest(base, {"set": changes}, files, tree),
             base_commit=base,
             expected_head=base,
             allowed_paths=sorted(changes),

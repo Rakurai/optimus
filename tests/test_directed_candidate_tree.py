@@ -21,7 +21,6 @@ from pathlib import Path
 
 import pytest
 
-from clo.core import git_ops
 from clo.core.directed import DirectedError, reopen
 from tests.directed_support import (
     Cli,
@@ -31,6 +30,7 @@ from tests.directed_support import (
     clone_project,
     grant_for,
     make_project,
+    rewrite_record,
     tree_after,
 )
 from tests.reference_platform.project import (
@@ -253,20 +253,6 @@ class TestReopenAfterTheCheckoutIsGone:
         assert world.jobs() == 1
 
 
-def _rewrite_record(root: Path, iteration: str, **changes: object) -> None:
-    branch = f"clo/directed/{iteration}"
-    tip = git(root, "rev-parse", f"refs/heads/{branch}")
-    document = json.loads(git(root, "show", f"{tip}:iteration.json"))
-    document.update(changes)
-    git_ops.commit_record(
-        branch=branch,
-        files={"iteration.json": (json.dumps(document, indent=2) + "\n").encode()},
-        message="rewritten by the test",
-        tip=tip,
-        cwd=root,
-    )
-
-
 class TestACandidateThatCannotBeVerified:
     @pytest.mark.parametrize("claimed", ["absent", "contradicts", "other_mode"])
     def test_is_refused_by_the_reader_and_the_command_instead_of_read_as_verified(
@@ -290,7 +276,7 @@ class TestACandidateThatCannotBeVerified:
             git(root, "update-index", "--cacheinfo", f"100755,{tinted},{PIPELINE}")
             tree = git(root, "write-tree")
             monkeypatch.delenv("GIT_INDEX_FILE")
-        _rewrite_record(root, iteration, candidate_tree=tree)
+        rewrite_record(root, iteration, candidate_tree=tree)
         before = Repo.capture(root)
 
         with pytest.raises(DirectedError) as refused:

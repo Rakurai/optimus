@@ -1,10 +1,10 @@
 """Advance ``refs/heads/main`` once with the exact tree a selected execution retained.
 
 Execution identity and approval are the retained directed iteration's: its parent commit is the
-expected base, the named attempt must have succeeded, and the files it recorded must be exactly
-the change the supplied tree makes to that base. A publication is one commit on the actual tip
-whose trailers name the iteration and attempt, so the receipt is read back from Main's
-first-parent history and nothing else records it.
+starting commit, the named attempt must have succeeded, and the published tree is the iteration's
+own ``candidate_tree`` once the producer's ``verify_candidate_tree`` accepts the record. A
+publication is one commit on the actual tip whose trailers name the iteration and attempt, so the
+receipt is read back from Main's first-parent history and nothing else records it.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Literal
 
 from clo.core import directed, git_ops
+from clo.models.directed import Iteration
 from clo.models.domain import DomainDocument
 
 Acceptance = Literal["first", "advance"]
@@ -76,15 +77,25 @@ def _publications(project: Path) -> list[Receipt]:
 
 
 def _recorded(
-    publications: list[Receipt], iteration_id: str, attempt_id: str, tree: str
+    publications: list[Receipt],
+    iteration_id: str,
+    attempt_id: str,
+    expected_main: str,
+    acceptance: Acceptance,
 ) -> Receipt | None:
-    """The publication already made for this identity, refusing another tree under it."""
-    for found in publications:
+    """The publication already made for this identity, refusing a replay that approves other content.
+
+    The receipt's parent is the Main its approval named, and the oldest publication is the first
+    acceptance, so a replay naming another Main or the other acceptance is not this approval.
+    """
+    for position, found in enumerate(publications):
         if (found.iteration_id, found.attempt_id) == (iteration_id, attempt_id):
-            if found.tree != tree:
+            was_first = position == len(publications) - 1
+            if found.parent != expected_main or was_first != (acceptance == "first"):
                 raise PublicationError(
                     "IDENTITY_CONFLICT",
-                    f"{attempt_id} already published {found.tree}, not {tree}",
+                    f"{attempt_id} was published from {found.parent} as "
+                    f"{'first' if was_first else 'advance'}, not as this approval asks",
                 )
             return found
     return None
@@ -120,22 +131,12 @@ def preflight(project: Path, *, base: str, tree: str, acceptance: Acceptance) ->
     _checkout_guard(project, base, tree)
 
 
-def _change(project: Path, base: str, tree: str) -> set[tuple[str, str, str | None, str | None]]:
-    before = git_ops.committed_file_digests(base, cwd=project)
+def _paths(project: Path, base: str, tree: str) -> set[str]:
+    """The paths publishing ``tree`` onto ``base`` touches."""
     try:
-        after = git_ops.committed_file_digests(tree, cwd=project)
+        return git_ops.changed_paths(base, tree, cwd=project)
     except git_ops.GitError:
         raise PublicationError("TREE_NOT_FOUND", f"The project holds no tree {tree}") from None
-    return {
-        (
-            path,
-            "added" if path not in before else "deleted" if path not in after else "modified",
-            before.get(path),
-            after.get(path),
-        )
-        for path in before.keys() | after.keys()
-        if before.get(path) != after.get(path)
-    }
 
 
 def _checkout_guard(project: Path, base: str, tree: str) -> None:
@@ -148,7 +149,7 @@ def _checkout_guard(project: Path, base: str, tree: str) -> None:
         )
     if not git_ops.branch_checked_out_here(_MAIN, cwd=project):
         return
-    blocked = git_ops.local_work_at({path for path, *_ in _change(project, base, tree)}, cwd=project)
+    blocked = git_ops.local_work_at(_paths(project, base, tree), cwd=project)
     if blocked:
         raise PublicationError(
             "CHECKOUT_CONFLICT", "The result would overwrite local work: " + ", ".join(blocked)
@@ -158,7 +159,7 @@ def _checkout_guard(project: Path, base: str, tree: str) -> None:
 def _out_of_step(project: Path, commit: str, base: str, tree: str) -> list[str]:
     """The paths the publication changes whose working file is not the published blob."""
     paths = []
-    for path in sorted({path for path, *_ in _change(project, base, tree)}):
+    for path in sorted(_paths(project, base, tree)):
         target = project / path
         published = git_ops.read_committed_file(commit, path, cwd=project)
         present = target.is_file() and not target.is_symlink()
@@ -169,7 +170,7 @@ def _out_of_step(project: Path, commit: str, base: str, tree: str) -> list[str]:
     return paths
 
 
-def _authorized_base(project: Path, iteration_id: str, attempt_id: str, tree: str) -> str:
+def _authorized(project: Path, iteration_id: str, attempt_id: str) -> Iteration:
     record = directed.load_iteration(project, iteration_id)
     if record is None:
         raise PublicationError("ITERATION_NOT_FOUND", f"No retained iteration '{iteration_id}'")
@@ -182,32 +183,41 @@ def _authorized_base(project: Path, iteration_id: str, attempt_id: str, tree: st
         raise PublicationError(
             "NOT_SUCCEEDED", f"Attempt '{attempt_id}' ended {attempt.outcome}, not succeeded"
         )
-    base = record.parent.commit
-    recorded = {(f.path, f.change, f.before_sha256, f.after_sha256) for f in record.actual.files}
-    if _change(project, base, tree) != recorded:
-        raise PublicationError(
-            "TREE_MISMATCH", f"Tree {tree} is not the change iteration '{iteration_id}' retained"
-        )
-    return base
+    directed.verify_candidate_tree(project, record)
+    return record
 
 
 def publish(
-    project: Path, *, iteration_id: str, attempt_id: str, tree: str, acceptance: Acceptance
+    project: Path,
+    *,
+    iteration_id: str,
+    attempt_id: str,
+    expected_main: str,
+    acceptance: Acceptance,
 ) -> Receipt:
-    """Advance Main to ``tree`` for the selected successful attempt, or return its receipt.
+    """Advance Main to the iteration's retained candidate tree, or return its receipt.
 
-    An identity already published returns its receipt whatever Main has become since. Otherwise
-    Main moves once, only from the iteration's parent commit; a request that loses that race is
-    ``STALE_BASE`` and the retained iteration is untouched. When Main is checked out its index
-    and working tree follow, keeping edits to files the publication does not change.
+    An identity already published returns its receipt whatever Main has become since, provided the
+    replay names the receipt's parent as ``expected_main`` and the acceptance it was made with;
+    otherwise it is ``IDENTITY_CONFLICT``. Otherwise Main moves once, only when ``expected_main``
+    is both the actual Main and the iteration's starting commit; a request that loses that race is
+    ``STALE_BASE`` and the retained iteration is untouched. A record whose candidate tree is
+    absent or contradicts its grant is refused with the producer's error. When Main is checked out
+    its index and working tree follow, keeping edits to files the publication does not change.
     """
     _typed(acceptance)
     tip = _tip(project)
     publications = _publications(project)
-    if (found := _recorded(publications, iteration_id, attempt_id, tree)) is not None:
+    found = _recorded(publications, iteration_id, attempt_id, expected_main, acceptance)
+    if found is not None:
         return found
-    base = _authorized_base(project, iteration_id, attempt_id, tree)
-    _guard(tip, publications, base, acceptance)
+    record = _authorized(project, iteration_id, attempt_id)
+    base, tree = record.parent.commit, record.candidate_tree
+    _guard(tip, publications, expected_main, acceptance)
+    if expected_main != base:
+        raise PublicationError(
+            "STALE_BASE", f"{iteration_id} started from {base}, not the expected {expected_main}"
+        )
     _checkout_guard(project, base, tree)
     message = f"Publish {iteration_id}\n\n{_ITERATION}: {iteration_id}\n{_ATTEMPT}: {attempt_id}"
     try:
@@ -215,7 +225,9 @@ def publish(
             branch=_MAIN, tree=tree, expected=base, message=message, cwd=project
         )
     except git_ops.RecordConflictError:
-        raced = _recorded(_publications(project), iteration_id, attempt_id, tree)
+        raced = _recorded(
+            _publications(project), iteration_id, attempt_id, expected_main, acceptance
+        )
         if raced is None:
             raise PublicationError("STALE_BASE", f"Main moved from {base} before publication") from None
         return raced
