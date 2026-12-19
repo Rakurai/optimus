@@ -22,6 +22,8 @@ baseline and fault on its first experiment:
 ``gap_in_last_output`` the platform reports success but one output slot has no file
 ``widen_scope``        the edit also touches the protected bindings file while this
                        platform's own validation still reports the candidate valid
+``edit_manifest``      the edit also adds the bindings file to the manifest's surface, a file
+                       that no structural operation declares
 ``resource_blocked``   the platform reports its render pool unavailable in the plan
 ``pinned_control``     the project pins ``tint.strength``, so the editor declines to change it
 ``die_after_ack``      the job is in the ledger and the platform's own journal, then the process
@@ -111,6 +113,7 @@ REGISTERED_NAME = "reference"
 """The name this platform is installed under in the ``clo.platforms`` group."""
 PIPELINE = "workflow/pipeline.json"
 BINDINGS = "workflow/bindings.json"
+DECLARATIONS = "workflow/inputs.json"
 SEED_LOCATION = "sampler.seed"
 JOURNAL = ".reference-journal.json"
 RUNTIME_REASON = "the sampler crashed on the last replica after its job was accepted"
@@ -421,11 +424,27 @@ class ReferenceAdapter:
             secrets=SecretsConfig(optional=["REF_RUNNER_KEY"]),
         )
 
+    def structural_paths(self) -> list[str]:
+        """The files a structural operation may also write: input bindings and their declarations."""
+        return [BINDINGS, DECLARATIONS]
+
     def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:
         path = candidate_dir / PIPELINE
         pipeline = json.loads(path.read_text())
-        changes = request["set"]
+        changes = request.get("set", {})
         assert isinstance(changes, dict)
+        bound = request.get("bind", {})
+        assert isinstance(bound, dict)
+        if bound:
+            bindings = json.loads((candidate_dir / BINDINGS).read_text())
+            bindings.update(bound)
+            (candidate_dir / BINDINGS).write_text(dump(bindings))
+            (candidate_dir / DECLARATIONS).write_text(dump({"slots": sorted(bindings)}))
+        if _fault() == "edit_manifest":
+            manifest_path = candidate_dir / "clo" / "manifest.json"
+            manifest = json.loads(manifest_path.read_text())
+            manifest["surface"].append({"id": "bindings", "kind": "json_config", "path": BINDINGS})
+            manifest_path.write_text(dump(manifest))
         if _fault() == "pinned_control" and "tint.strength" in changes:
             return [Blocker(code="control_pinned", message="tint.strength is pinned and cannot change")]
         for dotted, value in changes.items():
@@ -677,3 +696,15 @@ def _standalone_root(project_dir: Path) -> Path:
     root = project_dir / "clo" / "output" / "standalone"
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+PlainReferenceAdapter = type(
+    "PlainReferenceAdapter",
+    (),
+    {
+        name: member
+        for name, member in vars(ReferenceAdapter).items()
+        if name not in {"structural_paths", "__dict__", "__weakref__"}
+    },
+)
+"""The reference platform without the optional ``structural_paths`` hook."""

@@ -35,6 +35,11 @@ Recovery, retry and an unchanged repeat (spelling provisional like the rest)::
     clo direct retry --iteration ID --attempt ATTEMPT --review FILE --grant FILE -o json
     clo direct review --base REV --unchanged -o json
 
+``--structural`` selects the structural mode of a review. The review then shows the platform's
+additional paths in ``scope.structural_paths``, beside ``scope.allowed_paths``, and the operator's
+grant lists every path it allows, structural ones included, in ``allowed_paths``. An ordinary
+review shows no structural path.
+
 ``recover`` answers with the iteration document, as does ``retry``. ``--unchanged`` reviews the
 base as it is, with no request and no edit.
 
@@ -173,6 +178,7 @@ class Cli:
         request: dict[str, object],
         *,
         base: str | None = None,
+        structural: bool = False,
         fault: str = "",
         extra_env: dict[str, str] | None = None,
     ) -> Completed:
@@ -180,7 +186,8 @@ class Cli:
         request_file.write_text(json.dumps(request))
         return self(
             "direct", "review", "--base", base or self.project.base,
-            "--request", str(request_file), "-o", "json", fault=fault, extra_env=extra_env,
+            "--request", str(request_file), *(["--structural"] if structural else []),
+            "-o", "json", fault=fault, extra_env=extra_env,
         )  # fmt: skip
 
     def run(
@@ -253,7 +260,7 @@ def grant_for(review: dict[str, object]) -> dict[str, object]:
         "candidate_digest": review["candidate_digest"],
         "base_commit": base["commit"],
         "expected_head": review["project_head"],
-        "allowed_paths": list(scope["allowed_paths"]),
+        "allowed_paths": [*scope["allowed_paths"], *scope.get("structural_paths", [])],
         "targets": review["targets"],
         "inputs": {item["slot"]: item["sha256"] for item in inputs},
         "resources": {"replicas": work["replicas"], "outputs": work["outputs"]},
