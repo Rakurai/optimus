@@ -97,6 +97,15 @@ class RenderAdapter(BasePlatformAdapter):
 
 Its manifest declares `"secrets": {"optional": ["RENDER_URL"], "scaffold": ["RENDER_URL"], "standalone_run_id": "RENDER_RUN_ID", "evaluator": {"optional": ["ANALYST_KEY"]}}`. The example makes no claim about file names: the platform picks its own, and `clo` only records the `evidence_ref` it is given.
 
+## Starting an empty project
+
+A platform can offer `bootstrap(project_name: str) -> Manifest` (`BootstrapPlatform`, optional and not part of `PlatformAdapter`) so a client can start a project that has no graph yet. `clo direct start` resolves the platform from the explicit name the caller gives, through `registry.load_adapter`, with no policy. Optimus calls the hook once and keeps the returned manifest in memory.
+
+- The hook returns the platform's initial manifest and writes nothing: no platform file and no platform state. Optimus persists only the validated `clo/manifest.json`.
+- The manifest must declare the selected platform in `platform`. A different declaration is refused, because the project would later resolve to another adapter.
+- The registry, the declared identity and the ordinary declaration checks (see [Environment](#environment)) govern the manifest as they do any other. A raised hook failure is redacted like any other platform failure.
+- A platform that omits the hook cannot start an empty project, and `clo direct start` refuses it. Every other hook is unaffected.
+
 ## Environment
 
 `manifest.secrets` (`SecretsConfig`) declares environment variable names, never values, by recipient.
