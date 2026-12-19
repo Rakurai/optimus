@@ -67,7 +67,6 @@ __all__ = [
     "resolve_commit",
     "snapshot_surface",
     "starting_tree_commit",
-    "tree_changes",
     "worktree_context",
 ]
 
@@ -439,43 +438,6 @@ def is_tree(tree: str, *, cwd: Path) -> bool:
         return str(repo.git.cat_file("-t", tree)).strip() == "tree"
     except git.GitCommandError:
         return False
-
-
-def tree_changes(
-    parent: str, tree: str, *, cwd: Path
-) -> dict[str, tuple[Literal["added", "modified", "deleted"], str | None]]:
-    """What ``tree`` changes against the tree of commit ``parent``, keyed by path.
-
-    Each value is the kind of change and the SHA-256 of the resulting bytes (``None`` for a
-    deletion), measured as :func:`committed_file_digests` measures them. Renames are reported as a
-    deletion and an addition.
-    """
-    repo = _repo(cwd)
-    try:
-        listing = str(
-            repo.git.diff_tree(
-                "-r", "--no-renames", "--name-status", "-z", parent, tree, strip_newline_in_stdout=False
-            )
-        )
-        tokens = [t for t in listing.split("\0") if t]
-        changes: dict[str, tuple[Literal["added", "modified", "deleted"], str | None]] = {}
-        for code, path in zip(tokens[::2], tokens[1::2], strict=True):
-            kind: Literal["added", "modified", "deleted"] = (
-                "added" if code[0] == "A" else "deleted" if code[0] == "D" else "modified"
-            )
-            after = (
-                None
-                if kind == "deleted"
-                else hashlib.sha256(
-                    repo.git.cat_file(
-                        "blob", f"{tree}:{path}", stdout_as_string=False, strip_newline_in_stdout=False
-                    )
-                ).hexdigest()
-            )
-            changes[path] = (kind, after)
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-    return changes
 
 
 def committed_file_digests(rev: str, *, cwd: Path) -> dict[str, str]:

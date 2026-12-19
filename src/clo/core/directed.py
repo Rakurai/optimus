@@ -390,7 +390,7 @@ def reopen(project: Path, iteration_id: str) -> Iteration:
 
     Reopening is read-only: it starts no work, writes nothing and keeps every other fact as
     recorded, so missing or changed media change only their own status. A recorded candidate tree
-    must exist and describe the recorded difference against the true parent, or the record is
+    and its parent must exist, and the recorded identity must match the grant, or the record is
     refused.
     """
     record = load_iteration(project, iteration_id)
@@ -401,26 +401,22 @@ def reopen(project: Path, iteration_id: str) -> Iteration:
 
 
 def verify_candidate_tree(project: Path, record: Iteration) -> None:
-    """Refuse a record whose candidate tree is absent, or does not describe its recorded difference."""
+    """Refuse a record whose candidate tree is absent, or whose identity differs from the grant's."""
     tree = record.candidate_tree
-    unavailable = DirectedError(
-        "CANDIDATE_TREE_UNAVAILABLE",
-        f"The candidate tree {tree} of {record.iteration_id} or its parent "
-        f"{record.parent.commit} is not in this repository; fetch the iteration's history",
-    )
-    if not git_ops.is_tree(tree, cwd=project):
-        raise unavailable
-    try:
-        actual = git_ops.tree_changes(record.parent.commit, tree, cwd=project)
-    except git_ops.GitError:
-        raise unavailable from None
-    recorded = {f.path: (f.change, f.after_sha256) for f in record.actual.files}
-    if actual != recorded:
-        differing = sorted(p for p in {*actual, *recorded} if actual.get(p) != recorded.get(p))
+    if not git_ops.is_tree(tree, cwd=project) or git_ops.resolve_commit(
+        record.parent.commit, cwd=project
+    ) is None:
+        raise DirectedError(
+            "CANDIDATE_TREE_UNAVAILABLE",
+            f"The candidate tree {tree} of {record.iteration_id} or its parent "
+            f"{record.parent.commit} is not in this repository; fetch the iteration's history",
+        )
+    recorded = _candidate_digest(record.parent.commit, record.requested, record.actual.files, tree)
+    if recorded != record.grant.candidate_digest:
         raise DirectedError(
             "CANDIDATE_TREE_MISMATCH",
-            f"The candidate tree {tree} of {record.iteration_id} does not describe the recorded "
-            f"difference against {record.parent.commit}; they differ at: {', '.join(differing)}",
+            f"The candidate tree {tree} of {record.iteration_id} does not match the candidate "
+            f"{record.grant.candidate_digest} its grant authorized against {record.parent.commit}",
         )
 
 

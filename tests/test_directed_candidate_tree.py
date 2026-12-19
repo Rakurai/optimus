@@ -268,9 +268,9 @@ def _rewrite_record(root: Path, iteration: str, **changes: object) -> None:
 
 
 class TestACandidateThatCannotBeVerified:
-    @pytest.mark.parametrize("claimed", ["absent", "contradicts"])
+    @pytest.mark.parametrize("claimed", ["absent", "contradicts", "other_mode"])
     def test_is_refused_by_the_reader_and_the_command_instead_of_read_as_verified(
-        self, world: World, claimed: str
+        self, world: World, claimed: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         root = world.root
         review, grant = world.authorized(REQUEST)
@@ -279,7 +279,17 @@ class TestACandidateThatCannotBeVerified:
         assert reopen(root, iteration).candidate_tree == tree_after(
             root, world.project.base, {PIPELINE: _tinted(world, world.project.base)}
         )
-        tree = NOT_AN_OBJECT if claimed == "absent" else _tree_of(root, world.project.base)
+        if claimed == "absent":
+            tree = NOT_AN_OBJECT
+        elif claimed == "contradicts":
+            tree = _tree_of(root, world.project.base)
+        else:
+            monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "mode-index"))
+            git(root, "read-tree", reopen(root, iteration).candidate_tree)
+            tinted = git(root, "rev-parse", f":{PIPELINE}")
+            git(root, "update-index", "--cacheinfo", f"100755,{tinted},{PIPELINE}")
+            tree = git(root, "write-tree")
+            monkeypatch.delenv("GIT_INDEX_FILE")
         _rewrite_record(root, iteration, candidate_tree=tree)
         before = Repo.capture(root)
 
