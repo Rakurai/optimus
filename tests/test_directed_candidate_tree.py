@@ -17,6 +17,8 @@ unrelated tip stays checked out.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -301,3 +303,35 @@ class TestACandidateThatCannotBeVerified:
         assert shown["code"] == refused.value.code
         assert world.jobs() == 1
         assert before.undisturbed_by(Repo.capture(root))
+
+
+class TestAChangeThatCannotBeReviewedAsUtf8:
+    def test_removing_a_latin1_file_is_refused_before_anything_is_submitted(
+        self, world: World, selected: str
+    ) -> None:
+        latin1 = b"caf\xe9 one\n"
+        git(world.root, "read-tree", "--index-output=.git/latin1-index", selected)
+        env = {"GIT_INDEX_FILE": str(world.root / ".git" / "latin1-index")}
+        blob_id = subprocess.run(
+            ["git", "-C", str(world.root), "hash-object", "-w", "--stdin"],
+            input=latin1, capture_output=True, check=True,
+        ).stdout.decode().strip()  # fmt: skip
+        subprocess.run(
+            ["git", "-C", str(world.root), "update-index", "--cacheinfo", f"100644,{blob_id},{OLD}"],
+            env={**os.environ, **env}, check=True,
+        )  # fmt: skip
+        tree = subprocess.run(
+            ["git", "-C", str(world.root), "write-tree"],
+            env={**os.environ, **env}, capture_output=True, check=True,
+        ).stdout.decode().strip()  # fmt: skip
+        older = git(world.root, "commit-tree", tree, "-p", selected, "-m", "latin-1 old file")
+        before = Repo.capture(world.root)
+
+        refused = world.cli.review(FILE_REQUEST, base=older).refusal()
+
+        assert refused["code"] == "PATCH_NOT_UTF8"
+        assert "Traceback" not in refused["message"]
+        assert "caf" not in refused["message"]
+        assert world.jobs() == 0
+        assert git(world.root, "for-each-ref", PREFIX) == ""
+        assert before.undisturbed_by(Repo.capture(world.root))

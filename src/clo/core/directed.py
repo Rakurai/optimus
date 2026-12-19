@@ -114,6 +114,13 @@ def _describe(
     base: str, base_digests: dict[str, str], request: dict[str, object], directory: Path
 ) -> tuple[list[FileChange], str, str, str]:
     kinds, diff = git_ops.candidate_changes(base, cwd=directory)
+    try:
+        diff.encode()
+    except UnicodeEncodeError:
+        raise DirectedError(
+            "PATCH_NOT_UTF8",
+            "The change touches text that is not valid UTF-8, so it cannot be reviewed; nothing was submitted",
+        ) from None
     changes = [
         FileChange(
             path=path,
