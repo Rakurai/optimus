@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated
 
@@ -23,6 +24,7 @@ from clo.core.directed_retry import retry
 from clo.core.git_ops import GitError
 from clo.core.plugin_context import PluginError
 from clo.models.directed import Attempt, DirectedReview, Iteration
+from clo.models.domain import OutputSlot
 
 direct_app = typer.Typer(
     name="direct", no_args_is_help=True, help="Review one exact change, then run it once."
@@ -74,14 +76,27 @@ def _reported_differently(doc: Iteration, attempt: Attempt) -> bool:
     )
 
 
+def _render_slot(slot: OutputSlot, file_status: Mapping[str, str]) -> str:
+    if slot.file is not None:
+        lost = file_status.get(slot.file, "verified") != "verified"
+        return f"  {slot.slot}: {slot.file}" + (" (file lost or changed locally since)" if lost else "")
+    if slot.failure is not None:
+        reason = " ".join(slot.failure.split())
+        return f"  {slot.slot}: (no file) failed at execution: {reason}"
+    return f"  {slot.slot}: (no file)"
+
+
 def render_iteration(doc: Iteration) -> str:
     attempt = doc.attempts[-1]
     banner = {
         "succeeded": "SUCCEEDED",
         "failed": "FAILED: the platform reported a failure; any partial output is kept",
+        "partial": "PARTIAL: the platform settled the batch with failed members; "
+        "not scored, not a success",
         "uncertain": "UNCERTAIN: the submission may have been accepted; it will not be resubmitted",
         "not_submitted": "NOT SUBMITTED: nothing reached the platform",
     }[doc.outcome]
+    file_status = {f.path: f.status for f in attempt.files}
     lines = [
         f"Outcome: {banner}",
         f"Operation: {doc.operation_id}",
@@ -119,7 +134,7 @@ def render_iteration(doc: Iteration) -> str:
         "Realized seeds:",
         *(f"  replica {s.replica} {s.location}: {s.value}" for s in attempt.seeds),
         "Output slots:",
-        *(f"  {o.slot}: {o.file or '(no file)'}" for o in attempt.outputs),
+        *(_render_slot(o, file_status) for o in attempt.outputs),
         "Files:",
         *(f"  {f.path} sha256 {f.sha256 or '-'} {f.status}" for f in attempt.files),
     ]

@@ -23,8 +23,10 @@ class DomainDocument(BaseModel):
     model_config = ConfigDict(frozen=True)
 
 
-Outcome = Literal["succeeded", "failed", "uncertain", "not_submitted"]
-"""How an attempt ended. ``uncertain`` means the submission may have been accepted."""
+Outcome = Literal["succeeded", "partial", "failed", "uncertain", "not_submitted"]
+"""How an attempt ended. ``uncertain`` means the submission may have been accepted. ``partial`` is
+a settled batch in which at least one expected output exists and every missing one carries the
+platform's own terminal failure. It is neither a success nor a known failure to retry."""
 
 
 class PreparationContext(DomainDocument):
@@ -98,23 +100,30 @@ class RealizedSeed(DomainDocument):
 
 
 class OutputSlot(DomainDocument):
-    """One expected output. ``file`` is project-relative, and ``None`` is a gap."""
+    """One expected output. ``file`` is project-relative, and ``None`` is a gap.
+
+    ``failure`` is the platform's own explanation that the output will never exist. A gap without
+    one is unexplained, and a slot that has both a file and a failure contradicts itself.
+    """
 
     slot: str
     replica: int
     file: str | None
+    failure: str | None = None
 
 
 class ExecutionFacts(DomainDocument):
     """What a platform reports about one execution. ``files`` are project-relative paths.
 
     ``uncertain`` is the platform saying a job it accepted has no known completion, whatever its
-    receipts show. ``standalone_root`` is the absolute leaf a platform chose for a standalone
+    receipts show. ``partial`` is the platform explicitly reporting a settled batch with failed
+    members: a rejected receipt then carries no job reference, and every output slot without a file
+    has a ``failure``. The caller believes it only where those hold. ``standalone_root`` is the absolute leaf a platform chose for a standalone
     execution, which has no engine-assigned one. When it is given, every reported file path, an
     output slot's included, is relative to it instead of the project. A directed run or a search
     assigns its own location and refuses a report that names another."""
 
-    outcome: Literal["succeeded", "failed", "uncertain"]
+    outcome: Literal["succeeded", "partial", "failed", "uncertain"]
     settings: dict[str, object]
     seed: SeedPolicy
     submissions: list[Submission]

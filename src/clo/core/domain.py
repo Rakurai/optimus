@@ -29,6 +29,7 @@ from clo.models.domain import (
     FileEvidence,
     InputIdentity,
     Outcome,
+    OutputSlot,
     PreparationContext,
     Submission,
     Work,
@@ -215,33 +216,85 @@ def _valid_reference(reference: str | None) -> bool:
     )
 
 
-def _unreliable_receipts(receipts: list[Submission], limits: Work) -> str | None:
+def _unreliable_receipts(receipts: list[Submission], limits: Work, partial: bool) -> str | None:
     """Why the receipts cannot be believed, or ``None``. Any problem means a job may exist that
-    nothing identifies, so the outcome is ``uncertain`` whatever the platform claims."""
+    nothing identifies, so the outcome is ``uncertain`` whatever the platform claims.
+
+    Only an explicit ``partial`` report may mix accepted and rejected receipts. A rejection is then
+    a known refusal that has no job reference, and it counts against the authorized submissions
+    beside each distinct accepted job."""
     replicas = [r.replica for r in receipts]
     states = {r.state for r in receipts}
     accepted = [r for r in receipts if r.state == "accepted"]
-    jobs = {r.reference for r in accepted}
-    if "unknown" in states:
-        return "The platform did not acknowledge a submission"
-    if {"accepted", "rejected"} <= states:
-        return "The platform acknowledged some submissions and rejected others"
-    if len(jobs) > limits.submissions or any(not 0 <= n < limits.replicas for n in replicas):
-        return f"The platform reported submissions beyond the {limits.submissions} authorized"
-    if len(set(replicas)) != len(replicas):
-        return "The platform reported two receipts for one replica"
-    if not all(_valid_reference(r.reference) for r in accepted):
-        return "The platform acknowledged a submission without a valid job identity"
-    return None
+    rejected = [r for r in receipts if r.state == "rejected"]
+    submitted = len({r.reference for r in accepted}) + (len(rejected) if partial else 0)
+    problems = [
+        ("unknown" in states, "The platform did not acknowledge a submission"),
+        (
+            {"accepted", "rejected"} <= states and not partial,
+            "The platform acknowledged some submissions and rejected others",
+        ),
+        (
+            partial and any(r.reference is not None for r in rejected),
+            "The platform reported a job reference for a rejected submission",
+        ),
+        (
+            submitted > limits.submissions or any(not 0 <= n < limits.replicas for n in replicas),
+            f"The platform reported submissions beyond the {limits.submissions} authorized",
+        ),
+        (len(set(replicas)) != len(replicas), "The platform reported two receipts for one replica"),
+        (
+            not all(_valid_reference(r.reference) for r in accepted),
+            "The platform acknowledged a submission without a valid job identity",
+        ),
+    ]
+    return next((message for found, message in problems if found), None)
 
 
-def _missing_receipts(receipts: list[Submission], limits: Work) -> str | None:
+def _missing_receipts(receipts: list[Submission], limits: Work, claim: str) -> str | None:
     missing = sorted(set(range(limits.replicas)) - {r.replica for r in receipts})
     if missing:
-        return "The platform reported success without a receipt for replica(s) " + ", ".join(
+        return f"The platform reported {claim} without a receipt for replica(s) " + ", ".join(
             map(str, missing)
         )
     return None
+
+
+def _job_without_output(facts: ExecutionFacts, limits: Work, claim: str) -> str | None:
+    """A settled output batch needs terminal evidence from each distinct accepted job: a slot,
+    with a file or a failure, on a replica that job covers. An acknowledgement alone does not
+    settle the job, so the outcome stays uncertain. Planned work with no output slots has none
+    to report, so only it is exempt."""
+    if limits.outputs == 0:
+        return None
+    reported = {o.replica for o in facts.outputs}
+    silent = sorted(
+        {r.reference for r in facts.submissions if r.state == "accepted" and r.reference}
+        - {
+            r.reference
+            for r in facts.submissions
+            if r.state == "accepted" and r.replica in reported
+        }
+    )
+    if silent:
+        return f"The platform reported {claim} without an output slot for job(s) " + ", ".join(
+            silent
+        )
+    return None
+
+
+def _output_after_rejection(facts: ExecutionFacts) -> str | None:
+    """A file for a replica whose submission was rejected means work happened that no receipt
+    identifies, so a partial report that carries one cannot be believed."""
+    refused = {r.replica for r in facts.submissions if r.state == "rejected"}
+    if any(o.file is not None for o in facts.outputs if o.replica in refused):
+        return "The platform reported output for a replica whose submission it rejected"
+    return None
+
+
+def _failure(slot: OutputSlot) -> str | None:
+    """The platform's explanation for a missing output. A blank one explains nothing."""
+    return (slot.failure or "").strip() or None
 
 
 def typed_json(document: object) -> str:
@@ -249,28 +302,43 @@ def typed_json(document: object) -> str:
     return json.dumps(document, sort_keys=True)
 
 
-def _unrealized_seeds(facts: ExecutionFacts, context: DomainContext) -> str | None:
-    """Why the realized seeds are not the policy's, or ``None``. Each replica must report each
-    declared location once: a literal exactly, a draw as any integer."""
+def _unrealized_seeds(facts: ExecutionFacts, context: DomainContext, claim: str) -> str | None:
+    """Why the realized seeds are not the policy's, or ``None``. Each replica, a rejected one
+    included, must report each declared location once: a literal exactly, a draw as any integer."""
     expected = {(r, location) for r in range(context.limits.replicas) for location in context.seed}
     reported = Counter((s.replica, s.location) for s in facts.seeds)
     if reported.keys() != expected or any(n > 1 for n in reported.values()):
-        return "The platform reported success without one realized seed per replica and location"
+        return f"The platform reported {claim} without one realized seed per replica and location"
     for seed in facts.seeds:
         if context.seed[seed.location] not in ("draw", seed.value):
-            return f"The platform reported success with another value for fixed seed {seed.location}"
+            return f"The platform reported {claim} with another value for fixed seed {seed.location}"
     return None
 
 
-def _contradiction(
-    facts: ExecutionFacts, context: DomainContext, files: list[FileEvidence]
-) -> str | None:
+def _unsettled_batch(facts: ExecutionFacts, present: set[str]) -> str | None:
+    """Why a ``partial`` claim is not one, or ``None``. A partial batch has at least one verified
+    output file, and every other slot, a refused replica's included, has a terminal failure."""
+    gaps = [o.slot for o in facts.outputs if o.file not in present and _failure(o) is None]
+    if gaps:
+        return "The platform left these output slots with no file and no failure: " + ", ".join(gaps)
+    if not any(o.file in present for o in facts.outputs):
+        return "The platform reported a partial batch with no output file to compare"
+    failed = {o.replica for o in facts.outputs if _failure(o) is not None}
+    if not failed:
+        return "The platform reported a partial batch in which no output failed"
+    refused = {r.replica for r in facts.submissions if r.state == "rejected"}
+    if refused - failed:
+        return "The platform rejected a replica without reporting a failed output for it"
+    return None
+
+
+def _unfaithful_report(facts: ExecutionFacts, context: DomainContext, claim: str) -> str | None:
+    """Why a report of ``claim`` departs from what was reviewed and authorized, or ``None``: the
+    settings, the realized seeds and the shape of the output slots."""
     if typed_json(facts.settings) != typed_json(context.settings) or facts.seed != context.seed:
-        return "The platform reported success with settings other than the reviewed ones"
-    if unrealized := _unrealized_seeds(facts, context):
+        return f"The platform reported {claim} with settings other than the reviewed ones"
+    if unrealized := _unrealized_seeds(facts, context, claim):
         return unrealized
-    if any(r.state == "rejected" for r in facts.submissions):
-        return "The platform reported success although it rejected a submission"
     slots = [(o.replica, o.slot) for o in facts.outputs]
     if (
         len(slots) != context.limits.outputs
@@ -278,11 +346,28 @@ def _contradiction(
         or any(not 0 <= replica < context.limits.replicas for replica, _ in slots)
     ):
         return (
-            f"The platform reported success with {len(slots)} output slot(s) "
+            f"The platform reported {claim} with {len(slots)} output slot(s) "
             f"where {context.limits.outputs} distinct ones on the {context.limits.replicas} "
             "authorized replica(s) were authorized"
         )
+    return None
+
+
+def _contradiction(
+    facts: ExecutionFacts, context: DomainContext, files: list[FileEvidence]
+) -> str | None:
+    partial = facts.outcome == "partial"
+    claim = "a partial batch" if partial else "success"
+    if not partial and any(r.state == "rejected" for r in facts.submissions):
+        return "The platform reported success although it rejected a submission"
+    if unfaithful := _unfaithful_report(facts, context, claim):
+        return unfaithful
+    for slot in facts.outputs:
+        if slot.file is not None and _failure(slot) is not None:
+            return f"The platform reported output slot {slot.slot} with both a file and a failure"
     present = {f.path for f in files if f.status == "verified"}
+    if partial:
+        return _unsettled_batch(facts, present)
     gaps = [o.slot for o in facts.outputs if o.file not in present]
     if gaps:
         return "The platform reported success but these output slots have no file: " + ", ".join(gaps)
@@ -299,24 +384,48 @@ def _settle(
 ) -> tuple[Outcome, str | None]:
     """An unreliable receipt set, or the platform's own uncertainty, is ``uncertain``: a retry
     could duplicate work. A failure the platform reports with a clear receipt set, or none because
-    it never submitted, is ``failed``, and so is a success claim a clear receipt set contradicts."""
+    it never submitted, is ``failed``, and so is a success or partial claim a clear receipt set
+    contradicts. A ``partial`` claim settles as such only when it passes every check a success
+    does and also names a failure for each missing output beside at least one verified file."""
     if facts is None:
         return "uncertain", f"The platform did not report a result ({reason}). {UNANSWERED}"
-    problem = _unreliable_receipts(facts.submissions, context.limits)
-    if facts.outcome == "uncertain":
-        problem = problem or "The platform could not establish how a submitted job ended"
-    elif facts.outcome == "succeeded":
-        problem = problem or _missing_receipts(facts.submissions, context.limits)
-    if problem:
+    if problem := _receipt_problem(facts, context.limits):
         return "uncertain", f"{problem}. {UNANSWERED}"
-    if relocated:
-        return "failed", "The platform named its own output location where Optimus assigned one"
-    if outside:
-        return "failed", f"The platform reported {outside} file(s) outside its output location"
+    if misplaced := _misplaced(outside, relocated):
+        return "failed", misplaced
     if facts.outcome == "failed":
         return "failed", None
-    contradiction = _contradiction(facts, context, files)
-    return ("failed", contradiction) if contradiction else ("succeeded", None)
+    if contradiction := _contradiction(facts, context, files):
+        return "failed", contradiction
+    return ("partial", None) if facts.outcome == "partial" else ("succeeded", None)
+
+
+def _receipt_problem(facts: ExecutionFacts, limits: Work) -> str | None:
+    """Why the receipts and the platform's own claim leave the submissions unestablished."""
+    problem = _unreliable_receipts(facts.submissions, limits, facts.outcome == "partial")
+    if problem:
+        return problem
+    if facts.outcome == "uncertain":
+        return "The platform could not establish how a submitted job ended"
+    if facts.outcome == "succeeded":
+        return _missing_receipts(facts.submissions, limits, "success") or _job_without_output(
+            facts, limits, "success"
+        )
+    if facts.outcome == "partial":
+        return (
+            _missing_receipts(facts.submissions, limits, "a partial batch")
+            or _output_after_rejection(facts)
+            or _job_without_output(facts, limits, "a partial batch")
+        )
+    return None
+
+
+def _misplaced(outside: int, relocated: bool) -> str | None:
+    if relocated:
+        return "The platform named its own output location where Optimus assigned one"
+    if outside:
+        return f"The platform reported {outside} file(s) outside its output location"
+    return None
 
 
 def execute(

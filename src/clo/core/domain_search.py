@@ -159,7 +159,8 @@ def _keep(config: ExecutionConfig, context: DomainContext, executed: domain.Exec
 @dataclass(frozen=True)
 class Ran:
     """An execution whose outcome is known. ``failed`` is a failure the platform reported or a
-    success claim its receipts contradict; ``detail`` says which."""
+    success claim its receipts contradict; ``detail`` says which. A settled partial batch is not
+    ``failed``: the caller asks the platform whether its output is comparable."""
 
     output: RunnerOutput
     failed: bool
@@ -183,6 +184,6 @@ def run(
     """
     executed = domain.execute(project, config.output_dir, platform, directory, manifest, config, context)
     _keep(config, context, executed)
-    if executed.output is None or executed.outcome not in ("succeeded", "failed"):
+    if executed.output is None or executed.outcome not in ("succeeded", "partial", "failed"):
         raise PlatformFailure(executed.detail or domain.UNANSWERED)
     return Ran(output=executed.output, failed=executed.outcome == "failed", detail=executed.detail)
