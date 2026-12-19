@@ -8,7 +8,7 @@ Prefer one deep module to several shallow ones. Apply the deletion test: if remo
 
 Introduce a seam where behavior varies today or a boundary carries a guarantee. The existing seam is `PlatformAdapter`. A seam with one implementation and no foreseeable second one is premature. Commands in `cli/` stay thin: parse, delegate to `core/` or an adapter, print the declared output. They hold no business logic.
 
-Declare dependencies in constructors or function parameters and wire them at the composition boundary (`run_loop`, `registry.load_adapter`). Do not instantiate adapters inside business logic, swap module globals, or select behavior through dynamic imports. Resolve adapters through `registry.load_adapter`, never by constructing `CLISubprocessAdapter` directly.
+Declare dependencies in constructors or function parameters and wire them at the composition boundary (the `cli/` commands and `registry.load_adapter`). Do not instantiate adapters inside business logic, swap module globals, or select behavior through dynamic imports. Resolve adapters through `registry.load_adapter`, never by constructing `CLISubprocessAdapter` directly.
 
 Package layering is enforced by `tests/test_layer_boundaries.py`. A layer violation is fixed by moving the code, never by relaxing the test.
 
@@ -30,17 +30,17 @@ Distinguish failure, absence and cancellation in the owning module's vocabulary.
 
 There is no generic fallback. The product defines exactly three degradations: a malformed reply or exhausted retry abandons the iteration, an infrastructure failure halts the run, and an interrupt exits without recording. Do not add another. A new recovery behavior needs an approved decision first.
 
-Failure classification happens at the conversation boundary. The SDK's own retries handle transient API errors; what remains is a halt (`ConversationHalt`) or a malformed reply that abandons the iteration.
+Failure classification happens at the conversation boundary. The SDK's own retries handle transient API errors; what remains is a halt or a malformed reply that abandons the iteration.
 
 Validate configuration at the entry point that consumes it (manifest and policy load, adapter resolution) and name the missing or malformed setting. Keep operational defaults in `Policy` or the manifest, where maintainers change them.
 
-CLI output is bare typed JSON on stdout for exit 0 and a `CLIError` JSON object on stderr for a non-zero exit, with exit code 2 reserved for halts. Build error output through the shared `CLIError` path. Do not construct error shapes at the call site.
+Build CLI error output through the shared `CLIError` path (`output_error`). Do not construct error shapes at the call site.
 
 ## Model integration
 
-Prompts are product artifacts. Keep system prompts in `src/clo/prompts/*.md`, loaded through `importlib.resources`. Render dynamic content from typed inputs with `str.format_map()` on the `*_user.md` templates. Derive requested output fields from the Pydantic model that validates the response.
+Prompts are product artifacts. Keep system prompts in `src/clo/prompts/*.md`, loaded through `importlib.resources`. Render dynamic content from typed inputs with `str.format_map()` on the turn templates. Derive the requested output schema from the Pydantic model that validates the response.
 
-Contain Claude Agent SDK types in `core/conversation.py` and its helpers.
+Contain Claude Agent SDK types in `core/conversation.py`.
 
 ## Async work and resources
 
@@ -48,7 +48,7 @@ Every task has an owner that observes completion, failure and cancellation. Prop
 
 ## Logging and output
 
-`print` is banned in `src/` by ruff (`T20`); stdout and stderr carry the CLI contract, so a stray print corrupts it. No application logger is configured today. Add one only through an explicit decision, and then log an operation's start, failure and completion once, at the seam that owns it. Keep prompts, model answers and plugin content out of operational logs. Durable experiment content lives in commit envelopes by design.
+`print` is banned in `src/` by ruff (`T20`); stdout and stderr carry the CLI contract, so a stray print corrupts it. The application configures no logger. Add logging only through an explicit decision, and then log an operation's start, failure and completion once, at the seam that owns it. Keep prompts, model answers and plugin content out of operational logs. Durable experiment content lives in commit envelopes by design.
 
 ## Comments and layout
 

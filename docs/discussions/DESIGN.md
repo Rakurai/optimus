@@ -1,7 +1,6 @@
 # Meta-Layer Design
 
 **Status:** working design notes to guide further planning. Not a specification. Captures the discussion, the research it is grounded in, and the open questions.
-**Companion docs:** `VISION.md` (the north star), `OPTIMUS_V1_LOCK_AUDIT.md` + `OPTIMUS_V1_ADDENDUM.md` (the executor contract this builds on).
 
 ---
 
@@ -11,18 +10,18 @@ Three tiers over the executor, plus a cross-cutting provenance model.
 
 | Module | Responsibility | Interface (consumes → produces) | Tier | Status |
 |---|---|---|---|---|
-| **Executor (Optimus)** | Pursue one direction to a self-judged terminal | dispatch spec → committed experiments + `IterationCommitted` events + typed `RunResult` | 0 | built (v1) |
-| **Adapter** | Domain: intervention vocab, observables, run/eval, seed+variance discipline, domain confidence priors | `PlatformAdapter` protocol (extensible via optional hooks + base defaults) | 0↔1 | comfy designed, default built |
+| **Executor (Optimus)** | Pursue one direction to a self-judged terminal | branch and instruction or policy → committed tries + typed `RunResult` | 0 | built |
+| **Adapter** | Domain: intervention vocab, observables, run/eval, seed+variance discipline, domain confidence priors | `PlatformAdapter` protocol (extensible via optional hooks + base defaults) | 0↔1 | built |
 | **World model (KG)** | Beliefs: immutable evidence + mutable derived knowledge, each with provenance + confidence | query(research context, theory confidence, gaps) ↔ update(evidence, recompute derived) | 1 | sketch (ontology deferred, case-driven) |
-| **KG updater** | In-loop trusted ingest + derivative recompute | `IterationCommitted` → KG mutation (idempotent on commit_ref) | 1→0 | seam reserved (audit F1); impl unknown |
+| **KG updater** | In-loop trusted ingest + derivative recompute | `IterationCommitted` → KG mutation (idempotent on commit_ref) | 1→0 | proposed; not built |
 | **Confidence fn** | evidence → theory confidence ∈ [0,1] | `theory_confidence(theory, evidence) → float` | 1 | interface agreed; v1 heuristic, learned later |
 | **Seeding / prior admission** | Admit docs / user priors / migrated KG with provenance + initial confidence + transfer discount | `admit(source, claims, provenance) → belief nodes` | 1 (front door) | sketch |
-| **Dispatch / objective spec** | metric(s) + mode weight + confidence threshold + research direction + intent + seed-trust + parent_ref | meta → executor/planner | 2→0/1 | partial (research_direction, parent_ref, intent reserved) |
-| **Decision-value planner** | Score next experiment: `w·EIG + (1−w)·Δobjective − cost` | KG + objective → next plan | 2 (v1: Optimus planner LLM, implicit) | v1 implicit; explicit deferred |
+| **Dispatch / objective spec** | metric(s) + mode weight + confidence threshold + research direction + intent + seed-trust + parent_ref | meta → executor/planner | 2→0/1 | proposed; not built |
+| **Decision-value planner** | Score next experiment: `w·EIG + (1−w)·Δobjective − cost` | KG + objective → next plan | 2 (today: the experimenter conversation, implicit) | implicit today; explicit deferred |
 | **Verification step** | Convert a sharp belief into a committed decision via a falsification-capable test | `verify(claim) → verdict + commit/reject` | 2 (executed via verify intent) | likely collapses (§4) |
 | **Portfolio allocator** | Allocate risk/effort across branches & intents; fork/switch/stop; set thresholds + seed-trust; prune | dispatches runs; reads cross-branch KG | 2 (top) | deferrable |
 
-**The four tier-boundary contracts that carry the system:** the dispatch spec (Tier 2→0/1), the `IterationCommitted` event (0→1, the KG updater's contract surface — *not* the commit format), the KG query (1→2 planner), and `theory_confidence` (the swappable heuristic→learned seam inside Tier 1).
+**The four tier-boundary contracts proposed to carry the system (none is built):** the dispatch spec (Tier 2→0/1), the `IterationCommitted` event (0→1, the KG updater's contract surface — *not* the commit format), the KG query (1→2 planner), and `theory_confidence` (the swappable heuristic→learned seam inside Tier 1).
 
 ---
 
@@ -37,7 +36,7 @@ value = w · E[information gain]  +  (1 − w) · E[Δ objective]  −  cost
 - **`w` (mode weight)** is set by the dispatched objective: *artifact-primary* (pragmatic leads, understanding instrumental) vs. *knowledge-primary* (epistemic leads). Open question whether knowledge-primary is a real terminal objective or only a degenerate weighting (§5).
 - **Intents map onto the valuation** by where uncertainty lives: discover maximizes information about *structure*; tune maximizes objective within fixed structure; verify spends information budget to resolve one high-leverage structural claim.
 - **The science→engineering transition is emergent**: as structural uncertainty collapses, `E[information gain]` for structural probes drops and the objective term dominates.
-- In v1 this valuation is **implicit in the planner LLM**. The explicit form is a meta-layer concern; the LLM is an adequate stand-in until branches accumulate enough that principled allocation pays off.
+- Today this valuation is **implicit in the experimenter conversation**. The explicit form is a meta-layer concern; the conversation is an adequate stand-in until branches accumulate enough that principled allocation pays off.
 
 ---
 
@@ -92,7 +91,7 @@ Resolving these likely dissolves the "verification gate" into an annotation on t
 | Migrated-knowledge **transfer discount** (structural-similarity scoring) | high | cross-problem seeding only | deferrable — single-problem first; grounded in transportability |
 | **KG ontology** / evidence-confidence-theory data model | high, but **method is set** | pervasive | build the casebook (§7), let cases drive schema |
 | **Adapter-vs-meta epistemic split** | medium | *who builds what* (coordination, not just technical) | decide early |
-| Explicit decision-value valuation (EIG over causal theories) | high | planner quality | deferred — v1 LLM stands in |
+| Explicit decision-value valuation (EIG over causal theories) | high | planner quality | deferred — the conversation stands in |
 | Portfolio allocation policy | high | multi-branch only | deferred — human/trivial policy early |
 | Knowledge-primary as a terminal objective vs. degenerate weighting | medium | whether the allocator represents knowledge as a terminal good | decide when defining the allocator |
 | Multi-user / cross-instance **KG merge** | high | a problem we don't have yet | explicitly out of scope; provenance tagging keeps it tractable later |

@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by ADR-0013. There are no executors; tests substitute at the SDK boundary with a loopback stub gateway or a fake client (`docs/architecture.md`, Layer Boundaries).
+Superseded by ADR-0013. There are no executors; tests substitute at the SDK boundary with a loopback stub gateway or a fake client.
 
 ## Context
 

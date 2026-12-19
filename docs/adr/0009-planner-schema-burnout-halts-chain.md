@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by ADR-0013. There is no planner Role; the exits table classifies each ending as a halt or an abandon (`docs/architecture.md`, Bounds and Exits).
+Superseded by ADR-0013. There is no planner Role; each ending is classified as a halt or an abandon.
 
 ## Context
 

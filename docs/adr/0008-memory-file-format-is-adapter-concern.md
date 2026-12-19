@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by ADR-0013. There is no planner and no memory: the conversation learns of prior experiments only from the released projection in its opening turn, and the framework keeps no cross-iteration side-channel (`docs/architecture.md`, The Iteration and Non-Goals).
+Superseded by ADR-0013. There is no planner and no memory: the conversation learns of prior experiments only from the released projection in its opening turn, and the framework keeps no cross-iteration side-channel.
 
 ## Context
 

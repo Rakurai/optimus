@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by ADR-0013. There is no Role runner; the endpoint seam decides where each conversation's model calls go (`docs/architecture.md`, Seams).
+Superseded by ADR-0013. There is no Role runner; the endpoint seam decides where each conversation's model calls go.
 
 ## Context
 
