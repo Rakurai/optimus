@@ -52,6 +52,7 @@ AdapterLoader = Callable[[Manifest], PlatformAdapter]
 _OPERATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _ITERATION_ID = re.compile(r"iter-[0-9a-f]{16}")
 _RECORD = "iteration.json"
+_CANDIDATE_DIR = "candidate"
 _BLOCKERS = pydantic.TypeAdapter(list[Blocker])
 
 
@@ -364,17 +365,50 @@ def reopen(project: Path, iteration_id: str) -> Iteration:
     """The retained iteration with each retained file checked against its recorded digest.
 
     Reopening is read-only: it starts no work, writes nothing and keeps every other fact as
-    recorded, so missing or changed media change only their own status.
+    recorded, so missing or changed media change only their own status. A recorded candidate tree
+    must exist and describe the recorded difference against the true parent, or the record is
+    refused.
     """
     record = load_iteration(project, iteration_id)
     if record is None:
         raise DirectedError("ITERATION_NOT_FOUND", f"No retained iteration '{iteration_id}'")
+    _verify_candidate_tree(project, record)
     return _rechecked(project, record)
 
 
+def _verify_candidate_tree(project: Path, record: Iteration) -> None:
+    tree = record.candidate_tree
+    if tree is None:
+        return
+    unavailable = DirectedError(
+        "CANDIDATE_TREE_UNAVAILABLE",
+        f"The candidate tree {tree} of {record.iteration_id} or its parent "
+        f"{record.parent.commit} is not in this repository; fetch the iteration's history",
+    )
+    if not git_ops.is_tree(tree, cwd=project):
+        raise unavailable
+    try:
+        actual = git_ops.tree_changes(record.parent.commit, tree, cwd=project)
+    except git_ops.GitError:
+        raise unavailable from None
+    recorded = {f.path: (f.change, f.after_sha256) for f in record.actual.files}
+    if actual != recorded:
+        differing = sorted(p for p in {*actual, *recorded} if actual.get(p) != recorded.get(p))
+        raise DirectedError(
+            "CANDIDATE_TREE_MISMATCH",
+            f"The candidate tree {tree} of {record.iteration_id} does not describe the recorded "
+            f"difference against {record.parent.commit}; they differ at: {', '.join(differing)}",
+        )
+
+
 def _retain(project: Path, record: Iteration, tip: str | None) -> str:
-    """Commit ``record`` on its branch, which must still be at ``tip`` (absent when ``None``)."""
+    """Commit ``record`` on its branch, which must still be at ``tip`` (absent when ``None``).
+
+    The first commit also holds the candidate tree under ``candidate/``, which keeps it reachable
+    from the branch for every later commit and every clone.
+    """
     attempt = record.attempts[-1]
+    kept = {_CANDIDATE_DIR: record.candidate_tree} if tip is None and record.candidate_tree else None
     message = "\n".join(
         [
             f"clo-directed: {record.iteration_id} {record.outcome}",
@@ -393,6 +427,7 @@ def _retain(project: Path, record: Iteration, tip: str | None) -> str:
         message=message,
         tip=tip,
         cwd=project,
+        trees=kept,
     )
 
 
@@ -635,6 +670,9 @@ def begin(
         except SecretsError as exc:
             raise DirectedError("SECRETS_MISSING", str(exc)) from exc
         claim = claim_of(now)
+        if tip is None:
+            tree = git_ops.candidate_tree(cwd=prep.candidate.directory)
+            claim = claim.model_copy(update={"candidate_tree": tree})
         try:
             claimed_tip = _retain(project, claim, tip)
         except git_ops.RecordConflictError as exc:

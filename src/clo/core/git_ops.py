@@ -38,6 +38,7 @@ __all__ = [
     "RecordConflictError",
     "branch_exists",
     "candidate_changes",
+    "candidate_tree",
     "cleanup_orphaned_worktrees",
     "commit_abandoned",
     "commit_baseline",
@@ -56,6 +57,7 @@ __all__ = [
     "get_head_sha",
     "get_raw_experiment_commits",
     "install_surface",
+    "is_tree",
     "list_branches",
     "list_remote_tracking_branches",
     "read_record",
@@ -64,6 +66,7 @@ __all__ = [
     "resolve_commit",
     "snapshot_surface",
     "starting_tree_commit",
+    "tree_changes",
     "worktree_context",
 ]
 
@@ -374,6 +377,73 @@ def candidate_changes(
     return changes, patch
 
 
+def candidate_tree(*, cwd: Path) -> str:
+    """Write the working tree at ``cwd`` as a Git tree object and return its id.
+
+    The tree is the checked-out commit's tree with the working changes applied, untracked files
+    included and ignored files left out, so it holds exactly what ``candidate_changes`` describes.
+    A temporary index is used: the checkout's index, HEAD and refs are untouched. The tree is
+    unreachable until a record keeps it.
+    """
+    repo = _repo(cwd)
+    try:
+        with (
+            tempfile.TemporaryDirectory(prefix="clo-index-") as tmp,
+            repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
+        ):
+            repo.git.read_tree("HEAD")
+            repo.git.add("-A", "--", ".")
+            return str(repo.git.write_tree()).strip()
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+
+
+def is_tree(tree: str, *, cwd: Path) -> bool:
+    """Whether ``tree`` names a tree object present in this repository."""
+    repo = _repo(cwd)
+    try:
+        return str(repo.git.cat_file("-t", tree)).strip() == "tree"
+    except git.GitCommandError:
+        return False
+
+
+def tree_changes(
+    parent: str, tree: str, *, cwd: Path
+) -> dict[str, tuple[Literal["added", "modified", "deleted"], str | None]]:
+    """What ``tree`` changes against the tree of commit ``parent``, keyed by path.
+
+    Each value is the kind of change and the SHA-256 of the resulting bytes (``None`` for a
+    deletion), measured as :func:`committed_file_digests` measures them. Renames are reported as a
+    deletion and an addition.
+    """
+    repo = _repo(cwd)
+    try:
+        listing = str(
+            repo.git.diff_tree(
+                "-r", "--no-renames", "--name-status", "-z", parent, tree, strip_newline_in_stdout=False
+            )
+        )
+        tokens = [t for t in listing.split("\0") if t]
+        changes: dict[str, tuple[Literal["added", "modified", "deleted"], str | None]] = {}
+        for code, path in zip(tokens[::2], tokens[1::2], strict=True):
+            kind: Literal["added", "modified", "deleted"] = (
+                "added" if code[0] == "A" else "deleted" if code[0] == "D" else "modified"
+            )
+            after = (
+                None
+                if kind == "deleted"
+                else hashlib.sha256(
+                    repo.git.cat_file(
+                        "blob", f"{tree}:{path}", stdout_as_string=False, strip_newline_in_stdout=False
+                    )
+                ).hexdigest()
+            )
+            changes[path] = (kind, after)
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    return changes
+
+
 def committed_file_digests(rev: str, *, cwd: Path) -> dict[str, str]:
     """Return the SHA-256 of every file's bytes at commit ``rev``, keyed by path.
 
@@ -488,9 +558,18 @@ class RecordConflictError(GitError):
 
 
 def commit_record(
-    *, branch: str, files: Mapping[str, bytes], message: str, tip: str | None, cwd: Path
+    *,
+    branch: str,
+    files: Mapping[str, bytes],
+    message: str,
+    tip: str | None,
+    cwd: Path,
+    trees: Mapping[str, str] | None = None,
 ) -> str:
     """Make ``files`` the whole tree of a new commit on ``branch`` and return its sha.
+
+    Each ``trees`` entry places an existing tree object under that directory name, which keeps the
+    tree reachable from the commit and so through any clone of the branch.
 
     ``tip`` is the commit the branch must still be at, or ``None`` when it must not exist yet;
     otherwise :class:`RecordConflictError` is raised and nothing changes. The commit parents ``tip``.
@@ -503,6 +582,8 @@ def commit_record(
             repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
         ):
             repo.git.read_tree("--empty")
+            for directory, kept in sorted((trees or {}).items()):
+                repo.git.read_tree(f"--prefix={directory}/", kept)
             for number, (name, data) in enumerate(sorted(files.items())):
                 staged = Path(tmp) / f"file-{number}"
                 staged.write_bytes(data)
