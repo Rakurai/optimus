@@ -27,10 +27,9 @@ from tests.fixtures.measuring_adapter import (
     RUN_RAISES,
 )
 from tests.git_helpers import add_and_commit
-from tests.git_record_support import BASELINE_SCORE, experiment_branch, steps
+from tests.git_record_support import experiment_branch, steps
 from tests.platform_support import DECLARED_SECRET, DECLARED_VALUE, seed_recording_plugin
-from tests.run_start_support import run_branches, stderr_error
-from tests.scripted_run import optimize_cli, scripted_run
+from tests.scripted_run import optimize_cli, scripted_run, stderr_error
 
 ADAPTER = "tests.fixtures.measuring_adapter:MeasuringAdapter"
 
@@ -96,8 +95,8 @@ class TestAMetricIsOnlyUsableAsAFiniteNumber:
             EvaluationResult.model_validate({**payload, **extra})
 
 
-def _run(tmp_path: Path, script: dict[str, list[object]], baseline_steps: int | None = None):  # type: ignore[no-untyped-def]
-    plugin, _ = seed_recording_plugin(tmp_path, max_abandoned=2, baseline_steps=baseline_steps)
+def _run(tmp_path: Path, script: dict[str, list[object]]):  # type: ignore[no-untyped-def]
+    plugin, _ = seed_recording_plugin(tmp_path, max_abandoned=2)
     manifest_path = plugin.repo / "clo" / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
     manifest["platform"] = ADAPTER
@@ -109,34 +108,36 @@ def _run(tmp_path: Path, script: dict[str, list[object]], baseline_steps: int | 
 
 
 class TestATypedAdapterIsHeldToTheSameDispositions:
-    def test_a_candidate_with_a_malformed_primary_is_abandoned_without_a_repair_round(
+    def test_a_candidate_with_a_malformed_primary_is_committed_unscored_with_its_other_metrics(
         self, tmp_path: Path
     ) -> None:
-        script = {"exp-001": [steps(BOOL_PRIMARY)], "exp-002": [steps(BOOL_PRIMARY)]}
+        script = {"exp-001": [steps(BOOL_PRIMARY)]}
 
         plugin, run, done = _run(tmp_path, script)
 
         assert done.exit_code == 0, done.stderr
-        records = get_experiment_log(experiment_branch("run-m"), cwd=plugin.repo)
-        assert [(r.outcome, r.abandon_reason) for r in records] == [
-            ("abandoned", "primary_malformed")
-        ] * 2
-        assert {r.primary_before for r in records} == {BASELINE_SCORE}
-        assert [run.kinds(exp) for exp in script] == [["opening"]] * 2
+        (record,) = get_experiment_log(experiment_branch("run-m"), cwd=plugin.repo)
+        assert (record.outcome, record.primary_after) == ("unscored", None)
+        assert record.metrics_after == {"other": 0.0}
+        assert not record.eligible
+        assert run.kinds("exp-001") == ["opening", "evaluation"]
 
-    def test_a_baseline_with_a_malformed_primary_aborts_before_a_conversation(
+    def test_an_evaluator_that_raises_commits_the_try_unscored_and_halts_without_leaking_it(
         self, tmp_path: Path
     ) -> None:
-        plugin, run, done = _run(tmp_path, {}, baseline_steps=BOOL_PRIMARY)
+        plugin, _, done = _run(tmp_path, {"exp-001": [steps(RAISES)]})
 
-        assert (run.conversations, run_branches(plugin)) == (0, [])
-        assert json.loads(done.stdout)["status"] == "aborted"
+        assert done.exit_code == 2
+        assert stderr_error(done)["code"] == "infrastructure_halt"
+        assert LEAK not in done.stderr + done.stdout
+        assert DECLARED_VALUE not in done.stderr + done.stdout
+        (record,) = get_experiment_log(experiment_branch("run-m"), cwd=plugin.repo)
+        assert (record.outcome, record.lesson) == ("unscored", "")
 
-    @pytest.mark.parametrize("fault", [RAISES, RUN_RAISES])
-    def test_an_unexpected_evaluator_or_runner_exception_halts_without_leaking_it(
-        self, tmp_path: Path, fault: int
+    def test_a_runner_that_raises_halts_without_a_commit_and_without_leaking_it(
+        self, tmp_path: Path
     ) -> None:
-        plugin, _, done = _run(tmp_path, {"exp-001": [steps(fault)]})
+        plugin, _, done = _run(tmp_path, {"exp-001": [steps(RUN_RAISES)]})
 
         assert done.exit_code == 2
         assert stderr_error(done)["code"] == "infrastructure_halt"
@@ -144,18 +145,29 @@ class TestATypedAdapterIsHeldToTheSameDispositions:
         assert DECLARED_VALUE not in done.stderr + done.stdout
         assert get_experiment_log(experiment_branch("run-m"), cwd=plugin.repo) == []
 
-    def test_a_typed_evaluator_failure_in_the_baseline_halts_before_a_conversation(
+    def test_a_change_with_a_broken_evaluator_commits_and_reports_the_scoring_error(
         self, tmp_path: Path
     ) -> None:
-        plugin, run, done = _run(tmp_path, {}, baseline_steps=FAILS)
+        plugin, _ = seed_recording_plugin(tmp_path, max_abandoned=2)
+        manifest_path = plugin.repo / "clo" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["platform"] = ADAPTER
+        manifest_path.write_text(json.dumps(manifest))
+        add_and_commit("typed adapter", cwd=plugin.repo)
 
-        assert (run.conversations, run_branches(plugin)) == (0, [])
-        assert done.exit_code == 2
-        retained = {
-            path.relative_to(plugin.repo / "clo" / "output" / "run-m").as_posix(): path.read_text()
-            for path in (plugin.repo / "clo" / "output" / "run-m" / "baseline").rglob("media.txt")
-        }
-        assert retained == {"baseline/attempt-001/media.txt": f"steps={FAILS}"}
+        with scripted_run(
+            plugin, {"exp-001": [steps(FAILS)]}, env={DECLARED_SECRET: DECLARED_VALUE}
+        ):
+            done = optimize_cli(
+                plugin, "--run-id", "run-m", "--instruction", "x", "--output", "json"
+            )
+
+        assert done.exit_code == 0, done.stderr
+        shown = json.loads(done.stdout)
+        assert shown["completion_reason"] == "changed"
+        assert shown["scoring_error"]
+        (record,) = get_experiment_log(experiment_branch("run-m"), cwd=plugin.repo)
+        assert record.outcome == "unscored"
 
 
 class TestAStandaloneRunnerOrEvaluatorFailure:

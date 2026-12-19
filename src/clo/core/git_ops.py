@@ -1,12 +1,9 @@
 from __future__ import annotations
 
 import contextlib
-import fnmatch
-import os
-import re
 import shutil
 import tempfile
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,44 +14,40 @@ from clo.core.experiment_history import (
     RawCommit,
     derive_experiment_log,
     escape_narrative,
-    own_run_commits,
+    goal_history,
+    parse_commit_message,
+    recent_cards,
 )
 from clo.core.metrics_envelope import write as write_metrics_envelope
 from clo.models.experiment import ExperimentRecord
-from clo.models.manifest import SurfaceEntry
 
 # Commit schema version stamped on every CLO commit. Readers branch on it
 # when fields are added; absence means a pre-versioning commit.
-CLO_SCHEMA_VERSION = 1
-
-_POLICY_PATH = "clo/policy.yaml"
+CLO_SCHEMA_VERSION = 2
 
 __all__ = [
-    "DirtySurfaceError",
+    "DirtyCheckoutError",
     "GitError",
     "RawCommit",
     "branch_exists",
-    "cleanup_orphaned_worktrees",
+    "branch_tip",
     "commit_abandoned",
-    "commit_baseline",
     "commit_experiment",
     "create_worktree",
-    "dirty_surface_paths",
-    "experiment_branch_name",
     "generate_run_id",
-    "get_comparison_diff",
+    "get_card",
+    "get_commit_diff",
     "get_diff_stat",
     "get_diff_text",
     "get_experiment_log",
-    "get_head_sha",
-    "get_raw_experiment_commits",
-    "install_surface",
-    "list_branches",
-    "list_remote_tracking_branches",
+    "get_goal_history",
+    "get_recent_cards",
+    "read_blob",
+    "refuse_dirty_checkout",
+    "registered_worktrees",
     "remove_worktree",
     "resolve_commit",
     "snapshot_surface",
-    "starting_tree_commit",
     "worktree_context",
 ]
 
@@ -66,15 +59,21 @@ class GitError(Exception):
         self.stderr = stderr
 
 
-class DirtySurfaceError(Exception):
-    """The declared surface has uncommitted edits, so a run cannot start from ``HEAD``."""
+class DirtyCheckoutError(Exception):
+    """The branch is checked out here with uncommitted work, so a commit cannot follow it."""
 
-    def __init__(self, paths: list[str]):
-        self.paths = paths
+    code = "DIRTY_CHECKOUT"
+
+    def __init__(self, branch: str, status: str):
+        self.branch = branch
         super().__init__(
-            "The surface has uncommitted changes; commit or discard them before optimizing: "
-            + ", ".join(paths)
+            f"Branch {branch} is checked out here with uncommitted changes; commit or discard "
+            f"them first:\n{status}"
         )
+
+    @property
+    def message(self) -> str:
+        return str(self)
 
 
 def _wrap_git_error(exc: git.GitCommandError) -> GitError:
@@ -113,33 +112,13 @@ def _add_surface_path(repo: git.Repo, rel: str) -> None:
             raise add_exc from None
 
 
-def dirty_surface_paths(surface: list[SurfaceEntry], *, cwd: Path) -> list[str]:
-    """Return the sorted repo-relative paths under the surface that differ from ``HEAD``.
+def snapshot_surface(worktree: Path, paths: Sequence[str], *, parent: str) -> str:
+    """Return the sha of a tree holding ``parent``'s tree with ``paths`` re-read from disk.
 
-    Counts modified, staged and deleted tracked files and untracked files that Git
-    does not ignore. Paths outside the surface and ignored files are not reported.
-    """
-    repo = _repo(cwd)
-    dirty: set[str] = set()
-    try:
-        for entry in surface:
-            spec = f":(literal){entry.path.rstrip('/')}"
-            changed = repo.git.diff("--name-only", "--no-renames", "-z", "HEAD", "--", spec)
-            untracked = repo.git.ls_files("-z", "--others", "--exclude-standard", "--", spec)
-            dirty.update(p for p in f"{changed}\0{untracked}".split("\0") if p)
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-    return sorted(dirty)
-
-
-def snapshot_surface(worktree: Path, surface: list[SurfaceEntry], *, parent: str) -> str:
-    """Return the sha of a tree holding ``parent``'s tree with the surface re-read from disk.
-
-    Works in a temporary index so the worktree's own index is untouched. Only
-    declared surface paths change: each is staged from the worktree when it
-    still exists and removed from the seeded index when it does not, so edits,
-    additions and deletions all follow. Unrelated files, run output and ignored
-    untracked files never enter the tree.
+    Works in a temporary index so the worktree's own index is untouched. Only the given paths
+    change: each is staged from the worktree when it still exists and removed from the seeded
+    index when it does not, so edits, additions and deletions all follow. Unrelated files, run
+    output and ignored untracked files never enter the tree.
     """
     repo = _repo(worktree)
     root = Path(repo.working_tree_dir or worktree)
@@ -149,8 +128,8 @@ def snapshot_surface(worktree: Path, surface: list[SurfaceEntry], *, parent: str
             repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
         ):
             repo.git.read_tree(parent)
-            for entry in surface:
-                rel = entry.path.rstrip("/")
+            for path in paths:
+                rel = path.rstrip("/")
                 if (root / rel).exists():
                     _add_surface_path(repo, rel)
                 else:
@@ -171,151 +150,9 @@ def resolve_commit(rev: str, *, cwd: Path) -> str | None:
         return None
 
 
-def starting_tree_commit(
-    surface: list[SurfaceEntry], *, rev: str, parent: str, cwd: Path
-) -> tuple[str, str]:
-    """Build an unreferenced commit holding ``parent``'s tree with the surface taken from ``rev``.
-
-    Every declared surface path is replaced by its state at ``rev``: files ``rev`` lacks are
-    removed and files it adds are added. Works in a temporary index; no ref, checkout or
-    working tree changes. Returns ``(commit sha, tree sha)``; the commit's parent is ``parent``.
-    """
-    repo = _repo(cwd)
-    try:
-        with (
-            tempfile.TemporaryDirectory(prefix="clo-index-") as tmp,
-            repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
-        ):
-            repo.git.read_tree(parent)
-            for entry in surface:
-                rel = entry.path.rstrip("/")
-                repo.git.rm("-r", "--cached", "--ignore-unmatch", "-q", "--", rel)
-                listing = str(repo.git.ls_tree("-r", "-z", rev, "--", rel))
-                for line in filter(None, listing.split("\0")):
-                    meta, path = line.split("\t", 1)
-                    mode, _kind, blob = meta.split()
-                    repo.git.update_index("--add", "--cacheinfo", f"{mode},{blob},{path}")
-            tree = str(repo.git.write_tree()).strip()
-        sha = str(
-            repo.git.commit_tree(tree, "-p", parent, "-m", f"clo: starting tree from {rev}")
-        ).strip()
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-    return sha, tree
-
-
-_SYMLINK_MODE = 0o120000
-_EXEC_BITS = 0o111
-
-
-def _commit_files(repo: git.Repo, commit: str, rel: str) -> dict[str, tuple[bytes, int]]:
-    """Return ``(data, mode)`` of the blobs of ``commit`` at or under ``rel``."""
-    tree = repo.commit(commit).tree
-    try:
-        node = tree if rel in ("", ".") else tree[rel]
-    except KeyError:
-        return {}
-    if isinstance(node, git.Blob):
-        return {rel: (node.data_stream.read(), node.mode)}
-    if not isinstance(node, git.Tree):
-        return {}
-    return {
-        str(item.path): (item.data_stream.read(), item.mode)
-        for item in node.traverse()
-        if isinstance(item, git.Blob)
-    }
-
-
-def _clear_conflicts(root: Path, path: str, rel: str) -> None:
-    """Remove what blocks writing ``path``: a file in place of a parent directory, or a directory
-    in place of the file. Only paths at or under the surface path ``rel`` are removed."""
-    target = root / path
-    parent = target.parent
-    surface_root = root / rel
-    for blocker in [*reversed(parent.parents), parent]:
-        inside = blocker == surface_root or surface_root in blocker.parents
-        if inside and (blocker.is_symlink() or blocker.is_file()):
-            blocker.unlink()
-    if target.is_dir() and not target.is_symlink():
-        shutil.rmtree(target)
-
-
-def _write_blob(target: Path, data: bytes, mode: int) -> bool:
-    """Make ``target`` hold ``data`` with ``mode``. Returns whether anything changed."""
-    if mode == _SYMLINK_MODE:
-        link = data.decode()
-        if target.is_symlink() and os.readlink(target) == link:
-            return False
-        if target.is_symlink() or target.exists():
-            target.unlink()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        os.symlink(link, target)
-        return True
-    executable = bool(mode & _EXEC_BITS)
-    if target.is_symlink():
-        target.unlink()
-    elif (
-        target.is_file()
-        and target.read_bytes() == data
-        and bool(target.stat().st_mode & _EXEC_BITS) == executable
-    ):
-        return False
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-    target.chmod(0o755 if executable else 0o644)
-    return True
-
-
-def install_surface(
-    commit: str, surface: list[SurfaceEntry], *, cwd: Path
-) -> tuple[list[str], list[str]]:
-    """Make each declared surface path equal to ``commit``'s tree in the working tree.
-
-    Files from the commit are written when missing or different. Files under a
-    surface path that the commit lacks are deleted, unless Git ignores them.
-    Nothing outside the surface paths is read or written. Returns the written
-    and deleted repo-relative paths, each sorted.
-    """
-    repo = _repo(cwd)
-    root = Path(repo.working_tree_dir or cwd)
-    written: set[str] = set()
-    deleted: set[str] = set()
-    try:
-        for entry in surface:
-            rel = entry.path.rstrip("/")
-            wanted = _commit_files(repo, commit, rel)
-            for path, (data, mode) in wanted.items():
-                _clear_conflicts(root, path, rel)
-                if _write_blob(root / path, data, mode):
-                    written.add(path)
-            present = str(
-                repo.git.ls_files(
-                    "-z", "--cached", "--others", "--exclude-standard", "--", f":(literal){rel}"
-                )
-            )
-            for path in filter(None, present.split("\0")):
-                target = root / path
-                if path not in wanted and (target.is_file() or target.is_symlink()):
-                    target.unlink()
-                    deleted.add(path)
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-    except (git.BadName, ValueError, OSError) as exc:
-        raise GitError(
-            f"Cannot install surface from {commit}: {exc}. "
-            f"Already written: {sorted(written)}; already deleted: {sorted(deleted)}"
-        ) from exc
-    return sorted(written), sorted(deleted)
-
-
 def branch_exists(branch: str, *, cwd: Path) -> bool:
     repo = _repo(cwd)
     return any(h.name == branch for h in repo.heads)
-
-
-def get_head_sha(*, cwd: Path) -> str:
-    repo = _repo(cwd)
-    return repo.head.commit.hexsha
 
 
 _ARTIFACT_EXCLUDES = (":(exclude)clo/traces", ":(exclude)clo/output")
@@ -361,26 +198,25 @@ def get_diff_text(*, cwd: Path, baseline: str | None = None) -> str:
         raise _wrap_git_error(exc) from exc
 
 
-_FULL_SHA = re.compile(r"[0-9a-f]{40}")
-
-
-def get_comparison_diff(parent: str, commit: str, *, cwd: Path) -> tuple[list[str], str] | None:
-    """Return ``(changed paths, patch)`` from the recorded comparison commit to ``commit``.
-
-    ``parent`` must be a full commit id that exists in this repository; anything else, or a
-    ``commit`` that is not present, gives ``None`` rather than a diff against a guessed revision.
-    """
-    if not _FULL_SHA.fullmatch(parent) or resolve_commit(parent, cwd=cwd) != parent:
+def read_blob(rev: str, path: str, *, cwd: Path) -> bytes | None:
+    """The bytes of ``path`` at ``rev``, or ``None`` when ``rev`` has no such file."""
+    try:
+        return bytes(
+            _repo(cwd).git.show(
+                f"{rev}:{path}", stdout_as_string=False, strip_newline_in_stdout=False
+            )
+        )
+    except git.GitCommandError:
         return None
-    if not _FULL_SHA.fullmatch(commit) or resolve_commit(commit, cwd=cwd) != commit:
-        return None
+
+
+def get_commit_diff(sha: str, *, cwd: Path) -> str:
+    """The patch of commit ``sha`` against its first parent; empty for a root commit."""
     repo = _repo(cwd)
     try:
-        names = str(repo.git.diff("--name-only", "-z", parent, commit, strip_newline_in_stdout=False))
-        patch = str(repo.git.diff(parent, commit))
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-    return [n for n in names.split("\0") if n], patch.rstrip("\n")
+        return str(repo.git.diff(f"{sha}^1", sha)).rstrip("\n")
+    except git.GitCommandError:
+        return ""
 
 
 def generate_run_id() -> str:
@@ -388,29 +224,61 @@ def generate_run_id() -> str:
     return f"run-{now.strftime('%Y%m%d-%H%M%S')}"
 
 
-def experiment_branch_name(run_id: str) -> str:
-    return f"clo/experiments/{run_id}"
-
-
 def _sha(repo: git.Repo, rev: str) -> str:
     return str(repo.git.rev_parse("--verify", rev)).strip()
 
 
-def _commit_on_branch(*, message: str, branch: str, tree: str | None, cwd: Path) -> str:
-    """Commit ``tree`` (default: the tip's own tree) on top of ``branch``'s tip.
+def branch_tip(branch: str, *, cwd: Path) -> str:
+    """The commit the local ``branch`` points at."""
+    try:
+        return _sha(_repo(cwd), f"refs/heads/{branch}^{{commit}}")
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
 
-    No checkout, index or ``git add`` is involved: what is committed is exactly
-    ``tree``, or an empty marker when ``tree`` is omitted. HEAD, the index and the working
-    tree of the checkout are never touched.
+
+def _checked_out(repo: git.Repo, branch: str) -> bool:
+    return not repo.head.is_detached and repo.active_branch.name == branch
+
+
+def refuse_dirty_checkout(branch: str, *, cwd: Path) -> None:
+    """Raise :class:`DirtyCheckoutError` when ``branch`` is checked out here with uncommitted work.
+
+    Run output (``clo/output``) and ``.clo-worktrees`` are not work and are ignored.
+    """
+    repo = _repo(cwd)
+    if not _checked_out(repo, branch):
+        return
+    status = str(
+        repo.git.status(
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            ".",
+            ":(exclude)clo/output",
+            ":(exclude).clo-worktrees",
+        )
+    )
+    if status.strip():
+        raise DirtyCheckoutError(branch, status)
+
+
+def _commit_on_branch(
+    *, message: str, tree: str | None, tip: str, branch: str, cwd: Path
+) -> str:
+    """Commit ``tree`` (default: the tip's own tree) on top of ``tip`` and advance ``branch``.
+
+    A branch checked out here follows with ``git merge --ff-only``, which refuses to overwrite
+    local changes. Any other branch moves by compare-and-swap ``update_ref``.
     """
     repo = _repo(cwd)
     try:
-        tip = _sha(repo, f"refs/heads/{branch}^{{commit}}")
         if tree is None:
             tree = _sha(repo, f"{tip}^{{tree}}")
         sha = str(repo.git.commit_tree(tree, "-p", tip, "-m", message)).strip()
-        # Compare-and-swap: fails when the branch has moved since ``tip`` was read.
-        repo.git.update_ref(f"refs/heads/{branch}", sha, tip)
+        if _checked_out(repo, branch):
+            repo.git.merge("--ff-only", sha)
+        else:
+            repo.git.update_ref(f"refs/heads/{branch}", sha, tip)
     except git.GitCommandError as exc:
         raise _wrap_git_error(exc) from exc
     return sha
@@ -430,102 +298,42 @@ def _count_trailers(check_retries: int | None, repairs: int | None) -> list[str]
     return [f"{name}: {count}" for name, count in counts.items() if count is not None]
 
 
-def commit_baseline(
-    *,
-    run_id: str,
-    primary_metric: str,
-    metrics: dict[str, float],
-    constraints: Mapping[str, str] | None = None,
-    evidence_ref: str | None = None,
-    start: str,
-    policy: bytes,
-    branch: str,
-    cwd: Path,
-    parent: str | None = None,
-    from_sha: str | None = None,
-) -> str:
-    """Create ``branch`` with the measured baseline as its first commit.
-
-    The commit's parent is ``parent`` (default ``start``); its tree is ``start``'s tree plus the
-    ``policy`` bytes stored as ``clo/policy.yaml``. ``from_sha`` is recorded as ``CLO-From``. The
-    primary checkout is not touched.
-    """
-    score = metrics.get(primary_metric)
-    trailers = "\n".join(
-        [
-            f"CLO-Run: {run_id}",
-            "CLO-Baseline: measured",
-            f"CLO-Primary-Metric: {primary_metric}",
-            f"CLO-Primary-After: {score if score is not None else 'N/A'}",
-            *_constraint_trailers(constraints, evidence_ref),
-            *([f"CLO-From: {from_sha}"] if from_sha else []),
-            f"CLO-Schema: {CLO_SCHEMA_VERSION}",
-        ]
-    )
-    message = (
-        f"clo: baseline {run_id}\n\n{trailers}\n\n" + write_metrics_envelope(None, metrics)
-    )
-    repo = _repo(cwd)
-    try:
-        with (
-            tempfile.TemporaryDirectory(prefix="clo-index-") as tmp,
-            repo.git.custom_environment(GIT_INDEX_FILE=str(Path(tmp) / "index")),
-        ):
-            repo.git.read_tree(start)
-            staged = Path(tmp) / "policy.yaml"
-            staged.write_bytes(policy)
-            blob = str(repo.git.hash_object("-w", "--", str(staged))).strip()
-            repo.git.update_index("--add", "--cacheinfo", f"100644,{blob},{_POLICY_PATH}")
-            tree = str(repo.git.write_tree()).strip()
-        sha = str(repo.git.commit_tree(tree, "-p", parent or start, "-m", message)).strip()
-        repo.git.update_ref(f"refs/heads/{branch}", sha, "0" * 40)
-    except git.GitCommandError as exc:
-        raise _wrap_git_error(exc) from exc
-    return sha
-
-
 def commit_experiment(
     *,
     run_id: str,
     experiment_id: str,
     hypothesis: str,
     primary_metric: str,
-    primary_before: float | None,
     primary_after: float | None,
-    metrics_before: dict[str, float] | None = None,
     metrics_after: dict[str, float] | None = None,
-    measured_parent: str | None = None,
     check_retries: int | None = None,
     repairs: int | None = None,
     constraints: Mapping[str, str] | None = None,
     evidence_ref: str | None = None,
     lesson: str = "",
     output_subpath: str = "",
+    instruction: str | None = None,
+    goal: str | None = None,
     branch: str,
-    tree: str | None = None,
+    tip: str,
+    tree: str,
     cwd: Path,
 ) -> str:
-    """Record a measured experiment on ``branch`` and return the new commit sha.
+    """Record one try on ``branch`` and return the new commit sha.
 
-    ``measured_parent``, ``primary_before`` and ``metrics_before`` describe the one measurement the
-    experiment was compared with. ``tree`` is the evaluated surface tree; omit it for a marker
-    commit that keeps the tip's tree. Narrative sections are written only when supplied.
+    A try with ``instruction`` is a change (``clo-change:``); one without is an experiment try
+    (``clo-exp:``) and carries ``goal``. A try with no ``primary_after`` is recorded ``unscored``.
+    ``tree`` is the surface tree captured before the render. Narrative sections are written only
+    when supplied.
     """
-    first_line = hypothesis.splitlines()[0] if hypothesis.strip() else ""
-    subject = f"clo-exp: {first_line[:60]}"
+    if instruction is not None:
+        first_line = instruction.strip().splitlines()[0] if instruction.strip() else ""
+        subject = f"clo-change: {first_line[:60]}"
+    else:
+        first_line = hypothesis.splitlines()[0] if hypothesis.strip() else ""
+        subject = f"clo-exp: {first_line[:60]}"
 
-    result_lines = []
-    if metrics_before and metrics_after:
-        for key in metrics_after:
-            before_val = metrics_before.get(key)
-            after_val = metrics_after[key]
-            if before_val is not None:
-                result_lines.append(f"{key}: {before_val} → {after_val}")
-            else:
-                result_lines.append(f"{key}: {after_val}")
-
-    primary_after_str = str(primary_after) if primary_after is not None else "N/A"
-    primary_before_str = str(primary_before) if primary_before is not None else "N/A"
+    result_lines = [f"{key}: {value}" for key, value in (metrics_after or {}).items()]
 
     body_parts = []
     if hypothesis.strip():
@@ -538,13 +346,12 @@ def commit_experiment(
     trailer_lines = [
         f"CLO-Run: {run_id}",
         f"CLO-Experiment: {experiment_id}",
-        "CLO-Outcome: measured",
+        f"CLO-Outcome: {'unscored' if primary_after is None else 'measured'}",
         f"CLO-Primary-Metric: {primary_metric}",
-        f"CLO-Primary-Before: {primary_before_str}",
-        f"CLO-Primary-After: {primary_after_str}",
-        *([f"CLO-Measured-Parent: {measured_parent}"] if measured_parent else []),
+        *([f"CLO-Primary-After: {primary_after}"] if primary_after is not None else []),
         *_count_trailers(check_retries, repairs),
         *_constraint_trailers(constraints, evidence_ref),
+        *([f"CLO-Goal: {goal}"] if goal else []),
         f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
     if output_subpath:
@@ -553,10 +360,10 @@ def commit_experiment(
 
     # The fenced metrics block follows the trailers, which end the narrative, so the block is
     # never read as prose.
-    metrics_block = write_metrics_envelope(metrics_before, metrics_after)
+    metrics_block = write_metrics_envelope(None, metrics_after)
 
     message = "\n\n".join([subject, *body_parts, trailers, metrics_block])
-    return _commit_on_branch(message=message, branch=branch, tree=tree, cwd=cwd)
+    return _commit_on_branch(message=message, tree=tree, tip=tip, branch=branch, cwd=cwd)
 
 
 def commit_abandoned(
@@ -564,72 +371,43 @@ def commit_abandoned(
     run_id: str,
     experiment_id: str,
     reason: str,
+    stage: str | None = None,
+    hypothesis: str = "",
     attempts: int = 0,
     check_retries: int | None = None,
     repairs: int | None = None,
-    measured_parent: str | None = None,
-    primary_metric: str = "",
-    primary_before: float | None = None,
     evidence_ref: str | None = None,
     output_subpath: str = "",
+    goal: str | None = None,
     branch: str,
+    tip: str,
+    tree: str | None = None,
     cwd: Path,
 ) -> str:
-    """Empty marker commit for an abandoned iteration; it keeps the tip's tree.
+    """Empty marker commit for a failed experiment try; it keeps the parent's tree.
 
-    The trailers carry the outcome, the ``reason``, the ``attempts`` that ran out and the Check
-    retries and repairs that actually ran. ``CLO-Output-Dir`` (when set) lets tooling locate
-    iteration artifacts after the worktree is torn down. ``CLO-Measured-Parent``,
-    ``CLO-Primary-Metric`` and ``CLO-Primary-Before`` record the comparison measurement, and
-    ``CLO-Evidence`` the evidence reference when the evaluator supplied one. No model output is
-    committed.
+    The ``Hypothesis:`` section holds the idea. The trailers carry the outcome, the ``reason``,
+    the ``stage``, the ``attempts`` that ran out and the Check retries and repairs that actually
+    ran. No logs and no model output beyond the hypothesis are committed.
     """
     trailer_lines = [
         f"CLO-Run: {run_id}",
         f"CLO-Experiment: {experiment_id}",
         "CLO-Outcome: abandoned",
         f"CLO-Abandoned: {reason}",
+        *([f"CLO-Stage: {stage}"] if stage else []),
+        *([f"CLO-Goal: {goal}"] if goal else []),
         f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
     if attempts:
         trailer_lines.append(f"CLO-Attempts: {attempts}")
     trailer_lines.extend(_count_trailers(check_retries, repairs))
-    if measured_parent:
-        trailer_lines.append(f"CLO-Measured-Parent: {measured_parent}")
-    if primary_metric:
-        trailer_lines.append(f"CLO-Primary-Metric: {primary_metric}")
-        before = "N/A" if primary_before is None else str(primary_before)
-        trailer_lines.append(f"CLO-Primary-Before: {before}")
     trailer_lines.extend(_constraint_trailers(None, evidence_ref))
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
-    message = f"clo-abandoned: {experiment_id} ({reason})\n\n" + "\n".join(trailer_lines)
-    return _commit_on_branch(message=message, branch=branch, tree=None, cwd=cwd)
-
-
-# ---------------------------------------------------------------------------
-# Higher-level helpers (replace direct run_git calls in callers)
-# ---------------------------------------------------------------------------
-
-
-def list_branches(pattern: str, *, cwd: Path) -> list[str]:
-    repo = _repo(cwd)
-    return sorted(h.name for h in repo.heads if fnmatch.fnmatch(h.name, pattern))
-
-
-def list_remote_tracking_branches(pattern: str, *, cwd: Path) -> list[tuple[str, str]]:
-    """Return ``(remote, branch)`` for each ``refs/remotes/<remote>/<branch>`` matching ``pattern``.
-
-    The pattern matches the branch name without the remote prefix. The symbolic
-    ``<remote>/HEAD`` ref is skipped.
-    """
-    repo = _repo(cwd)
-    found: list[tuple[str, str]] = []
-    for remote in repo.remotes:
-        for ref in remote.refs:
-            if ref.remote_head != "HEAD" and fnmatch.fnmatch(ref.remote_head, pattern):
-                found.append((remote.name, ref.remote_head))
-    return sorted(found)
+    body = f"Hypothesis:\n{escape_narrative(hypothesis)}\n\n" if hypothesis.strip() else ""
+    message = f"clo-abandoned: {experiment_id} ({reason})\n\n{body}" + "\n".join(trailer_lines)
+    return _commit_on_branch(message=message, tree=tree, tip=tip, branch=branch, cwd=cwd)
 
 
 # ---------------------------------------------------------------------------
@@ -637,21 +415,36 @@ def list_remote_tracking_branches(pattern: str, *, cwd: Path) -> list[tuple[str,
 # ---------------------------------------------------------------------------
 
 
-def get_raw_experiment_commits(branch: str, *, cwd: Path) -> list[RawCommit]:
-    """The commits of the run ``branch`` records, oldest first, without those it descends from."""
-    repo = _repo(cwd)
+def _newest_first(branch: str, cwd: Path) -> Generator[RawCommit]:
     try:
-        commits = list(repo.iter_commits(branch))
+        for commit in _repo(cwd).iter_commits(branch):
+            yield RawCommit(sha=commit.hexsha, message=str(commit.message))
     except git.GitCommandError:
-        return []
-
-    commits.reverse()
-    return own_run_commits([RawCommit(sha=c.hexsha, message=str(c.message)) for c in commits])
+        return
 
 
 def get_experiment_log(branch: str, *, cwd: Path) -> list[ExperimentRecord]:
-    raw = get_raw_experiment_commits(branch, cwd=cwd)
-    return derive_experiment_log(raw)
+    """Every card on ``branch``, oldest first."""
+    return derive_experiment_log(list(_newest_first(branch, cwd))[::-1])
+
+
+def get_card(sha: str, *, cwd: Path) -> ExperimentRecord | None:
+    """The card recorded by commit ``sha``, or ``None`` when it is not a card."""
+    try:
+        commit = _repo(cwd).commit(sha)
+    except (git.BadName, ValueError):
+        return None
+    return parse_commit_message(str(commit.message), sha=commit.hexsha)
+
+
+def get_recent_cards(branch: str, count: int, *, cwd: Path) -> list[ExperimentRecord]:
+    """The latest ``count`` cards on ``branch``, whatever made them, oldest first."""
+    return recent_cards(_newest_first(branch, cwd), count)
+
+
+def get_goal_history(branch: str, goal: str, *, cwd: Path) -> list[ExperimentRecord]:
+    """The unbroken run of experiment tries at the tip of ``branch`` carrying ``goal``."""
+    return goal_history(_newest_first(branch, cwd), goal)
 
 
 # ---------------------------------------------------------------------------
@@ -681,52 +474,25 @@ def remove_worktree(repo_path: Path, worktree_path: Path) -> None:
             _repo(repo_path).git.worktree("prune")
 
 
-def cleanup_orphaned_worktrees(repo_path: Path, active_run_id: str | None = None) -> list[Path]:
-    worktrees_dir = repo_path / ".clo-worktrees"
-    if not worktrees_dir.exists():
-        return []
+def registered_worktrees(repo_path: Path) -> list[Path]:
+    """The directories in ``.clo-worktrees`` that Git has registered as worktrees.
 
-    cleaned: list[Path] = []
-    for entry in worktrees_dir.iterdir():
-        if not entry.is_dir():
-            continue
-        if active_run_id and active_run_id in entry.name:
-            continue
-        remove_worktree(repo_path, entry)
-        cleaned.append(entry)
-
-    return cleaned
-
-
-def baseline_worktree_name(run_id: str) -> str:
-    """Name of the worktree a run's baseline is measured in (never contains ``-exp-``)."""
-    return f"wt-{run_id}-baseline"
-
-
-def discard_run_worktrees(repo_path: Path, run_id: str) -> list[Path]:
-    """Remove the worktrees a killed attempt of ``run_id`` left behind.
-
-    Only worktrees git has registered are evidence of interrupted work; a look-alike directory git
-    does not know is left alone.
-
-    Matches ``wt-<run_id>-exp-<n>`` and the baseline worktree exactly, so ``run-1`` never matches ``run-10``.
+    A look-alike directory Git does not know is not evidence of interrupted work and is left out.
     """
     worktrees_dir = repo_path / ".clo-worktrees"
     if not worktrees_dir.exists():
         return []
-    pattern = re.compile(rf"wt-{re.escape(run_id)}-(?:exp-\d+|baseline)")
     listing = _repo(repo_path).git.worktree("list", "--porcelain")
     registered = {
         Path(line.removeprefix("worktree ")).resolve()
         for line in listing.splitlines()
         if line.startswith("worktree ")
     }
-    discarded: list[Path] = []
-    for entry in sorted(worktrees_dir.iterdir()):
-        if entry.is_dir() and pattern.fullmatch(entry.name) and entry.resolve() in registered:
-            remove_worktree(repo_path, entry)
-            discarded.append(entry)
-    return discarded
+    return [
+        entry
+        for entry in sorted(worktrees_dir.iterdir())
+        if entry.is_dir() and entry.resolve() in registered
+    ]
 
 
 @contextmanager

@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from clo.core.metrics_envelope import read as read_metrics_envelope
 from clo.models.evaluation import ConstraintStatus
-from clo.models.experiment import BaselineRecord, ExperimentRecord
+from clo.models.experiment import ExperimentRecord
 from clo.models.policy import Policy
 
 
@@ -106,40 +107,38 @@ def _sections(narrative: list[str]) -> dict[str, str]:
 def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | None:
     """Parse a CLO experiment commit message.
 
-    Returns ``None`` for a message whose ``CLO-Outcome`` trailer is not ``measured`` or
-    ``abandoned``: it is not an experiment commit of the current format.
+    Returns ``None`` for a message whose ``CLO-Outcome`` trailer is not ``measured``, ``unscored``
+    or ``abandoned``: it is not a card.
     """
     parts = _split(message)
     trailers = _trailer_values(parts.trailers)
     outcome = trailers.get("CLO-Outcome")
-    if outcome not in {"measured", "abandoned"}:
+    if outcome not in {"measured", "unscored", "abandoned"}:
         return None
 
     sections = _sections(parts.narrative)
     metrics = read_metrics_envelope(parts.after)
-    metrics_before, metrics_after = metrics if metrics is not None else ({}, {})
+    metrics_after = metrics[1] if metrics is not None else {}
 
     return ExperimentRecord(
         run_id=trailers.get("CLO-Run", ""),
         experiment_id=trailers.get("CLO-Experiment", ""),
         outcome=outcome,
         hypothesis=sections.get("Hypothesis", ""),
-        metrics_before=metrics_before,
         metrics_after=metrics_after,
         lesson=sections.get("Lesson", ""),
         primary_metric=trailers.get("CLO-Primary-Metric", ""),
-        primary_before=_parse_float(trailers.get("CLO-Primary-Before", "N/A")),
         primary_after=_parse_float(trailers.get("CLO-Primary-After", "N/A")),
         commit_sha=sha,
         abandon_reason=trailers.get("CLO-Abandoned", ""),
         abandon_attempts=_parse_int(trailers.get("CLO-Attempts")) or 0,
         check_retries=_parse_int(trailers.get("CLO-Check-Retries")),
         repairs=_parse_int(trailers.get("CLO-Repairs")),
-        measured_parent=trailers.get("CLO-Measured-Parent"),
         output_subpath=trailers.get("CLO-Output-Dir", ""),
         schema_version=_parse_int(trailers.get("CLO-Schema")),
         constraints=_constraints(parts.trailers),
         evidence_ref=trailers.get("CLO-Evidence"),
+        goal=trailers.get("CLO-Goal", ""),
     )
 
 
@@ -159,68 +158,6 @@ def _parse_int(value: str | None) -> int | None:
         return None
 
 
-def _is_baseline(commit: RawCommit) -> bool:
-    return _trailer_values(_split(commit.message).trailers).get("CLO-Baseline") == "measured"
-
-
-def own_run_commits(raw_commits: list[RawCommit]) -> list[RawCommit]:
-    """The commits from the run's own baseline to the tip, oldest first.
-
-    A run starts from a checkout that may descend from other runs, so commits below its baseline
-    belong to them. A history cut inside the run has no baseline and is returned whole.
-    """
-    for index in range(len(raw_commits) - 1, -1, -1):
-        if _is_baseline(raw_commits[index]):
-            return raw_commits[index:]
-    return raw_commits
-
-
-def derive_baseline(raw_commits: list[RawCommit]) -> BaselineRecord | None:
-    """Read the ``CLO-Baseline: measured`` commit, or None when the branch has none."""
-    for commit in raw_commits:
-        parts = _split(commit.message)
-        trailers = _trailer_values(parts.trailers)
-        if trailers.get("CLO-Baseline") != "measured":
-            continue
-        envelope = read_metrics_envelope(parts.after)
-        return BaselineRecord(
-            run_id=trailers.get("CLO-Run", ""),
-            primary_metric=trailers.get("CLO-Primary-Metric", ""),
-            primary_score=_parse_float(trailers.get("CLO-Primary-After", "")),
-            metrics=envelope[1] if envelope is not None else {},
-            commit_sha=commit.sha,
-            constraints=_constraints(parts.trailers),
-            evidence_ref=trailers.get("CLO-Evidence"),
-        )
-    return None
-
-
-@dataclass(frozen=True)
-class Comparison:
-    """The measurement a new experiment is compared with, read from one record."""
-
-    commit_sha: str
-    primary: float
-    metrics: dict[str, float]
-    constraints: dict[str, ConstraintStatus]
-
-
-def derive_comparison(history: list[ExperimentRecord], baseline: BaselineRecord) -> Comparison:
-    """The latest eligible measurement with a usable score, else the measured baseline.
-
-    Abandoned markers, ineligible results and results without a usable primary score are never the
-    comparison. ``0.0`` is a score. A baseline without a usable score cannot seed one.
-    """
-    for exp in reversed(history):
-        if exp.eligible and exp.primary_after is not None:
-            return Comparison(exp.commit_sha, exp.primary_after, exp.metrics_after, exp.constraints)
-    if baseline.primary_score is None:
-        raise ValueError(f"Baseline {baseline.commit_sha} has no usable primary score")
-    return Comparison(
-        baseline.commit_sha, baseline.primary_score, baseline.metrics, baseline.constraints
-    )
-
-
 def derive_experiment_log(raw_commits: list[RawCommit]) -> list[ExperimentRecord]:
     records: list[ExperimentRecord] = []
     for commit in raw_commits:
@@ -228,6 +165,32 @@ def derive_experiment_log(raw_commits: list[RawCommit]) -> list[ExperimentRecord
         if record is not None:
             records.append(record)
     return records
+
+
+def recent_cards(raw_newest_first: Iterable[RawCommit], count: int) -> list[ExperimentRecord]:
+    """The latest ``count`` cards, oldest first, skipping commits that are not cards."""
+    cards: list[ExperimentRecord] = []
+    for commit in raw_newest_first:
+        record = parse_commit_message(commit.message, sha=commit.sha)
+        if record is not None:
+            cards.append(record)
+            if len(cards) == count:
+                break
+    return cards[::-1]
+
+
+def goal_history(raw_newest_first: Iterable[RawCommit], goal: str) -> list[ExperimentRecord]:
+    """The unbroken run of experiment tries at the tip whose ``CLO-Goal`` is ``goal``, oldest first.
+
+    The first commit that is another goal's try, a change or not a card ends it.
+    """
+    tries: list[ExperimentRecord] = []
+    for commit in raw_newest_first:
+        record = parse_commit_message(commit.message, sha=commit.sha)
+        if record is None or record.goal != goal:
+            break
+        tries.append(record)
+    return tries[::-1]
 
 
 def derive_best_experiment(
@@ -251,58 +214,6 @@ def derive_best_experiment(
             best_value = exp.primary_after
 
     return best
-
-
-@dataclass(frozen=True)
-class NoImprovement:
-    """No experiment strictly beat the baseline, so nothing is applied.
-
-    ``best`` and ``best_score`` describe the best eligible measurement when one
-    exists, and are ``None`` when there is none. ``detail`` names why nothing was applied.
-    """
-
-    baseline_score: float
-    best: ExperimentRecord | None
-    best_score: float | None
-    detail: str = ""
-
-
-def derive_apply_target(
-    history: list[ExperimentRecord],
-    baseline: BaselineRecord | None,
-    policy: Policy,
-) -> ExperimentRecord | NoImprovement | None:
-    """Select the experiment ``clo apply`` installs, with the baseline as a candidate.
-
-    Returns ``None`` when the branch has no baseline record (or its score is
-    unknown), so the caller can refuse. Otherwise returns the best eligible
-    measurement when the baseline is ineligible, or when it is strictly
-    better than the baseline score under the objective direction, with no
-    ``improvement_epsilon``; a tie or regression returns ``NoImprovement``. ``0.0``
-    is a score.
-    """
-    if baseline is None or baseline.primary_score is None:
-        return None
-    best = derive_best_experiment(history, policy)
-    best_score = best.primary_after if best is not None else None
-    direction = policy.objective.direction.value
-    if best is not None and best_score is not None and (
-        not baseline.eligible or _is_better(best_score, baseline.primary_score, direction)
-    ):
-        return best
-    ineligible = [e.experiment_id for e in history if e.outcome == "measured" and not e.eligible]
-    if ineligible:
-        detail = (
-            "No feasible experiment improved on the baseline; infeasible experiments "
-            f"(a constraint not passed) are not installed: {', '.join(ineligible)}."
-        )
-    else:
-        detail = "No experiment improved on the baseline."
-    if not baseline.eligible:
-        detail += " The baseline is infeasible and no feasible experiment exists."
-    return NoImprovement(
-        baseline_score=baseline.primary_score, best=best, best_score=best_score, detail=detail
-    )
 
 
 def derive_stall_count(experiments: list[ExperimentRecord], policy: Policy) -> int:

@@ -3,7 +3,6 @@ from clo.models.conversation import CheckContext, CheckObjection, TurnReply
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.experiment import (
     ExperimentRecord,
-    RunState,
     RunStatus,
 )
 from clo.models.manifest import Manifest, RuntimeConfig, SecretsConfig, SurfaceEntry
@@ -28,7 +27,6 @@ __all__ = [
     "ObjectiveConfig",
     "OptimizerConfig",
     "Policy",
-    "RunState",
     "RunStatus",
     "RunnerOutput",
     "RuntimeConfig",

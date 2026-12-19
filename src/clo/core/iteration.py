@@ -1,10 +1,11 @@
-"""One iteration as one experimenter conversation.
+"""One try as one experimenter conversation.
 
 The conversation edits the candidate worktree with file tools; this module drives the turns around
 it: opening, the Check stage and its ``check`` turns, the runner and its ``repair`` turns, then
 evaluation and the ``evaluation`` turn. Every piece of feedback the conversation receives is built
 by :func:`~clo.core.release.release`. The result is a terminal (``SuccessEvalOutput`` or
-``AbandonSignal``) or an :class:`AgentStop`. :class:`~clo.core.conversation.TurnFailed` propagates to the run loop.
+``AbandonSignal``) or an :class:`AgentStop`. :class:`~clo.core.conversation.TurnFailed` before
+usable output propagates to the run loop.
 """
 
 from __future__ import annotations
@@ -14,16 +15,15 @@ from pathlib import Path
 
 from clo.adapters.base import PlatformAdapter
 from clo.adapters.base_adapter import (
+    EvaluatorFailure,
     PlatformFailure,
-    claimed_attempts,
     evaluate_checked,
     platform_call,
 )
 from clo.core.audit import AuditLog
 from clo.core.conversation import Conversation, TurnFailed, open_conversation
 from clo.core.endpoint import Endpoint
-from clo.core.experiment_history import Comparison
-from clo.core.git_ops import get_diff_stat, get_diff_text, snapshot_surface
+from clo.core.git_ops import get_commit_diff, get_diff_stat, get_diff_text, snapshot_surface
 from clo.core.proposer_precheck import (
     check_surface_compliance,
     check_syntax,
@@ -48,61 +48,68 @@ from clo.models.policy import Policy
 
 @dataclass
 class IterationInput:
-    """The run loop's input to one iteration."""
+    """The run loop's input to one try."""
 
     repo_path: Path
     worktree_path: Path
     manifest: Manifest
     policy: Policy
     adapter: PlatformAdapter
-    comparison: Comparison
-    """The measurement the experiment starts from and is compared with."""
     run_id: str
     experiment_id: str
-    baseline_ref: str
+    tip: str
+    """The branch tip the try starts from."""
     experiment_dir: Path
-    """Stable evidence directory of the experiment; each execution claims a leaf inside it."""
+    """Output directory of the try; each execution claims a leaf inside it."""
+    instruction: str | None = None
+    supplied_paths: list[str] = field(default_factory=list)
+    """Repository paths the command supplied; they are in the worktree and in the commit tree."""
     runner_env: dict[str, str] = field(default_factory=dict)
     evaluator_env: dict[str, str] = field(default_factory=dict)
-    claimed: list[Path] = field(default_factory=list)
-    """Output leaves this iteration created, so an abandoned iteration removes only those."""
     history: list[ExperimentRecord] = field(default_factory=list)
+    """The recorded cards the builder is shown."""
 
 
 @dataclass
 class SuccessEvalOutput:
-    """Terminal of an iteration that produced a scored, comparable result."""
+    """Terminal of a try that produced usable output: the try is committed.
+
+    ``scored`` is false when the result has no usable primary or the evaluator failed; the try is
+    then committed ``unscored``. ``failure`` is what broke after the output existed (the
+    evaluator, or the evaluation turn); the lesson is then empty.
+    """
 
     hypothesis: str
     lesson: str
-    evaluation_result: EvaluationResult
+    evaluation_result: EvaluationResult | None
     surface_tree: str
-    """The surface tree that entered the measured execution; the commit boundary compares it."""
+    """The surface tree that entered the execution; it is what gets committed."""
     attempt_id: str
-    """The attempt whose output earned the score."""
+    """The attempt whose output is kept."""
+    scored: bool = True
     check_retries: int = 0
     repairs: int = 0
+    failure: Exception | None = None
 
 
 @dataclass(frozen=True)
 class AbandonSignal:
-    """Terminal of an iteration whose conversation could not produce an acceptable candidate.
+    """Terminal of a try whose conversation could not produce an acceptable candidate.
 
     ``attempts`` counts the Check attempts or repairs that ran out; it is ``0`` for a malformed
-    reply or a measurement with no usable primary. ``check_retries`` and ``repairs`` count the
-    feedback rounds that actually ran before the abandonment, whatever its reason. A broken
-    evaluator is not an abandonment: :class:`~clo.adapters.base_adapter.PlatformFailure`
-    propagates to the run loop, which halts.
+    reply. ``check_retries`` and ``repairs`` count the feedback rounds that actually ran before the
+    abandonment, whatever its reason. A broken runner is not an abandonment:
+    :class:`~clo.adapters.base_adapter.PlatformFailure` propagates to the run loop, which halts.
     """
 
     reason: AbandonReason
+    hypothesis: str = ""
     attempts: int = 0
     attempt_id: str | None = None
     """The last attempt that executed, if any."""
     check_retries: int = 0
     repairs: int = 0
     evidence_ref: str | None = None
-    """The evidence reference the evaluator supplied for the last attempt, if any."""
 
 
 IterationTerminal = SuccessEvalOutput | AbandonSignal
@@ -114,29 +121,24 @@ class AgentStop:
 
 
 class _Tally:
-    """What actually happened in one experiment: executions, feedback rounds and evidence.
+    """What actually happened in one try: executions, feedback rounds and the idea.
 
-    Each actual run gets the next attempt identity: after the highest attempt any earlier
-    command of this experiment claimed, and after this iteration's own. Check retries are
-    counted across repairs.
+    Each actual run gets the next attempt identity. Check retries are counted across repairs.
     """
 
-    def __init__(self, experiment_dir: Path) -> None:
-        self.experiment_dir = experiment_dir
+    def __init__(self) -> None:
         self.count = 0
-        self.number = 0
         self.check_retries = 0
         self.repairs = 0
-        self.evidence_ref: str | None = None
+        self.hypothesis = ""
 
     def next(self) -> str:
         self.count += 1
-        self.number = max([self.number, *claimed_attempts(self.experiment_dir)]) + 1
-        return f"attempt-{self.number:03d}"
+        return f"attempt-{self.count:03d}"
 
     @property
     def last(self) -> str | None:
-        return f"attempt-{self.number:03d}" if self.count else None
+        return f"attempt-{self.count:03d}" if self.count else None
 
 
 class _Malformed(Exception):  # noqa: N818 - internal control flow
@@ -170,13 +172,17 @@ def _proposal(reply: TurnReply) -> str | None:
     return reply.hypothesis
 
 
-def _prior(record: ExperimentRecord) -> PriorExperiment:
+def _prior(record: ExperimentRecord, repo: Path) -> PriorExperiment:
+    failed = record.outcome == "abandoned"
     return PriorExperiment(
         hypothesis=record.hypothesis,
         outcome=record.outcome,
         metrics=record.metrics_after,
         constraints=record.constraints,
         lesson=record.lesson,
+        failure=f"{record.abandon_reason} at {record.abandon_stage}" if failed else "",
+        diff="" if failed else get_commit_diff(record.commit_sha, cwd=repo),
+        feedback=record.evaluator_feedback,
     )
 
 
@@ -188,22 +194,25 @@ def _opening(inp: IterationInput, adapter: PlatformAdapter) -> OpeningFeedback:
     return OpeningFeedback(
         primary_metric=inp.policy.objective.primary_metric,
         direction=inp.policy.objective.direction.value,
-        constraint_names=list(inp.comparison.constraints),
         surface=surface,
-        parent_metrics=inp.comparison.metrics,
-        parent_constraints=inp.comparison.constraints,
-        prior_experiments=[_prior(r) for r in inp.history],
+        instruction=inp.instruction,
+        prior_experiments=[_prior(r, inp.repo_path) for r in inp.history],
         prompt_fragment=adapter.prompt_fragment(),
     )
 
 
 def _check_stage(
-    inp: IterationInput, adapter: PlatformAdapter, attempt: int
+    inp: IterationInput, adapter: PlatformAdapter, attempt: int, base: str
 ) -> list[CheckObjection]:
-    """The framework floor on the effective surface, then the adapter's ``check``, on the diff."""
+    """The framework floor on the effective surface, then the adapter's ``check``, on the diff.
+
+    ``base`` is the branch tip with the supplied files, the state the candidate is compared with.
+    """
     worktree = inp.worktree_path
-    changed = get_diff_stat(cwd=worktree, baseline=inp.baseline_ref)
+    changed = get_diff_stat(cwd=worktree, baseline=base)
     if not changed:
+        if inp.instruction is not None:
+            return []
         return [
             CheckObjection(
                 severity="high", message="The candidate changes nothing; make an edit."
@@ -225,18 +234,18 @@ def _check_stage(
         experiment_id=inp.experiment_id,
         attempt=attempt,
     )
-    diff = get_diff_text(cwd=worktree, baseline=inp.baseline_ref)
+    diff = get_diff_text(cwd=worktree, baseline=base)
     return list(adapter.check(diff, context))
 
 
 def _abandon(reason: AbandonReason, tally: _Tally, *, attempts: int = 0) -> AbandonSignal:
     return AbandonSignal(
         reason,
+        hypothesis=tally.hypothesis,
         attempts=attempts,
         attempt_id=tally.last,
         check_retries=tally.check_retries,
         repairs=tally.repairs,
-        evidence_ref=tally.evidence_ref,
     )
 
 
@@ -246,26 +255,35 @@ async def run_conversation_iteration(
     """Run one iteration as one conversation on the candidate worktree ``inp.worktree_path``."""
     adapter = inp.adapter
     stop = inp.policy.stop_conditions
-    tally = _Tally(inp.experiment_dir)
-    async with open_conversation(
-        inp.worktree_path,
-        endpoint=endpoint,
-        optimizer=inp.policy.optimizer,
-        audit=audit,
-        experiment_id=inp.experiment_id,
-        surface=resolve_effective_surface(inp.manifest, inp.policy),
-    ) as conversation:
-        try:
-            return await _drive(
-                conversation,
-                inp,
-                adapter,
-                stop.check_retry_cap,
-                stop.repair_attempts_cap,
-                tally,
-            )
-        except _Malformed as exc:
-            return _abandon(exc.reason, tally)
+    tally = _Tally()
+    result: IterationTerminal | AgentStop | None = None
+    try:
+        async with open_conversation(
+            inp.worktree_path,
+            endpoint=endpoint,
+            optimizer=inp.policy.optimizer,
+            audit=audit,
+            experiment_id=inp.experiment_id,
+            surface=resolve_effective_surface(inp.manifest, inp.policy),
+        ) as conversation:
+            try:
+                result = await _drive(
+                    conversation,
+                    inp,
+                    adapter,
+                    stop.check_retry_cap,
+                    stop.repair_attempts_cap,
+                    tally,
+                )
+            except _Malformed as exc:
+                result = _abandon(exc.reason, tally)
+    except TurnFailed as exc:
+        # A conversation that fails to close after output exists does not discard the output.
+        if not isinstance(result, SuccessEvalOutput):
+            raise
+        result.failure = result.failure or exc
+    assert result is not None
+    return result
 
 
 async def _drive(
@@ -276,6 +294,8 @@ async def _drive(
     repair_cap: int,
     tally: _Tally,
 ) -> IterationTerminal | AgentStop:
+    base = snapshot_surface(inp.worktree_path, inp.supplied_paths, parent=inp.tip)
+    snapshot_paths = [e.path.rstrip("/") for e in inp.manifest.surface] + inp.supplied_paths
     reply = await _send(conversation, release(_opening(inp, adapter)))
     attempt = 0
     failed_tree: str | None = None
@@ -284,10 +304,11 @@ async def _drive(
         hypothesis = _proposal(reply)
         if hypothesis is None:
             return AgentStop()
+        tally.hypothesis = hypothesis
         checks = 0
         while True:
             attempt += 1
-            objections = _check_stage(inp, adapter, attempt)
+            objections = _check_stage(inp, adapter, attempt, base)
             if not objections:
                 break
             if checks >= check_cap:
@@ -298,13 +319,11 @@ async def _drive(
             hypothesis = _proposal(reply)
             if hypothesis is None:
                 return AgentStop()
+            tally.hypothesis = hypothesis
 
-        measured_tree = snapshot_surface(
-            inp.worktree_path, inp.manifest.surface, parent=inp.baseline_ref
-        )
+        measured_tree = snapshot_surface(inp.worktree_path, snapshot_paths, parent=inp.tip)
         if failed_tree != measured_tree:
             attempt_id = tally.next()
-            leaf = inp.experiment_dir / attempt_id
             config = ExecutionConfig(
                 policy_path=inp.worktree_path / "clo" / "policy.yaml",
                 trace_dir=inp.worktree_path / "clo" / "traces",
@@ -313,17 +332,12 @@ async def _drive(
                 experiment_id=inp.experiment_id,
                 attempt_id=attempt_id,
                 experiment_dir=inp.experiment_dir,
-                output_dir=leaf,
+                output_dir=inp.experiment_dir / attempt_id,
                 env=inp.runner_env,
             )
-            fresh = not leaf.exists()
-            try:
-                output = platform_call(
-                    PlatformFailure, "runner", adapter.run, inp.worktree_path, inp.manifest, config
-                )
-            finally:
-                if fresh and leaf.exists():
-                    inp.claimed.append(leaf)
+            output = platform_call(
+                PlatformFailure, "runner", adapter.run, inp.worktree_path, inp.manifest, config
+            )
             if platform_call(PlatformFailure, "runner", adapter.has_comparable_output, output):
                 break
             failed_tree, failure = measured_tree, None
@@ -336,31 +350,40 @@ async def _drive(
             )
         reply = await _send(conversation, release(RepairFeedback(runner_failure=failure)))
 
-    evaluator_config = config.model_copy(update={"env": inp.evaluator_env})
-    result = evaluate_checked(adapter, output, inp.worktree_path, inp.manifest, evaluator_config)
-    tally.evidence_ref = result.evidence_ref
-    unusable = primary_problem(result, inp.policy.objective.primary_metric)
-    if unusable is not None:
-        return _abandon(unusable, tally)
-    lesson_reply = await _send(
-        conversation,
-        release(
-            EvaluationFeedback(
-                metrics=result.aggregate_metrics,
-                constraints=dict(result.constraints),
-                evidence_ref=result.evidence_ref,
-            )
-        ),
-        "lesson_malformed",
-    )
-    if not lesson_reply.lesson.strip():
-        raise _Malformed("lesson_malformed", "the reply has an empty lesson")
-    return SuccessEvalOutput(
+    done = SuccessEvalOutput(
         hypothesis=hypothesis,
-        lesson=lesson_reply.lesson,
-        evaluation_result=result,
+        lesson="",
+        evaluation_result=None,
         surface_tree=measured_tree,
         attempt_id=attempt_id,
+        scored=False,
         check_retries=tally.check_retries,
         repairs=tally.repairs,
     )
+    evaluator_config = config.model_copy(update={"env": inp.evaluator_env})
+    try:
+        result = evaluate_checked(adapter, output, inp.worktree_path, inp.manifest, evaluator_config)
+    except EvaluatorFailure as exc:
+        done.failure = exc
+        return done
+    done.evaluation_result = result
+    done.scored = primary_problem(result, inp.policy.objective.primary_metric) is None
+    try:
+        lesson_reply = await _send(
+            conversation,
+            release(
+                EvaluationFeedback(
+                    metrics=result.aggregate_metrics,
+                    constraints=dict(result.constraints),
+                    evidence_ref=result.evidence_ref,
+                    feedback=result.feedback or "",
+                )
+            ),
+            "lesson_malformed",
+        )
+        done.lesson = lesson_reply.lesson if lesson_reply.lesson.strip() else ""
+    except _Malformed:
+        pass
+    except TurnFailed as exc:
+        done.failure = exc
+    return done

@@ -4,15 +4,14 @@ import json
 from pathlib import Path
 import pytest
 
-from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.adapters.registry import load_adapter
 from clo.core.git_ops import branch_exists, get_experiment_log
 from tests.git_helpers import add_and_commit, init_repo
 from clo.core.plugin_context import PluginContext
-from clo.core.run_loop import RunConfig, RunResult, derive_run_state, optimize
+from clo.core.run_loop import RunResult
 from clo.models.experiment import RunStatus
 from tests.git_record_support import Edit, Plugin, write
-from tests.scripted_run import scripted_run
+from tests.scripted_run import optimize_api, scripted_run
+from tests.git_record_support import experiment_branch
 
 EVALUATOR_TEMPLATE = '''"""Trivial evaluator that returns improving metrics."""
 import argparse
@@ -116,13 +115,9 @@ def _run(
     run_id: str,
     steps: dict[str, list[Edit]],
 ) -> RunResult:
-    """``optimize`` on the scripted conversation with the given scripted edits."""
-    ctx = PluginContext.load(repo)
-    run_config = RunConfig(
-        plugin_ctx=ctx, adapter=load_adapter(ctx.manifest, ctx.policy), run_id=run_id
-    )
+    """``optimize`` on a branch named for ``run_id`` on the scripted conversation."""
     with scripted_run(_plugin(repo), steps):
-        return optimize(run_config)
+        return optimize_api(_plugin(repo), run_id)
 
 
 class TestOptimizeLoop:
@@ -130,11 +125,11 @@ class TestOptimizeLoop:
         result = _run(plugin_repo, "run-test-001", IMPROVING)
 
         assert result.status == RunStatus.completed
-        assert result.run_id == "run-test-001"
+        assert result.branch == experiment_branch("run-test-001")
         assert result.total_experiments == 3
         assert result.stop_reason == "max_iterations reached (3)"
 
-        branch = "clo/experiments/run-test-001"
+        branch = experiment_branch("run-test-001")
         assert branch_exists(branch, cwd=plugin_repo)
 
         records = get_experiment_log(branch, cwd=plugin_repo)
@@ -156,13 +151,13 @@ class TestAbandonedOutcome:
         # Committed experiments stays at 0; abandons consumed the budget.
         assert result.total_experiments == 0
 
-        branch = "clo/experiments/run-abandon-001"
+        branch = experiment_branch("run-abandon-001")
         records = get_experiment_log(branch, cwd=plugin_repo)
         abandons = [r for r in records if r.outcome == "abandoned"]
         assert len(abandons) == 2
         assert all(r.abandon_reason == "check_burnout" for r in abandons)
-        # CLO-Output-Dir is populated on the marker commit.
-        assert all(r.output_subpath.startswith("run-abandon-001/") for r in abandons)
+        # The marker keeps the idea that burned out.
+        assert all(r.hypothesis for r in abandons)
 
 
 class TestCompletionReason:
@@ -189,17 +184,3 @@ class TestCompletionReason:
         assert "target_score" in result.stop_reason
         # Converged before exhausting the 3-iteration budget.
         assert result.total_experiments < 3
-
-
-class TestDeriveRunState:
-    def test_derive_from_committed_experiments(self, plugin_repo: Path) -> None:
-        _run(plugin_repo, "run-state-001", IMPROVING)
-
-        ctx = PluginContext.load(plugin_repo)
-        assert ctx.policy is not None
-        branch = "clo/experiments/run-state-001"
-        state = derive_run_state(branch, ctx.policy, cwd=plugin_repo)
-
-        assert state.run_id == "run-state-001"
-        assert state.total_experiments == 3
-        assert state.branch == branch

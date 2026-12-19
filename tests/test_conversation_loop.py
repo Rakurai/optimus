@@ -3,7 +3,7 @@ iteration; R1, R3 to R6 and the acceptance example).
 
 Every test runs the real loop and the real Claude Agent SDK CLI against the loopback stub gateway
 in ``tests/scripted_run.py``, with synthetic credentials and an egress trap in place. Scores come
-from the evaluator formula in ``tests/git_record_support.py`` (baseline 0.55, 7 steps 0.875).
+from the evaluator formula in ``tests/git_record_support.py`` (seed 0.55, 7 steps 0.875).
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from clo.core.git_ops import get_experiment_log
 from tests.git_helpers import add_and_commit, init_repo
 from tests.fixtures.conversation_adapter import OBJECTION
 from tests.git_record_support import (
-    BASELINE_SCORE,
     SEVEN_STEPS_SCORE,
     Plugin,
     both,
@@ -174,8 +173,7 @@ class TestAStopDecisionEndsTheRunBeforeAnyEditIsEvaluated:
         assert run.kinds("exp-001") == ["opening"]
         assert get_experiment_log(experiment_branch("run-stop"), cwd=plugin.repo) == []
         branch = experiment_branch("run-stop")
-        seed, baseline = branch_commits(plugin, branch)
-        assert "CLO-Baseline: measured" in commit_message(plugin, baseline)
+        (seed,) = branch_commits(plugin, branch)
         assert commit_message(plugin, seed).startswith("seed plugin")
         assert [p.resolve() for p in worktree_paths(plugin)] == [plugin.repo.resolve()]
         assert file_at(plugin, branch, "surfaces/sampler.yaml") == "steps: 20"
@@ -241,11 +239,7 @@ class TestANonComparableRunGoesBackAsARepairTurn:
         assert run.kinds("exp-001") == ["opening", "repair", "evaluation"]
         assert "sampler steps must be positive" in run.turns_of("exp-001")[1].text
         (record,) = get_experiment_log(experiment_branch("run-fix"), cwd=plugin.repo)
-        assert (record.hypothesis, record.primary_before, record.primary_after) == (
-            "repaired",
-            BASELINE_SCORE,
-            SEVEN_STEPS_SCORE,
-        )
+        assert (record.hypothesis, record.primary_after) == ("repaired", SEVEN_STEPS_SCORE)
         assert file_at(plugin, record.commit_sha, "surfaces/sampler.yaml") == "steps: 7"
 
     @pytest.mark.parametrize(("cap", "attempts"), [(0, 1), (1, 2)])

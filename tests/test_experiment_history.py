@@ -7,27 +7,25 @@ import git
 import pytest
 
 from clo.core.experiment_history import (
-    NoImprovement,
     RawCommit,
-    derive_apply_target,
-    derive_baseline,
     derive_best_experiment,
-    derive_comparison,
     derive_experiment_log,
     derive_stall_count,
+    goal_history,
     parse_commit_message,
+    recent_cards,
 )
-from clo.core.git_ops import commit_abandoned, commit_experiment, get_head_sha
+from clo.core.git_ops import branch_tip, commit_abandoned, commit_experiment
 from tests.git_helpers import create_branch
-from clo.models.experiment import BaselineRecord, ExperimentRecord
+from clo.models.experiment import ExperimentRecord
 from clo.models.policy import Policy
 
-BRANCH = "clo/experiments/run-test"
+BRANCH = "try/run-test"
 
 
 def _make_record(
     exp_id: str,
-    outcome: Literal["measured", "abandoned"],
+    outcome: Literal["measured", "unscored", "abandoned"],
     primary_after: float | None,
     metrics_after: dict[str, float] | None = None,
 ) -> ExperimentRecord:
@@ -37,7 +35,6 @@ def _make_record(
         outcome=outcome,
         hypothesis=f"Hypothesis for {exp_id}",
         primary_metric="f1",
-        primary_before=0.5,
         primary_after=primary_after,
         metrics_after=metrics_after or ({"f1": primary_after} if primary_after else {}),
     )
@@ -49,29 +46,40 @@ def _make_policy(direction: str = "maximize") -> Policy:
     )
 
 
-def _parent_score(history: list[ExperimentRecord], baseline: BaselineRecord) -> float:
-    return derive_comparison(history, baseline).primary
+def _commit(repo: Path, **kwargs: object) -> str:
+    tip = branch_tip(BRANCH, cwd=repo)
+    fields: dict[str, object] = {
+        "run_id": "run-1",
+        "experiment_id": "exp-001",
+        "hypothesis": "h",
+        "primary_metric": "f1",
+        "primary_after": 0.6,
+        "branch": BRANCH,
+        "tip": tip,
+        "tree": git.Repo(repo).commit(tip).tree.hexsha,
+        "cwd": repo,
+    }
+    return commit_experiment(**{**fields, **kwargs})  # type: ignore[arg-type]
+
+
+def _message(repo: Path, sha: str) -> str:
+    return str(git.Repo(repo).commit(sha).message)
 
 
 class TestParseCommitMessage:
     def test_roundtrip_success(self, git_repo: Path) -> None:
         create_branch(BRANCH, cwd=git_repo)
-        commit_experiment(
+        sha = _commit(
+            git_repo,
             run_id="run-20260511-143022",
-            experiment_id="exp-001",
             hypothesis="Add column header anchoring",
             primary_metric="field_f1",
-            primary_before=0.812,
             primary_after=0.846,
-            metrics_before={"field_f1": 0.812},
-            metrics_after={"field_f1": 0.846},
+            metrics_after={"field_f1": 0.846, "latency_p95_ms": 4350.0},
             lesson="Column anchoring improves recall.",
-            branch=BRANCH,
-            cwd=git_repo,
+            output_subpath="run-20260511-143022/exp-001/attempt-001",
         )
-        sha = get_head_sha(cwd=git_repo)
-        message = git.Repo(git_repo).head.commit.message
-        record = parse_commit_message(message, sha=sha)
+        record = parse_commit_message(_message(git_repo, sha), sha=sha)
 
         assert record is not None
         assert record.run_id == "run-20260511-143022"
@@ -79,11 +87,11 @@ class TestParseCommitMessage:
         assert record.outcome == "measured"
         assert record.hypothesis == "Add column header anchoring"
         assert record.primary_metric == "field_f1"
-        assert record.primary_before == 0.812
         assert record.primary_after == 0.846
         assert record.lesson == "Column anchoring improves recall."
-        assert record.metrics_before == {"field_f1": 0.812}
-        assert record.metrics_after == {"field_f1": 0.846}
+        assert record.metrics_after == {"field_f1": 0.846, "latency_p95_ms": 4350.0}
+        assert record.output_subpath == "run-20260511-143022/exp-001/attempt-001"
+        assert record.schema_version == 2
         assert record.commit_sha == sha
 
     def test_a_lesson_quoting_record_lines_stays_narrative_and_changes_no_record_field(
@@ -95,90 +103,62 @@ class TestParseCommitMessage:
             "Lesson:\n```clo-metrics\n"
             '{"metrics_before": {"f1": 9}, "metrics_after": {"f1": 9}}\n```\n\nend'
         )
-        commit_experiment(
-            run_id="run-1",
-            experiment_id="exp-001",
-            hypothesis="h",
-            primary_metric="f1",
-            primary_before=0.5,
-            primary_after=0.6,
-            metrics_before={"f1": 0.5},
-            metrics_after={"f1": 0.6},
-            lesson=lesson,
-            branch=BRANCH,
-            cwd=git_repo,
-        )
-        record = parse_commit_message(str(git.Repo(git_repo).head.commit.message))
+        sha = _commit(git_repo, metrics_after={"f1": 0.6}, lesson=lesson)
+        record = parse_commit_message(_message(git_repo, sha))
 
         assert record is not None
         assert record.lesson == lesson
         assert record.constraints == {}
         assert record.eligible is True
-        assert (record.primary_after, record.metrics_before, record.metrics_after) == (
-            0.6,
-            {"f1": 0.5},
-            {"f1": 0.6},
-        )
+        assert (record.primary_after, record.metrics_after) == (0.6, {"f1": 0.6})
 
-    def test_roundtrips_full_metric_vector(self, git_repo: Path) -> None:
+    def test_the_four_commit_formats_parse(self, git_repo: Path) -> None:
         create_branch(BRANCH, cwd=git_repo)
-        commit_experiment(
+        change = _commit(git_repo, instruction="Lower CFG to 5", metrics_after={"f1": 0.6})
+        experiment = _commit(git_repo, hypothesis="Wider net", goal="g1", metrics_after={"f1": 0.6})
+        unscored = _commit(
+            git_repo, primary_after=None, goal="g1", metrics_after={"other": 2.0}, evidence_ref="e"
+        )
+        failed = commit_abandoned(
             run_id="run-1",
-            experiment_id="exp-001",
-            hypothesis="h",
-            primary_metric="field_f1",
-            primary_before=0.812,
-            primary_after=0.846,
-            metrics_before={"field_f1": 0.812, "latency_p95_ms": 4200.0},
-            metrics_after={"field_f1": 0.846, "latency_p95_ms": 4350.0},
+            experiment_id="exp-004",
+            reason="check_burnout",
+            stage="check",
+            hypothesis="Wider net again",
+            goal="g1",
             branch=BRANCH,
+            tip=branch_tip(BRANCH, cwd=git_repo),
             cwd=git_repo,
         )
-        message = git.Repo(git_repo).head.commit.message
-        record = parse_commit_message(message)
-        assert record is not None
-        assert record.metrics_before == {"field_f1": 0.812, "latency_p95_ms": 4200.0}
-        assert record.metrics_after == {"field_f1": 0.846, "latency_p95_ms": 4350.0}
-        assert record.schema_version == 1
-
-    def test_roundtrip_abandoned(self, git_repo: Path) -> None:
-        create_branch(BRANCH, cwd=git_repo)
-
-        commit_abandoned(
-            run_id="run-1",
-            experiment_id="exp-007",
-            reason="repair_burnout",
-            attempts=3,
-            output_subpath="run-1/exp-007",
-            branch=BRANCH,
-            cwd=git_repo,
+        records = [
+            parse_commit_message(_message(git_repo, sha), sha=sha)
+            for sha in (change, experiment, unscored, failed)
+        ]
+        assert all(r is not None for r in records)
+        c, e, u, f = records
+        assert c is not None and e is not None and u is not None and f is not None
+        assert (c.outcome, c.goal, c.hypothesis) == ("measured", "", "h")
+        assert (e.outcome, e.goal, e.hypothesis) == ("measured", "g1", "Wider net")
+        assert (u.outcome, u.primary_after, u.metrics_after, u.evidence_ref) == (
+            "unscored", None, {"other": 2.0}, "e"
         )
-        message = git.Repo(git_repo).head.commit.message
-        record = parse_commit_message(message)
-        assert record is not None
-        assert record.outcome == "abandoned"
-        assert (record.abandon_reason, record.abandon_stage) == ("repair_burnout", "repair")
-        assert record.abandon_attempts == 3
-        assert record.output_subpath == "run-1/exp-007"
-        assert record.schema_version == 1
-
-    def test_output_dir_trailer_on_success(self, git_repo: Path) -> None:
-        create_branch(BRANCH, cwd=git_repo)
-        commit_experiment(
-            run_id="run-2",
-            experiment_id="exp-001",
-            hypothesis="h",
-            primary_metric="f1",
-            primary_before=0.5,
-            primary_after=0.6,
-            output_subpath="run-2/exp-001",
-            branch=BRANCH,
-            cwd=git_repo,
+        assert (f.outcome, f.abandon_reason, f.abandon_stage, f.hypothesis) == (
+            "abandoned", "check_burnout", "check", "Wider net again"
         )
-        message = git.Repo(git_repo).head.commit.message
-        record = parse_commit_message(message)
-        assert record is not None
-        assert record.output_subpath == "run-2/exp-001"
+
+    def test_old_commits_still_parse_and_a_baseline_commit_is_not_a_card(self) -> None:
+        old = (
+            "clo-exp: t\n\nCLO-Run: run-1\nCLO-Experiment: exp-001\n"
+            "CLO-Outcome: measured\nCLO-Primary-Metric: f1\nCLO-Primary-Before: 0.4\n"
+            "CLO-Measured-Parent: abc\nCLO-Primary-After: 0.3\nCLO-Schema: 1"
+        )
+        baseline = (
+            "clo: baseline run-1\n\nCLO-Run: run-1\nCLO-Baseline: measured\n"
+            "CLO-Primary-Metric: f1\nCLO-Primary-After: 0.4\nCLO-Schema: 1"
+        )
+        record = parse_commit_message(old)
+        assert record is not None and record.primary_after == 0.3 and record.goal == ""
+        assert parse_commit_message(baseline) is None
 
     def test_a_message_without_a_current_outcome_is_not_an_experiment(self) -> None:
         assert parse_commit_message("some random commit\n\nNo structured data here.") is None
@@ -192,8 +172,7 @@ class TestDeriveExperimentLog:
             RawCommit(
                 sha="bbb",
                 message="clo-exp: test\n\nCLO-Run: run-1\nCLO-Experiment: exp-001\n"
-                "CLO-Outcome: measured\nCLO-Primary-Metric: f1\n"
-                "CLO-Primary-Before: 0.5\nCLO-Primary-After: 0.7",
+                "CLO-Outcome: measured\nCLO-Primary-Metric: f1\nCLO-Primary-After: 0.7",
             ),
         ]
         records = derive_experiment_log(raw)
@@ -202,6 +181,32 @@ class TestDeriveExperimentLog:
 
     def test_empty_list(self) -> None:
         assert derive_experiment_log([]) == []
+
+
+def _raw(sha: str, goal: str | None, outcome: str = "measured") -> RawCommit:
+    goal_line = f"CLO-Goal: {goal}\n" if goal else ""
+    return RawCommit(
+        sha=sha,
+        message=f"clo-exp: t\n\nCLO-Run: r\nCLO-Experiment: {sha}\nCLO-Outcome: {outcome}\n"
+        f"{goal_line}CLO-Schema: 2",
+    )
+
+
+class TestGoalHistory:
+    def test_it_is_the_unbroken_run_at_the_tip_with_the_goal(self) -> None:
+        newest_first = [_raw("e5", "g"), _raw("e4", "g", "abandoned"), _raw("e3", None),
+                        _raw("e2", "g"), _raw("e1", "g")]
+        assert [r.experiment_id for r in goal_history(newest_first, "g")] == ["e4", "e5"]
+
+    def test_another_goal_or_a_foreign_commit_ends_it(self) -> None:
+        foreign = RawCommit(sha="x", message="plain commit")
+        assert goal_history([_raw("e2", "h"), _raw("e1", "g")], "g") == []
+        assert goal_history([foreign, _raw("e1", "g")], "g") == []
+
+    def test_recent_cards_skip_foreign_commits_and_stop_at_the_count(self) -> None:
+        foreign = RawCommit(sha="x", message="plain commit")
+        found = recent_cards([_raw("e3", None), foreign, _raw("e2", "g"), _raw("e1", "g")], 2)
+        assert [r.experiment_id for r in found] == ["e2", "e3"]
 
 
 class TestDeriveBestExperiment:
@@ -318,219 +323,3 @@ class TestDeriveStallCount:
             stop_conditions={"improvement_epsilon": 0.05},
         )
         assert derive_stall_count(experiments, policy) == 0
-
-
-_BASELINE_MESSAGE = (
-    "clo: baseline run-1\n\nCLO-Run: run-1\nCLO-Baseline: measured\n"
-    "CLO-Primary-Metric: f1\nCLO-Primary-After: 0.4\nCLO-Schema: 2\n\n"
-    "```clo-metrics\n"
-    '{"metrics_before": {}, "metrics_after": {"f1": 0.4, "recall": 0.25}}\n'
-    "```"
-)
-
-_EXP_MESSAGE = (
-    "clo-exp: t\n\nCLO-Run: run-1\nCLO-Experiment: exp-001\n"
-    "CLO-Outcome: measured\nCLO-Primary-Metric: f1\n"
-    "CLO-Primary-Before: 0.4\nCLO-Primary-After: 0.3"
-)
-
-
-def _baseline(score: float | None) -> BaselineRecord:
-    return BaselineRecord(run_id="run-1", primary_metric="f1", primary_score=score)
-
-
-class TestDeriveBaseline:
-    def test_parses_run_metric_vector_and_sha(self) -> None:
-        baseline = derive_baseline([RawCommit(sha="abc", message=_BASELINE_MESSAGE)])
-        assert baseline == BaselineRecord(
-            run_id="run-1",
-            primary_metric="f1",
-            primary_score=0.4,
-            metrics={"f1": 0.4, "recall": 0.25},
-            commit_sha="abc",
-        )
-
-    def test_none_without_a_baseline_commit(self) -> None:
-        raw = [RawCommit(sha="a", message="initial\n\nsetup")]
-        assert derive_baseline(raw) is None
-
-    def test_zero_baseline_score_is_kept(self) -> None:
-        message = _BASELINE_MESSAGE.replace("Primary-After: 0.4", "Primary-After: 0.0")
-        baseline = derive_baseline([RawCommit(sha="abc", message=message)])
-        assert baseline is not None
-        assert baseline.primary_score == 0.0
-
-    def test_log_skips_the_baseline_commit(self) -> None:
-        raw = [
-            RawCommit(sha="abc", message=_BASELINE_MESSAGE),
-            RawCommit(sha="def", message=_EXP_MESSAGE),
-        ]
-        assert [r.experiment_id for r in derive_experiment_log(raw)] == ["exp-001"]
-
-    def test_baseline_cannot_become_best(self) -> None:
-        raw = [
-            RawCommit(sha="abc", message=_BASELINE_MESSAGE),
-            RawCommit(sha="def", message=_EXP_MESSAGE),
-        ]
-        best = derive_best_experiment(derive_experiment_log(raw), _make_policy("maximize"))
-        assert best is not None
-        assert best.experiment_id == "exp-001"
-
-
-class TestDeriveMeasuredParentScore:
-    def test_baseline_when_no_success(self) -> None:
-        assert _parent_score([], _baseline(0.4)) == 0.4
-
-    def test_latest_success_wins(self) -> None:
-        history = [_make_record("exp-001", "measured", 0.6), _make_record("exp-002", "measured", 0.7)]
-        assert _parent_score(history, _baseline(0.4)) == 0.7
-
-    def test_comparable_regression_is_carried_forward(self) -> None:
-        history = [_make_record("exp-001", "measured", 0.8), _make_record("exp-002", "measured", 0.5)]
-        assert _parent_score(history, _baseline(0.4)) == 0.5
-
-    def test_abandoned_markers_do_not_move_the_parent(self) -> None:
-        history = [
-            _make_record("exp-001", "measured", 0.6),
-            _make_record("exp-002", "abandoned", None),
-        ]
-        assert _parent_score(history, _baseline(0.4)) == 0.6
-
-    def test_a_measurement_whose_score_is_unknown_is_never_the_comparison_point(self) -> None:
-        history = [
-            _make_record("exp-001", "measured", 0.6),
-            _make_record("exp-002", "measured", None),
-        ]
-        assert _parent_score(history, _baseline(0.4)) == 0.6
-        assert _parent_score(history[1:], _baseline(0.4)) == 0.4
-
-    def test_only_markers_falls_back_to_baseline(self) -> None:
-        history = [
-            _make_record("exp-001", "abandoned", 0.9),
-            _make_record("exp-002", "abandoned", None),
-        ]
-        assert _parent_score(history, _baseline(0.4)) == 0.4
-
-    def test_zero_success_score_is_not_replaced_by_baseline(self) -> None:
-        history = [
-            ExperimentRecord(
-                run_id="r",
-                experiment_id="exp-001",
-                hypothesis="h",
-                primary_after=0.0,
-            )
-        ]
-        assert _parent_score(history, _baseline(0.4)) == 0.0
-
-    def test_zero_baseline_is_returned_as_zero(self) -> None:
-        assert _parent_score([], _baseline(0.0)) == 0.0
-
-    def test_a_baseline_without_a_usable_score_cannot_seed_a_comparison(self) -> None:
-        with pytest.raises(ValueError, match="no usable primary score"):
-            derive_comparison([], _baseline(None))
-
-    @pytest.mark.parametrize("recorded", ["NaN", "inf", "-inf", "N/A"])
-    def test_a_reloaded_nonfinite_score_is_not_a_comparison_point_but_zero_is(
-        self, recorded: str
-    ) -> None:
-        def message(experiment: str, after: str) -> str:
-            return (
-                f"clo-exp: {experiment}\n\nCLO-Run: r\nCLO-Experiment: {experiment}\n"
-                f"CLO-Outcome: measured\nCLO-Primary-Metric: f1\nCLO-Primary-After: {after}"
-            )
-
-        history = derive_experiment_log(
-            [RawCommit("zero", message("exp-001", "0.0")), RawCommit("bad", message("exp-002", recorded))]
-        )
-        reloaded_baseline = derive_baseline(
-            [
-                RawCommit(
-                    "base",
-                    "clo-baseline\n\nCLO-Run: r\nCLO-Baseline: measured\n"
-                    f"CLO-Primary-Metric: f1\nCLO-Primary-After: {recorded}",
-                )
-            ]
-        )
-
-        assert derive_comparison(history, _baseline(0.4)).commit_sha == "zero"
-        assert derive_best_experiment(history, _make_policy()) is history[0]
-        assert reloaded_baseline is not None and reloaded_baseline.primary_score is None
-
-
-def _baseline(score: float | None) -> BaselineRecord:
-    return BaselineRecord(
-        run_id="run-test", primary_metric="f1", primary_score=score, metrics={}, commit_sha="b0"
-    )
-
-
-class TestDeriveApplyTarget:
-    def test_the_best_success_wins_when_strictly_better_than_the_baseline(self) -> None:
-        history = [_make_record("exp-001", "measured", 0.6), _make_record("exp-002", "measured", 0.8)]
-        target = derive_apply_target(history, _baseline(0.5), _make_policy())
-        assert isinstance(target, ExperimentRecord)
-        assert target.experiment_id == "exp-002"
-
-    def test_minimize_picks_the_lowest_score(self) -> None:
-        history = [_make_record("exp-001", "measured", 0.4), _make_record("exp-002", "measured", 0.2)]
-        target = derive_apply_target(history, _baseline(0.5), _make_policy("minimize"))
-        assert isinstance(target, ExperimentRecord)
-        assert target.experiment_id == "exp-002"
-
-    def test_a_tie_with_the_baseline_is_no_improvement(self) -> None:
-        history = [_make_record("exp-001", "measured", 0.5)]
-        target = derive_apply_target(history, _baseline(0.5), _make_policy())
-        assert isinstance(target, NoImprovement)
-        assert target.baseline_score == 0.5
-        assert target.best_score == 0.5
-        assert target.best is not None
-        assert target.best.experiment_id == "exp-001"
-
-    def test_a_lone_regression_is_no_improvement(self) -> None:
-        history = [_make_record("exp-001", "measured", 0.3)]
-        target = derive_apply_target(history, _baseline(0.5), _make_policy())
-        assert isinstance(target, NoImprovement)
-        assert target.best_score == 0.3
-
-    def test_a_lone_regression_under_minimize_is_no_improvement(self) -> None:
-        history = [_make_record("exp-001", "measured", 0.9)]
-        target = derive_apply_target(history, _baseline(0.5), _make_policy("minimize"))
-        assert isinstance(target, NoImprovement)
-
-    def test_no_comparable_success_carries_no_best(self) -> None:
-        history = [_make_record("exp-001", "abandoned", 0.9), _make_record("exp-002", "abandoned", None)]
-        target = derive_apply_target(history, _baseline(0.5), _make_policy())
-        assert isinstance(target, NoImprovement)
-        assert target.best is None
-        assert target.best_score is None
-
-    def test_zero_is_a_baseline_score(self) -> None:
-        history = [_make_record("exp-001", "measured", 0.1)]
-        target = derive_apply_target(history, _baseline(0.0), _make_policy())
-        assert isinstance(target, ExperimentRecord)
-
-    def test_zero_is_an_experiment_score_under_minimize(self) -> None:
-        history = [_make_record("exp-001", "measured", 0.0)]
-        target = derive_apply_target(history, _baseline(0.5), _make_policy("minimize"))
-        assert isinstance(target, ExperimentRecord)
-
-    def test_a_zero_baseline_ties_a_zero_experiment(self) -> None:
-        history = [_make_record("exp-001", "measured", 0.0)]
-        target = derive_apply_target(history, _baseline(0.0), _make_policy())
-        assert isinstance(target, NoImprovement)
-        assert target.best_score == 0.0
-
-    def test_improvement_epsilon_does_not_apply(self) -> None:
-        policy = Policy(
-            objective={"primary_metric": "f1", "direction": "maximize"},
-            stop_conditions={"improvement_epsilon": 0.5},
-        )
-        history = [_make_record("exp-001", "measured", 0.51)]
-        assert isinstance(derive_apply_target(history, _baseline(0.5), policy), ExperimentRecord)
-
-    def test_a_missing_baseline_is_distinguishable(self) -> None:
-        history = [_make_record("exp-001", "measured", 0.9)]
-        assert derive_apply_target(history, None, _make_policy()) is None
-
-    def test_an_unscored_baseline_is_distinguishable(self) -> None:
-        history = [_make_record("exp-001", "measured", 0.9)]
-        assert derive_apply_target(history, _baseline(None), _make_policy()) is None

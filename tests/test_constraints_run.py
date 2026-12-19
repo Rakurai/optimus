@@ -1,7 +1,7 @@
 """Constraints decide eligibility before score, through a real run and the CLI (R3 to R7).
 
 Each scenario is produced by the real ``optimize`` through the shared driver, read back from Git
-and through ``clo history``, ``clo show`` and ``clo apply``. Verdicts, scores and evidence
+and through ``clo history`` and ``clo show``. Verdicts, scores and evidence
 references are written in each test's script (see ``tests/constraint_support.py``).
 """
 
@@ -16,13 +16,7 @@ from clo.cli.app import app
 from clo.core.git_ops import get_experiment_log
 from clo.models.experiment import RunStatus
 from tests.constraint_support import message_of, observing, seed_constrained, state, state_text
-from tests.git_record_support import (
-    Plugin,
-    branch_commits,
-    experiment_branch,
-    run_optimization,
-    working_tree_bytes,
-)
+from tests.git_record_support import Plugin, experiment_branch, run_optimization
 
 runner = CliRunner()
 
@@ -35,10 +29,6 @@ def _cli(plugin: Plugin, *args: str) -> str:
 
 def _json(plugin: Plugin, *args: str) -> object:
     return json.loads(_cli(plugin, *args, "--output", "json"))
-
-
-def _surface_state(plugin: Plugin) -> str:
-    return (plugin.repo / "surfaces" / "state.yaml").read_text()
 
 
 class TestAnInfeasibleResultIsStillAnExperiment:
@@ -95,22 +85,9 @@ class TestAnInfeasibleResultIsStillAnExperiment:
         assert "CLO-Constraint" not in message
         assert "CLO-Evidence" not in message
 
-    def test_the_baseline_commit_records_its_constraints_and_evidence(self, tmp_path: Path) -> None:
-        plugin = seed_constrained(
-            tmp_path / "p", state_text(0.8, "ev-base", quality="unverified"), max_iterations=1
-        )
-        run_optimization(plugin, "run-base", {"exp-001": [state(0.3, quality="passed")]})
-
-        baseline_sha = branch_commits(plugin, experiment_branch("run-base"))[-2]
-        message = message_of(plugin, baseline_sha)
-
-        assert "CLO-Baseline: measured" in message
-        assert "CLO-Constraint: quality=unverified" in message.splitlines()
-        assert "CLO-Evidence: ev-base" in message.splitlines()
-
 
 class TestAFeasibleLowerScoreBeatsAnInfeasibleHigherOne:
-    """R4, R5: baseline 0.40 feasible; A 0.90 with a failed constraint; B 0.60 all passed."""
+    """R4, R5: seed 0.40; A 0.90 with a failed constraint; B 0.60 all passed."""
 
     def _run(self, tmp_path: Path) -> tuple[Plugin, list[str], object]:
         plugin = seed_constrained(
@@ -134,30 +111,20 @@ class TestAFeasibleLowerScoreBeatsAnInfeasibleHigherOne:
         assert result.best_experiment.experiment_id == "exp-002"
         assert result.best_metrics == {"score": 0.6}
 
-    def test_the_measured_parent_after_a_is_the_baseline_not_a(self, tmp_path: Path) -> None:
-        plugin, seen, _ = self._run(tmp_path)
+    def test_the_next_try_starts_from_the_tip_whatever_the_last_one_scored(
+        self, tmp_path: Path
+    ) -> None:
+        _, seen, _ = self._run(tmp_path)
 
-        assert seen == [state_text(0.4, quality="passed")]
-        records = get_experiment_log(experiment_branch("run-ab"), cwd=plugin.repo)
-        assert [(r.experiment_id, r.primary_before) for r in records] == [
-            ("exp-001", 0.4),
-            ("exp-002", 0.4),
-        ]
-
-    def test_apply_installs_b(self, tmp_path: Path) -> None:
-        plugin, _, _ = self._run(tmp_path)
-
-        applied = _json(plugin, "apply")
-
-        assert applied["applied"] is True
-        assert applied["experiment"] == "exp-002"
-        assert _surface_state(plugin) == state_text(0.6, "ev-b", quality="passed")
+        assert seen == [state_text(0.9, "ev-a", quality="failed")]
 
     def test_history_and_show_present_the_statuses_and_evidence(self, tmp_path: Path) -> None:
         plugin, _, _ = self._run(tmp_path)
 
-        history = _json(plugin, "history")
-        shown = _json(plugin, "show", "exp-001")
+        branch = experiment_branch("run-ab")
+        history = _json(plugin, "history", "--branch", branch)
+        first = history[0]["commit_sha"]
+        shown = _json(plugin, "show", first)
 
         assert [(r["experiment_id"], r["constraints"], r["evidence_ref"]) for r in history] == [
             ("exp-001", {"quality": "failed"}, "ev-a"),
@@ -165,26 +132,8 @@ class TestAFeasibleLowerScoreBeatsAnInfeasibleHigherOne:
         ]
         assert shown["constraints"] == {"quality": "failed"}
         assert shown["evidence_ref"] == "ev-a"
-        assert "quality=failed" in _cli(plugin, "history").splitlines()[0]
-        assert "quality=failed" in _cli(plugin, "show", "exp-001")
-
-
-class TestAnInfeasibleBaselineLosesToAnyFeasibleExperiment:
-    def test_the_lower_scoring_feasible_experiment_is_best_and_is_installed(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_constrained(
-            tmp_path / "p", state_text(0.8, quality="unverified"), max_iterations=1
-        )
-
-        result = run_optimization(plugin, "run-infeasible-base", {"exp-001": [state(0.3, quality="passed")]})
-
-        assert result.best_experiment is not None
-        assert result.best_experiment.experiment_id == "exp-001"
-        applied = _json(plugin, "apply")
-        assert applied["applied"] is True
-        assert applied["experiment"] == "exp-001"
-        assert _surface_state(plugin) == state_text(0.3, quality="passed")
+        assert "quality=failed" in _cli(plugin, "history", "--branch", branch).splitlines()[0]
+        assert "quality=failed" in _cli(plugin, "show", first)
 
 
 class TestStopConditionsIgnoreInfeasibleResults:
@@ -227,36 +176,19 @@ class TestStopConditionsIgnoreInfeasibleResults:
         assert result.stop_reason.startswith("target_score reached")
 
 
-class TestNothingFeasibleImprovesApplyNamesWhy:
+class TestNothingFeasibleMeansNoBest:
     """R5."""
 
-    def _run(self, tmp_path: Path) -> Plugin:
+    def test_an_infeasible_result_is_never_the_best_experiment(self, tmp_path: Path) -> None:
         plugin = seed_constrained(
             tmp_path / "p", state_text(0.5, quality="passed"), max_iterations=1
         )
-        run_optimization(plugin, "run-none", {"exp-001": [state(0.9, quality="failed")]})
-        return plugin
 
-    def test_json_reports_no_improvement_and_the_infeasibility_and_changes_nothing(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = self._run(tmp_path)
-        before = working_tree_bytes(plugin.repo)
+        result = run_optimization(plugin, "run-none", {"exp-001": [state(0.9, quality="failed")]})
 
-        applied = _json(plugin, "apply")
-
-        assert applied["applied"] is False
-        assert applied["reason"] == "no_improvement"
-        assert "infeasible" in applied["detail"].lower()
-        assert working_tree_bytes(plugin.repo) == before
-
-    def test_text_says_nothing_improved_and_names_infeasibility(self, tmp_path: Path) -> None:
-        plugin = self._run(tmp_path)
-
-        output = _cli(plugin, "apply")
-
-        assert "No experiment improved on the baseline" in output
-        assert "infeasible" in output.lower()
+        assert result.total_experiments == 1
+        assert result.best_experiment is None
+        assert result.best_metrics == {}
 
 
 class TestARunWithoutConstraintsBehavesAsBefore:
@@ -270,7 +202,7 @@ class TestARunWithoutConstraintsBehavesAsBefore:
 
         assert result.best_experiment is not None
         assert result.best_experiment.experiment_id == "exp-001"
-        history = _json(plugin, "history")
+        branch = experiment_branch("run-legacy-shape")
+        history = _json(plugin, "history", "--branch", branch)
         assert [(r["constraints"], r["evidence_ref"]) for r in history] == [({}, None), ({}, None)]
-        assert "constraint" not in _cli(plugin, "history").lower()
-        assert _json(plugin, "apply")["experiment"] == "exp-001"
+        assert "constraint" not in _cli(plugin, "history", "--branch", branch).lower()

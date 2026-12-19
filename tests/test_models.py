@@ -6,8 +6,6 @@ from clo.models import (
     ExperimentRecord,
     Manifest,
     Policy,
-    RunState,
-    RunStatus,
     SurfaceEntry,
 )
 
@@ -99,11 +97,9 @@ class TestExperimentRecord:
             experiment_id="exp-001",
             outcome="measured",
             hypothesis="Test hypothesis",
-            metrics_before={"f1": 0.8},
             metrics_after={"f1": 0.85},
             lesson="Learned something",
             primary_metric="f1",
-            primary_before=0.8,
             primary_after=0.85,
             commit_sha="abc123",
         )
@@ -142,18 +138,6 @@ class TestExperimentRecord:
         assert record.abandon_stage == stage
 
 
-class TestRunState:
-    def test_initial_state(self):
-        s = RunState(
-            run_id="run-20260511-143022",
-            status=RunStatus.running,
-            branch="clo/experiments/run-20260511-143022",
-        )
-        assert s.total_experiments == 0
-        assert s.best_experiment is None
-        assert s.stall_count == 0
-
-
 class TestOptimizerConversationSettings:
     def test_defaults(self):
         o = Policy(objective={"primary_metric": "f1"}).optimizer
@@ -162,7 +146,6 @@ class TestOptimizerConversationSettings:
         assert o.api_key_env == "ANTHROPIC_API_KEY"
         assert o.config_dir is None
         assert o.endpoint_name == "default"
-        assert o.hosted is False
         assert o.turn_max_turns == 30
         assert o.turn_deadline_seconds == 900
 
@@ -175,14 +158,12 @@ class TestOptimizerConversationSettings:
                 "api_key_env": "KEY",
                 "config_dir": str(tmp_path),
                 "endpoint_name": "local",
-                "hosted": True,
                 "turn_max_turns": 5,
                 "turn_deadline_seconds": 60,
             },
         )
         assert p.optimizer.base_url == "http://127.0.0.1:9"
         assert p.optimizer.config_dir == tmp_path
-        assert p.optimizer.hosted is True
         assert (p.optimizer.turn_max_turns, p.optimizer.turn_deadline_seconds) == (5, 60)
 
     @pytest.mark.parametrize("field", ["turn_max_turns", "turn_deadline_seconds"])

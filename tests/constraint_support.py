@@ -132,21 +132,9 @@ def commit_message(
         f"CLO-Experiment: {experiment_id}",
         f"CLO-Outcome: {outcome}",
         "CLO-Primary-Metric: score",
-        "CLO-Primary-Before: 0.5",
         f"CLO-Primary-After: {'N/A' if after is None else after}",
     ]
     trailers += [f"CLO-Constraint: {name}={status}" for name, status in (constraints or {}).items()]
     if evidence is not None:
         trailers.append(f"CLO-Evidence: {evidence}")
     return f"clo-exp: {experiment_id}\n\nHypothesis:\nh\n\n" + "\n".join(trailers)
-
-
-def baseline_message(after: float, constraints: dict[str, str] | None = None) -> str:
-    trailers = [
-        "CLO-Run: run-x",
-        "CLO-Baseline: measured",
-        "CLO-Primary-Metric: score",
-        f"CLO-Primary-After: {after}",
-    ]
-    trailers += [f"CLO-Constraint: {name}={status}" for name, status in (constraints or {}).items()]
-    return "clo: baseline run-x\n\n" + "\n".join(trailers)

@@ -1,7 +1,7 @@
 """Codec for the experiment-commit metrics block.
 
-Experiment and baseline commits persist the full ``metrics_before`` / ``metrics_after`` vectors
-as a fenced JSON block in the commit body. The human-readable ``Result:`` section is for people
+Experiment commits persist the full ``metrics_after`` vector (``metrics_before`` is written
+empty) as a fenced JSON block in the commit body. The human-readable ``Result:`` section is for people
 reading ``git log``; this block is the machine-readable source of the complete metric vector.
 :func:`read` returns ``None`` when a message carries no parseable block.
 """

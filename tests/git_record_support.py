@@ -7,8 +7,8 @@ test. :func:`run_optimization` runs ``clo.core.run_loop.optimize`` on the script
 gateway.
 
 Score formula (``clo/evaluator.py``): ``1 - steps / 40`` (0.0 when ``steps >= 40``), plus 0.05
-when ``surfaces/extra.yaml`` exists and 0.1 when ``surfaces/lora.yaml`` exists. Baseline is
-20 steps with ``extra.yaml``: 0.55. Seven steps with ``extra.yaml``: 0.875.
+when ``surfaces/extra.yaml`` exists and 0.1 when ``surfaces/lora.yaml`` exists. The seeded plugin
+is 20 steps with ``extra.yaml``: 0.55. Seven steps with ``extra.yaml``: 0.875.
 """
 
 from __future__ import annotations
@@ -19,11 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from clo.adapters.base_adapter import claim_output_leaf
-from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunResult
-from clo.models.evaluation import ExecutionConfig
 from tests.git_helpers import add_and_commit, init_repo
 
 SURFACE_DIR = "surfaces"
@@ -113,15 +109,6 @@ def policy_yaml(max_iterations: int, max_abandoned: int | None = None) -> str:
 class Plugin:
     repo: Path
     evaluator_calls: Path
-
-    def baseline_evaluations(self) -> int:
-        """Evaluator runs outside an experiment worktree: the baseline measurement, wherever the
-        run puts it."""
-        return sum(1 for d in self.evaluated_dirs() if "-exp-" not in d.name)
-
-    def evaluations_in_primary_checkout(self) -> int:
-        """Evaluator runs against the engineer's own checkout."""
-        return sum(1 for d in self.evaluated_dirs() if d.resolve() == self.repo.resolve())
 
     def evaluated_dirs(self) -> list[Path]:
         """Every ``--plugin-dir`` the evaluator was run against, in order."""
@@ -222,24 +209,6 @@ def run_optimization(
         return optimize_api(plugin, run_id)
 
 
-def rescore_from_fresh_clone(plugin: Plugin, sha: str, scratch: Path) -> float | None:
-    """Clone the repository, check out ``sha`` and score it with the plugin's own scripts."""
-    scratch.mkdir(parents=True, exist_ok=True)
-    clone = scratch / "fresh-clone"
-    git("clone", "--quiet", str(plugin.repo), str(clone), cwd=scratch)
-    git("checkout", "--quiet", sha, cwd=clone)
-    adapter = CLISubprocessAdapter()
-    manifest = PluginContext.load(clone).manifest
-    config = ExecutionConfig(
-        policy_path=clone / "clo" / "policy.yaml",
-        trace_dir=scratch / "rescore-traces",
-        output_dir=scratch / "rescore-output",
-        env={},
-    )
-    result = adapter.evaluate(adapter.run(clone, manifest, config), clone, manifest, config)
-    return result.aggregate_metrics.get("score")
-
-
 def branch_commits(plugin: Plugin, branch: str) -> list[str]:
     return git("rev-list", "--reverse", branch, cwd=plugin.repo).splitlines()
 
@@ -253,16 +222,15 @@ def file_at(plugin: Plugin, rev: str, rel: str) -> str:
 
 
 def experiment_branch(run_id: str) -> str:
-    return f"clo/experiments/{run_id}"
+    """The branch a test names by ``run_id``."""
+    return f"try/{run_id}"
 
 
-
-def fresh_clone(plugin: Plugin, scratch: Path) -> Path:
-    """A real ``file://`` clone: its only experiment refs are remote-tracking ones."""
-    scratch.mkdir(parents=True, exist_ok=True)
-    clone = scratch / "fresh-clone"
-    git("clone", "--quiet", f"file://{plugin.repo}", str(clone), cwd=scratch)
-    return clone
+def ensure_branch(plugin: Plugin, branch: str) -> str:
+    """Create ``branch`` at ``main`` when it does not exist; return its name."""
+    if not git("branch", "--list", branch, cwd=plugin.repo):
+        git("branch", branch, "main", cwd=plugin.repo)
+    return branch
 
 
 def working_tree_bytes(root: Path) -> dict[str, bytes]:
@@ -274,24 +242,6 @@ def working_tree_bytes(root: Path) -> dict[str, bytes]:
     }
 
 
-def legacy_branch(plugin: Plugin, run_id: str, primary_after: str) -> str:
-    """A branch shaped like one written before baseline recording: no ``CLO-Baseline`` commit."""
-    branch = experiment_branch(run_id)
-    git("checkout", "--quiet", "-b", branch, cwd=plugin.repo)
-    trailers = [
-        f"CLO-Run: {run_id}",
-        "CLO-Experiment: exp-001",
-        "CLO-Outcome: measured",
-        "CLO-Primary-Metric: score",
-        "CLO-Primary-Before: 0.55",
-        f"CLO-Primary-After: {primary_after}",
-    ]
-    message = "clo-exp: legacy\n\nHypothesis:\nold\n\n" + "\n".join(trailers)
-    git("commit", "--quiet", "--allow-empty", "-m", message, cwd=plugin.repo)
-    git("checkout", "--quiet", "main", cwd=plugin.repo)
-    return branch
-
-
 def commit_message(plugin: Plugin, rev: str) -> str:
     return git("log", "-1", "--format=%B", rev, cwd=plugin.repo)
 
@@ -300,85 +250,3 @@ def worktree_paths(plugin: Plugin) -> list[Path]:
     """Every worktree Git knows for the plugin repository, the primary checkout included."""
     lines = git("worktree", "list", "--porcelain", cwd=plugin.repo).splitlines()
     return [Path(ln.removeprefix("worktree ")) for ln in lines if ln.startswith("worktree ")]
-
-
-_FRAMEWORK_DIRS = ("clo/output", "clo/traces", ".clo-worktrees")
-
-
-@dataclass
-class CallerState:
-    """What the engineer sees in their own checkout, apart from framework-owned run output.
-
-    ``clo/output``, ``clo/traces`` and ``.clo-worktrees`` are left out: the baseline measurement
-    legitimately writes into the first two, and the tests assert on all three separately. Run
-    branches (``clo/experiments/*``) are left out of the refs: the run creates its own.
-    """
-
-    branch: str
-    head: str
-    refs: str
-    status: str
-    files: dict[str, bytes]
-
-
-def caller_state(plugin: Plugin) -> CallerState:
-    files = {
-        rel: data
-        for rel, data in working_tree_bytes(plugin.repo).items()
-        if not rel.startswith(tuple(f"{d}/" for d in _FRAMEWORK_DIRS))
-    }
-    status = "\n".join(
-        ln
-        for ln in git("status", "--porcelain", "--untracked-files=all", cwd=plugin.repo).splitlines()
-        if not any(ln[3:].startswith(d) for d in _FRAMEWORK_DIRS)
-    )
-    return CallerState(
-        branch=git("symbolic-ref", "--short", "HEAD", cwd=plugin.repo),
-        head=git("rev-parse", "HEAD", cwd=plugin.repo),
-        refs="\n".join(
-            ln
-            for ln in git(
-                "for-each-ref", "--format=%(refname) %(objectname)", cwd=plugin.repo
-            ).splitlines()
-            if not ln.startswith("refs/heads/clo/experiments/")
-        ),
-        status=status,
-        files=files,
-    )
-
-
-def work_on_own_branch(plugin: Plugin, branch: str) -> None:
-    """Put the engineer on their own branch with an uncommitted edit and an untracked note.
-
-    The edit is outside the declared surface: an uncommitted surface edit now stops a run.
-    """
-    git("checkout", "--quiet", "-b", branch, cwd=plugin.repo)
-    (plugin.repo / "plugin" / "run.py").write_text("print('engineer edit')\n")
-    (plugin.repo / "NOTES.txt").write_text("engineer's scratch notes\n")
-
-
-def leave_killed_attempt(plugin: Plugin, run_id: str, experiment_id: str) -> None:
-    """Leave what a killed process leaves for an attempt: a registered worktree and run output.
-
-    The worktree is created on the run branch's tip, named as the run loop names it, and holds an
-    uncommitted edit; the output directory holds a partial result.
-    """
-    branch = experiment_branch(run_id)
-    worktree = plugin.repo / ".clo-worktrees" / f"wt-{run_id}-{experiment_id}"
-    worktree.parent.mkdir(exist_ok=True)
-    git("worktree", "add", "--detach", str(worktree), branch, cwd=plugin.repo)
-    steps(3)(worktree)
-    output = plugin.repo / "clo" / "output" / run_id / experiment_id
-    leaf = claim_output_leaf(
-        ExecutionConfig(
-            policy_path=worktree / "clo" / "policy.yaml",
-            trace_dir=worktree / "clo" / "traces",
-            run_id=run_id,
-            experiment_id=experiment_id,
-            attempt_id="attempt-001",
-            experiment_dir=output,
-            output_dir=output / "attempt-001",
-        )
-    )
-    assert leaf is not None
-    (leaf / "result.bin").write_bytes(b"partial")

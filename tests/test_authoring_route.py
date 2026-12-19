@@ -17,9 +17,8 @@ from typer.testing import CliRunner
 
 from clo.cli.app import app
 from clo.core.git_ops import get_experiment_log
-from tests.git_record_support import experiment_branch, seed_plugin, steps
-from tests.run_start_support import stderr_error
-from tests.scripted_run import scripted_run
+from tests.git_record_support import ensure_branch, experiment_branch, seed_plugin, steps
+from tests.scripted_run import scripted_run, stderr_error
 
 cli = CliRunner(mix_stderr=False)
 EXAMPLE = Path(__file__).parent.parent / "examples" / "invoice-extractor"
@@ -64,16 +63,17 @@ class TestARelativePluginDirectoryIsTheSamePlugin:
 
         assert _metrics(_evaluate(plugin.name)) == absolute
 
-    def test_optimize_measures_the_baseline_and_records_the_experiment(
+    def test_optimize_records_the_experiment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         plugin = seed_plugin(tmp_path / "p", max_iterations=1)
         monkeypatch.chdir(plugin.repo.parent)
+        branch = ensure_branch(plugin, experiment_branch("run-rel"))
 
         with scripted_run(plugin, {"exp-001": [steps(7)]}):
             done = cli.invoke(
                 app,
-                ["optimize", "--plugin-dir", plugin.repo.name, "--run-id", "run-rel",
+                ["optimize", "--plugin-dir", plugin.repo.name, "--branch", branch,
                  "--output", "json"],
             )
 

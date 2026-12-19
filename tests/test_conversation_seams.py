@@ -71,8 +71,7 @@ def _run(plugin: Plugin, run_id: str) -> Result:
 
 
 class TestTheOpeningTurnCarriesWhatTheConversationNeeds:
-    """R2: goal, surface, the measured parent's released result, prior experiments, the adapter's
-    fragment. The conversation has no history tool."""
+    """R2: goal, surface, prior cards, the adapter's fragment. The conversation has no history tool."""
 
     def _two_iterations(self, tmp_path: Path) -> ScriptedRun:
         plugin = seed_constrained(
@@ -105,7 +104,7 @@ class TestTheOpeningTurnCarriesWhatTheConversationNeeds:
         assert done.exit_code == 0, done.stderr
         return run
 
-    def test_the_first_opening_turn_names_the_goal_the_surface_the_parent_and_the_fragment(
+    def test_the_first_opening_turn_names_the_goal_the_surface_and_the_fragment(
         self, tmp_path: Path
     ) -> None:
         opening = self._two_iterations(tmp_path).turns_of("exp-001")[0]
@@ -114,8 +113,6 @@ class TestTheOpeningTurnCarriesWhatTheConversationNeeds:
         for expected in (
             "score",
             "maximize",
-            "quality",
-            "0.4",
             "sampler.config",
             "Sampler knobs the experimenter may edit",
             FRAGMENT,
@@ -161,20 +158,6 @@ class TestTheEndpointIsChosenFromPolicyAtOnePoint:
         assert {r.headers.get("x-api-key") for r in requests} == {"custom-key"}
         assert {r.body.get("model") for r in requests} == {"stub-model-x"}
 
-    def test_a_hosted_configuration_is_refused_before_anything_is_recorded(
-        self, tmp_path: Path
-    ) -> None:
-        plugin = seed_plugin(tmp_path / "p", max_iterations=1)
-        configure_optimizer(plugin, "hosted: true")
-
-        with scripted_run(plugin, {"exp-001": [steps(7)]}) as run:
-            done = _run(plugin, "run-hosted")
-
-        assert done.exit_code == 1
-        assert [e["code"] for e in _stderr_errors(done)] == ["ENDPOINT_UNSUPPORTED"]
-        assert git("branch", "--list", "clo/experiments/*", cwd=plugin.repo) == ""
-        assert run.requests == 0
-
     def test_a_missing_credential_variable_is_refused_by_name_before_anything_is_recorded(
         self, tmp_path: Path
     ) -> None:
@@ -188,7 +171,9 @@ class TestTheEndpointIsChosenFromPolicyAtOnePoint:
         (error,) = _stderr_errors(done)
         assert error["code"] == "ENDPOINT_UNCONFIGURED"
         assert "UNSET_KEY_VARIABLE" in str(error["message"])
-        assert git("branch", "--list", "clo/experiments/*", cwd=plugin.repo) == ""
+        assert branch_commits(plugin, experiment_branch("run-nokey")) == branch_commits(
+            plugin, "main"
+        )
         assert run.requests == 0
 
     def test_the_conversations_transcript_is_not_kept(self, tmp_path: Path) -> None:
@@ -235,7 +220,7 @@ class TestEveryPieceOfFeedbackPassesTheReleaseFunction:
 class TestEveryModelCallPassesTheAuditHook:
     """R9: one record per model call in the run's log, never committed, no content."""
 
-    def _audited_run(self, tmp_path: Path) -> tuple[Plugin, ScriptedRun, list[dict[str, object]]]:
+    def _audited_run(self, tmp_path: Path) -> tuple[Plugin, ScriptedRun, Path]:
         plugin = seed_plugin(tmp_path / "p", max_iterations=1)
         with scripted_run(
             plugin,
@@ -245,13 +230,14 @@ class TestEveryModelCallPassesTheAuditHook:
         ) as run:
             done = _run(plugin, "run-audit")
         assert done.exit_code == 0, done.stderr
-        log = plugin.repo / "clo" / "output" / "run-audit" / "audit.jsonl"
-        return plugin, run, [json.loads(line) for line in log.read_text().splitlines()]
+        run_id = json.loads(done.stdout)["run_id"]
+        return plugin, run, plugin.repo / "clo" / "output" / run_id / "audit.jsonl"
 
     def test_one_record_per_turn_with_run_experiment_role_endpoint_outcome_and_duration(
         self, tmp_path: Path
     ) -> None:
-        _, run, records = self._audited_run(tmp_path)
+        _, run, log = self._audited_run(tmp_path)
+        records = [json.loads(line) for line in log.read_text().splitlines()]
 
         assert len(records) == len(run.turns) == TWO
         for record in records:
@@ -263,7 +249,7 @@ class TestEveryModelCallPassesTheAuditHook:
                 "outcome",
                 "duration_seconds",
             }
-            assert (record["run_id"], record["experiment_id"]) == ("run-audit", "exp-001")
+            assert (record["run_id"], record["experiment_id"]) == (log.parent.name, "exp-001")
             assert (record["role"], record["endpoint"]) == ("experimenter", "default")
             assert record["outcome"] == "completed"
             assert isinstance(record["duration_seconds"], int | float)
@@ -271,8 +257,8 @@ class TestEveryModelCallPassesTheAuditHook:
     def test_the_log_holds_no_prompt_response_or_file_content_and_is_never_committed(
         self, tmp_path: Path
     ) -> None:
-        plugin, run, _ = self._audited_run(tmp_path)
-        text = (plugin.repo / "clo" / "output" / "run-audit" / "audit.jsonl").read_text()
+        plugin, run, log = self._audited_run(tmp_path)
+        text = log.read_text()
 
         for content in ("audit hypothesis", "audit lesson", "steps: 7", "maximize"):
             assert content not in text

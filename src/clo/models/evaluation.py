@@ -61,6 +61,8 @@ class EvaluationResult(BaseModel):
     constraints: dict[ConstraintName, ConstraintStatus] = Field(default_factory=dict)
     evidence_ref: EvidenceRef | None = None
     evaluator_version: str | None = None
+    feedback: str | None = None
+    """The evaluator's written feedback. It goes to the builder only, bounded; ``details`` never does."""
     details: dict[str, object] | None = None
 
     @model_validator(mode="before")
@@ -125,16 +127,17 @@ class ExecutionConfig(BaseModel):
     """The context of one actual execution, handed to ``adapter.run`` and ``adapter.evaluate``.
 
     Identity (``run_id``, ``experiment_id``, ``attempt_id``) is set for every optimization
-    execution, the baseline included, and ``None`` standalone. A run and an experiment are stable
-    across repairs; every execution of an experiment gets its own attempt.
+    execution and ``None`` standalone. A run and an experiment are stable across repairs; every
+    execution of an experiment gets its own attempt.
 
     Path semantics:
 
     - ``project_dir`` is the original project the run belongs to; ``plugin_dir`` (the argument of
       ``run``) is the checkout the execution measures.
     - ``policy_path`` is the selected working policy of the run.
-    - ``experiment_dir`` is **plugin-rooted and stable** across attempts and across restart
-      (``<project>/clo/output/<run-id>/<experiment-id>/``), and survives checkout removal.
+    - ``experiment_dir`` is plugin-rooted and unique to the invocation
+      (``<project>/clo/output/<run-id>/<experiment-id>/``), created fresh, and deleted when the
+      try leaves no commit. It survives checkout removal.
     - ``output_dir`` is the fresh leaf of this attempt inside ``experiment_dir``. The platform
       claims it (see :func:`~clo.adapters.base_adapter.claim_output_leaf`); a second claim is
       refused. ``None`` standalone, where the runner chooses where its media goes.

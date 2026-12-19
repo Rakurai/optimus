@@ -1,6 +1,6 @@
 """Deep module for loading and validating a CLO-managed plugin directory.
 
-Centralizes path resolution, manifest/policy loading, and branch discovery
+Centralizes path resolution and manifest/policy loading
 so that CLI commands and the run loop don't repeat this ceremony.
 """
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from clo.core.git_ops import list_branches, list_remote_tracking_branches
+from clo.core.git_ops import read_blob
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 
@@ -44,16 +44,6 @@ class InvalidPolicyError(PluginError):
         super().__init__("POLICY_INVALID", f"Invalid policy at {path}: {reason}")
 
 
-class NoBranchesError(PluginError):
-    def __init__(self) -> None:
-        super().__init__("NO_EXPERIMENTS", "No experiment branches found.")
-
-
-class RunNotFoundError(PluginError):
-    def __init__(self, run_id: str) -> None:
-        super().__init__("RUN_NOT_FOUND", f"Run not found: {run_id}")
-
-
 @dataclass(frozen=True)
 class PluginPaths:
     root: Path
@@ -81,14 +71,26 @@ class PluginContext:
     """The exact bytes ``policy`` was parsed from, read once at load time."""
 
     @classmethod
-    def load(cls, base: Path, policy_path: Path | None = None) -> PluginContext:
+    def load(
+        cls, base: Path, *, rev: str | None = None, policy_path: Path | None = None
+    ) -> PluginContext:
         """Load and validate both manifest and policy. Raises PluginError on failure.
 
-        ``policy_path`` names a policy file to use instead of ``clo/policy.yaml``.
+        With ``rev`` the manifest and policy are read from that revision instead of the working
+        tree. ``policy_path`` names a policy file that wins over both.
         """
         paths = PluginPaths.from_root(base)
-        manifest = _load_manifest(paths.manifest)
-        policy, policy_bytes = _load_policy(policy_path if policy_path is not None else paths.policy)
+        manifest_blob = _blob(base, rev, "clo/manifest.json")
+        if rev is not None and manifest_blob is None:
+            raise ManifestNotFoundError(Path(f"{rev}:clo/manifest.json"))
+        manifest = _load_manifest(paths.manifest, manifest_blob)
+        if policy_path is not None:
+            policy, policy_bytes = _load_policy(policy_path)
+        else:
+            policy_blob = _blob(base, rev, "clo/policy.yaml")
+            if rev is not None and policy_blob is None:
+                raise PolicyNotFoundError(Path(f"{rev}:clo/policy.yaml"))
+            policy, policy_bytes = _load_policy(paths.policy, policy_blob)
         return cls(paths=paths, manifest=manifest, policy=policy, policy_bytes=policy_bytes)
 
     @classmethod
@@ -99,81 +101,26 @@ class PluginContext:
         return cls(paths=paths, manifest=manifest, policy=None)
 
 
-def _load_manifest(path: Path) -> Manifest:
-    if not path.exists():
+def _blob(base: Path, rev: str | None, path: str) -> bytes | None:
+    """The file at ``rev``, or ``None`` when no revision is given or it lacks the file."""
+    return None if rev is None else read_blob(rev, path, cwd=base)
+
+
+def _load_manifest(path: Path, blob: bytes | None = None) -> Manifest:
+    if blob is None and not path.exists():
         raise ManifestNotFoundError(path)
     try:
-        return Manifest.model_validate_json(path.read_text())
+        return Manifest.model_validate_json(path.read_text() if blob is None else blob)
     except (json.JSONDecodeError, ValueError) as e:
         raise InvalidManifestError(path, str(e)) from e
 
 
-def _load_policy(path: Path) -> tuple[Policy, bytes]:
-    """Read ``path`` once; return the parsed policy and the bytes it was parsed from."""
-    if not path.exists():
+def _load_policy(path: Path, blob: bytes | None = None) -> tuple[Policy, bytes]:
+    """Read ``path`` (or ``blob``) once; return the parsed policy and the bytes it came from."""
+    if blob is None and not path.exists():
         raise PolicyNotFoundError(path)
-    raw = path.read_bytes()
+    raw = path.read_bytes() if blob is None else blob
     try:
         return Policy.model_validate(yaml.safe_load(raw.decode())), raw
     except (yaml.YAMLError, ValueError) as e:
         raise InvalidPolicyError(path, str(e)) from e
-
-
-_EXPERIMENT_PATTERN = "clo/experiments/*"
-
-
-def find_experiment_branches(cwd: Path) -> list[str]:
-    """Return all local clo/experiments/* branches, sorted."""
-    return list_branches(_EXPERIMENT_PATTERN, cwd=cwd)
-
-
-def _remote_rank(remote: str) -> tuple[int, str]:
-    return (0 if remote == "origin" else 1, remote)
-
-
-def _run_candidates(cwd: Path) -> dict[str, tuple[tuple[int, int, str], str]]:
-    """Map each run id to its best-ranked ref: local head first, then origin, then other remotes."""
-    prefix = "clo/experiments/"
-    candidates: dict[str, tuple[tuple[int, int, str], str]] = {}
-    for branch in find_experiment_branches(cwd):
-        candidates[branch.removeprefix(prefix)] = ((0, 0, ""), branch)
-    for remote, branch in list_remote_tracking_branches(_EXPERIMENT_PATTERN, cwd=cwd):
-        run_id = branch.removeprefix(prefix)
-        rank = (1, *_remote_rank(remote))
-        if run_id not in candidates or rank < candidates[run_id][0]:
-            candidates[run_id] = (rank, f"{remote}/{branch}")
-    return candidates
-
-
-def list_run_refs(cwd: Path) -> dict[str, str]:
-    """Map each run id, in run-id order, to the ref ``resolve_run_branch`` reads for it."""
-    candidates = _run_candidates(cwd)
-    return {run_id: candidates[run_id][1] for run_id in sorted(candidates)}
-
-
-def find_latest_experiment_branch(cwd: Path) -> str:
-    """Return the ref of the most recent run branch, local or remote-tracking.
-
-    The latest run has the greatest run id. A local head wins over a remote-tracking ref
-    of the same run id; among remotes ``origin`` comes first, then alphabetical. A
-    remote-tracking result is returned as ``<remote>/clo/experiments/<run-id>``, which
-    ``get_experiment_log`` can read. Raises NoBranches if none found.
-    """
-    candidates = _run_candidates(cwd)
-    if not candidates:
-        raise NoBranchesError()
-    return candidates[max(candidates)][1]
-
-
-def resolve_run_branch(cwd: Path, run_id: str | None) -> str:
-    """Return the ref of run ``run_id``, or of the latest run when ``run_id`` is None.
-
-    Ranking matches ``find_latest_experiment_branch``. Raises RunNotFoundError for an
-    unknown run id.
-    """
-    if run_id is None:
-        return find_latest_experiment_branch(cwd)
-    candidates = _run_candidates(cwd)
-    if run_id not in candidates:
-        raise RunNotFoundError(run_id)
-    return candidates[run_id][1]

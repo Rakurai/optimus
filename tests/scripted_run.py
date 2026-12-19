@@ -43,7 +43,7 @@ from clo.cli.app import app
 from tests.git_helpers import add_and_commit
 from clo.core.plugin_context import PluginContext
 from clo.core.run_loop import RunConfig, RunResult, optimize
-from tests.git_record_support import Edit, Plugin
+from tests.git_record_support import Edit, Plugin, ensure_branch, experiment_branch
 from tests.stub_gateway import Block, Body, EgressTrap, Fault, StubGateway
 
 SYNTHETIC_KEY = "stub-key-not-a-secret"
@@ -127,7 +127,11 @@ class ScriptedModel:
     results: dict[tuple[str, int, int], ToolResult] = field(default_factory=dict)
 
     def active_worktree(self) -> Path:
-        (worktree,) = [p for p in (self.repo / ".clo-worktrees").iterdir() if p.is_dir()]
+        (worktree,) = [
+            p
+            for p in (self.repo / ".clo-worktrees").iterdir()
+            if p.is_dir() and (p / ".git").exists()
+        ]
         return worktree
 
     def respond(self, body: Body, _headers: dict[str, str]) -> tuple[list[Block], str]:
@@ -455,9 +459,26 @@ def scripted_run(
         trap.stop()
 
 
+def _branch_args(plugin: Plugin, args: tuple[str, ...]) -> list[str]:
+    """Rewrite a test's ``--run-id X`` into ``--branch`` on a branch of that name, created from
+    ``main`` when missing, and ``--policy F`` into ``--file clo/policy.yaml=F``."""
+    out: list[str] = []
+    it = iter(args)
+    for arg in it:
+        if arg == "--run-id":
+            out += ["--branch", ensure_branch(plugin, experiment_branch(next(it)))]
+        elif arg == "--policy":
+            out += ["--file", f"clo/policy.yaml={next(it)}"]
+        else:
+            out.append(arg)
+    return out
+
+
 def optimize_cli(plugin: Plugin, *args: str) -> Result:
     """``clo optimize`` from the plugin directory, inside a surrounding :func:`scripted_run`."""
-    return _runner.invoke(app, ["optimize", "--plugin-dir", str(plugin.repo), *args])
+    return _runner.invoke(
+        app, ["optimize", "--plugin-dir", str(plugin.repo), *_branch_args(plugin, args)]
+    )
 
 
 def configure_optimizer(plugin: Plugin, *lines: str) -> None:
@@ -479,6 +500,17 @@ def append_policy(plugin: Plugin, text: str) -> None:
     add_and_commit("adjust policy", cwd=plugin.repo)
 
 
+def stderr_error(result: Result) -> dict[str, object]:
+    """The one ``CLIError`` object a ``--output json`` command wrote to stderr."""
+    errors = [
+        json.loads(line)
+        for line in result.stderr.splitlines()
+        if line.startswith("{") and '"code"' in line
+    ]
+    assert len(errors) == 1, result.stderr
+    return errors[0]
+
+
 def child_pids() -> set[str]:
     """Process ids of this process's direct children (the SDK starts its CLI as one)."""
     done = subprocess.run(
@@ -493,13 +525,22 @@ def child_pids() -> set[str]:
     return found
 
 
-def optimize_api(plugin: Plugin, run_id: str) -> RunResult:
+def optimize_api(
+    plugin: Plugin,
+    run_id: str,
+    *,
+    instruction: str | None = None,
+    supplied: dict[str, bytes] | None = None,
+) -> RunResult:
     """``optimize`` through the Python API on the conversation loop, inside a surrounding
-    :func:`scripted_run`."""
-    ctx = PluginContext.load(plugin.repo)
+    :func:`scripted_run`. ``run_id`` names the branch the run works on."""
+    branch = ensure_branch(plugin, experiment_branch(run_id))
+    ctx = PluginContext.load(plugin.repo, rev=f"refs/heads/{branch}")
     config = RunConfig(
         plugin_ctx=ctx,
         adapter=load_adapter(ctx.manifest, ctx.policy),
-        run_id=run_id,
+        branch=branch,
+        instruction=instruction,
+        supplied=supplied or {},
     )
     return optimize(config)

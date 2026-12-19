@@ -41,7 +41,8 @@ from claude_agent_sdk import (
 from clo.core.audit import AuditLog
 from clo.core.conversation import TurnFailed, open_conversation
 from clo.core.endpoint import Endpoint
-from clo.core.git_ops import get_experiment_log, get_head_sha
+from clo.core.git_ops import get_experiment_log
+from tests.git_helpers import get_head_sha
 from clo.core.release import OpeningFeedback, release
 from clo.core.run_loop import ConversationHalt, RunResult
 from clo.models.conversation import TurnReply
@@ -436,7 +437,7 @@ def _play(root: Path, stage: Stage, fault: Fault, fail_on: int) -> Ending:
 def _nothing_left_behind(ending: Ending) -> None:
     plugin = ending.plugin
     assert [p.resolve() for p in worktree_paths(plugin)] == [plugin.repo.resolve()]
-    assert list((plugin.repo / ".clo-worktrees").glob("*")) == []
+    assert [p for p in (plugin.repo / ".clo-worktrees").glob("*") if p.name != "run.lock"] == []
     assert get_head_sha(cwd=plugin.repo) == ending.head
     assert list(ending.config_dir.iterdir()) == []
     assert ending.children_left == set()
@@ -489,7 +490,7 @@ class TestARunWhoseConversationFailsHalts:
         _nothing_left_behind(ending)
 
     def test_the_failed_turn_is_audited_without_content(self, ending: Ending) -> None:
-        audit = ending.plugin.repo / "clo" / "output" / RUN / "audit.jsonl"
+        audit = ending.plugin.repo / "clo" / "output" / ending.finished().run_id / "audit.jsonl"
         text = audit.read_text() if audit.exists() else ""
         lines = [json.loads(line) for line in text.splitlines()]
         failing = f"exp-00{ending.fail_on}"
@@ -501,8 +502,9 @@ class TestARunWhoseConversationFailsHalts:
 
 
 class TestARunWhoseGoodReplyIsFollowedByAFailedDisconnectHalts:
-    """R1, R2: the experiment whose conversation could not be closed is measured but never
-    recorded. Earlier experiments stay, no slot is consumed, and nothing raw is released."""
+    """R1, R2: the experiment whose conversation could not be closed has output, so it is
+    committed, and the run then halts. Earlier experiments stay, no slot is consumed, and nothing
+    raw is released."""
 
     @pytest.fixture(scope="class")
     def ending(self, tmp_path_factory: pytest.TempPathFactory) -> Ending:
@@ -517,14 +519,15 @@ class TestARunWhoseGoodReplyIsFollowedByAFailedDisconnectHalts:
         assert result.halt.halt_kind == "unclassified"
         assert SECRET not in result.model_dump_json()
 
-    def test_the_measured_experiment_is_not_committed_and_its_output_is_removed(
-        self, ending: Ending
-    ) -> None:
+    def test_the_measured_experiment_is_committed_with_its_output(self, ending: Ending) -> None:
         records = get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo)
 
-        assert [(r.experiment_id, r.outcome) for r in records] == [("exp-001", "measured")]
-        assert ending.finished().total_experiments == 1
-        assert not (ending.plugin.repo / "clo" / "output" / RUN / "exp-002").exists()
+        assert [(r.experiment_id, r.outcome) for r in records] == [
+            ("exp-001", "measured"),
+            ("exp-002", "measured"),
+        ]
+        assert ending.finished().total_experiments == 2  # noqa: PLR2004
+        assert (ending.plugin.repo / "clo" / "output" / records[1].output_subpath).is_dir()
 
     def test_no_abandoned_slot_is_consumed_and_nothing_is_left_behind(self, ending: Ending) -> None:
         records = get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo)
@@ -532,10 +535,8 @@ class TestARunWhoseGoodReplyIsFollowedByAFailedDisconnectHalts:
         assert [r for r in records if r.outcome == "abandoned"] == []
         _nothing_left_behind(ending)
 
-    def test_the_continued_run_commits_the_experiment_the_halt_did_not_consume(
-        self, ending: Ending
-    ) -> None:
-        with scripted_run(ending.plugin, {"exp-002": [steps(5)]}, watchdog_seconds=WATCHDOG):
+    def test_the_continued_run_counts_the_tries_already_committed(self, ending: Ending) -> None:
+        with scripted_run(ending.plugin, {"exp-003": [steps(5)]}, watchdog_seconds=WATCHDOG):
             result = optimize_api(ending.plugin, RUN)
 
         records = get_experiment_log(experiment_branch(RUN), cwd=ending.plugin.repo)
@@ -547,8 +548,8 @@ class TestARunWhoseGoodReplyIsFollowedByAFailedDisconnectHalts:
 
 
 class TestADisconnectThatHangsAfterAGoodReplyEndsTheChildWithinTheGrace:
-    """R2: the grace period bounds a close that never returns. The child is killed, and the run's
-    tree comparison, not the close, decides whether the reply may be recorded."""
+    """R2: the grace period bounds a close that never returns. The child is killed, and the reply is
+    recorded."""
 
     def test_the_child_is_ended_and_the_experiment_is_recorded(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -636,7 +637,7 @@ class TestTheCommandShowsAnSdkFailureWithoutItsText:
         assert result.exception is None or isinstance(result.exception, SystemExit)
         assert SECRET not in shown
         assert "Traceback" not in shown
-        assert get_experiment_log(experiment_branch(RUN), cwd=plugin.repo) == []
+        assert len(get_experiment_log(experiment_branch(RUN), cwd=plugin.repo)) == 1
 
     def test_a_failed_disconnect_does_not_say_the_reply_was_missing(self, tmp_path: Path) -> None:
         plugin = seed_plugin(tmp_path / "p", max_iterations=1)
