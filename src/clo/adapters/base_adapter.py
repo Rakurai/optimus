@@ -66,6 +66,12 @@ class EvaluatorFailure(PlatformFailure):
     code = "EVALUATOR_FAILED"
 
 
+class BootstrapFailure(PlatformFailure):
+    """The platform's ``bootstrap`` raised instead of returning a manifest."""
+
+    code = "BOOTSTRAP_FAILED"
+
+
 def platform_call[**P, R](
     failure: type[PlatformFailure], what: str, call: Callable[P, R], *args: P.args, **kwargs: P.kwargs
 ) -> R:
