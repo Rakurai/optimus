@@ -1,14 +1,14 @@
 """Start an empty project: the platform's own manifest, committed alone on a checked-out ``main``.
 
 Everything that can refuse runs before the first write, so a refusal leaves the directory as it
-was. The commit is built with Git plumbing, which runs no hook, and carries no accepted-publication
-trailer: it marks where the project begins and is not an accepted result.
+was. An existing Git repository is refused whatever its refs: a start creates a project and never
+opens one. A failed Git step is reported and not rolled back. The commit is built with Git
+plumbing, which runs no hook, and carries no accepted-publication trailer: it marks where the project begins and is not an accepted result.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -65,22 +65,17 @@ def _manifest_for(project: str, platform: str, loader: AdapterLoader) -> Manifes
 
 
 def _refuse_existing(root: Path) -> None:
+    if os.path.lexists(root / ".git"):
+        raise _refuse(f"{root} is already a Git repository; nothing was changed")
     if os.path.lexists(root / "clo"):
         raise _refuse(f"{root / 'clo'} already exists; nothing was changed")
-    if os.path.lexists(root / ".git"):
-        try:
-            refs = git.Repo(root).git.for_each_ref()
-        except (git.InvalidGitRepositoryError, git.GitCommandError) as e:
-            raise GitError(f"Cannot read the repository at {root}: {e}") from e
-        if refs:
-            raise _refuse(f"{root} already has history; nothing was changed")
 
 
 def start_project(root: Path, platform: str, project: str, loader: AdapterLoader) -> Started:
     """Commit ``platform``'s bootstrap manifest for ``project`` as the only file of ``root``'s main.
 
     Raises :class:`StartError` for a refusal, and the adapter, declaration and Git errors of the
-    steps it runs; none of them has written anything.
+    steps it runs. A refusal or a failure before the Git steps has written nothing.
     """
     if not project.strip():
         raise _refuse("The project name is blank")
@@ -89,9 +84,8 @@ def start_project(root: Path, platform: str, project: str, loader: AdapterLoader
     _refuse_existing(root)
     manifest = _manifest_for(project, platform, loader)
 
-    had_repository = os.path.lexists(root / ".git")
     try:
-        repo = git.Repo(root) if had_repository else git.Repo.init(root, initial_branch="main")
+        repo = git.Repo.init(root, initial_branch="main")
         repo.git.symbolic_ref("HEAD", _BRANCH)
         (root / "clo").mkdir()
         (root / MANIFEST).write_text(manifest.model_dump_json(indent=2, exclude_none=True) + "\n")
@@ -103,8 +97,5 @@ def start_project(root: Path, platform: str, project: str, loader: AdapterLoader
         ).strip()
         repo.git.update_ref(_BRANCH, commit, "")
     except (git.GitCommandError, OSError) as e:
-        shutil.rmtree(root / "clo", ignore_errors=True)
-        if not had_repository:
-            shutil.rmtree(root / ".git", ignore_errors=True)
         raise GitError(f"Cannot start the project: {e}") from e
     return Started(commit=commit, platform=platform, project=project)
