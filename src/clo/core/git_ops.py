@@ -39,6 +39,8 @@ __all__ = [
     "RawCommit",
     "RecordConflictError",
     "advance_branch",
+    "branch_checked_out_elsewhere",
+    "branch_checked_out_here",
     "branch_exists",
     "candidate_changes",
     "cleanup_orphaned_worktrees",
@@ -63,6 +65,7 @@ __all__ = [
     "install_surface",
     "list_branches",
     "list_remote_tracking_branches",
+    "local_work_at",
     "read_record",
     "remote_rank",
     "remove_worktree",
@@ -325,6 +328,70 @@ def install_surface(
 def branch_exists(branch: str, *, cwd: Path) -> bool:
     repo = _repo(cwd)
     return any(h.name == branch for h in repo.heads)
+
+
+def branch_checked_out_here(branch: str, *, cwd: Path) -> bool:
+    """Whether ``cwd``'s own checkout has ``branch`` as its current branch."""
+    head = _repo(cwd).head
+    return not head.is_detached and head.reference.path == f"refs/heads/{branch}"
+
+
+def branch_checked_out_elsewhere(branch: str, *, cwd: Path) -> list[Path]:
+    """The other worktrees of the repository that have ``branch`` checked out."""
+    repo = _repo(cwd)
+    here = Path(str(repo.working_tree_dir)).resolve()
+    try:
+        listing = str(repo.git.worktree("list", "--porcelain"))
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    found: list[Path] = []
+    for block in listing.split("\n\n"):
+        lines = dict(line.partition(" ")[::2] for line in block.splitlines())
+        where = Path(lines.get("worktree", "")).resolve()
+        if lines.get("branch") == f"refs/heads/{branch}" and where != here:
+            found.append(where)
+    return found
+
+
+def local_work_at(paths: set[str], *, cwd: Path) -> list[str]:
+    """The ``paths`` where this checkout holds staged, modified, untracked or ignored work.
+
+    Ignored files count, including inside a directory Git reports only as ignored. Git's optional
+    locks are off so the read cannot contend with another writer. Nothing is changed.
+    """
+    if not paths:
+        return []
+    repo = _repo(cwd)
+    try:
+        with repo.git.custom_environment(GIT_OPTIONAL_LOCKS="0", GIT_LITERAL_PATHSPECS="1"):
+            raw = str(
+                repo.git.status(
+                    "--porcelain", "--ignored=matching", "--untracked-files=all", "-z",
+                    "--", *sorted(paths),
+                )
+            )
+    except git.GitCommandError as exc:
+        raise _wrap_git_error(exc) from exc
+    root = Path(str(repo.working_tree_dir))
+    records = iter(raw.split("\0"))
+    reported: list[str] = []
+    for record in records:
+        status, entry = record[:2], record[3:]
+        if not entry:
+            continue
+        reported.append(entry.rstrip("/") if status == "!!" else entry)
+        if status[0] in "RC":
+            next(records, None)  # the rename or copy source
+    blocked: set[str] = set()
+    for path in paths:
+        for entry in reported:
+            if (
+                entry == path
+                or entry.startswith(f"{path}/")
+                or (path.startswith(f"{entry}/") and os.path.lexists(root / path))
+            ):
+                blocked.add(path)
+    return sorted(blocked)
 
 
 def get_head_sha(*, cwd: Path) -> str:

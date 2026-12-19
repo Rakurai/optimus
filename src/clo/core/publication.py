@@ -97,7 +97,15 @@ def _tip(project: Path) -> str:
     return tip
 
 
+def _typed(acceptance: str) -> None:
+    if acceptance not in ("first", "advance"):
+        raise PublicationError(
+            "INVALID_ACCEPTANCE", f"Acceptance must be 'first' or 'advance', not {acceptance!r}"
+        )
+
+
 def _guard(tip: str, publications: list[Receipt], base: str, acceptance: Acceptance) -> None:
+    _typed(acceptance)
     if acceptance == "first" and publications:
         raise PublicationError("ALREADY_ESTABLISHED", "Main already holds an accepted result")
     if acceptance == "advance" and not publications:
@@ -106,15 +114,10 @@ def _guard(tip: str, publications: list[Receipt], base: str, acceptance: Accepta
         raise PublicationError("STALE_BASE", f"Main is at {tip}, not at the expected {base}")
 
 
-def preflight(
-    project: Path,
-    *,
-    base: str,
-    tree: str,  # noqa: ARG001 - interface parameter the checkout-conflict check will use
-    acceptance: Acceptance,
-) -> None:
+def preflight(project: Path, *, base: str, tree: str, acceptance: Acceptance) -> None:
     """Refuse a start that could no longer publish ``tree`` on ``base``. Nothing is changed."""
     _guard(_tip(project), _publications(project), base, acceptance)
+    _checkout_guard(project, base, tree)
 
 
 def _change(project: Path, base: str, tree: str) -> set[tuple[str, str, str | None, str | None]]:
@@ -133,6 +136,37 @@ def _change(project: Path, base: str, tree: str) -> set[tuple[str, str, str | No
         for path in before.keys() | after.keys()
         if before.get(path) != after.get(path)
     }
+
+
+def _checkout_guard(project: Path, base: str, tree: str) -> None:
+    """Refuse when moving Main would overwrite local work or strand another worktree."""
+    elsewhere = git_ops.branch_checked_out_elsewhere(_MAIN, cwd=project)
+    if elsewhere:
+        raise PublicationError(
+            "CHECKOUT_CONFLICT",
+            f"Main is checked out in another worktree: {', '.join(map(str, elsewhere))}",
+        )
+    if not git_ops.branch_checked_out_here(_MAIN, cwd=project):
+        return
+    blocked = git_ops.local_work_at({path for path, *_ in _change(project, base, tree)}, cwd=project)
+    if blocked:
+        raise PublicationError(
+            "CHECKOUT_CONFLICT", "The result would overwrite local work: " + ", ".join(blocked)
+        )
+
+
+def _out_of_step(project: Path, commit: str, base: str, tree: str) -> list[str]:
+    """The paths the publication changes whose working file is not the published blob."""
+    paths = []
+    for path in sorted({path for path, *_ in _change(project, base, tree)}):
+        target = project / path
+        published = git_ops.read_committed_file(commit, path, cwd=project)
+        present = target.is_file() and not target.is_symlink()
+        if (published is None and target.exists()) or (
+            published is not None and (not present or target.read_bytes() != published)
+        ):
+            paths.append(path)
+    return paths
 
 
 def _authorized_base(project: Path, iteration_id: str, attempt_id: str, tree: str) -> str:
@@ -167,12 +201,14 @@ def publish(
     ``STALE_BASE`` and the retained iteration is untouched. When Main is checked out its index
     and working tree follow, keeping edits to files the publication does not change.
     """
+    _typed(acceptance)
     tip = _tip(project)
     publications = _publications(project)
     if (found := _recorded(publications, iteration_id, attempt_id, tree)) is not None:
         return found
     base = _authorized_base(project, iteration_id, attempt_id, tree)
     _guard(tip, publications, base, acceptance)
+    _checkout_guard(project, base, tree)
     message = f"Publish {iteration_id}\n\n{_ITERATION}: {iteration_id}\n{_ATTEMPT}: {attempt_id}"
     try:
         commit = git_ops.advance_branch(
@@ -183,10 +219,14 @@ def publish(
         if raced is None:
             raise PublicationError("STALE_BASE", f"Main moved from {base} before publication") from None
         return raced
-    git_ops.follow_checked_out_branch(_MAIN, old=base, new=commit, cwd=project)
-    return Receipt(
+    published = Receipt(
         commit=commit, parent=base, tree=tree, iteration_id=iteration_id, attempt_id=attempt_id
     )
+    try:
+        git_ops.follow_checked_out_branch(_MAIN, old=base, new=commit, cwd=project)
+    except git_ops.GitError:
+        raise CheckoutObstructed(published, _out_of_step(project, commit, base, tree)) from None
+    return published
 
 
 def receipt(project: Path, *, iteration_id: str, attempt_id: str) -> Receipt | None:
