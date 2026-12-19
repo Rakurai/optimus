@@ -37,6 +37,8 @@ from tests.reference_platform.refplatform import (
     PIPELINE,
     REJECT_REASON,
     RUNTIME_REASON,
+    STOP_REASON,
+    STOPPED,
     dump,
     render_bytes,
 )
@@ -45,6 +47,7 @@ from tests.test_shared_domain import RUN_ID, Search, _plain_copy, controls
 TWO_JOBS = {"set": {"tint.strength": 0.2, "sampler.replicas": 2, "sampler.dispatch": "per_replica"}}
 ONE_JOB = {"set": {"tint.strength": 0.2, "sampler.replicas": 2}}
 TWO_NAMED_OUTPUTS = {"set": {"tint.strength": 0.2, "sampler.outputs": 2}}
+FOUR_JOBS = {"set": {"tint.strength": 0.2, "sampler.replicas": 4, "sampler.dispatch": "per_replica"}}
 
 
 @pytest.fixture
@@ -260,6 +263,51 @@ class TestClaimingPartialIsNotEnough:
         assert world.scratch.evaluations() == []
 
 
+STOPPED_SLOTS = [
+    ("replica-0", True, None),
+    ("replica-1", False, REJECT_REASON),
+    ("replica-2", False, STOP_REASON),
+    ("replica-3", False, STOP_REASON),
+]
+
+
+class TestStoppedAfterARejection:
+    """Four replicas planned, one job finished, the second refused and the other two never sent
+    (#233, R1-R3). The platform reports a failure, so nothing here is partial or measured."""
+
+    def test_it_is_a_retained_failure_that_keeps_the_rejection_and_the_unsent_replicas_apart(
+        self, world: World
+    ) -> None:
+        review, grant, ran = authorize(world, FOUR_JOBS, "op-1", STOPPED)
+
+        document = ran.json()
+
+        attempt = document["attempts"][0]
+        assert document["outcome"] == "failed"
+        assert outputs_of(document) == STOPPED_SLOTS
+        assert [(s["replica"], s["state"], s["reference"] is None) for s in attempt["submissions"]] == [
+            (0, "accepted", False),
+            (1, "rejected", True),
+        ]
+        assert (len(world.scratch.submissions()), len(world.scratch.rejections())) == (1, 1)
+        assert world.scratch.evaluations() == []
+        first = next(o["file"] for o in attempt["outputs"] if o["file"])
+        assert (world.root / first).read_bytes() == reviewed_render(world, FOUR_JOBS)
+
+        world.scratch.discard_temporary_storage(world.root)
+        reopened = world.cli.show(document["iteration_id"]).json()
+        assert reopened["attempts"] == document["attempts"]
+        (world.root / first).unlink()
+        later = world.cli.show(document["iteration_id"]).json()
+        assert (later["outcome"], outputs_of(later)) == ("failed", STOPPED_SLOTS)
+        assert {f["path"]: f["status"] for f in later["attempts"][0]["files"]}[first] == "missing"
+
+        again = world.cli.run(review, grant, "op-1").json()
+        assert again["outcome"] == "failed"
+        assert (len(world.scratch.submissions()), len(world.scratch.rejections())) == (1, 1)
+        assert world.scratch.evaluations() == []
+
+
 def test_a_lost_reply_after_a_known_job_recovers_as_partial_without_submitting_again(
     world: World,
 ) -> None:
@@ -367,6 +415,18 @@ class TestStandaloneAssessmentOfTheAvailableSubset:
 
         assert done.refusal()["code"] == code
         assert (len(scratch.submissions()), len(scratch.evaluations())) == (jobs, 0)
+
+
+def test_standalone_reports_the_stop_as_a_known_execution_failure_and_never_scores_it(
+    tmp_path: Path,
+) -> None:
+    cli, scratch, copy = standalone(tmp_path, **{"sampler.replicas": 4, "sampler.dispatch": "per_replica"})
+
+    done = cli("evaluate", "-o", "json", extra_env={"REFERENCE_MEMBER": STOPPED})
+
+    assert done.refusal()["code"] == "RUN_FAILED"
+    assert (len(scratch.submissions()), len(scratch.rejections()), len(scratch.evaluations())) == (1, 1, 0)
+    assert sorted(p.name for p in (copy / "clo" / "output").rglob("out*.txt")) == ["out.txt"]
 
 
 def policy(path: Path, targets: list[str], submissions: int) -> Path:

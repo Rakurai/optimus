@@ -234,3 +234,124 @@ def test_claiming_a_partial_batch_does_not_excuse_what_would_not_settle_as_succe
     assert done.detail
     assert done.facts == output.execution
     assert stub.calls == 1
+
+
+STOPPED = "the batch stopped before this replica was submitted"
+
+
+def stopped(
+    *,
+    receipts: list[Submission] | None = None,
+    slots: list[OutputSlot] | None = None,
+    outcome: str = "failed",
+) -> RunnerOutput:
+    """Four replicas planned: the first accepted and decoded, the second explicitly rejected with
+    no job reference, and the other two never submitted, so they hold no receipt at all."""
+    return report(
+        [receipt(0, "job-1"), receipt(1, None, "rejected")] if receipts is None else receipts,
+        [made(0), lost(1, REFUSED), lost(2, STOPPED), lost(3, STOPPED)] if slots is None else slots,
+        outcome=outcome,
+        replicas=4,
+    )
+
+
+def settle_four(
+    tmp_path: Path, manifest_data: dict[str, object], output: RunnerOutput, *, jobs: int = 4
+) -> tuple[domain.Executed, Stub]:
+    return settle(tmp_path, manifest_data, output, jobs=jobs, replicas=4, outputs=4)
+
+
+def test_a_platform_failure_after_one_job_and_a_rejection_is_a_known_failure_that_keeps_every_member(
+    tmp_path: Path, sample_manifest_data: dict[str, object]
+) -> None:
+    output = stopped()
+
+    done, stub = settle_four(tmp_path, sample_manifest_data, output)
+
+    assert done.outcome == "failed"
+    assert done.facts == output.execution
+    assert done.facts is not None
+    assert [(s.replica, s.reference, s.state) for s in done.facts.submissions] == [
+        (0, "job-1", "accepted"),
+        (1, None, "rejected"),
+    ]
+    assert [(o.replica, o.file, o.failure) for o in done.facts.outputs] == [
+        (0, "out/0.txt", None),
+        (1, None, REFUSED),
+        (2, None, STOPPED),
+        (3, None, STOPPED),
+    ]
+    assert [(f.path, f.status) for f in done.files] == [("out/0.txt", "verified")]
+    assert stub.calls == 1
+
+
+def _unknown_instead_of_a_rejection() -> RunnerOutput:
+    return stopped(receipts=[receipt(0, "job-1"), receipt(1, None, "unknown")])
+
+
+def _job_reference_on_the_rejected_replica() -> RunnerOutput:
+    return stopped(receipts=[receipt(0, "job-1"), receipt(1, "job-2", "rejected")])
+
+
+def _first_job_accepted_without_an_identity() -> RunnerOutput:
+    return stopped(receipts=[receipt(0, None), receipt(1, None, "rejected")])
+
+
+def _accepted_job_with_no_output_slot() -> RunnerOutput:
+    return stopped(slots=[lost(1, REFUSED), lost(2, STOPPED), lost(3, STOPPED)])
+
+
+def _output_for_the_rejected_replica() -> RunnerOutput:
+    return stopped(slots=[made(0), made(1), lost(2, STOPPED), lost(3, STOPPED)])
+
+
+def _output_for_a_never_submitted_replica() -> RunnerOutput:
+    return stopped(slots=[made(0), lost(1, REFUSED), made(2), lost(3, STOPPED)])
+
+
+def _accepted_job_with_an_unexplained_gap() -> RunnerOutput:
+    return stopped(slots=[lost(0, None), lost(1, REFUSED), lost(2, STOPPED), lost(3, STOPPED)])
+
+
+@pytest.mark.parametrize(
+    ("build", "jobs"),
+    [
+        pytest.param(_unknown_instead_of_a_rejection, 4, id="unknown_acknowledgement"),
+        pytest.param(_job_reference_on_the_rejected_replica, 4, id="rejection_with_a_job"),
+        pytest.param(_first_job_accepted_without_an_identity, 4, id="accepted_without_identity"),
+        pytest.param(stopped, 1, id="work_beyond_the_authorized_submissions"),
+        pytest.param(_accepted_job_with_no_output_slot, 4, id="job_without_terminal_evidence"),
+        pytest.param(_output_for_the_rejected_replica, 4, id="output_from_a_rejected_replica"),
+        pytest.param(
+            _output_for_a_never_submitted_replica, 4, id="output_from_a_never_submitted_replica"
+        ),
+        pytest.param(
+            _accepted_job_with_an_unexplained_gap, 4, id="accepted_job_with_an_unexplained_gap"
+        ),
+    ],
+)
+def test_a_failure_without_the_evidence_of_a_known_rejection_stays_uncertain(
+    tmp_path: Path,
+    sample_manifest_data: dict[str, object],
+    build: Callable[[], RunnerOutput],
+    jobs: int,
+) -> None:
+    output = build()
+
+    done, stub = settle_four(tmp_path, sample_manifest_data, output, jobs=jobs)
+
+    assert done.outcome == "uncertain"
+    assert done.detail
+    assert done.facts == output.execution
+    assert stub.calls == 1
+
+
+@pytest.mark.parametrize("outcome", ["partial", "succeeded"])
+def test_the_same_stop_claimed_as_anything_but_a_failure_is_not_believed(
+    tmp_path: Path, sample_manifest_data: dict[str, object], outcome: str
+) -> None:
+    output = stopped(outcome=outcome)
+
+    done, _ = settle_four(tmp_path, sample_manifest_data, output)
+
+    assert done.outcome == "uncertain"
