@@ -113,6 +113,8 @@ PIPELINE = "workflow/pipeline.json"
 BINDINGS = "workflow/bindings.json"
 SEED_LOCATION = "sampler.seed"
 JOURNAL = ".reference-journal.json"
+ADDABLE = "workflow/extras/new.txt"
+REMOVABLE = "workflow/extras/old.txt"
 RUNTIME_REASON = "the sampler crashed on the last replica after its job was accepted"
 REJECT_REASON = "the render pool refused the submission of the last replica"
 OUTPUT_REASON = "the mask stage failed on the last output"
@@ -420,6 +422,11 @@ class ReferenceAdapter:
         pipeline = json.loads(path.read_text())
         changes = request.get("set", {})
         assert isinstance(changes, dict)
+        files = request.get("files", {})
+        assert isinstance(files, dict)
+        for name, text in files.items():
+            if name != (ADDABLE if text is not None else REMOVABLE):
+                raise PlatformFailure("the editor writes or removes only its fixed test files")
         earlier = sum(1 for e in _ledger_entries() if e["kind"] == "edit")
         log_entry({"kind": "edit", "request": request})
         drift = 0.01 * earlier if os.environ.get("REFERENCE_EDITOR") == "drifts" else 0.0
@@ -429,8 +436,6 @@ class ReferenceAdapter:
             node, _, key = dotted.partition(".")
             pipeline["nodes"][node][key] = round(value + drift, 4) if drift else value
         path.write_text(dump(pipeline))
-        files = request.get("files", {})
-        assert isinstance(files, dict)
         for name, text in files.items():
             if text is None:
                 (candidate_dir / name).unlink()
