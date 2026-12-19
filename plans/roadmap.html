@@ -15,14 +15,14 @@
   <h1>Optimus</h1>
   <dl>
     <div><dt>Reconciled</dt><dd><time datetime="2026-12-19">19 Dec 2026</time></dd></div>
-    <div><dt>Revision</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/4252427">4252427</a></dd></div>
+    <div><dt>Revision</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/666e374">666e374</a></dd></div>
   </dl>
 </header>
 
 <section class="outcome" id="outcome">
   <h2>Project outcome</h2>
   <p class="goal">Make one change or run an experiment on a branch you name, then review the branch and decide what to keep.</p>
-  <p>The released SDK loop records every try as a commit on a branch the operator names. The next outcomes are a change or experiment on a named branch, then project start and squash integration of a finished branch.</p>
+  <p>Merged: the SDK loop records every try as a commit on a branch the operator names (<code>clo optimize --branch</code>), <code>clo start</code> creates an empty project, and <code>clo integrate</code> squashes a finished branch into another. Trellis drives all three with comfy-opt, real ComfyUI renders and a local model. No next feature is committed: a gap reported by Trellis, comfy-opt or the engineer picks it. See <a href="#d-next-feature">What is the next feature?</a></p>
 </section>
 
 <section class="route" id="route">
@@ -57,29 +57,36 @@
       </aside>
     </li>
 
-    <li class="slice" id="s-consumer" data-state="active">
+    <li class="slice" id="s-consumer" data-state="delivered">
       <h3>Verify the installed consumer</h3>
-      <p><a href="https://github.com/Rakurai/comfy-opt/pull/135">comfy-opt #135</a> owns the installed port and its evidence. Verify an unjudged output, measurement of retained media and a bounded exploration against the released producer.</p>
+      <p><a href="https://github.com/Rakurai/comfy-opt/pull/135">comfy-opt #135</a> merged on 18 Dec 2026 and owns the installed port and its evidence. The engineer reports that Trellis drives change, experiment and integrate with comfy-opt, real ComfyUI renders and a local model. That is the engineer's report and not an Optimus-side record.</p>
       <aside><p class="requires"><a href="#s-sdk-only">Released SDK contract and child run isolation</a></p></aside>
     </li>
 
-    <li class="slice" id="s-named-branch" data-state="active" data-next>
+    <li class="slice" id="s-named-branch" data-state="delivered">
       <h3>Change or experiment on a named branch</h3>
       <p class="why">An operator names a branch and gets one change as a commit, or an experiment as a chain of commits. Output that exists is committed even when scoring fails, and Optimus never creates a branch.</p>
-      <p>Supply goal and policy files with <code>--file</code>, run one project at a time, and leave nothing behind after an interrupt or a halt.</p>
+      <p><a href="https://github.com/Rakurai/optimus/pull/244">#244</a> replaced run branches with named-branch tries and removed about 7,900 lines of older code and tests. <a href="https://github.com/Rakurai/optimus/pull/246">#246</a> lets an instruction direct an experiment's first try, and <a href="https://github.com/Rakurai/optimus/pull/247">#247</a> keeps the full request in a change's commit. Goal and policy files come in with <code>--file</code>, one project runs at a time, and nothing is left behind after an interrupt.</p>
+      <p>Commit 19d05de added <code>optimizer.max_response_tokens</code>, which abandons a runaway response as <code>response_too_long</code>. It came from the engineer's debugging round. An independent read-only review on 19 Dec 2026 found no defect that affects the operator or the recorded history, and one stale label in the architecture's state diagram, now corrected. Whether the 8000 default and the CLI's output-token cap interact with extended thinking is untested against a real CLI.</p>
       <aside>
         <p class="requires"><a href="#s-sdk-only">Run isolation</a></p>
         <p class="links"><a href="../docs/stories/named-branch-runs/story.md">Story</a></p>
       </aside>
     </li>
 
-    <li class="slice" id="s-start-integrate" data-state="active">
+    <li class="slice" id="s-start-integrate" data-state="delivered">
       <h3>Start a project and integrate a finished branch</h3>
       <p class="why">An operator starts an empty project with its platform's manifest, so the first change has a branch to run on, and squashes an approved branch into another as one commit that reads as a card. These two commands are the only places Optimus creates or deletes a branch.</p>
+      <p>Merged in <a href="https://github.com/Rakurai/optimus/pull/245">#245</a>.</p>
       <aside>
         <p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p>
         <p class="links"><a href="../docs/stories/start-and-integrate/story.md">Story</a></p>
       </aside>
+    </li>
+
+    <li class="slice" id="s-tests" data-state="delivered">
+      <h3>Run only the tests that protect behavior</h3>
+      <p><a href="https://github.com/Rakurai/optimus/pull/243">#243</a> stopped full test runs, and <a href="https://github.com/Rakurai/optimus/pull/250">#250</a> cut the suite from 425 to 119 tests under the rule now in <a href="../docs/TEST_STANDARDS.md">TEST_STANDARDS.md</a>: when in doubt, prefer missing coverage to an extra test. A task runs <code>make check-fast</code> and the tests its assignment names. Only the engineer asks for a full run, and CI runs no tests.</p>
     </li>
 
     <li class="slice" id="k-value" data-kind="spike" data-state="proposed" data-tentative>
@@ -90,20 +97,21 @@
     </li>
 
     <li class="slice" id="s-cancel" data-state="proposed" data-tentative>
-      <h3 id="f-cancel">Run cancellation</h3>
-      <p>Ctrl-C can interrupt a turn and preserve completed records. Define how a caller stops an active turn safely, including SIGTERM, and what exit status and records it can expect. This work can proceed independently of the consumer port.</p>
+      <h3 id="f-cancel">Stop a run with SIGTERM</h3>
+      <p>Interrupt (exit 130) is delivered: it leaves no commit and no leftovers, and the same command can run again. What remains is whether SIGTERM gets the same treatment, with the same exit status and records. Trellis stops runs with SIGINT today, so nothing needs it yet.</p>
       <aside>
-        <p class="requires"><a href="#s-sdk-loop">SDK-native experiment loop</a>, whose turns are structured to be interruptible.</p>
+        <p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p>
+        <p class="awaits">A caller that stops runs with SIGTERM. Until one exists this is tentative.</p>
       </aside>
     </li>
 
     <li class="slice" id="s-run-control" data-state="proposed" data-tentative>
       <h3 id="f-run-control">Concurrent runs and run control</h3>
-      <p>Let an engineer pause, resume or cancel one exploration without disturbing others. A paused run should stop at a safe point and resume from the last completed experiment.</p>
-      <p>One run per project is enforced by a lock. Each run works in separate worktrees and leaves the caller’s HEAD alone, but startup cleanup treats every registered worktree as an orphan and run ids are timestamps. Resolve both before allowing concurrent execution.</p>
+      <p>Let an engineer pause, resume or cancel one exploration without disturbing others. A paused run should stop at a safe point and resume from the last completed try.</p>
+      <p>Today a project lock refuses a second run (<code>RUN_IN_PROGRESS</code>), a killed run frees it, and startup removes the orphaned worktrees and output of a killed run while leaving unrelated directories alone. Concurrency would need runs on different branches to coexist, which the lock and the one-active-run assumption forbid.</p>
       <aside>
-        <p class="requires"><a href="#s-sdk-loop">SDK-native experiment loop</a>, which avoids deepening the shared-HEAD and single-run assumptions, and <a href="#s-cancel">run cancellation</a>. Independent of the consumer port.</p>
-        <p class="awaits">Define pause and resume through the CLI, including the status and durable state visible to callers.</p>
+        <p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p>
+        <p class="awaits">A consumer that needs two runs at once, or a pause. Define the CLI, status and durable state callers would see only then.</p>
       </aside>
     </li>
 
@@ -120,6 +128,12 @@
     </li>
 
 
+
+    <li class="decision" id="d-next-feature">
+      <h3>What is the next feature?</h3>
+      <p><strong>Deferred by the engineer, 2026-12-19:</strong> none is committed. The route toward the outcome is merged and Trellis exercises it, so a consumer-reported gap is better evidence than a guess. Candidates, all tentative: <a href="#s-cancel">SIGTERM</a>, <a href="#k-value">the local-model value spike</a>, <a href="#s-run-control">run control</a>, <a href="#s-hosted">hosted endpoints</a> and the deferred items in <a href="../docs/FUTURE.md">FUTURE.md</a>. <strong>Reopens when</strong> Trellis, comfy-opt or the engineer reports a gap.</p>
+      <aside><p class="affects"><a href="#s-cancel">SIGTERM</a>, <a href="#k-value">Value spike</a>, <a href="#s-run-control">Run control</a>, <a href="#s-hosted">Hosted endpoint release boundary</a></p></aside>
+    </li>
 
     <li class="decision" id="d-lesson">
       <h3>What evidence may a hosted lesson use?</h3>
@@ -223,16 +237,16 @@
       </li>
       <li class="decision" id="d-commit-shape">
         <h3>What does an experiment commit contain?</h3>
-        <p class="findings"><strong>Settled:</strong> one commit per completed experiment, whose tree is the surface the platform evaluated. The experiment record is built from a snapshot taken at evaluation, and the commit is checked against it, including additions and deletions. An abandoned iteration records its reason without advancing the surface. Owner: <a href="../docs/intent.md">intent</a>; the design records the mechanism.</p>
+        <p class="findings"><strong>Settled:</strong> one commit per try, whose tree is what the platform evaluated. The record is built from a snapshot taken at evaluation, and the commit is checked against it, including additions and deletions. An abandoned try in an experiment is an empty marker commit with its idea, reason and stage, and a change that fails before usable output leaves no commit. An experiment makes no baseline commit. Owner: <a href="../docs/architecture.md">architecture</a>; <a href="../docs/intent.md">intent</a> states the operator-visible rule.</p>
         <aside><p class="links"><a href="research/findings.md">Git-truth findings</a></p></aside>
       </li>
       <li class="decision" id="d-next-tree">
         <h3>Which tree does the next try start from?</h3>
-        <p class="findings">The branch tip, whatever the last try scored. A regression, an ineligible result and an unscored try are all carried forward, and the operator chooses what to keep by choosing the branch. Whether a model can recover from a carried regression remains unmeasured.</p>
+        <p class="findings">The tip of the branch the operator names, whatever the last try scored. A regression, an ineligible result and an unscored try are all carried forward, and the operator chooses what to keep by reviewing the branch and integrating it with <code>clo integrate</code>. Whether a model can recover from a carried regression remains unmeasured.</p>
       </li>
       <li class="decision" id="d-restart">
         <h3>What happens to an interrupted iteration on restart?</h3>
-        <p class="findings"><strong>Settled:</strong> restart from the last commit. The in-flight try is discarded with its output, every committed result is kept, and the next try begins in a fresh conversation, so transcripts are not part of recovery. Recovering a pending patch stays available if a measured cost of lost work justifies it, and the cost of lost work is still unmeasured.</p>
+        <p class="findings"><strong>Settled:</strong> an interrupt (exit 130) or a killed run leaves no commit and no output for the in-flight try, and the same command runs again from the branch tip. Every committed result is kept, an experiment's count continues from the unbroken run of tries at the tip, and the next try begins in a fresh conversation, so transcripts are not part of recovery. Orphaned worktrees from a killed run are removed at the next start. Recovering a pending patch stays available if a measured cost of lost work justifies it, and the cost of lost work is still unmeasured.</p>
       </li>
     </ol>
   </details>
@@ -256,7 +270,7 @@
         <p class="findings">One conversation carried a rejected edit through correction and repair with no repair history assembled by Optimus. Fresh seeded conversations needed a selection rule, and a lean one dropped a standing constraint, a result that follows from the stub's scripted habits. A hook denial reached the model inside the same turn. A crash lost the in-flight edit from Git, and resuming a conversation depended on directory and CLI version. A hook alone failed open, deny rules held, and default search tools reached protected files. The CLI contacts an external host at every start. A plain options function and the SDK client covered everything, so no wrapper or second session API was needed. Evidence is a scripted stub on one workload, with no model measured.</p>
         <aside>
           <p class="informs"><a href="#d-conversation">Conversation shape</a>, <a href="#d-restart">Restart behavior</a>, <a href="#d-lesson">Lesson authorship</a>, <a href="#d-hook-denial">Hook denial</a>, <a href="#d-surface">Surface enforcement</a>, <a href="#d-history">History access</a>, <a href="#d-egress">Network egress</a></p>
-          <p class="links"><a href="research/conversation-edits-permissions.md">Report</a> · <a href="conversation/spike-results/findings.md">Conversation findings</a> · <a href="conversation/spike-results/findings-permissions.md">Permissions findings</a> · <a href="https://github.com/Rakurai/optimus/pull/5">PR #5</a> merged · <a href="https://github.com/Rakurai/optimus/pull/6">completion PR #6</a> open</p>
+          <p class="links"><a href="research/conversation-edits-permissions.md">Report</a> · <a href="research/conversation-findings.md">Conversation findings</a> · <a href="research/conversation-permissions-findings.md">Permissions findings</a> · <a href="https://github.com/Rakurai/optimus/pull/5">PR #5</a> merged · <a href="https://github.com/Rakurai/optimus/pull/6">completion PR #6</a> closed as superseded · <a href="../docs/stories/conversation/plan.html">Archived plan</a></p>
         </aside>
       </li>
       <li class="slice" id="k-trust-failure" data-state="delivered" data-kind="spike">

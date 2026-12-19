@@ -72,7 +72,7 @@ class IterationInput:
     runner_env: dict[str, str] = field(default_factory=dict)
     evaluator_env: dict[str, str] = field(default_factory=dict)
     history: list[ExperimentRecord] = field(default_factory=list)
-    """The recorded cards the builder is shown."""
+    """The recorded cards the experimenter is shown."""
 
 
 @dataclass
