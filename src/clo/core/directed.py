@@ -52,6 +52,7 @@ AdapterLoader = Callable[[Manifest], PlatformAdapter]
 _OPERATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _ITERATION_ID = re.compile(r"iter-[0-9a-f]{16}")
 _RECORD = "iteration.json"
+_CANDIDATE_DIR = "candidate"
 _BLOCKERS = pydantic.TypeAdapter(list[Blocker])
 
 
@@ -73,8 +74,9 @@ class Candidate:
     base_digests: dict[str, str]
     changes: list[FileChange]
     diff: str
+    tree: str
     digest: str
-    """Identifies the actual content: the base commit and each changed file's resulting bytes."""
+    """Identifies the candidate: the base commit, the request, each changed file's resulting bytes and the tree."""
 
 
 @dataclass(frozen=True)
@@ -95,18 +97,30 @@ def _content_digest(path: Path) -> str | None:
     return None
 
 
-def _candidate_digest(base_commit: str, changes: list[FileChange]) -> str:
+def _candidate_digest(
+    base_commit: str, request: dict[str, object], changes: list[FileChange], tree: str
+) -> str:
     payload = {
         "base": base_commit,
+        "request": request,
         "files": [[c.path, c.change, c.after_sha256] for c in changes],
+        "tree": tree,
     }
-    return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def _describe(
-    base: str, base_digests: dict[str, str], directory: Path
-) -> tuple[list[FileChange], str, str]:
+    base: str, base_digests: dict[str, str], request: dict[str, object], directory: Path
+) -> tuple[list[FileChange], str, str, str]:
     kinds, diff = git_ops.candidate_changes(base, cwd=directory)
+    try:
+        diff.encode()
+    except UnicodeEncodeError:
+        raise DirectedError(
+            "PATCH_NOT_UTF8",
+            "The change touches text that is not valid UTF-8, so it cannot be reviewed; nothing was submitted",
+        ) from None
     changes = [
         FileChange(
             path=path,
@@ -116,7 +130,8 @@ def _describe(
         )
         for path in sorted(kinds)
     ]
-    return changes, diff, _candidate_digest(base, changes)
+    tree = git_ops.candidate_tree(cwd=directory)
+    return changes, diff, tree, _candidate_digest(base, request, changes, tree)
 
 
 def _edit(platform: RequestEditor, request: dict[str, object], directory: Path) -> list[Blocker]:
@@ -136,6 +151,20 @@ def _refused(blockers: list[Blocker]) -> DomainPreparation:
     )
 
 
+def _rebuild(patch: str, directory: Path) -> None:
+    try:
+        git_ops.apply_patch(patch, cwd=directory)
+    except git_ops.GitError:
+        raise DirectedError(
+            "CANDIDATE_NOT_REBUILT", "The reviewed change does not apply to its base; nothing was submitted"
+        ) from None
+    except UnicodeEncodeError:
+        raise DirectedError(
+            "PATCH_NOT_UTF8",
+            "The reviewed change holds text that is not valid UTF-8, so it cannot be replayed; nothing was submitted",
+        ) from None
+
+
 @contextmanager
 def prepared(
     project: Path,
@@ -144,10 +173,13 @@ def prepared(
     load: AdapterLoader,
     *,
     unchanged: bool = False,
+    patch: str | None = None,
 ) -> Iterator[Prepared]:
     """Apply ``request`` to a fresh checkout of ``base_rev`` and have the platform prepare it.
 
-    With ``unchanged`` nothing is applied, so the platform needs no editor.
+    With ``unchanged`` nothing is applied, so the platform needs no editor. With ``patch`` the
+    editor is not asked again: the reviewed patch is applied to the checkout instead, and the
+    request is only carried into the candidate's identity.
 
     The platform names the effects of the change by reading the base commit with Git through the
     one checkout. The candidate is described after the edit and again after the platform has
@@ -164,26 +196,29 @@ def prepared(
         manifest = PluginContext.load_manifest_only(directory).manifest
         check_declarations(manifest, policy_optimizer(PluginPaths.from_root(directory).policy))
         platform = load(manifest)
+        edits = not unchanged and patch is None
         if not isinstance(platform, DomainPlatform) or not (
-            unchanged or isinstance(platform, RequestEditor)
+            not edits or isinstance(platform, RequestEditor)
         ):
             raise DirectedError(
                 "DIRECTED_UNSUPPORTED",
                 f"The platform of '{manifest.id}' does not offer directed execution",
             )
         refusals = (
-            []
-            if unchanged or not isinstance(platform, RequestEditor)
-            else platform_call(PlatformFailure, "editor", _edit, platform, request, directory)
+            platform_call(PlatformFailure, "editor", _edit, platform, request, directory)
+            if edits and isinstance(platform, RequestEditor)
+            else []
         )
+        if patch:
+            _rebuild(patch, directory)
         base_digests = git_ops.committed_file_digests(base, cwd=project)
-        changes, diff, digest = _describe(base, base_digests, directory)
+        changes, diff, tree, digest = _describe(base, base_digests, request, directory)
         if refusals:
             preparation = _refused(refusals)
         else:
             context = domain.preparation_context(project, base, manifest)
             preparation = domain.prepare(platform, directory, context)
-            if _describe(base, base_digests, directory)[2] != digest:
+            if _describe(base, base_digests, request, directory)[3] != digest:
                 raise DirectedError(
                     "CANDIDATE_ALTERED", "The platform changed the candidate while checking it"
                 )
@@ -195,6 +230,7 @@ def prepared(
             base_digests=base_digests,
             changes=changes,
             diff=diff,
+            tree=tree,
             digest=digest,
         )
         yield Prepared(
@@ -242,6 +278,7 @@ def _review_of(
         blockers=blockers,
         expected_work=preparation.expected_work,
         candidate_digest=candidate.digest,
+        candidate_tree=candidate.tree,
         unchanged=prep.unchanged,
     )
 
@@ -364,17 +401,45 @@ def reopen(project: Path, iteration_id: str) -> Iteration:
     """The retained iteration with each retained file checked against its recorded digest.
 
     Reopening is read-only: it starts no work, writes nothing and keeps every other fact as
-    recorded, so missing or changed media change only their own status.
+    recorded, so missing or changed media change only their own status. A recorded candidate tree
+    and its parent must exist, and the recorded identity must match the grant, or the record is
+    refused.
     """
     record = load_iteration(project, iteration_id)
     if record is None:
         raise DirectedError("ITERATION_NOT_FOUND", f"No retained iteration '{iteration_id}'")
+    verify_candidate_tree(project, record)
     return _rechecked(project, record)
 
 
+def verify_candidate_tree(project: Path, record: Iteration) -> None:
+    """Refuse a record whose candidate tree is absent, or whose identity differs from the grant's."""
+    tree = record.candidate_tree
+    if not git_ops.is_tree(tree, cwd=project) or git_ops.resolve_commit(
+        record.parent.commit, cwd=project
+    ) is None:
+        raise DirectedError(
+            "CANDIDATE_TREE_UNAVAILABLE",
+            f"The candidate tree {tree} of {record.iteration_id} or its parent "
+            f"{record.parent.commit} is not in this repository; fetch the iteration's history",
+        )
+    recorded = _candidate_digest(record.parent.commit, record.requested, record.actual.files, tree)
+    if recorded != record.grant.candidate_digest:
+        raise DirectedError(
+            "CANDIDATE_TREE_MISMATCH",
+            f"The candidate tree {tree} of {record.iteration_id} does not match the candidate "
+            f"{record.grant.candidate_digest} its grant authorized against {record.parent.commit}",
+        )
+
+
 def _retain(project: Path, record: Iteration, tip: str | None) -> str:
-    """Commit ``record`` on its branch, which must still be at ``tip`` (absent when ``None``)."""
+    """Commit ``record`` on its branch, which must still be at ``tip`` (absent when ``None``).
+
+    The first commit also holds the candidate tree under ``candidate/``, which keeps it reachable
+    from the branch for every later commit and every clone.
+    """
     attempt = record.attempts[-1]
+    kept = {_CANDIDATE_DIR: record.candidate_tree} if tip is None else None
     message = "\n".join(
         [
             f"clo-directed: {record.iteration_id} {record.outcome}",
@@ -393,6 +458,7 @@ def _retain(project: Path, record: Iteration, tip: str | None) -> str:
         message=message,
         tip=tip,
         cwd=project,
+        trees=kept,
     )
 
 
@@ -411,6 +477,7 @@ def _replay(project: Path, existing: Iteration, operation_id: str, digest: str) 
             f"Operation '{operation_id}' already holds a different request; "
             "review again and authorize it under a new operation id",
         )
+    verify_candidate_tree(project, existing)
     return _rechecked(project, existing)
 
 
@@ -612,13 +679,23 @@ def begin(
 ) -> Iteration:
     """Authorize ``reviewed`` against ``grant`` as it is now, claim the attempt, then dispatch it.
 
-    ``claim_of`` builds the iteration whose last attempt is the pending claim from the re-derived
-    review; ``tip`` is the record's tip it was read at (``None`` for a new iteration). The claim is
+    The candidate is rebuilt from the reviewed patch, never by asking the editor again, and must
+    produce the reviewed tree. ``claim_of`` builds the iteration whose last attempt is the pending
+    claim from the re-derived review; ``tip`` is the record's tip it was read at (``None`` for a new iteration). The claim is
     committed to that tip before the platform is called. When the branch moved meanwhile,
     ``on_conflict`` decides what the caller returns and nothing is dispatched.
     """
+    if reviewed.blockers:
+        raise DirectedError(
+            "BLOCKED", "; ".join(f"[{b.code}] {b.message}" for b in reviewed.blockers)
+        )
     with prepared(
-        project, reviewed.base.commit, reviewed.request, load, unchanged=reviewed.unchanged
+        project,
+        reviewed.base.commit,
+        reviewed.request,
+        load,
+        unchanged=reviewed.unchanged,
+        patch=reviewed.difference.diff,
     ) as prep:
         platform = prep.candidate.platform
         if not isinstance(platform, ExecutablePlatform):
@@ -635,6 +712,11 @@ def begin(
         except SecretsError as exc:
             raise DirectedError("SECRETS_MISSING", str(exc)) from exc
         claim = claim_of(now)
+        if claim.candidate_tree != now.candidate_tree:
+            raise DirectedError(
+                "CANDIDATE_CHANGED",
+                f"The candidate is tree {now.candidate_tree} but {claim.iteration_id} ran {claim.candidate_tree}",
+            )
         try:
             claimed_tip = _retain(project, claim, tip)
         except git_ops.RecordConflictError as exc:
@@ -679,6 +761,7 @@ def run(
             parent=now.base,
             requested=reviewed.request,
             actual=now.difference,
+            candidate_tree=now.candidate_tree,
             inputs=now.inputs,
             reviewed_settings=now.settings,
             reviewed_seed=now.seed,

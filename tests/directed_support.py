@@ -51,6 +51,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -127,6 +128,10 @@ class Scratch:
     def validations(self) -> int:
         return len(self._entries("validate"))
 
+    def edits(self) -> list[dict[str, object]]:
+        """Times the platform's editor really ran, whatever Optimus recorded."""
+        return self._entries("edit")
+
     def discard_temporary_storage(self, project: Path) -> None:
         """Remove ``TMPDIR`` and every linked worktree, wherever Optimus put it."""
         shutil.rmtree(self.tmp)
@@ -143,6 +148,8 @@ class Cli:
     def __init__(self, project: ReferenceProject, scratch: Scratch) -> None:
         self.project = project
         self.scratch = scratch
+        self.env: dict[str, str] = {}
+        """Added to every process this client starts, for a knob that outlives one command."""
 
     def __call__(
         self, *args: str, fault: str = "", extra_env: dict[str, str] | None = None
@@ -154,6 +161,7 @@ class Cli:
             "PYTHONPATH": str(PLATFORM_DIR),
             "REFERENCE_LEDGER": str(self.scratch.ledger),
             "GIT_CONFIG_GLOBAL": os.devnull,
+            **self.env,
             **(extra_env or {}),
         }
         if fault:
@@ -303,6 +311,62 @@ def blob(root: Path, rev: str, path: str) -> bytes:
     return subprocess.run(
         ["git", "-C", str(root), "show", f"{rev}:{path}"], capture_output=True, check=True
     ).stdout
+
+
+def clone_project(project: ReferenceProject, target: Path) -> ReferenceProject:
+    """A fresh clone that holds no media and only the history a remote would transfer.
+
+    ``--no-local`` makes Git transfer only the objects the refs reach, as a remote would, so the
+    clone holds the tree only if the history carries it. Iteration history stays on remote-tracking
+    refs, as for a real clone. Ignored inputs are not copied.
+    """
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull}
+    subprocess.run(
+        ["git", "clone", "--quiet", "--no-local", str(project.root), str(target)],
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+    git(target, "config", "user.name", "Reference")
+    git(target, "config", "user.email", "reference@example.invalid")
+    assert not (target / "inputs").exists(), "the clone must hold no media"
+    return ReferenceProject(root=target, base=project.base, tip=project.tip)
+
+
+def tree_after(root: Path, base: str, edits: dict[str, bytes | None]) -> str:
+    """The Git tree id of ``base`` with each ``edits`` path set to its bytes (a regular file) or
+    removed (``None``), worked out with plain Git in a throwaway clone.
+
+    This is the expected answer, independent of Optimus: nothing is written to ``root``.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {
+            **os.environ,
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_INDEX_FILE": str(Path(tmp) / "index"),
+        }
+        work = Path(tmp) / "clone"
+        subprocess.run(
+            ["git", "clone", "--quiet", "--no-checkout", str(root), str(work)],
+            check=True,
+            capture_output=True,
+            env=env,
+        )
+
+        def plumb(*args: str, data: bytes | None = None) -> str:
+            done = subprocess.run(
+                ["git", "-C", str(work), *args], env=env, input=data, capture_output=True, check=True
+            )
+            return done.stdout.decode().strip()
+
+        plumb("read-tree", base)
+        for name, content in sorted(edits.items()):
+            if content is None:
+                plumb("update-index", "--force-remove", name)
+            else:
+                blob = plumb("hash-object", "-w", "--stdin", data=content)
+                plumb("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
+        return plumb("write-tree")
 
 
 @dataclass

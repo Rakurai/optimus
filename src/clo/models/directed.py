@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import ConfigDict, computed_field, model_validator
+from pydantic import ConfigDict, Field, computed_field, model_validator
 
 from clo.models.domain import (
     Blocker,
@@ -19,6 +19,8 @@ from clo.models.domain import (
     Submission,
     Work,
 )
+
+TREE_ID = r"^([0-9a-f]{40}|[0-9a-f]{64})$"
 
 
 class BaseRevision(DomainDocument):
@@ -63,6 +65,9 @@ class DirectedReview(DomainDocument):
     blockers: list[Blocker]
     expected_work: Work
     candidate_digest: str
+    candidate_tree: str = Field(pattern=TREE_ID)
+    """The Git tree of the candidate whose changes ``difference.diff`` carries. A run rebuilds the
+    candidate from that patch and refuses one that does not produce this tree."""
     unchanged: bool = False
     """The operator chose to run the base as it is: no request was made and none was edited in."""
 
@@ -147,6 +152,9 @@ class Iteration(DomainDocument):
     grant: Grant
     request_digest: str
     attempts: list[Attempt]
+    candidate_tree: str = Field(pattern=TREE_ID)
+    """The Git tree of the prepared candidate: the parent's tree with only the reviewed changes
+    applied. Written once with the first claim."""
 
     @computed_field  # type: ignore[prop-decorator]
     @property
