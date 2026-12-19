@@ -52,6 +52,10 @@ def _emptied(review: dict) -> None:
     review["difference"]["diff"] = ""
 
 
+def _lone_surrogate(review: dict) -> None:
+    review["difference"]["diff"] += "\udce9"
+
+
 @pytest.mark.parametrize(
     "alter",
     [
@@ -61,6 +65,7 @@ def _emptied(review: dict) -> None:
         _under_git,
         _other_tree,
         _emptied,
+        _lone_surrogate,
     ],
 )
 def test_altered_replay_material_submits_nothing_and_writes_no_operator_file(

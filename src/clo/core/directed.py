@@ -158,6 +158,11 @@ def _rebuild(patch: str, directory: Path) -> None:
         raise DirectedError(
             "CANDIDATE_NOT_REBUILT", "The reviewed change does not apply to its base; nothing was submitted"
         ) from None
+    except UnicodeEncodeError:
+        raise DirectedError(
+            "PATCH_NOT_UTF8",
+            "The reviewed change holds text that is not valid UTF-8, so it cannot be replayed; nothing was submitted",
+        ) from None
 
 
 @contextmanager
