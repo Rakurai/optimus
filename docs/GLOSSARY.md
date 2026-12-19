@@ -10,7 +10,7 @@ Glossary of canonical terms used across `clo` (the Closed-Loop Plugin Optimizer)
 
 **Change.** A single try made with an instruction. It commits one child of the tip, or ends `change_abandoned` with no commit.
 
-**Experiment.** The tries made without an instruction under one goal. Its history is the unbroken run of try commits at the branch tip whose `CLO-Goal` equals the current one, so it continues after a restart. A changed goal or policy, or a change in between, starts a new experiment.
+**Experiment.** The tries made without an instruction under one goal. Its history is the unbroken run of try commits at the branch tip whose `CLO-Goal` equals the current one, so it continues after a restart. A changed goal or policy, or a change in between, starts a new experiment. With `--experiment` its first try follows an instruction: a `clo-change:` commit that also carries `CLO-Goal`, so it belongs to the history; the instruction applies until the history holds a try that was not abandoned.
 
 **Goal.** What an experiment optimizes: the policy and every file supplied with `--file`. `CLO-Goal` is a short hash over their bytes.
 

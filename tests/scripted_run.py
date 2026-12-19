@@ -530,6 +530,7 @@ def optimize_api(
     run_id: str,
     *,
     instruction: str | None = None,
+    experiment: bool = False,
     supplied: dict[str, bytes] | None = None,
 ) -> RunResult:
     """``optimize`` through the Python API on the conversation loop, inside a surrounding
@@ -541,6 +542,7 @@ def optimize_api(
         adapter=load_adapter(ctx.manifest, ctx.policy),
         branch=branch,
         instruction=instruction,
+        experiment=experiment,
         supplied=supplied or {},
     )
     return optimize(config)

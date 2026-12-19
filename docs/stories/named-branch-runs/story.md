@@ -4,7 +4,7 @@ As an operator, I want to name a branch and have Optimus add its work there, so 
 
 ## Outcome
 
-`clo optimize --branch NAME` adds commits to an existing local branch. With `--instruction` it makes one change: one commit holding the edit, what was requested and where the output is. Without one it runs an experiment: tries chained tip to tip under the policy's stop conditions, each recorded whether it improved or not. Optimus never creates a branch. The operator reviews the branch and integrates it with Git.
+`clo optimize --branch NAME` adds commits to an existing local branch. With `--instruction` it makes one change: one commit holding the edit, what was requested and where the output is. Without one it runs an experiment: tries chained tip to tip under the policy's stop conditions, each recorded whether it improved or not. With `--instruction` and `--experiment` the experiment's first try follows the instruction, for example to render the branch unchanged under a new goal or to start an integration, and the loop then continues toward the goal. Optimus never creates a branch. The operator reviews the branch and integrates it with Git.
 
 Files the work needs, such as a goal description or a policy, are supplied with `--file DEST=SOURCE`. They are written into each try's worktree, included in its commit and available to the evaluator, and the conversation cannot edit them unless the manifest surface contains them.
 
