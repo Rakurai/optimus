@@ -429,6 +429,10 @@ def _count_trailers(check_retries: int | None, repairs: int | None) -> list[str]
     return [f"{name}: {count}" for name, count in counts.items() if count is not None]
 
 
+REQUEST_LIMIT = 2000
+"""The most characters of an instruction a commit keeps in its ``Request:`` section."""
+
+
 def commit_experiment(
     *,
     run_id: str,
@@ -469,6 +473,10 @@ def commit_experiment(
     result_lines = [f"{key}: {value}" for key, value in (metrics_after or {}).items()]
 
     body_parts = []
+    if instruction is not None and (request := instruction.strip()):
+        if len(request) > REQUEST_LIMIT:
+            request = request[:REQUEST_LIMIT] + "\n(cut)"
+        body_parts.append(f"Request:\n{escape_narrative(request)}")
     if hypothesis.strip():
         body_parts.append(f"Hypothesis:\n{escape_narrative(hypothesis)}")
     if result_lines:

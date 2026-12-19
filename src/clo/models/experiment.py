@@ -42,6 +42,8 @@ class ExperimentRecord(BaseModel):
     run_id: str
     experiment_id: str
     outcome: Literal["measured", "unscored", "abandoned"] = "measured"
+    request: str = ""
+    """The instruction this try applied; empty for an experiment's own try."""
     hypothesis: str = ""
     metrics_after: dict[str, float] = Field(default_factory=dict)
     lesson: str = ""

@@ -354,6 +354,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                 continue
 
             record.output_subpath = f"{run_id}/{exp_id}/{terminal.attempt_id}"
+            record.request = applied or ""
             record.commit_sha = commit_experiment(
                 run_id=run_id,
                 experiment_id=exp_id,

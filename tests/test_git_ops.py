@@ -5,7 +5,9 @@ from pathlib import Path
 import git
 import pytest
 
+from clo.core.experiment_history import parse_commit_message
 from clo.core.git_ops import (
+    BranchMovedError,
     DirtyCheckoutError,
     GitError,
     branch_exists,
@@ -105,6 +107,8 @@ class TestCommitExperiment:
         )
         message = str(git.Repo(git_repo).commit(sha).message)
         assert message.startswith("clo-change: Lower CFG to 5\n")
+        record = parse_commit_message(message)
+        assert record is not None and record.request == "Lower CFG to 5\nand more"
         for line in (
             "CLO-Run: run-1",
             "CLO-Outcome: measured",
@@ -228,7 +232,7 @@ class TestBranchMoves:
             tree=tree, message="concurrent", branch="run-branch", parent=stale, cwd=git_repo
         )
 
-        with pytest.raises(GitError):
+        with pytest.raises(BranchMovedError):
             commit_abandoned(
                 run_id="r", experiment_id="exp-001", reason="repair_burnout",
                 branch="run-branch", tip=stale, cwd=git_repo,
