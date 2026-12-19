@@ -64,6 +64,7 @@ class Scenario:
     plain_text: bool = False
     invalid_kinds: frozenset[str] = frozenset()
     never_structured: bool = False
+    cut_at_limit: bool = False
     hypotheses: tuple[str, ...] = ()
     lessons: tuple[str, ...] = ()
     watchdog: float = WATCHDOG
@@ -110,6 +111,7 @@ def _play(root: Path, scenario: Scenario, *, iterations: int = 2) -> Ending:
         never_structured=scenario.never_structured,
         plain_text=scenario.plain_text,
         invalid_kinds=scenario.invalid_kinds,
+        cut_at_limit=scenario.cut_at_limit,
         fault=scenario.fault,
         watchdog_seconds=scenario.watchdog,
     ) as run:
@@ -144,6 +146,7 @@ ABANDONS = [
         "proposal_malformed",
         invalid_kinds=frozenset({"opening"}),
     ),
+    Scenario("response_cut_at_the_token_limit", "response_too_long", cut_at_limit=True),
 ]
 
 DEADLINE = ("turn_deadline_seconds: 2",)

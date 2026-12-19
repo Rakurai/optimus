@@ -42,7 +42,7 @@ Canonical terms used across `clo` (the Closed-Loop Plugin Optimizer). Use these 
 
 **Repair turn.** A follow-up turn after `adapter.run` produced no comparable output, carrying the adapter's runner-failure description. Budget: `repair_attempts_cap`. Exhaustion abandons the try with reason `repair_burnout`.
 
-**Turn bound.** Each turn has a wall-clock deadline (`turn_deadline_seconds`) and an SDK turn limit (`turn_max_turns`), both from policy.
+**Turn bound.** Each turn has a wall-clock deadline (`turn_deadline_seconds`) and an SDK turn limit (`turn_max_turns`), and each response in it a token limit (`max_response_tokens`), all from policy.
 
 **Terminal.** A try ends in exactly one of two terminal types: `SuccessEvalOutput` or `AbandonSignal`. (A conversation's stop decision ends the run and is not a terminal.) The run loop builds the `ExperimentRecord` and commits from the terminal. A result with no usable primary is still a `SuccessEvalOutput`, committed as `unscored`.
 
@@ -52,7 +52,7 @@ Canonical terms used across `clo` (the Closed-Loop Plugin Optimizer). Use these 
 
 **Abandon.** In an experiment the try is recorded as `CLO-Outcome: abandoned`, its marker commit is written, the loop continues and the slot counts against `max_abandoned_iterations`. In a change there is no marker: the command ends `change_abandoned` with no commit. The loop abandons when the try cannot produce output by its own caps or replies, never for an infrastructure failure, an interrupt or a missing score.
 
-**Abandon reason.** Why a try was abandoned: `proposal_malformed` (a missing or malformed structured reply), `check_burnout` and `repair_burnout`. A marker with any other reason is read as recorded.
+**Abandon reason.** Why a try was abandoned: `proposal_malformed` (a missing or malformed structured reply), `response_too_long` (a response cut at its token limit), `check_burnout` and `repair_burnout`. A marker with any other reason is read as recorded.
 
 **Abandon stage.** Where an abandoned try stopped: `propose`, `check` or `repair`. It is recorded in `CLO-Stage`.
 

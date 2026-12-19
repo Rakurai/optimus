@@ -35,6 +35,9 @@ from claude_agent_sdk import (
     PermissionMode,
     ResultMessage,
 )
+from claude_agent_sdk import (
+    types as sdk_types,
+)
 from pydantic import ValidationError
 
 from clo.core.audit import AuditLog, Outcome
@@ -49,6 +52,7 @@ log = logging.getLogger(__name__)
 
 ROLE = "experimenter"
 DISCONNECT_GRACE_SECONDS = 5.0
+RESPONSE_TOO_LONG = "response_too_long"
 FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
 # The bundled CLI accepts "dontAsk" and the SDK passes the string through, but the SDK's
 # ``PermissionMode`` type does not list it.
@@ -102,6 +106,13 @@ def _classify(subtype: str, is_error: bool, assistant_error: str | None) -> Halt
     if subtype in ("success", "error_max_turns"):
         return None
     return "unclassified"
+
+
+def _cut_at_limit(message: sdk_types.StreamEvent) -> bool:
+    """True when one response was cut at ``max_response_tokens``. Left alone, the CLI asks the model
+    to resume a cut response again and again, so only the turn deadline would end a runaway one."""
+    delta = message.event.get("delta")
+    return isinstance(delta, dict) and delta.get("stop_reason") == "max_tokens"
 
 
 def _sdk_failure(stage: str, exc: ClaudeSDKError) -> TurnFailed:
@@ -198,6 +209,8 @@ class Conversation:
     async def _receive(self) -> TurnReply:
         assistant_error: str | None = None
         async for message in self._client.receive_response():
+            if isinstance(message, sdk_types.StreamEvent) and _cut_at_limit(message):
+                raise TurnFailed(RESPONSE_TOO_LONG, False)
             if isinstance(message, AssistantMessage) and message.error:
                 assistant_error = str(message.error)
             if not isinstance(message, ResultMessage):
@@ -252,7 +265,11 @@ async def open_conversation(
             model=endpoint.model,
             system_prompt=_system_prompt(),
             output_format={"type": "json_schema", "schema": TurnReply.model_json_schema()},
-            env=endpoint.environment(scratch),
+            env={
+                **endpoint.environment(scratch),
+                "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(optimizer.max_response_tokens),
+            },
+            include_partial_messages=True,
         )
         client = ClaudeSDKClient(options)
         try:

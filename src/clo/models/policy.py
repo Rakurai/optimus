@@ -41,6 +41,7 @@ class OptimizerConfig(BaseModel):
     endpoint_name: str = "default"
     turn_max_turns: PositiveInt = 30
     turn_deadline_seconds: PositiveInt = 900
+    max_response_tokens: PositiveInt = 8000
 
 
 class Policy(BaseModel):

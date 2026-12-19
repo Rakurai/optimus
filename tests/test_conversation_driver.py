@@ -131,6 +131,19 @@ def test_a_model_that_never_answers_fails_at_the_turn_limit(tmp_path: Path) -> N
     assert list(config.iterdir()) == []
 
 
+def test_a_response_cut_at_the_token_limit_ends_the_turn_at_once(tmp_path: Path) -> None:
+    plugin = seed_plugin(tmp_path / "p")
+    optimizer = OptimizerConfig(max_response_tokens=1234)
+
+    with scripted_run(plugin, {"exp-001": [steps(7)]}, cut_at_limit=True) as run:
+        with pytest.raises(TurnFailed) as caught:
+            asyncio.run(_converse(plugin, optimizer, [_opening()]))
+
+    assert (caught.value.subtype, caught.value.halt_kind) == ("response_too_long", None)
+    limits = [r.body["max_tokens"] for r in run.gateway.requests if r.body.get("tools")]
+    assert set(limits) == {1234} and len(limits) <= 2
+
+
 def test_cancelling_a_turn_removes_the_scratch_directory_and_the_child(tmp_path: Path) -> None:
     plugin = seed_plugin(tmp_path / "p")
     config = tmp_path / "cfg"

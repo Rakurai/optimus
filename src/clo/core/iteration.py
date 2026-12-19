@@ -21,7 +21,12 @@ from clo.adapters.base_adapter import (
     platform_call,
 )
 from clo.core.audit import AuditLog
-from clo.core.conversation import Conversation, TurnFailed, open_conversation
+from clo.core.conversation import (
+    RESPONSE_TOO_LONG,
+    Conversation,
+    TurnFailed,
+    open_conversation,
+)
 from clo.core.endpoint import Endpoint
 from clo.core.git_ops import get_commit_diff, get_diff_stat, get_diff_text, snapshot_surface
 from clo.core.proposer_precheck import (
@@ -158,6 +163,8 @@ async def _send(
         return await conversation.send(feedback)
     except TurnFailed as exc:
         if exc.halt_kind is None:
+            if exc.subtype == RESPONSE_TOO_LONG:
+                reason = "response_too_long"
             raise _Malformed(reason, str(exc)) from exc
         raise
 

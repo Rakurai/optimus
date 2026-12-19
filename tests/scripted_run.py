@@ -123,6 +123,7 @@ class ScriptedModel:
     never_structured: bool = False
     plain_text: bool = False
     invalid_kinds: frozenset[str] = frozenset()
+    cut_at_limit: bool = False
     turns: list[Turn] = field(default_factory=list)
     results: dict[tuple[str, int, int], ToolResult] = field(default_factory=dict)
 
@@ -162,6 +163,8 @@ class ScriptedModel:
         if not after and in_process and not stopping:
             assert step is not None and not isinstance(step, ToolWrite | ToolCalls)
             self._run_edit(step, worktree)
+        if self.cut_at_limit:
+            return [{"type": "text", "text": "Let me think about"}], "max_tokens"
         if self.plain_text:
             return [{"type": "text", "text": "Nothing more to add."}], "end_turn"
         if self.never_structured:
@@ -400,6 +403,7 @@ def scripted_run(
     fault: Fault | None = None,
     plain_text: bool = False,
     invalid_kinds: frozenset[str] = frozenset(),
+    cut_at_limit: bool = False,
 ) -> Iterator[ScriptedRun]:
     """Point ``clo`` at a stub gateway that plays ``steps``, with the process environment a
     developer's shell may have and the egress trap in place. ``env`` adds variables (for example a
@@ -414,7 +418,8 @@ def scripted_run(
     never calls the structured-output tool, which the CLI re-prompts without pause. With
     ``invalid_kinds`` the model answers a turn of those kinds with a structured output that fails
     the schema on every call, until the CLI ends the turn with
-    ``error_max_structured_output_retries``."""
+    ``error_max_structured_output_retries``. With ``cut_at_limit`` every response ends at the
+    output token limit."""
     model = ScriptedModel(
         plugin.repo,
         steps,
@@ -425,6 +430,7 @@ def scripted_run(
         never_structured,
         plain_text,
         invalid_kinds,
+        cut_at_limit,
     )
     gateway = StubGateway(model.respond, fault, _thread.interrupt_main)
     trap = EgressTrap()

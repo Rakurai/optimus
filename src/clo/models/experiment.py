@@ -9,6 +9,7 @@ from clo.models.evaluation import ConstraintStatus, EvaluationResult, is_feasibl
 
 AbandonReason = Literal[
     "proposal_malformed",
+    "response_too_long",
     "lesson_malformed",
     "check_burnout",
     "repair_burnout",
@@ -21,6 +22,7 @@ AbandonStage = Literal["propose", "check", "evaluate", "repair"]
 
 _STAGE_BY_REASON: dict[str, AbandonStage] = {
     "proposal_malformed": "propose",
+    "response_too_long": "propose",
     "check_burnout": "check",
     "lesson_malformed": "evaluate",
     "repair_burnout": "repair",
