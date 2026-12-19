@@ -14,7 +14,7 @@ An experiment adds commits to one named branch, tip to tip. Future work:
 
 ## Docker container isolation
 
-v1 uses git worktrees for candidate isolation. For untrusted plugins or strict sandboxing:
+Candidate isolation uses git worktrees. For untrusted plugins or strict sandboxing:
 
 - Policy declares `isolation: container`.
 - Each experiment candidate runs in a Docker container instead of a worktree.
@@ -22,7 +22,7 @@ v1 uses git worktrees for candidate isolation. For untrusted plugins or strict s
 
 ## Other coding-agent endpoints
 
-Each iteration is one Claude Agent SDK conversation against the single endpoint the policy's `optimizer` settings name (`docs/architecture.md`, The Iteration). Future:
+Each try is one Claude Agent SDK conversation against the single endpoint the policy's `optimizer` settings name. Future:
 
 - A local-model endpoint reached through SDK-compatible deployment configuration.
 - Thin adapter wrappers for Codex, VS Code, Cursor.
@@ -54,7 +54,7 @@ Detect when cached evaluation results may be invalid:
 `clo optimize` reads one API-key environment variable and has no hosted configuration. Future:
 
 - Bedrock, Vertex and token-authenticated credentials.
-- Hosted configuration: a different release rule and audit sink behind the existing release and audit seams (ADR-0013).
+- Hosted configuration: a different release rule and audit sink behind the existing release and audit seams.
 - Endpoint selection per conversation role.
 
 ## `clo package` command
@@ -63,11 +63,11 @@ Packaging a plugin after optimization:
 
 - Bundle optimized plugin files for deployment.
 - Include benchmark summary and optimization metadata.
-- Exclude traces and memory by default.
+- Exclude traces and run output by default.
 
 ## Richer experiment history queries
 
-Ideas from the original MCP server design that could enhance the history the opening turn carries:
+Ideas that could enhance the history the opening turn carries:
 
 - Semantic search over experiment history (embedding-based, not just keyword).
 - Context-budgeted composite queries for assembling the opening turn's history projection.
@@ -76,7 +76,7 @@ Ideas from the original MCP server design that could enhance the history the ope
 
 ## Evaluator utilities
 
-- A `per_field` breakdown convention in `EvaluationResult.details`, alongside the existing per-case breakdown, so the evaluation feedback can say which fields fail.
+- A `per_field` breakdown convention in `EvaluationResult.details`, so the evaluation feedback can say which fields fail.
 - A `clo.eval_utils` module shipping `flatten_json` (dot-notation flattening with array index alignment and case-insensitive matching) and `field_level_f1`, lowering the bar for structured-output evaluators.
 
 ## Lean mode

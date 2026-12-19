@@ -1,6 +1,10 @@
 # Test standards
 
-These standards govern what to test, at which boundary, and how much evidence a change needs. The primer's validation policy (`docs/agents/workflow.md`) selects the checks and allows no full test run. `uv run pytest -m smoke` makes real LLM calls and needs the engineer's explicit authorization each time because it has cost and external dependencies. Report which checks ran and which evidence was unavailable.
+These standards govern what to test, at which boundary, and how much evidence a change needs.
+
+## Which tests run
+
+No full test run happens anywhere, locally or in GitHub checks. Run `make check-fast` (lint and type checks) and only the named tests a change touches: `uv run pytest <path>::<test>`. After a failure, rerun only what failed. A documentation-only change runs no tests. `uv run pytest -m smoke` makes real LLM calls and needs the engineer's explicit authorization each time because it has cost and external dependencies. Report which checks ran and which evidence was unavailable.
 
 ## What a test must protect
 
@@ -14,7 +18,7 @@ When a test and the code disagree, diagnose across code, expectation and environ
 
 Tests cross the same seam callers do. Drive the loop through `optimize` or the CLI for iteration claims. Substitute only at an established seam.
 
-Tests never make LLM calls. Script the model with the stub gateway in `tests/scripted_run.py`. Do not mock internal functions or assert on private state.
+Tests never make LLM calls. Script the model with `tests/scripted_run.py`, which answers the real Claude CLI over a loopback stub gateway. Do not mock internal functions or assert on private state.
 
 Use fixtures for deliberate scenario data and manifest/policy construction. `examples/invoice-extractor/` is the real plugin for end-to-end tests. Use a real git repository in a temporary directory for history, commit-trailer and worktree behavior. Do not mock git for those claims.
 

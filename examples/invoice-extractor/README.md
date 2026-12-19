@@ -29,6 +29,5 @@ clo evaluate
 
 ## What it cannot show
 
-- Whether a model can improve a plugin. The plugin already scores 1.0, and editing the prompt or the config cannot change the output of `plugin/run.py`.
-- How a score responds to a prompt change. Use a plugin whose output depends on its surface for that.
+- Whether a model can improve a plugin, or how a score responds to a prompt change. The plugin already scores 1.0, and editing the prompt or the config cannot change the output of `plugin/run.py`. Use a plugin whose output depends on its surface for that.
 - Any claim about a particular model or endpoint. `clo optimize` on this example needs a reachable endpoint and its credential, like any other plugin.
