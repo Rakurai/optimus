@@ -26,7 +26,13 @@ from typing import NoReturn
 
 import pydantic
 
-from clo.adapters.base import DomainPlatform, ExecutablePlatform, PlatformAdapter, RequestEditor
+from clo.adapters.base import (
+    DomainPlatform,
+    ExecutablePlatform,
+    PlatformAdapter,
+    RequestEditor,
+    StructuralPlatform,
+)
 from clo.adapters.base_adapter import OutputClaimError, PlatformFailure, platform_call
 from clo.core import domain, git_ops
 from clo.core.plugin_context import PluginContext, PluginPaths
@@ -53,6 +59,7 @@ _OPERATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _ITERATION_ID = re.compile(r"iter-[0-9a-f]{16}")
 _RECORD = "iteration.json"
 _BLOCKERS = pydantic.TypeAdapter(list[Blocker])
+_PATHS = pydantic.TypeAdapter(list[str])
 
 
 class DirectedError(Exception):
@@ -85,6 +92,10 @@ class Prepared:
     """The editor refused the request, so no preparation was asked for and nothing is unchanged by choice."""
     unchanged: bool
     """The base runs as it is by the operator's choice, so an empty difference is not a no-op edit."""
+    structural: bool
+    """The operator asked for the platform's structural paths on top of the editable surface."""
+    structural_paths: list[str]
+    """What the platform declared for a structural review, and empty for any other."""
 
 
 def _content_digest(path: Path) -> str | None:
@@ -144,10 +155,13 @@ def prepared(
     load: AdapterLoader,
     *,
     unchanged: bool = False,
+    structural: bool = False,
 ) -> Iterator[Prepared]:
     """Apply ``request`` to a fresh checkout of ``base_rev`` and have the platform prepare it.
 
-    With ``unchanged`` nothing is applied, so the platform needs no editor.
+    With ``unchanged`` nothing is applied, so the platform needs no editor. With ``structural`` the
+    platform's declared structural paths are asked for before any edit, and a platform that
+    declares none refuses the review.
 
     The platform names the effects of the change by reading the base commit with Git through the
     one checkout. The candidate is described after the edit and again after the platform has
@@ -157,6 +171,8 @@ def prepared(
     its own policy before the platform is loaded, so a reserved credential name is refused before
     any value is read or any platform code runs.
     """
+    if unchanged and structural:
+        raise DirectedError("REQUEST_INVALID", "An unchanged review cannot be structural")
     base = git_ops.resolve_commit(base_rev, cwd=project)
     if base is None:
         raise DirectedError("BASE_NOT_FOUND", f"No commit named '{base_rev}' in the project")
@@ -170,6 +186,16 @@ def prepared(
             raise DirectedError(
                 "DIRECTED_UNSUPPORTED",
                 f"The platform of '{manifest.id}' does not offer directed execution",
+            )
+        structural_paths: list[str] = []
+        if structural:
+            if not isinstance(platform, StructuralPlatform):
+                raise DirectedError(
+                    "STRUCTURAL_UNSUPPORTED",
+                    f"The platform of '{manifest.id}' declares no structural paths",
+                )
+            structural_paths = _PATHS.validate_python(
+                platform_call(PlatformFailure, "structural path declaration", platform.structural_paths)
             )
         refusals = (
             []
@@ -202,6 +228,8 @@ def prepared(
             preparation=preparation,
             declined=bool(refusals),
             unchanged=unchanged,
+            structural=structural,
+            structural_paths=structural_paths,
         )
 
 
@@ -210,7 +238,8 @@ def _review_of(
 ) -> DirectedReview:
     candidate, preparation = prep.candidate, prep.preparation
     allowed = domain.allowed_paths(candidate.manifest.surface)
-    outside = domain.outside_scope([c.path for c in candidate.changes], allowed)
+    permitted = [*allowed, *prep.structural_paths]
+    outside = domain.outside_scope([c.path for c in candidate.changes], permitted)
     inputs, input_blockers = domain.input_identities(project, preparation.inputs)
     blockers: list[Blocker] = []
     if outside:
@@ -232,17 +261,18 @@ def _review_of(
         protected=[
             ProtectedFile(path=path, sha256=digest)
             for path, digest in sorted(candidate.base_digests.items())
-            if not domain.in_scope(path, allowed)
+            if not domain.in_scope(path, permitted)
         ],
         inputs=inputs,
         settings=preparation.settings,
         seed=preparation.seed,
-        scope=Scope(allowed_paths=allowed),
+        scope=Scope(allowed_paths=allowed, structural_paths=prep.structural_paths),
         targets=preparation.targets,
         blockers=blockers,
         expected_work=preparation.expected_work,
         candidate_digest=candidate.digest,
         unchanged=prep.unchanged,
+        structural=prep.structural,
     )
 
 
@@ -253,15 +283,20 @@ def review(
     load: AdapterLoader,
     *,
     unchanged: bool = False,
+    structural: bool = False,
 ) -> DirectedReview:
     """Describe the exact change ``request`` makes on ``base_rev`` and what executing it would do.
 
     Nothing is submitted and nothing in the project changes. Every problem found is a blocker in
     the result; only an unusable base, manifest or platform is an error. With ``unchanged`` the
-    operator deliberately runs the base as it is: ``request`` is empty and no edit is made.
+    operator deliberately runs the base as it is: ``request`` is empty and no edit is made. With
+    ``structural`` the review also offers the platform's structural paths; ``run`` and ``retry``
+    re-derive under the mode the review records.
     """
     head = git_ops.get_head_sha(cwd=project)
-    with prepared(project, base_rev, request, load, unchanged=unchanged) as prep:
+    with prepared(
+        project, base_rev, request, load, unchanged=unchanged, structural=structural
+    ) as prep:
         return _review_of(project, head, base_rev, request, prep)
 
 
@@ -451,7 +486,9 @@ def _authorize(grant: Grant, review_doc: dict[str, object], now: DirectedReview)
         raise DirectedError(
             "CANDIDATE_CHANGED", "The request no longer produces the candidate that was granted"
         )
-    widened = domain.outside_scope(grant.allowed_paths, now.scope.allowed_paths)
+    widened = domain.outside_scope(
+        grant.allowed_paths, [*now.scope.allowed_paths, *now.scope.structural_paths]
+    )
     if widened:
         raise DirectedError(
             "SCOPE_WIDENED",
@@ -618,7 +655,12 @@ def begin(
     ``on_conflict`` decides what the caller returns and nothing is dispatched.
     """
     with prepared(
-        project, reviewed.base.commit, reviewed.request, load, unchanged=reviewed.unchanged
+        project,
+        reviewed.base.commit,
+        reviewed.request,
+        load,
+        unchanged=reviewed.unchanged,
+        structural=reviewed.structural,
     ) as prep:
         platform = prep.candidate.platform
         if not isinstance(platform, ExecutablePlatform):

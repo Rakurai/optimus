@@ -48,6 +48,11 @@ def render_review(doc: DirectedReview) -> str:
         "",
         f"Protected files: {len(doc.protected)} outside the scope, each digest recorded",
         "Allowed paths: " + (", ".join(doc.scope.allowed_paths) or "(none)"),
+        *(
+            ["Structural paths: " + (", ".join(doc.scope.structural_paths) or "(none)")]
+            if doc.structural
+            else []
+        ),
         "Targets: " + (", ".join(doc.targets) or "(none)"),
         "Inputs:",
         *(f"  {i.slot}: {i.path} sha256 {i.sha256}" for i in doc.inputs),
@@ -200,18 +205,29 @@ def review_cmd(
     unchanged: Annotated[
         bool, typer.Option("--unchanged", help="Review BASE as it is, with no edit")
     ] = False,
+    structural: Annotated[
+        bool,
+        typer.Option(
+            "--structural", help="Also offer the platform's structural paths to this change"
+        ),
+    ] = False,
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
 ) -> None:
     """Show the exact change a request makes on BASE and what executing it would do.
 
     With --unchanged nothing is edited, so the review shows no difference and the settings and
-    inputs BASE would run with. Nothing is submitted, and the checkout, refs and ignored files
+    inputs BASE would run with. With --structural the review also offers the paths the platform
+    declares for a structural change, and run and retry authorize under that mode; a platform that
+    declares none refuses it. Nothing is submitted, and the checkout, refs and ignored files
     stay as they are.
     """
     project = Path(get_plugin_dir(plugin_dir))
     if (request is not None) == unchanged:
         output_error("REQUEST_INVALID", "Give either --request or --unchanged", output)
+        return
+    if structural and unchanged:
+        output_error("REQUEST_INVALID", "--structural cannot be combined with --unchanged", output)
         return
     try:
         document = {} if request is None else _read_object(request, "request")
@@ -219,7 +235,9 @@ def review_cmd(
         output_error("REQUEST_INVALID", str(e), output)
         return
     try:
-        result = review(project, base, document, load_adapter, unchanged=unchanged)
+        result = review(
+            project, base, document, load_adapter, unchanged=unchanged, structural=structural
+        )
     except (PluginError, DirectedError, PlatformFailure) as e:
         output_error(e.code, e.message, output)
         return
