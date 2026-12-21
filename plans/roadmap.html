@@ -14,15 +14,15 @@
   <p class="project">Project roadmap</p>
   <h1>Optimus</h1>
   <dl>
-    <div><dt>Reconciled</dt><dd><time datetime="2026-12-19">19 Dec 2026</time></dd></div>
-    <div><dt>Revision</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/666e374">666e374</a></dd></div>
+    <div><dt>Reconciled</dt><dd><time datetime="2026-12-21">21 Dec 2026</time></dd></div>
+    <div><dt>Revision</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/f1bfbe4">f1bfbe4</a></dd></div>
   </dl>
 </header>
 
 <section class="outcome" id="outcome">
   <h2>Project outcome</h2>
   <p class="goal">Make one change or run an experiment on a branch you name, then review the branch and decide what to keep.</p>
-  <p>Merged: the SDK loop records every try as a commit on a branch the operator names (<code>clo optimize --branch</code>), <code>clo start</code> creates an empty project, and <code>clo integrate</code> squashes a finished branch into another. Trellis drives all three with comfy-opt, real ComfyUI renders and a local model. No next feature is committed: a gap reported by Trellis, comfy-opt or the engineer picks it. See <a href="#d-next-feature">What is the next feature?</a></p>
+  <p>Merged: the SDK loop records every try as a commit on a branch the operator names (<code>clo optimize --branch</code>), <code>clo start</code> creates an empty project, and <code>clo integrate</code> squashes a finished branch into another. Trellis drives all three with comfy-opt, real ComfyUI renders and a local model. A caller's hands-on test on 2026-12-21 reported five gaps, ordered below as a proposal. No feature is committed. See <a href="#d-next-feature">What is the next feature?</a></p>
 </section>
 
 <section class="route" id="route">
@@ -30,7 +30,7 @@
   <ol>
     <li class="slice" id="s-record" data-state="delivered">
       <h3 id="f-record">Git-recorded experiments</h3>
-      <p>A fresh clone can recover committed files and scores. The comparison revision can differ from the preceding commit. Recording additions and deletions protects against a score pointing to the wrong files.</p>
+      <p>A fresh clone can recover committed files and scores. Each try builds on the previous commit. Recording additions and deletions protects against a score pointing to the wrong files.</p>
       <aside>
         <p class="requires"><a href="#k-git-truth">Research: Git records the tree that was evaluated</a> — delivered.</p>
         <p class="links"><a href="#d-current-fix">Git record repair</a> and <a href="#d-failed-edits">failed edit retention</a> — settled</p>
@@ -40,7 +40,7 @@
 
     <li class="slice" id="s-sdk-loop" data-state="delivered">
       <h3 id="f-sdk-loop">SDK-native experiment loop</h3>
-      <p><a href="https://github.com/Rakurai/optimus/pull/91">PR #91</a> moved <code>clo optimize</code> to the Claude Agent SDK. One conversation edits a candidate and receives Check objections and evaluation feedback. The loop decides what to commit. Callers can start from a recorded revision, supply a policy and read committed experiments during a run.</p>
+      <p><a href="https://github.com/Rakurai/optimus/pull/91">PR #91</a> moved <code>clo optimize</code> to the Claude Agent SDK. One conversation edits a candidate and receives Check objections and evaluation feedback. The loop decides what to commit. A run starts at the tip of the named branch and each try builds on the previous commit. Callers can supply a policy and read committed experiments during a run.</p>
       <p>Keep one conversation until a measured need justifies another role. The first release uses one local endpoint. Endpoint selection, feedback release and a content-free turn audit allow later work on hosted evaluation.</p>
       <aside>
         <p class="requires"><a href="#s-record">Git-recorded experiments</a></p>
@@ -50,7 +50,7 @@
 
     <li class="slice" id="s-sdk-only" data-state="delivered">
       <h3>Show what the SDK experiment actually measured</h3>
-      <p><a href="https://github.com/Rakurai/optimus/pull/151">#151</a> records the comparison revision, metrics and evidence. A fresh clone can show the real diff across an intervening ineligible result. <a href="https://github.com/Rakurai/optimus/pull/158">#158</a> isolates each child run. Each try is a commit on the branch.</p>
+      <p><a href="https://github.com/Rakurai/optimus/pull/151">#151</a> records the metrics and evidence of each try. A fresh clone can show the real diff of every try, including one that followed an ineligible result. <a href="https://github.com/Rakurai/optimus/pull/158">#158</a> isolates each child run. Each try is a commit on the branch.</p>
       <aside>
         <p class="requires"><a href="#s-sdk-loop">SDK-native experiment loop</a></p>
         <p class="links"><a href="https://github.com/Rakurai/optimus/issues/99">#99</a> · <a href="../docs/stories/sdk-only/story.md">Story, agreement and slice plan</a></p>
@@ -87,6 +87,63 @@
     <li class="slice" id="s-tests" data-state="delivered">
       <h3>Run only the tests that protect behavior</h3>
       <p><a href="https://github.com/Rakurai/optimus/pull/243">#243</a> stopped full test runs, and <a href="https://github.com/Rakurai/optimus/pull/250">#250</a> cut the suite from 425 to 119 tests under the rule now in <a href="../docs/TEST_STANDARDS.md">TEST_STANDARDS.md</a>: when in doubt, prefer missing coverage to an extra test. A task runs <code>make check-fast</code> and the tests its assignment names. Only the engineer asks for a full run, and CI runs no tests.</p>
+    </li>
+
+    <li class="slice" id="s-schema" data-state="proposed">
+      <h3 id="f-schema">Read the policy and manifest schema by machine</h3>
+      <p class="why">A caller builds a request form from the schema, so the schema has to be readable without importing Optimus.</p>
+      <p>Today the policy and manifest are pydantic models readable only from Python. <code>model_json_schema()</code> is used for the model's reply alone, and no subcommand prints or validates a schema. Maximize and minimize objectives are already supported (<code>ObjectiveConfig.direction</code>), as are <code>max_iterations</code> and <code>target_score</code>. The smallest useful capability is a command that prints each schema as JSON Schema, with field descriptions and defaults. It needs no new state and no adapter change. Adapter-owned <code>platform_policy</code> and <code>platform_config</code> are validated by adapter schemas, so whether the command includes them is part of the work.</p>
+      <aside>
+        <p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p>
+        <p class="links">Priority 1: the smallest item, independent of the others, and it unblocks request forms.</p>
+      </aside>
+    </li>
+
+    <li class="slice" id="s-progress" data-state="proposed">
+      <h3 id="f-progress">Live progress for each try</h3>
+      <p class="why">A caller shows what a try is doing, from its start through hypothesis, diff, repairs, render and evaluation, before the commit lands.</p>
+      <p>Today a try emits four progress events (<code>start</code>, <code>stop</code>, <code>abandoned</code>, <code>halt</code>) on stderr, as text or JSON lines with <code>--output json</code>. They carry no experiment id, are not described in the architecture, intent or adapter documents, and no test covers them. The hypothesis, Check objections, repair text, diff and runner output exist only in memory during a try. Only <code>audit.jsonl</code>, which is content-free, is written before the commit.</p>
+      <p>The first increment can be a documented event stream with a try id and a phase for each step, which adds no stored state. Whether a caller may also read a per-try file turns on <a href="#d-progress-record">What may a try record before its commit?</a>.</p>
+      <aside>
+        <p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p>
+        <p class="awaits"><a href="#d-progress-record">Progress record</a></p>
+        <p class="links">Priority 2: can start together with the schema, and a stable event contract also serves the render-more and reference items.</p>
+      </aside>
+    </li>
+
+    <li class="slice" id="s-run-controls" data-state="proposed">
+      <h3 id="f-run-controls">Run controls on a request</h3>
+      <p class="why">A caller sets, per request, how many tries, when to stop early, and how many images each try renders.</p>
+      <p>Max tries (<code>max_iterations</code>), a target score, a stall limit and an abandoned-try limit exist. Stopping early when all checks pass does not, because the policy declares no checks: pass or fail constraints are reported by the evaluator, and the Check stage is a per-try gate on the edit. Core has no image count: each attempt makes one render and one evaluation, and the number of images is internal to the adapter. A caller can reach it only by supplying a policy file, which also changes the experiment's goal hash.</p>
+      <p>This item adds a request-level stop on constraint status and a per-request image count that core passes to the adapter. The second changes <code>ExecutionConfig</code> and the adapter contract.</p>
+      <aside>
+        <p class="requires"><a href="#s-schema">Read the policy and manifest schema by machine</a></p>
+        <p class="awaits"><a href="#d-checks-stop">What does "all checks pass" mean?</a>, and the engineer's approval of the adapter contract change</p>
+        <p class="links">Priority 3: the form needs the schema first, and the contract change affects every adapter.</p>
+      </aside>
+    </li>
+
+    <li class="slice" id="s-render-more" data-state="proposed">
+      <h3 id="f-render-more">Render more for an existing commit</h3>
+      <p class="why">A caller asks for N more renders and evaluations of a commit's tree without a new commit.</p>
+      <p>The mechanics exist: <code>clo evaluate</code> runs a working tree once and takes no lock, and a caller could point it at its own worktree of the commit. What it lacks is a place for the result, because commits are the only state store and the metrics are recorded per commit. Seeds derive from the run and experiment ids, so repeated renders of one tree would repeat. Re-rendering through <code>clo optimize --instruction</code> works today but commits a new try and costs a model conversation. A new command would serialize on the project lock.</p>
+      <aside>
+        <p class="requires"><a href="#s-run-controls">Run controls on a request</a>, <a href="#s-progress">Live progress for each try</a></p>
+        <p class="awaits"><a href="#d-render-more-home">Where do extra renders live?</a></p>
+        <p class="links">Priority 4: it needs the image-count input and the event stream, and its record decision touches the commit-only rule.</p>
+      </aside>
+    </li>
+
+    <li class="slice" id="s-reference" data-state="proposed">
+      <h3 id="f-reference">Integrate with a reference example</h3>
+      <p class="why">A caller carries the intent of a commit, and the supporting changes from another branch, onto a target branch tip without exploring from scratch. The request supplies a reference diff and its outputs as an example.</p>
+      <p>A request cannot carry a reference today. The nearest inputs are the free-text <code>--instruction</code> (kept in the commit, cut at 2,000 characters) and <code>--file</code>, which writes bytes into the try's tree and goal hash. The model has file tools and no shell, so it cannot read another branch, and the opening turn reads only the last 10 cards of the target branch. <code>clo integrate</code> squashes a finished branch and involves no model. Cherry-pick is deferred in <a href="../docs/FUTURE.md">FUTURE.md</a> and the architecture says Optimus never merges or rebases.</p>
+      <p>Supporting it needs a request type for the reference, a field in the opening feedback, a reader for another branch's diff, a trailer for the reference in the commit (and possibly a <code>CLO-Schema</code> bump), prompt changes, a new CLI option, an ADR and updates to the architecture and glossary. This is the largest item and it changes the commit layout.</p>
+      <aside>
+        <p class="requires"><a href="#s-progress">Live progress for each try</a>, <a href="#s-run-controls">Run controls on a request</a></p>
+        <p class="awaits"><a href="#d-reference-input">What is a reference example?</a></p>
+        <p class="links">Priority 5: largest scope, and the earlier items give it a request shape and visible progress to build on.</p>
+      </aside>
     </li>
 
     <li class="slice" id="k-value" data-kind="spike" data-state="proposed" data-tentative>
@@ -131,8 +188,36 @@
 
     <li class="decision" id="d-next-feature">
       <h3>What is the next feature?</h3>
-      <p><strong>Deferred by the engineer, 2026-12-19:</strong> none is committed. The route toward the outcome is merged and Trellis exercises it, so a consumer-reported gap is better evidence than a guess. Candidates, all tentative: <a href="#s-cancel">SIGTERM</a>, <a href="#k-value">the local-model value spike</a>, <a href="#s-run-control">run control</a>, <a href="#s-hosted">hosted endpoints</a> and the deferred items in <a href="../docs/FUTURE.md">FUTURE.md</a>. <strong>Reopens when</strong> Trellis, comfy-opt or the engineer reports a gap.</p>
-      <aside><p class="affects"><a href="#s-cancel">SIGTERM</a>, <a href="#k-value">Value spike</a>, <a href="#s-run-control">Run control</a>, <a href="#s-hosted">Hosted endpoint release boundary</a></p></aside>
+      <p><strong>Reopened 2026-12-21 by a consumer report:</strong> after a hands-on test, a caller reported five generic needs, now the proposed order <a href="#s-schema">schema</a>, <a href="#s-progress">live progress</a>, <a href="#s-run-controls">run controls</a>, <a href="#s-render-more">render more</a>, <a href="#s-reference">reference example</a>. The order is a proposal until the engineer approves it, and no feature is started. The earlier candidates stay tentative: <a href="#s-cancel">SIGTERM</a>, <a href="#k-value">the local-model value spike</a>, <a href="#s-run-control">run control</a>, <a href="#s-hosted">hosted endpoints</a> and the deferred items in <a href="../docs/FUTURE.md">FUTURE.md</a>.</p>
+      <aside><p class="affects"><a href="#s-schema">Schema</a>, <a href="#s-progress">Live progress</a>, <a href="#s-run-controls">Run controls</a>, <a href="#s-render-more">Render more</a>, <a href="#s-reference">Reference example</a>, <a href="#s-cancel">SIGTERM</a>, <a href="#k-value">Value spike</a>, <a href="#s-run-control">Run control</a>, <a href="#s-hosted">Hosted endpoint release boundary</a></p></aside>
+    </li>
+
+    <li class="decision" id="d-progress-record">
+      <h3>What may a try record before its commit?</h3>
+      <p>Commits are the only state store and the architecture lists a durable state directory as a non-goal. The only file written before a commit is the content-free <code>audit.jsonl</code>.</p>
+      <ul class="options">
+        <li><strong>Event stream only</strong> Documented events on stderr or stdout, with a try id and a phase per step. <span class="then">No new state. A caller that missed the stream cannot recover it.</span></li>
+        <li><strong>A per-try file under the run's output directory</strong> Hypothesis, diff, repairs and results as they happen, deleted when the try does not commit, like the output directory. <span class="then">A caller can read it any time. It is a second record next to the commit and needs its lifetime and cleanup stated.</span></li>
+      </ul>
+      <aside><p class="affects"><a href="#s-progress">Live progress for each try</a>, <a href="#s-render-more">Render more</a></p></aside>
+    </li>
+
+    <li class="decision" id="d-checks-stop">
+      <h3>What does "all checks pass" mean?</h3>
+      <p>The policy declares no checks. Constraints are reported by the evaluator as <code>passed</code>, <code>failed</code> or <code>unverified</code>. Decide whether the stop reads those statuses (and how <code>unverified</code> counts) or whether the policy gains declared checks, which a request form would also need.</p>
+      <aside><p class="affects"><a href="#s-run-controls">Run controls on a request</a>, <a href="#s-schema">Schema</a></p></aside>
+    </li>
+
+    <li class="decision" id="d-render-more-home">
+      <h3>Where do extra renders live?</h3>
+      <p>More renders of a commit need a record that is not a new try. Options: a follow-up commit that carries the new results (fits the commit-only rule, but adds to history), a Git note on the commit (outside the tree, and unproven here), or a returned result that Optimus does not keep.</p>
+      <aside><p class="affects"><a href="#s-render-more">Render more for an existing commit</a></p></aside>
+    </li>
+
+    <li class="decision" id="d-reference-input">
+      <h3>What is a reference example?</h3>
+      <p>Decide whether a reference is a diff and outputs supplied as files with the request, or a pair of commits Optimus reads from the repository, how much of it the model sees, and whether the commit records it. A reference read from the repository avoids a size limit but needs a reader for another branch, and a supplied reference sits in the request and goal hash.</p>
+      <aside><p class="affects"><a href="#s-reference">Integrate with a reference example</a></p></aside>
     </li>
 
     <li class="decision" id="d-lesson">
