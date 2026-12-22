@@ -35,7 +35,7 @@
       <p>Amend the plugin and caller contracts, their fixtures and the importable types for what does not depend on enforcement: the <code>hook</code> or <code>agent</code> mode, equipment declarations, the executor and observer commissions and their call order, typed verification, typed controls, readiness and capability errors, per-role usage, realized sample settings, selection and re-execution, outstanding jobs and interrupts. Spellings of the grant vocabulary, refusal codes and cap enforcement are marked pending <a href="#k-e2">E2</a>.</p>
       <p class="why">Both consumers can build against most of the interface now. Nothing enforcement-bound reaches <code>main</code> unproven. Replaces the hook-only wording of the plugin contract and <code>DomainPlugin</code>. The consumers review each amendment, and the cross-repository coordinator files their findings.</p>
       <aside>
-        <p class="links">Can start now, in parallel with <a href="#k-e2">E2</a>. Needs the PRD amendments merged.</p>
+        <p class="links">Can start now, in parallel with <a href="#k-e2">E2</a>. Needs the PRD amendments merged. Unblocks the first slice of <a href="#s-equip">equipped roles</a>.</p>
       </aside>
     </li>
 
@@ -59,9 +59,10 @@
 
     <li class="slice" id="s-equip" data-state="proposed" data-tentative>
       <h3 id="f-equip">Equipped roles</h3>
-      <p>Optimus commissions a role with the servers, skills and grants a plugin declares, applying the intersection with operator policy. It refuses a role whose grant it cannot enforce, enforces before dispatch in a layered stack, and records every call in its own host call record. Tested with scripted agents and no live model.</p>
+      <p>Optimus commissions a role with the servers and skills a plugin declares, under operator approval of each launch, and records every call in its own host call record. Tested with scripted agents and no live model.</p>
+      <p class="why">Two slices. Attachment of servers and skills plus the host call record start once step 1 is published. The grants and caps slice waits for step 2 and E2: it applies the intersection with operator policy, refuses a role whose grant it cannot enforce, and enforces before dispatch in a layered stack.</p>
       <aside>
-        <p class="requires"><a href="#s-agent-contract-2">Contract, step 2</a></p>
+        <p class="requires"><a href="#s-agent-contract">Contract, step 1</a>. Its grants and caps slice also needs <a href="#s-agent-contract-2">step 2</a>.</p>
       </aside>
     </li>
 
