@@ -70,7 +70,8 @@ def test_a_run_records_a_batch_under_its_run_directory(tmp_path: Path) -> None:
     assert record["execution_id"] == result["execution_id"]
     assert record["at"] == result["at"]
     assert datetime.fromisoformat(str(record["time"])).utcoffset() is not None
-    assert record["counts"] == {"samples_requested": 2, "samples_actual": 2}
+    assert record["counts"] == {"samples_requested": 2, "samples_actual": 2, "completed": 2}
+    assert record["failures"] == []
     assert record["outputs"] == result["outputs"]
     assert record["observations"] == result["observations"]
     assert record["summaries"] == result["summaries"]
@@ -83,7 +84,7 @@ def test_a_reported_sampling_limitation_is_kept_with_the_batch(tmp_path: Path) -
     result = document(run(project, {"count": 3}))
 
     record = _record(project, result)
-    assert record["counts"] == {"samples_requested": 3, "samples_actual": 1}
+    assert record["counts"] == {"samples_requested": 3, "samples_actual": 1, "completed": 1}
     assert record["sampling_limitation"] == "single_realization"
 
 

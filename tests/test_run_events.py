@@ -116,6 +116,7 @@ def test_a_run_writes_the_progress_of_each_stage_with_the_identities_of_its_resu
     )
     assert started["payload"] == {
         "branch": current_branch(cwd=project),
+        "at": result["at"],
         "pinned_revision": result["pinned_revision"],
         "events_file": f"clo/output/{run_id}/events.jsonl",
     }
@@ -209,6 +210,7 @@ def test_an_infrastructure_halt_ends_the_stream_with_the_halt(tmp_path: Path) ->
         "message": failure["message"],
         "guidance": failure["guidance"],
         "continuation": "none",
+        "failures": failure["details"]["failures"],
     }
     assert [e["kind"] for e in events].count("operation_halted") == 1
 
@@ -220,7 +222,15 @@ def test_a_candidate_failure_ends_the_stream_as_abandoned(tmp_path: Path) -> Non
 
     assert failure["code"] == "EXECUTION_FAILED"
     last = event_lines(_only_event_file(project))[-1]
-    assert (last["kind"], last["payload"]) == ("operation_finished", {"disposition": "abandoned"})
+    assert (last["kind"], last["payload"]) == (
+        "operation_finished",
+        {
+            "disposition": "abandoned",
+            "code": "EXECUTION_FAILED",
+            "message": failure["message"],
+            "failures": failure["details"]["failures"],
+        },
+    )
 
 
 def test_a_refusal_before_the_run_begins_writes_no_event_and_no_file(tmp_path: Path) -> None:
