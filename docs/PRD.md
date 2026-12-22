@@ -97,7 +97,7 @@ The operation table is a **contract**. Names denote CLI operations. Inputs descr
 
 ## Domain plugins
 
-**P1 · Essential · Domain expertise.** A plugin can contribute expertise to each role, execute the artifact and report observations without replacing the loop. Verify these capabilities against the [plugin contract](plugin-contract.md).
+**P1 · Essential · Domain expertise.** A plugin can contribute expertise to each role, execute the artifact and report observations without replacing the loop. Verify these capabilities against the [plugin contract](plugin-contract.md), which also spells the Python interface a plugin implements.
 
 ## Rubric and observations
 
@@ -159,7 +159,7 @@ A clone with the optimization branch can identify a finished search before adopt
 
 **Acceptance.** A reference identifies the originating revision or try, execution, local evidence location and applicable sample and output IDs. Local evidence carries integrity information. Readers report missing, unreadable, unsupported and mismatched evidence distinctly. Reject paths escaping the evidence location. A fresh clone still displays recorded observations and lessons if every local output is absent. Losing a file cannot change the measured answer. This prevents accidental substitution of evidence.
 
-**G3 · Contract · Branch safety.** Pin the target before work. Never switch the operator’s checkout, overwrite unrelated changes or silently update another checkout. Refuse a missing target, unsafe dirty checkout, target in use by another worktree or competing project operation with a distinct reason. Only one active operation that writes project or evidence state may own the project at a time, and `clo run` counts as a writer because it writes evidence. Read-only inspection remains available. An apply onto a target checked out in the project’s own checkout updates that checkout only when it is clean and says so in its result. A dirty checkout is refused with a distinct reason. An existing unmerged optimization branch reserves its target even after search ends. Apply releases the reservation. To discard work the caller deletes the inactive, unmerged optimization branch. This releases the target and relinquishes the unmerged history. Optimus creates no discard record or archive.
+**G3 · Contract · Branch safety.** Pin the target before work. Never switch the operator’s checkout, overwrite unrelated changes or silently update another checkout. Refuse a missing target, unsafe dirty checkout, target in use by another worktree or competing project operation with a distinct reason. Only one active operation that writes project or evidence state may own the project at a time, and `clo run` counts as a writer because it writes evidence. Read-only inspection remains available. An apply, or a change that adds a try to a target, onto a target checked out in the project’s own checkout updates that checkout only when it is clean and says so in its result. A dirty checkout is refused with a distinct reason. An existing unmerged optimization branch reserves its target even after search ends. Apply releases the reservation. To discard work the caller deletes the inactive, unmerged optimization branch. This releases the target and relinquishes the unmerged history. Optimus creates no discard record or archive.
 
 **Acceptance.** A caller racing a second writer receives a busy result. If an external writer moves the target, refuse publication with `TARGET_MOVED`, identify expected and actual tips and preserve the optimization history. Never reconcile automatically. Only a directed change or a caller-selected result can update its named target. An inactive branch without an end commit can be continued. A finished branch can be applied. Deleting a fully merged optimization branch leaves the adoption history intact. These guarantees protect user work even when another Git client ignores Optimus.
 
@@ -187,6 +187,8 @@ A clone with the optimization branch can identify a finished search before adopt
 **Acceptance.** Interrupt after a completed member while the next is running. Reopen from Git, locate the same optimization, preserve the completed member and calculate the remaining slots from recorded members under S1. A changed target blocks continuation. Missing required external inputs block continuation until the caller supplies matching inputs. An interrupted search retains its target reservation until application or discard under G3. A change interrupted before commit can be submitted again independently. This makes restarting safe without treating process memory as durable state.
 
 ## Caller contracts
+
+The [caller contract](caller-contract.md) spells the requests, results, records, events and closed sets these requirements describe, and the [plugin contract](plugin-contract.md) spells the plugin side. Neither states behavior that this document does not own.
 
 **C1 · Contract · Discover and validate.** A caller can request JSON Schema without importing Optimus or invoking a model. Include the manifest, policy, rubric, operation inputs, effective controls and the active plugin’s declarations. Expose valid reductions and incompatible combinations so callers can build forms and validate requests before submission.
 
