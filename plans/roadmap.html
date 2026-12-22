@@ -14,8 +14,8 @@
   <p class="project">Project roadmap</p>
   <h1>Optimus</h1>
   <dl>
-    <div><dt>Planned</dt><dd><time datetime="2026-12-22">22 Dec 2026</time> against <a href="../docs/PRD.md">the PRD</a>, <a href="../docs/plugin-contract.md">plugin contract</a> and <a href="../docs/caller-contract.md">caller contract</a>. The PRD amendments in this revision await the engineer's merge.</dd></div>
-    <div><dt>Code state</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/6c0f883">6c0f883</a>. Both contracts are published as documents and fixtures, with the plugin interface types (<code>clo.models.plugin</code>). The contracts and types still spell the deterministic-hook model, which the amendments below replace. Command code is unchanged from the single-conversation baseline tagged <code>pre-roles-baseline</code>.</dd></div>
+    <div><dt>Planned</dt><dd><time datetime="2026-12-22">22 Dec 2026</time> against <a href="../docs/PRD.md">the PRD</a>, <a href="../docs/plugin-contract.md">plugin contract</a> and <a href="../docs/caller-contract.md">caller contract</a>. The PRD amendments are merged. Contract step 1 is open as a pull request.</dd></div>
+    <div><dt>Code state</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/073c60e">073c60e</a>. Both contracts are published as documents and fixtures, with the plugin interface types (<code>clo.models.plugin</code>). The contracts and types still spell the deterministic-hook model, which the amendments below replace. Command code is unchanged from the single-conversation baseline tagged <code>pre-roles-baseline</code>.</dd></div>
   </dl>
 </header>
 
@@ -30,12 +30,12 @@
 <section class="route" id="route">
   <h2>Route toward the outcome</h2>
   <ol>
-    <li class="slice" id="s-agent-contract" data-state="proposed" data-next>
+    <li class="slice" id="s-agent-contract" data-state="in-progress" data-next>
       <h3 id="f-agent-contract">Agent-driven plugin and caller contract, step 1</h3>
-      <p>Amend the plugin and caller contracts, their fixtures and the importable types for what does not depend on enforcement: the <code>hook</code> or <code>agent</code> mode, equipment declarations, the executor and observer commissions and their call order, typed verification, typed controls, readiness and capability errors, per-role usage, realized sample settings, selection and re-execution, outstanding jobs and interrupts. Spellings of the grant vocabulary, refusal codes and cap enforcement are marked pending <a href="#k-e2">E2</a>.</p>
-      <p class="why">Both consumers can build against most of the interface now. Nothing enforcement-bound reaches <code>main</code> unproven. Replaces the hook-only wording of the plugin contract and <code>DomainPlugin</code>. The consumers review each amendment, and the cross-repository coordinator files their findings.</p>
+      <p>Amend the plugin and caller contracts, their fixtures and the importable types for what does not depend on enforcement: the <code>hook</code> or <code>agent</code> mode, equipment declarations, the executor and observer commissions and their call order, typed verification, typed controls, readiness errors by cause, per-role usage, realized sample settings, selection and re-execution, outstanding jobs and interrupts. The re-execution cap is settled here as a policy row with default 0, meaning no re-execution is authorized. A readiness probe that finds a prerequisite unsatisfied is a refusal; an unreachable service is the existing infrastructure halt. The grant vocabulary, the capability-refusal spelling, the submission caps (PRD N1) and the size and secret handling of host call records are marked pending <a href="#k-e2">E2</a>.</p>
+      <p class="why">Both consumers can build against most of the interface now. Nothing enforcement-bound reaches <code>main</code> unproven. Replaces the hook-only wording of the plugin contract and <code>DomainPlugin</code>.</p>
       <aside>
-        <p class="links">Can start now, in parallel with <a href="#k-e2">E2</a>. Needs the PRD amendments merged. Unblocks the first slice of <a href="#s-equip">equipped roles</a>.</p>
+        <p class="links">Delivered on <code>feature/agent-contract/main</code> as <a href="https://github.com/Rakurai/optimus/pull/350">PR 350</a>, awaiting the engineer's merge because it changes the plugin contract. The PRD amendments are merged. Unblocks the first slice of <a href="#s-equip">equipped roles</a>.</p>
       </aside>
     </li>
 
@@ -51,7 +51,7 @@
 
     <li class="slice" id="s-agent-contract-2" data-state="proposed" data-tentative>
       <h3>Agent-driven contract, step 2: grants and caps</h3>
-      <p>Amend the contracts and types with the grant vocabulary, the capability-refusal spelling and the cap rules, as <a href="#k-e2">E2</a> shows them to hold. Tentative until E2 reports.</p>
+      <p>Amend the contracts and types with the grant vocabulary, the capability-refusal spelling, the submission caps and the host call record bounds, as <a href="#k-e2">E2</a> shows them to hold. Tentative until E2 reports.</p>
       <aside>
         <p class="requires"><a href="#k-e2">E2</a> and <a href="#s-agent-contract">step 1</a></p>
       </aside>
