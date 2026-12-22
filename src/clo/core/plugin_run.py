@@ -29,6 +29,7 @@ from clo.core.batches import (
     write_batch,
 )
 from clo.core.combined import combine_batches
+from clo.core.events import EventWriter
 from clo.core.git_ops import (
     GitError,
     changed_paths,
@@ -65,6 +66,7 @@ from clo.models.plugin import (
     Observation,
     ObservationRequest,
     ObservedExecutionRequest,
+    OutputRecord,
     Question,
     Subject,
 )
@@ -73,11 +75,14 @@ MANIFEST_PATH = "clo/manifest.json"
 REQUEST_KEYS = ("at", "count", "combine", "execution_controls", "inputs")
 
 
-def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunResult:
+def run_on_current_tree(
+    project: Path, request: Mapping[str, JsonValue], events: Path | None = None
+) -> RunResult:
     """Preflight, hold the project as its writer, then execute and observe once.
 
     The revision is ``HEAD`` of the operator's checkout, or the one the request's ``at`` names; an
-    ``at`` run never reads or requires a clean checkout.
+    ``at`` run never reads or requires a clean checkout. The run's progress is appended to
+    ``events``, or to ``clo/output/<run_id>/events.jsonl`` when none is named.
     """
     try:
         head = resolve_commit("HEAD", cwd=project)
@@ -117,17 +122,23 @@ def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunR
             None,
         )
     run_id = _new_run_id()
+    events_name, events_path = _events_location(project, run_id, events)
+    writer = EventWriter(events_path, run_id=run_id, operation="run")
+    outcome: RunResult | OperationError
     try:
         with hold_project(
             project,
             kind="run",
             run_id=run_id,
             branch=current_branch(project),
-            events_file=f"clo/output/{run_id}/events.jsonl",
+            events_file=events_name,
         ):
-            if not isinstance(at, str):
-                _refuse_changes(project)
-            return _run_held(project, request, revision, run_id)
+            try:
+                if not isinstance(at, str):
+                    _refuse_changes(project)
+                outcome = _run_held(project, request, revision, run_id, writer, events_name)
+            except OperationError as ended:
+                outcome = ended
     except RunInProgressError as refused:
         active = refused.active
         details: dict[str, JsonValue] | None = None
@@ -144,6 +155,46 @@ def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunR
             "Wait for it to finish; clo status names it.",
             details,
         ) from None
+    if writer.started:
+        _write_terminal(writer, outcome)
+    if isinstance(outcome, OperationError):
+        raise outcome
+    return outcome
+
+
+def _events_location(project: Path, run_id: str, events: Path | None) -> tuple[str, Path]:
+    """The name a result and ``clo status`` report for the event file, and the file itself.
+
+    A file inside the project is named relative to it with forward slashes; one outside is named as
+    the caller gave it.
+    """
+    if events is None:
+        name = f"clo/output/{run_id}/events.jsonl"
+        return name, project / name
+    path = Path(os.path.abspath(events))
+    for candidate, root in ((path, project), (path.resolve(), project.resolve())):
+        if candidate.is_relative_to(root):
+            return candidate.relative_to(root).as_posix(), path
+    return str(events), path
+
+
+def _write_terminal(writer: EventWriter, outcome: RunResult | OperationError) -> None:
+    """End the stream once the project is released: finished, abandoned or halted."""
+    if isinstance(outcome, RunResult):
+        writer.write("operation_finished", {"disposition": "succeeded"})
+    elif outcome.code == "EXECUTION_FAILED":
+        writer.write("operation_finished", {"disposition": "abandoned"})
+    else:
+        writer.write(
+            "operation_halted",
+            {
+                "code": outcome.code,
+                "stage": outcome.stage,
+                "message": outcome.message,
+                "guidance": outcome.guidance,
+                "continuation": "none",
+            },
+        )
 
 
 def _refuse_changes(project: Path) -> None:
@@ -159,7 +210,12 @@ def _refuse_changes(project: Path) -> None:
 
 
 def _run_held(
-    project: Path, request: Mapping[str, JsonValue], head: str, run_id: str
+    project: Path,
+    request: Mapping[str, JsonValue],
+    head: str,
+    run_id: str,
+    events: EventWriter,
+    events_name: str,
 ) -> RunResult:
     """Execute and observe the plugin once on ``head`` while the project is held."""
     blob = read_blob(head, MANIFEST_PATH, cwd=project)
@@ -193,6 +249,14 @@ def _run_held(
 
     run_dir = _create_run_directory(project, run_id)
     execution_id, attempt_id = _new_id("exec"), _new_id("attempt")
+    events.write(
+        "operation_started",
+        {
+            "branch": current_branch(project),
+            "pinned_revision": head,
+            "events_file": events_name,
+        },
+    )
     evidence_dir = run_dir / "evidence" / attempt_id
     evidence_dir.mkdir(parents=True)
     inputs = _freeze_inputs(run_dir, description, sources)
@@ -216,6 +280,12 @@ def _run_held(
         execution = ExecutionRequest(
             **fields, environment=_environment(description, "execute")
         )
+        events.write(
+            "execution_started",
+            {"samples_requested": int(count) if isinstance(count, int) else 1},
+            execution_id=execution_id,
+            attempt_id=attempt_id,
+        )
         result = call_hook(
             "execute",
             lambda: plugin.execute(execution),
@@ -226,6 +296,7 @@ def _run_held(
         _escaping_evidence(result, evidence_dir)
         warnings.extend(_failure_warnings(result))
         _halt_on_failures(result)
+        _write_outputs(events, result, execution_id, attempt_id, count)
         observation = ObservationRequest(
             request=ObservedExecutionRequest(**fields),
             result=result,
@@ -269,6 +340,7 @@ def _run_held(
     )
     observations.extend(vlm_observations)
 
+    _write_observations(events, observations, execution_id)
     summaries = summarize(rubric.summaries, observations)
     batch_id = _new_id("batch")
     requested = int(count) if isinstance(count, int) else 1
@@ -317,6 +389,57 @@ def _run_held(
         combined=combined,
         warnings=warnings,
     )
+
+
+def _write_outputs(
+    events: EventWriter,
+    result: ExecutionResult,
+    execution_id: str,
+    attempt_id: str,
+    count: JsonValue,
+) -> None:
+    """One ``sample_available`` per sample in order, each followed by its outputs, then the rest."""
+    requested = int(count) if isinstance(count, int) else 1
+    listed = {sample.sample_id for sample in result.samples}
+    identities = {"execution_id": execution_id, "attempt_id": attempt_id}
+    for actual, sample in enumerate(result.samples, start=1):
+        events.write(
+            "sample_available",
+            {"samples_requested": requested, "samples_actual": actual},
+            sample_id=sample.sample_id,
+            **identities,
+        )
+        for output in result.outputs:
+            if output.sample_id == sample.sample_id:
+                _write_output(events, output, identities)
+    for output in result.outputs:
+        if output.sample_id not in listed:
+            _write_output(events, output, identities)
+
+
+def _write_output(events: EventWriter, output: OutputRecord, identities: dict[str, str]) -> None:
+    events.write(
+        "output_available",
+        {"output": output.model_dump(mode="json", exclude_none=True), "provisional": True},
+        sample_id=output.sample_id,
+        output_id=output.output_id,
+        **identities,
+    )
+
+
+def _write_observations(
+    events: EventWriter, observations: list[Observation], execution_id: str
+) -> None:
+    """One ``observation_available`` per stored observation, in stored order."""
+    for observation in observations:
+        subject = observation.subject
+        events.write(
+            "observation_available",
+            {"observation": observation.model_dump(mode="json", exclude_none=True)},
+            execution_id=execution_id,
+            sample_id=subject.sample_id,
+            output_id=subject.output_id,
+        )
 
 
 NO_ANALYZE = "The plugin defines no analyze hook, so no answer was returned."

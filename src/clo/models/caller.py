@@ -275,3 +275,42 @@ class StatusResult(_Document):
     branch: str | None = None
     events_file: str | None = None
     unfinished: list[JsonValue]
+
+
+EventKind = Literal[
+    "operation_started",
+    "try_started",
+    "proposal_ready",
+    "build_progress",
+    "check_objection",
+    "repair_started",
+    "execution_started",
+    "sample_available",
+    "output_available",
+    "observation_available",
+    "evaluation_completed",
+    "try_committed",
+    "try_abandoned",
+    "search_ended",
+    "selection_applied",
+    "operation_halted",
+    "operation_interrupted",
+    "operation_finished",
+]
+
+
+class EventLine(_Document):
+    """One line of an event file (caller contract section 6)."""
+
+    kind: EventKind
+    run_id: str
+    sequence: int
+    time: str
+    operation: OperationName
+    optimization_id: str | None = None
+    try_id: str | None = None
+    execution_id: str | None = None
+    attempt_id: str | None = None
+    sample_id: str | None = None
+    output_id: str | None = None
+    payload: dict[str, JsonValue]

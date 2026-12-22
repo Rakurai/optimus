@@ -36,6 +36,9 @@ def run(
         list[str] | None,
         typer.Option(help="Batch id to include in the combined view; repeat for more"),
     ] = None,
+    events: Annotated[
+        Path | None, typer.Option(help="Append the run's event lines to this file")
+    ] = None,
     output: OutputOption = OutputFormat.text,
 ) -> None:
     """Execute the project's plugin once and observe the outputs."""
@@ -46,7 +49,7 @@ def run(
             "combine": list(combine) if combine else None,
         }
         document = merge_flags(read_request(request), flags)
-        result = run_on_current_tree(project.resolve(), document)
+        result = run_on_current_tree(project.resolve(), document, events)
     except OperationError as error:
         exit_with_error(error, "run", output)
     if output == OutputFormat.json:
