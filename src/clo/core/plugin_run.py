@@ -11,7 +11,7 @@ import os
 import secrets
 import shutil
 import stat
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
@@ -58,6 +58,7 @@ from clo.models.caller import BatchCounts, Counts, RunResult
 from clo.models.manifest import Manifest
 from clo.models.plugin import (
     AnalysisRequest,
+    AnalysisResult,
     DomainDescription,
     DomainPlugin,
     EarlierAnswer,
@@ -297,6 +298,7 @@ def _run_held(
             plugin.describe,
             deadline_seconds=DESCRIBE_DEADLINE_SECONDS,
             stage="project_state",
+            accepts=lambda value: isinstance(value, DomainDescription),
         )
     except OperationError as exc:
         raise OperationError(
@@ -362,6 +364,7 @@ def _run_held(
             deadline_seconds=EXECUTE_DEADLINE_SECONDS,
             stage="execution",
             cancel=_cancel_of(plugin),
+            accepts=lambda value: isinstance(value, ExecutionResult),
         )
         _escaping_evidence(result, evidence_dir)
         warnings.extend(_failure_warnings(result))
@@ -382,6 +385,7 @@ def _run_held(
                     lambda: plugin.observe(observation),
                     deadline_seconds=OBSERVE_DEADLINE_SECONDS,
                     stage="observation",
+                    accepts=_is_observations,
                 )
             )
         except OperationError as exc:
@@ -562,6 +566,7 @@ def _analyze_outputs(
                     partial(analyze, request),
                     deadline_seconds=ANALYZE_DEADLINE_SECONDS,
                     stage="observation",
+                    accepts=lambda value: isinstance(value, AnalysisResult),
                 )
                 returned = [
                     answer.model_copy(update={"subject": subject})
@@ -779,6 +784,15 @@ def _fact_json(fact: FailureFact) -> JsonValue:
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(4)}"
+
+
+def _is_observations(value: object) -> bool:
+    """Whether an ``observe`` return is a sequence, not text, of ``Observation`` values."""
+    return (
+        isinstance(value, Sequence)
+        and not isinstance(value, str | bytes)
+        and all(isinstance(item, Observation) for item in value)
+    )
 
 
 def _cancel_of(plugin: DomainPlugin) -> Callable[[], object] | None:
