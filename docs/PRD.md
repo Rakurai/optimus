@@ -50,7 +50,7 @@ Optimus runs in **one trust domain**. Operators must consider all configured mod
 | Selection | The revision supplied by the caller for adoption, either a completed member or the starting artifact. |
 | Finished and applied | An end commit marks a finished search. A later merge into the target marks an applied selection. |
 | Abandon | End one try without usable output because the candidate or bounded builder process failed. |
-| Halt | Stop the operation because the system cannot safely proceed. A halt consumes no try slot and is distinct from abandonment and from caller interruption. |
+| Halt | Stop the operation because the system cannot safely proceed. A halt writes no accounting record and is distinct from abandonment and from caller interruption. Continuation counts only completed and abandoned members, so a try in flight at a halt is not counted (S1). |
 | Card | A caller’s view of a recorded change, optimization or member try. Live progress is provisional. |
 | Evidence reference | A pointer from a record to locally retained evidence with enough identity to verify the association. |
 
@@ -113,7 +113,7 @@ Each output retains its own observations. A measurement about the execution appl
 
 **S1 · Essential · Stopping.** Optimus ends the search when the target is met or the caller’s finite try budget is exhausted. The proposer may end the search earlier for a stated strategic reason, including lack of promising directions. That decision makes no claim of success. The caller can interrupt work under F3.
 
-Each started try uses one slot. Check retries, repairs, samples and a strategic stop before another try use no additional slot. On continuation, count completed and abandoned members. A crash can leave the in-flight try uncounted. This keeps partial candidates out of Git.
+Each started try uses one slot. Check retries, repairs, samples and a strategic stop before another try use no additional slot. On continuation, count only completed and abandoned members. A halt, an interrupt or a crash leaves the in-flight try uncounted and writes no accounting commit. This keeps partial candidates out of Git.
 
 **Acceptance.** A limit of two permits one abandonment and one completion, then no third try. The end commit distinguishes budget exhaustion, target attainment and strategic stop. It reports target status independently, including when the last allowed try meets the target. An interrupt leaves no end commit.
 
