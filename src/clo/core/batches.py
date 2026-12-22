@@ -43,17 +43,36 @@ def write_batch(project: Path, batch: StoredBatch) -> None:
 
 def batches_at(project: Path, revision: str) -> list[StoredBatch]:
     """The batches pinned at ``revision``, oldest first; a record that does not parse is skipped."""
-    found: list[StoredBatch] = []
-    for path in (project / "clo" / "output").glob(f"*/{BATCH_FILE}"):
-        try:
-            batch = StoredBatch.model_validate_json(path.read_bytes()).located_in(
-                path.parent.name
-            )
-        except (OSError, ValidationError):
-            continue
-        if batch.at == revision:
-            found.append(batch)
+    found = [
+        batch
+        for _, batch in _scan_records(project)
+        if batch is not None and batch.at == revision
+    ]
     return sorted(found, key=lambda batch: (batch.time, batch.batch_id))
+
+
+def unreadable_batches(project: Path) -> list[str]:
+    """One warning per record that cannot be read or parsed, in run-directory name order."""
+    return [
+        f"infrastructure: could not read clo/output/{name}/{BATCH_FILE}"
+        for name, batch in _scan_records(project)
+        if batch is None
+    ]
+
+
+def _scan_records(project: Path) -> list[tuple[str, StoredBatch | None]]:
+    """Every ``batch.json`` as its run directory name and parsed batch, or none if unreadable."""
+    records: list[tuple[str, StoredBatch | None]] = []
+    for path in sorted((project / "clo" / "output").glob(f"*/{BATCH_FILE}")):
+        name = path.parent.name
+        try:
+            batch: StoredBatch | None = StoredBatch.model_validate_json(
+                path.read_bytes()
+            ).located_in(name)
+        except (OSError, ValidationError):
+            batch = None
+        records.append((name, batch))
+    return records
 
 
 def next_sample_index(batches: list[StoredBatch]) -> int:

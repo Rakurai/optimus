@@ -27,6 +27,7 @@ from clo.core.batches import (
     earlier_answers_of,
     entry_of,
     next_sample_index,
+    unreadable_batches,
     validate_combine,
     write_batch,
 )
@@ -373,7 +374,7 @@ def _run_held(
     count = request.get("count", 1)
     controls = request.get("execution_controls", {})
     settings = controls if isinstance(controls, dict) else {}
-    warnings: list[str] = []
+    warnings: list[str] = unreadable_batches(project)
 
     run_dir = _create_run_directory(project, run_id)
     execution_id, attempt_id = _new_id("exec"), _new_id("attempt")
