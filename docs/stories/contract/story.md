@@ -2,7 +2,7 @@
 
 ## Outcome
 
-Trellis (caller) and comfy-opt (plugin) can build against Optimus from published contracts before the implementation exists. A caller builds forms, submits requests, reads history and follows progress from the contract documents alone. A plugin author implements the plugin interface from a Python interface specification.
+A caller and a plugin can build against Optimus from published contracts before the implementation exists. A caller builds forms, submits requests, reads history and follows progress from the contract documents alone. A plugin author implements the plugin interface from a Python interface specification.
 
 ## Behavior
 
@@ -16,9 +16,9 @@ The feature publishes, and does not implement. The two contract documents hold o
 
 ## Acceptance criteria
 
-- Each gap listed in Trellis `plans/optimus-interface/caller-needs.md` (except X20's version field) and comfy-opt's "Gaps for Optimus" is answered in a contract document, answered by the PRD with a pointer, or recorded as deliberately left to implementation with its reason.
+- Each gap the consuming repositories reported (except a version field) is answered in a contract document, answered by the PRD with a pointer, or recorded as deliberately left to implementation with its reason. The traceability from each reported gap to its answer is in the feature PR.
 - The contract documents and fixtures contain no version fields, negotiation or compatibility tables.
-- The Trellis and comfy-opt agents review each slice PR, and their objections are resolved or recorded.
+- The consuming repositories' agents review each slice PR, and their objections are resolved or recorded.
 - The contract conflicts with no requirement in the amended PRD. Any needed PRD change goes to the engineer separately.
 - Implementation features may amend the contract when reality disagrees, with consumer review.
 

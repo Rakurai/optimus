@@ -222,21 +222,6 @@ An escaping or absolute path is rejected when recorded. A reader reports exactly
 | Time limits: deadlines | Optimus | Effective controls | N1 |
 | Time limits: plugin execution controls | Plugin | `execution_controls`, bounded by the N1 deadlines | N1 |
 
-### Consumer gaps answered
-
-The comfy-opt requirements list eight gaps for Optimus. Their IDs below are that list's, labelled "comfy-opt", and are not the PRD's G1 to G3.
-
-| Gap | Answered in |
-|---|---|
-| comfy-opt G1 · Receiving a revision | `ExecutionRequest.project_dir` and `evidence_dir` |
-| comfy-opt G2 · Sample sequence and earlier answers | `first_sample_index`, `count` and `earlier_answers` on `ExecutionRequest` |
-| comfy-opt G3 · Naming a `run` measurement | `Measurement` in the Question fields table |
-| comfy-opt G4 · Infrastructure versus candidate failure | Failure facts |
-| comfy-opt G5 · Delivering guidance | Guidance |
-| comfy-opt G6 · Settings ownership | Settings ownership |
-| comfy-opt G7 · Hook names, signatures, ordering, sync | Hooks, Per-try call order and the signatures |
-| comfy-opt G8 · Evidence reference | Evidence references |
-
 ## Fixtures
 
 Each file below is a plain JSON document in `docs/fixtures/plugin/`. It shows one shape from this contract and carries only fields declared above.
