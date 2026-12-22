@@ -1,6 +1,6 @@
 # Invoice extractor example
 
-A small plugin in the built-in runner and evaluator layout. It shows how the pieces of a `clo` project fit together and runs with no model, credential or network.
+A small plugin in the built-in runner and evaluator layout. It shows how the pieces of a `clo` project fit together. The plugin and its evaluator need no model, credential or network.
 
 ## Layout
 
@@ -16,15 +16,14 @@ Run these in this directory, or pass `--plugin-dir`. `clo optimize` also needs a
 
 ```bash
 clo scaffold-check
-clo evaluate
 ```
 
-`clo evaluate` prints `field_f1` of 1.0. It needs no optimizer setting and no model credential. Break `plugin/run.py` and it exits nonzero instead of scoring.
+`clo scaffold-check` checks the layout, the policy and the secrets declarations offline. This example uses the built-in runner and evaluator layout and implements no `DomainPlugin`, so `clo run` cannot execute it. Measuring it is done by `clo optimize`, which needs a reachable model endpoint and its credential.
 
 ## What this example can show
 
-- The manifest, surface, policy, runner and evaluator contract, and the commands that check and measure it offline.
-- A real measurement. The score is the plugin's actual output scored by the evaluator, and a failure is reported instead of becoming a score.
+- The manifest, surface, policy, runner and evaluator contract, and the command that checks the layout offline.
+- A real measurement under `clo optimize`. The score is the plugin's actual output scored by the evaluator, and a failure is reported instead of becoming a score.
 - The recording rules for an experiment whose score does not improve. Because the plugin ignores the surface, every edit leaves `field_f1` unchanged. Such a try is still measured and recorded, and it never beats an earlier one.
 
 ## What it cannot show
