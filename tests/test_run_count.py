@@ -87,7 +87,7 @@ def test_count_requests_that_many_samples_from_index_one_and_reports_them(
     assert "sampling_limitation" not in result
     attempt = executed.evidence_dir
     for number in (1, 2, 3):
-        assert (attempt / f"outputs/sample-{number}/output-{number}-1.txt").read_bytes() == (
+        assert (attempt / f"outputs/sample-{number}/output-1.txt").read_bytes() == (
             f"sample {number} output 1".encode()
         )
 
