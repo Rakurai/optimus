@@ -101,9 +101,13 @@ stop_conditions:
 ```bash
 clo scaffold-check    # check the layout, the policy and the secrets declarations
 clo evaluate          # run the plugin and score it once
+clo run               # run the project's DomainPlugin on the committed HEAD and observe the outputs
+clo status            # report the operation that holds the project, if any
 ```
 
 `clo scaffold-check` exits 1 and lists the problems it found when the layout is invalid. It loads the manifest's adapter and calls the adapter's own scaffold check, which a platform adapter can use to probe its platform, so it may need that platform's endpoint access. The built-in adapter probes nothing. `clo evaluate` needs no optimizer credential or experiment commit, but it runs your plugin, which can need its own values and can produce media that `clo evaluate` reports with the score and leaves in place. The sample plugin and the invoice example run offline. A runner or evaluator that fails makes `clo evaluate` exit nonzero with the reason, and it never turns a failure into a score.
+
+`clo run` needs a manifest `plugin` of the form `package.module:ClassName` that implements `DomainPlugin`. It executes the committed `HEAD` of a clean checkout once, writes its evidence under `clo/output/<run_id>/evidence/`, and creates no branch or commit. `clo run --request FILE` takes a JSON request. `clo status` reports whether a `clo run` is holding the project.
 
 ### 4. Optimize
 
