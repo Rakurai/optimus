@@ -259,6 +259,7 @@ The error document is written to stderr as one JSON object. Its `disposition` is
 | `RUN_IN_PROGRESS` | `run_id`, `kind` and `events_file` of the active operation | G3, O11 |
 | `TARGET_RESERVED` | `optimization_id` holding the reservation | G3 |
 | `DIRTY_CHECKOUT` | `paths`, a list of the changed paths | G3 |
+| `EXECUTION_FAILED` | `failures`, the plugin's failure facts as the plugin contract spells them | F1, O4 |
 
 ### Exit codes
 
@@ -325,11 +326,12 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `BRANCH_NOT_FOUND` | `refusal` | 1 | `project_state` | A named branch is missing | G3, C2 |
 | `REVISION_NOT_FOUND` | `refusal` | 1 | `project_state` | A named revision, reference or integration source is missing, or the `before` commit of a `history` request | O4, O5, O6 |
 | `OPTIMIZATION_NOT_FOUND` | `refusal` | 1 | `project_state` | No optimization has that ID | F3, O9 |
-| `DIRTY_CHECKOUT` | `refusal` | 1 | `project_state` | The target of a `change` or an `apply` is checked out in the project directory with changes | G3 |
+| `DIRTY_CHECKOUT` | `refusal` | 1 | `project_state` | The target of a `change` or an `apply` is checked out in the project directory with changes, or `clo run` would execute a checkout with changes | G3 |
 | `BRANCH_IN_USE` | `refusal` | 1 | `project_state` | The target of a `change` or an `apply` is checked out in another worktree | G3 |
 | `RUN_IN_PROGRESS` | `refusal` | 1 | `project_state` | Another operation that writes owns the project, including `clo run` | G3, C2 |
 | `TARGET_RESERVED` | `refusal` | 1 | `project_state` | An unmerged optimization branch reserves the target | G3 |
 | `TARGET_MOVED` | `refusal` | 1 | `project_state` | An external writer moved the target | G3, C2 |
+| `PLUGIN_UNAVAILABLE` | `refusal` | 1 | `project_state` | The project names no plugin, the plugin cannot be loaded or does not implement the plugin interface, or its `describe` hook raised | O4, C1 |
 | `NOT_A_RECORD` | `refusal` | 1 | `input` | `clo show` names a commit Optimus did not write | G1 |
 | `INVALID_FILE` | `refusal` | 1 | `input` | A supplied input path is refused | O2 |
 | `INPUT_MISSING` | `refusal` | 1 | `input` | A required external input is missing on continue | F3 |
@@ -341,6 +343,7 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `ALREADY_APPLIED` | `refusal` | 1 | `apply` | The optimization is already applied | S2, O10 |
 | `NOT_A_MEMBER` | `refusal` | 1 | `apply` | The selection is an abandoned try or an unrelated revision | S2 |
 | `CHANGE_ABANDONED` | `abandonment` | 1 | `build`, `check` or `execution` | The change could not produce a valid candidate within bounds. It carries `lesson` when one exists. | F2 |
+| `EXECUTION_FAILED` | `abandonment` | 1 | `execution` | A `clo run` execution failed for a candidate reason and left no usable output. No infrastructure failure is present. | F1, F2, O4 |
 | `PROPOSAL_UNAVAILABLE` | `halt` | 2 | `proposal` | No valid proposal after bounded attempts | F2 |
 | `INFRASTRUCTURE_UNAVAILABLE` | `halt` | 2 | Any of `execution`, `observation` or `evaluation` | Unavailable infrastructure | F2 |
 | `AUTHENTICATION_FAILED` | `halt` | 2 | Any stage that uses a credential | A required credential was refused | F2 |
@@ -630,6 +633,8 @@ Each file below is a plain JSON document in `docs/fixtures/caller/`, except `eve
 | `record-adoption.json` | An `adoption` record | G1 |
 | `history-cards.json` | A `clo history` card list: setup, change with `request`, and adoption with `goal` | O5, G1 |
 | `events.jsonl` | The event sequence of a change, with `sequence`, an in-flight `diff` on a build and a repair event, and a terminal line | C3 |
+| `result-run.json` | A `run` success document for one sample under an empty rubric | O4, C4 |
+| `error-execution-failed.json` | The `EXECUTION_FAILED` error with its `details.failures` | F1, O4 |
 | `status-active.json` | A `clo status` result for an active run | O11 |
 | `status-dead-run.json` | A `clo status` result for a dead run: inactive, with an unfinished optimization | O11, F3 |
 | `request-evidence.json` | An evidence request naming two provisional references by `run_id` | G2, C3 |

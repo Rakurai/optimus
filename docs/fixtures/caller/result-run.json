@@ -1,0 +1,31 @@
+{
+  "operation": "run",
+  "run_id": "run-0014",
+  "disposition": "succeeded",
+  "pinned_revision": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+  "at": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+  "execution_id": "exec-8",
+  "batch_id": "batch-1",
+  "counts": {
+    "samples_requested": 1,
+    "samples_actual": 1,
+    "attempts": 1,
+    "completed": 1,
+    "abandoned": 0
+  },
+  "outputs": [
+    {
+      "output_id": "output-1",
+      "sample_id": "sample-1",
+      "media_type": "image/png",
+      "evidence": {
+        "path": "outputs/sample-1/output-1.png",
+        "media_type": "image/png",
+        "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+      }
+    }
+  ],
+  "observations": [],
+  "summaries": [],
+  "warnings": []
+}

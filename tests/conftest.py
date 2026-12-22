@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from tests.git_helpers import add_and_commit, init_repo
+from tests.plugin_support import reset_plugin_log
 
 
 @pytest.fixture
@@ -13,3 +14,6 @@ def git_repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def _reset_plugin_log() -> None:
+    reset_plugin_log()

@@ -111,6 +111,21 @@ Parsing and deriving history are pure functions over commit data (`core/experime
 
 `clo/manifest.json` and `clo/policy.yaml` are the only files the framework reads directly. The adapter named by `manifest.platform` defines every other file. [The adapter interface](adapter-interface.md) describes the adapter API as implemented.
 
+## Plugin run
+
+Design of the plugin-run feature, which slice 1 lands and the feature's later slices extend. Until the slice merges, the commands table and gaps below describe the adapter path only.
+
+`clo run` loads a plugin that implements `DomainPlugin` (`models/plugin.py`), and it never starts a conversation or calls a model.
+
+- **Naming the plugin.** `clo/manifest.json` carries `plugin`, an import path `package.module:ClassName`. Optimus imports it and constructs the class with no arguments. There is no entry-point lookup. A manifest with no `plugin`, a path that does not import, or a class that is not a `DomainPlugin` is refused with `PLUGIN_UNAVAILABLE`. `platform` stays in the manifest for the adapter commands until they are removed.
+- **Order of checks.** No project (no repository, no `HEAD` or no manifest) is `NOT_A_PROJECT` and writes nothing. Then the lock (`RUN_IN_PROGRESS`), the dirty check, plugin loading, `describe`, request validation, and only then any other hook.
+- **What runs.** The revision at the project's `HEAD`, which the result reports as `at` and `pinned_revision`. A checkout with changes, untracked files included and `clo/output/` and `.clo-worktrees/` excluded, is refused with `DIRTY_CHECKOUT`, because the executed revision would not be what the operator sees. Optimus materializes that revision as a detached worktree at `.clo-worktrees/wt-<run_id>`, makes it read-only, passes it as `project_dir`, and removes it on every exit. The operator's checkout path is never passed to a hook.
+- **Where evidence lives.** `clo/output/<run_id>/evidence/<attempt_id>/`, which project setup already keeps out of Git. Optimus creates the run directory with an exclusive `mkdir`, so a run id that exists is never reused and a repeat run, repair or resample cannot overwrite earlier evidence. A reference's `path` stays relative to the attempt directory. The persisted batch store arrives with batches.
+- **The writer record.** While `clo run` holds the project lock it also writes `.clo-worktrees/active.json` with the operation kind, run id, branch, event file path and process id, and removes it last. `clo status` reads that record and counts it only when its process is alive, so it never probes the lock and a killed run reads as inactive. A refused second writer reports the record's `run_id`, `kind` and `events_file` in `RUN_IN_PROGRESS`. The record is removed after cleanup, so `active` stays true until cleanup finishes. The optimize path takes the same lock and writes no record yet.
+- **Hook calls.** Every hook runs in a worker thread under a deadline: 900 seconds for `execute` and 300 for `observe`, module constants until the policy document owns the N1 deadlines. A hook that outlives its deadline or raises is an infrastructure failure. Optimus records the exception type and never its text, and calls `cancel` best effort when the plugin defines it. A hook receives only the environment variables the description declares for it.
+- **Failure mapping.** A failure fact with infrastructure responsibility, a hook exception, a lapsed deadline or a result that breaks the contract halts with `INFRASTRUCTURE_UNAVAILABLE`, `AUTHENTICATION_FAILED` for `authentication_failed`, or `DEADLINE_EXCEEDED`, exit 2. A candidate failure with no output is `EXECUTION_FAILED`, exit 1. Output that remains after any failure is returned with the failure in `warnings`, tagged with its responsibility. When infrastructure and candidate failures coexist without output, the infrastructure failure decides.
+- **Rubric.** Slice 1 passes an empty rubric. A `clo/rubric.json` with questions or summaries is not read, and the result warns that it was ignored.
+
 ## Non-goals that still hold
 
 - No database or mutable promotion state. History and lineage live in Git.
