@@ -322,6 +322,36 @@ def refuse_dirty_checkout(branch: str, *, cwd: Path) -> None:
         raise DirtyCheckoutError(branch, status)
 
 
+def current_branch(cwd: Path) -> str | None:
+    """The checked-out branch name, or ``None`` when ``HEAD`` is detached."""
+    repo = _repo(cwd)
+    return None if repo.head.is_detached else repo.active_branch.name
+
+
+def changed_paths(cwd: Path) -> list[str]:
+    """Uncommitted or untracked paths, ignoring run output and ``.clo-worktrees``."""
+    status = str(
+        _repo(cwd).git.status(
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--",
+            ".",
+            ":(exclude)clo/output",
+            ":(exclude).clo-worktrees",
+        )
+    )
+    paths: list[str] = []
+    entries = iter(status.split("\0"))
+    for entry in entries:
+        if not entry:
+            continue
+        paths.append(entry[3:])
+        if entry[0] in "RC":
+            next(entries, None)
+    return sorted(paths)
+
+
 def _checkouts(repo: git.Repo, branch: str) -> list[str]:
     """The worktrees that have ``branch`` checked out."""
     listing = str(repo.git.worktree("list", "--porcelain"))
