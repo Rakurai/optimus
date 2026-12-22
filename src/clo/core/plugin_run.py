@@ -27,6 +27,7 @@ from clo.core.batches import (
     earlier_answers_of,
     entry_of,
     next_sample_index,
+    validate_combine,
     write_batch,
 )
 from clo.core.combined import combine_batches
@@ -648,23 +649,6 @@ def _validate_request(
             "Correct the listed fields and run again.",
             {"errors": list(errors)},
         )
-
-
-def validate_combine(
-    combine: JsonValue, batch_ids: set[str], add: Callable[[str, str, str], None]
-) -> None:
-    """Add a field error for a ``combine`` that is not a list of distinct batch ids at the revision."""
-    if not isinstance(combine, list) or not all(isinstance(item, str) for item in combine):
-        add("combine", "FIELD_TYPE", "Give combine as a list of batch id strings.")
-        return
-    seen: set[str] = set()
-    for index, batch_id in enumerate(combine):
-        where = f"combine[{index}]"
-        if batch_id in seen:
-            add(where, "FIELD_COMBINATION", "Name each batch once.")
-        elif batch_id not in batch_ids:
-            add(where, "ID_UNKNOWN", "Name a batch recorded at this revision.")
-        seen.add(str(batch_id))
 
 
 def _validate_inputs(

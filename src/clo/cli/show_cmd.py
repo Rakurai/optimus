@@ -21,11 +21,10 @@ from clo.cli.constraint_render import constraint_line
 from clo.cli.evidence import evidence_available
 from clo.cli.record_json import record_json
 from clo.cli.request_document import merge_flags, read_request
-from clo.core.batches import batches_at, entry_of
+from clo.core.batches import batches_at, entry_of, validate_combine
 from clo.core.combined import combine_batches
 from clo.core.git_ops import GitError, get_card, get_commit_diff, resolve_commit
 from clo.core.operation_error import OperationError
-from clo.core.plugin_run import validate_combine
 from clo.core.rubric import read_rubric
 from clo.models.caller import BatchesResult
 
@@ -34,30 +33,53 @@ def _vector(values: dict[str, float]) -> str:
     return ", ".join(f"{name}={value:g}" for name, value in values.items())
 
 
-def _invalid(path: str, code: str, correction: str) -> OperationError:
+def _request_errors(document: dict[str, JsonValue]) -> list[JsonValue]:
+    """The field errors of a batches-view request apart from ``combine``, all listed together."""
+    errors: list[JsonValue] = []
+
+    def add(path: str, code: str, correction: str) -> None:
+        errors.append({"path": path, "code": code, "correction": correction})
+
+    if "ref" not in document:
+        add("ref", "FIELD_REQUIRED", "Give the revision as the argument or the ref key.")
+    elif not isinstance(document["ref"], str):
+        add("ref", "FIELD_TYPE", "Give ref as a revision string.")
+    if document.get("view", "batches") != "batches":
+        add("view", "FIELD_VALUE", "Only the batches view is answered so far.")
+    for key in document:
+        if key == "path":
+            add(key, "FIELD_COMBINATION", "Remove path; it belongs to the artifact view.")
+        elif key not in ("ref", "view", "combine"):
+            add(key, "FIELD_UNKNOWN", "Remove it; show reads ref, view and combine.")
+    return errors
+
+
+def _invalid(errors: list[JsonValue]) -> OperationError:
     return OperationError(
         "INVALID_REQUEST",
         "input",
         "The request cannot be used.",
         "Correct the listed fields and run again.",
-        {"errors": [{"path": path, "code": code, "correction": correction}]},
+        {"errors": errors},
     )
 
 
 def _batches_view(
-    ref: str,
+    ref: str | None,
     project: Path,
     view: str | None,
     request: str | None,
     combine: list[str] | None,
 ) -> BatchesResult:
     """The batches recorded at ``ref`` and, when asked, their combined view; reads only."""
-    if view not in (None, "batches"):
-        raise _invalid("view", "FIELD_VALUE", "Only the batches view is answered so far.")
-    document = merge_flags(read_request(request), {"combine": list(combine) if combine else None})
-    unknown = [key for key in document if key != "combine"]
-    if unknown:
-        raise _invalid(unknown[0], "FIELD_UNKNOWN", "Remove it; show reads only combine.")
+    document = merge_flags(
+        read_request(request),
+        {"ref": ref, "view": view, "combine": list(combine) if combine else None},
+    )
+    errors = _request_errors(document)
+    if errors:
+        raise _invalid(errors)
+    ref = str(document["ref"])
     try:
         revision = resolve_commit(ref, cwd=project)
     except GitError:
@@ -71,7 +93,6 @@ def _batches_view(
             {"revision": ref},
         )
     stored = batches_at(project, revision)
-    errors: list[JsonValue] = []
 
     def add(path: str, code: str, correction: str) -> None:
         errors.append({"path": path, "code": code, "correction": correction})
@@ -79,13 +100,7 @@ def _batches_view(
     if "combine" in document:
         validate_combine(document["combine"], {batch.batch_id for batch in stored}, add)
     if errors:
-        raise OperationError(
-            "INVALID_REQUEST",
-            "input",
-            "The request cannot be used.",
-            "Correct the listed fields and run again.",
-            {"errors": errors},
-        )
+        raise _invalid(errors)
     entries = [entry_of(project, batch) for batch in stored]
     combined = None
     named = document.get("combine")
@@ -101,7 +116,9 @@ def _batches_view(
 
 @app.command()
 def show(
-    sha: Annotated[str, typer.Argument(help="Commit that recorded the card")],
+    sha: Annotated[
+        str | None, typer.Argument(help="Commit that recorded the card, or the batches ref")
+    ] = None,
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
     project: Annotated[
@@ -128,6 +145,8 @@ def show(
             output_result(result.model_copy(), output)
         return
 
+    if sha is None:
+        raise typer.BadParameter("Missing argument 'SHA'.", param_hint="SHA")
     base = Path(get_plugin_dir(plugin_dir))
 
     full = resolve_commit(sha, cwd=base)
