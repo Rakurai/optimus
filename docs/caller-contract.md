@@ -302,7 +302,7 @@ The PRD fixes the behavior of these and the contract spells no shape for them, s
 
 | Part | Reason | PRD |
 |---|---|---|
-| The rule that sets `reexecution_cap` and the enforcement of the cap | Pending E2, the enforcement spike, which owns the rule | F1 |
+| The rule that sets `reexecution_cap` and the enforcement of the cap | Left to the enforcement spike, which owns the rule (pending E2) | F1 |
 | The `reason` wording of an abandonment caused by the cap | The PRD fixes that the try is abandoned, not the words | F1, F2 |
 | `message` and `explanation` text | A caller reads codes and never parses text | C2 |
 
