@@ -14,8 +14,8 @@
   <p class="project">Project roadmap</p>
   <h1>Optimus</h1>
   <dl>
-    <div><dt>Planned</dt><dd><time datetime="2026-12-22">22 Dec 2026</time> against <a href="../docs/PRD.md">the PRD</a>, <a href="../docs/plugin-contract.md">plugin contract</a> and <a href="../docs/caller-contract.md">caller contract</a></dd></div>
-    <div><dt>Code state</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/6725a6f">6725a6f</a>. Both contracts are published, as documents and fixtures only. Code is unchanged from the single-conversation baseline tagged <code>pre-roles-baseline</code>.</dd></div>
+    <div><dt>Planned</dt><dd><time datetime="2026-12-23">23 Dec 2026</time> against <a href="../docs/PRD.md">the PRD</a>, <a href="../docs/plugin-contract.md">plugin contract</a> and <a href="../docs/caller-contract.md">caller contract</a></dd></div>
+    <div><dt>Code state</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/8d94b41">8d94b41</a>. Both contracts are published and <code>clo run</code> implements the plugin interface. <code>change</code>, <code>optimize</code> and apply are not built: the baseline loop still serves <code>clo start</code> and <code>integrate</code>, and the code is otherwise the single-conversation baseline tagged <code>pre-roles-baseline</code>.</dd></div>
   </dl>
 </header>
 
@@ -29,21 +29,14 @@
 <section class="route" id="route">
   <h2>Route toward the outcome</h2>
   <ol>
-    <li class="slice" id="s-plugin-run" data-state="proposed" data-next>
-      <h3 id="f-plugin-run">Plugin interface and <code>clo run</code></h3>
-      <p>A plugin executes an artifact and reports typed observations under a rubric. <code>clo run [--at] [--count]</code> returns the result, with local evidence references, and creates no commit.</p>
-      <p class="why">The smallest capability that unblocks the comfy-opt port, and it builds the observation, rubric and summary model that records reuse. It implements the interface spelled in <a href="../docs/plugin-contract.md">the plugin contract</a> and validates its fixtures. Where implementation finds a gap in a contract, it amends the document with consumer review.</p>
-      <aside>
-        <p class="links">Next to plan. Needs no earlier feature: the contracts it builds on are published.</p>
-      </aside>
-    </li>
-
-    <li class="slice" id="s-change" data-state="proposed">
+    <li class="slice" id="s-change" data-state="proposed" data-next>
       <h3 id="f-change">Directed change on independent roles</h3>
       <p>An operator or caller submits one change on a branch. A builder implements it without the rubric or history, an evaluator writes the lesson from the executed diff, and the result is a recorded try. Includes records and the <code>clo history</code> and <code>clo show</code> reads, status, the progress stream, schema export and validate-only, and failure handling for abandonment and halt. The try's samples and answers are recorded where <code>next_sample_index</code> and <code>earlier_answers_of</code> in <code>core/batches.py</code> read them (as a <code>RecordedTry</code>) and are supplied to <code>combine_batches</code>, so a later <code>clo run</code> continues the try's sample sequence and judges batches against its answers.</p>
       <p class="why">Trellis needs the record reads, status and progress. Building roles here, not after <code>optimize</code>, prevents the single-conversation loop from re-forming around the new operations.</p>
+      <p>Constraint on the design: what a role receives is not text alone. The role seam must leave room to attach tools, skills, MCP servers and a per-role tool allowlist supplied by the plugin, with Optimus enforcing R1 on what is attached. The plugin interface's <code>guidance</code> hooks return text today, so the seam is decided in <a href="#d-role-capabilities">the role-capabilities question</a> before this feature's design hardens it.</p>
       <aside>
-        <p class="requires"><a href="#s-plugin-run">Plugin interface and <code>clo run</code></a></p>
+        <p class="requires">None outstanding: <a href="#s-plugin-run">the plugin interface and <code>clo run</code></a> are merged.</p>
+        <p class="links"><strong>Held</strong> by the engineer until <a href="#d-role-capabilities">role capabilities</a> are clarified. Not started.</p>
       </aside>
     </li>
 
@@ -96,13 +89,32 @@
 
     <li class="decision" id="d-scaffold">
       <h3>What happens to <code>clo init</code>, <code>scaffold</code> and <code>scaffold-check</code>?</h3>
-      <p>PRD question Q2. Deferred by the engineer: they stay as they are until the plugin interface is published, because scaffolding must target it. <strong>Now due:</strong> the interface is published in <a href="../docs/plugin-contract.md">the plugin contract</a>. The caller contract spells only the <code>clo start</code> inputs and result, with no scaffold hook. Awaiting the engineer's choice between deciding it with <code>s-plugin-run</code> and deferring it again.</p>
-      <aside><p class="affects"><a href="#s-plugin-run">Plugin interface and <code>clo run</code></a></p></aside>
+      <p>PRD question Q2. Deferred by the engineer: they stay as they are until the plugin interface is published, because scaffolding must target it. <strong>Due, not decided:</strong> the interface is published and implemented, and <code>s-plugin-run</code> merged without deciding it. The caller contract spells only the <code>clo start</code> inputs and result, with no scaffold hook. It waits with the held start of <a href="#s-change">the next feature</a>, and the engineer chooses whether to decide it first or defer it again.</p>
+      <aside><p class="affects"><a href="#s-change">Directed change on independent roles</a></p></aside>
     </li>
 
+
+    <li class="decision" id="d-role-capabilities">
+      <h3>Can a plugin attach tools, skills and MCP servers to a role?</h3>
+      <p>comfy-opt's reassessment will likely ask for it: a plugin supplies MCP servers, skills and per-role tool allowlists, and Optimus enforces R1 on them. Today a plugin supplies guidance as text and the merged <code>guidance</code> and <code>extend_guidance</code> hooks return a string. Settling it may amend the PRD (R1 and P1), <a href="../docs/plugin-contract.md">the plugin contract</a> and the types in <code>clo.models.plugin</code>, which routes to the engineer. <a href="../docs/sdk-permissions.md">The SDK permission evidence</a> is the input for what Optimus can enforce. Nothing implements role calls yet, so changing the seam now costs the contract and the types, not a port. <strong>Reopens when</strong> the comfy-opt reassessment arrives with the servers, skills and allowlist shapes it needs and whether they differ per role or per operation.</p>
+      <aside><p class="affects"><a href="#s-change">Directed change on independent roles</a>, <a href="#s-guidance">Full role guidance and product limits</a></p></aside>
+    </li>
+
+    <li class="decision" id="d-measurement-declarations">
+      <h3>Does a measurement declare its answer type and subject scope, and does an observation carry its own measurement context?</h3>
+      <p>Left for the roadmap by the plugin-run review. Today a plugin's measurement declares an identifier and label, and the measurement context is carried on the output record. <strong>Reopens when</strong> a consumer needs a second measurement with a different type or scope, or <code>change</code> design needs to compare contexts per observation.</p>
+      <aside><p class="affects"><a href="#s-change">Directed change on independent roles</a></p></aside>
+    </li>
   </ol>
 
   <details class="landed"><summary>Completed work</summary><ol>
+    <li class="slice" id="s-plugin-run" data-state="delivered">
+      <h3 id="f-plugin-run">Plugin interface and <code>clo run</code></h3>
+      <p>Merged 22 Dec 2026. A caller runs a revision (<code>--at</code>), a sample count, and earlier batches to combine (<code>--combine</code>) and gets the plugin's outputs, the observations the branch rubric asks for, declared summaries, a persisted batch and an event file. <code>clo run</code> loads the project's <code>DomainPlugin</code>, executes from a read-only worktree, never commits, and holds the writer lock. <code>clo show --view batches</code> lists the batches and a combined view, and <code>clo evaluate</code> and its adapter path are gone. The interface types are in <code>clo.models.plugin</code>. See <a href="../docs/stories/plugin-run/story.md">the story</a> and its retained plan.</p>
+      <p class="why">Carried forward: <code>change</code> must record its samples and answers where <code>core/batches.py</code> reads them and supply a <code>RecordedTry</code>. The recorded-try rule is covered by direct calls only until then. The contract says <code>combine</code> with a view other than <code>batches</code> is <code>FIELD_COMBINATION</code> and the code answers <code>FIELD_VALUE</code> on <code>view</code>. The slice 7 contract rows await the consumers' re-check, which their agents own.</p>
+      <aside><p class="links"><a href="https://github.com/Rakurai/optimus/pull/323">#323</a> · <a href="https://github.com/Rakurai/optimus/pull/274">#274</a></p></aside>
+    </li>
+
     <li class="slice" id="s-contract" data-state="delivered">
       <h3 id="f-contract">Publish the caller and plugin contracts</h3>
       <p>Merged 22 Dec 2026. <a href="../docs/caller-contract.md">The caller contract</a> spells every operation, the rubric and condition grammar, results and errors, history and show, the progress event file, status, continue, evidence and apply. <a href="../docs/plugin-contract.md">The plugin contract</a> gains the Python interface, per-hook environment, failure vocabulary and settings ownership. Both hold shape and spelling only, with worked fixtures in <code>docs/fixtures/</code>, no version fields, and no code. Implementation features validate conformance. The Trellis and comfy-opt agents reviewed it. See <a href="../docs/stories/contract/story.md">the story</a> and its retained plan.</p>
