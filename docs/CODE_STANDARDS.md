@@ -6,9 +6,9 @@ These standards govern engineering decisions in `clo`: module shape, contracts, 
 
 Prefer one deep module to several shallow ones. Apply the deletion test: if removing a module would only make its complexity vanish, it was a pass-through; if the complexity would reappear in every caller, it earns its place. Merge modules that always change and are tested together. Extract a helper only when it hides something a caller could not write in a few lines.
 
-Introduce a seam where behavior varies today or a boundary carries a guarantee. The existing seam is `PlatformAdapter`. A seam with one implementation and no foreseeable second one is premature. Commands in `cli/` stay thin: parse, delegate to `core/` or an adapter, print the declared output. They hold no business logic.
+Introduce a seam where behavior varies today or a boundary carries a guarantee. Two seams exist. `DomainPlugin` is the seam of `clo run` and the plugin contract. `PlatformAdapter` is the baseline optimize loop's seam and is slated for removal; build nothing new on it. A seam with one implementation and no foreseeable second one is premature. Commands in `cli/` stay thin: parse, delegate to `core/`, an adapter or the plugin, print the declared output. They hold no business logic.
 
-Declare dependencies in constructors or function parameters and wire them at the composition boundary (the `cli/` commands and `registry.load_adapter`). Do not instantiate adapters inside business logic, swap module globals, or select behavior through dynamic imports. Resolve adapters through `registry.load_adapter`, never by constructing `CLISubprocessAdapter` directly.
+Declare dependencies in constructors or function parameters and wire them at the composition boundary (the `cli/` commands, `registry.load_adapter` and `core/plugin_loader.py`). Do not instantiate adapters or plugins inside business logic, swap module globals, or select behavior through dynamic imports. Resolve adapters through `registry.load_adapter`, never by constructing `CLISubprocessAdapter` directly.
 
 Package layering is enforced by `tests/test_layer_boundaries.py`. A layer violation is fixed by moving the code, never by relaxing the test.
 
@@ -32,7 +32,7 @@ There is no generic fallback. The product defines exactly three degradations: a 
 
 Failure classification happens at the conversation boundary. The SDK's own retries handle transient API errors; what remains is a halt or a malformed reply that abandons the iteration.
 
-Validate configuration at the entry point that consumes it (manifest and policy load, adapter resolution) and name the missing or malformed setting. Keep operational defaults in `Policy` or the manifest, where maintainers change them.
+Validate configuration at the entry point that consumes it (manifest and policy load, adapter resolution, plugin loading) and name the missing or malformed setting. Keep operational defaults in `Policy` or the manifest, where maintainers change them.
 
 Build CLI error output through the shared `CLIError` path (`output_error`). Do not construct error shapes at the call site.
 

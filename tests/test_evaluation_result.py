@@ -12,9 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from typer.testing import CliRunner
-
-from clo.cli.app import app
 from clo.core.git_ops import get_experiment_log
 from clo.models.evaluation import EvaluationResult
 from clo.models.experiment import primary_problem
@@ -139,24 +136,3 @@ class TestATypedAdapterIsHeldToTheSameDispositions:
         (record,) = get_experiment_log(experiment_branch("run-m"), cwd=plugin.repo)
         assert record.outcome == "unscored"
 
-
-class TestAStandaloneRunnerOrEvaluatorFailure:
-    @pytest.mark.parametrize("fault", [RAISES, FAILS, RUN_RAISES])
-    def test_a_broken_adapter_is_a_clear_failure_that_never_leaks_the_exception(
-        self, tmp_path: Path, fault: int
-    ) -> None:
-        plugin, _ = seed_recording_plugin(tmp_path, secrets=())
-        manifest_path = plugin.repo / "clo" / "manifest.json"
-        manifest = json.loads(manifest_path.read_text())
-        manifest["platform"] = ADAPTER
-        manifest_path.write_text(json.dumps(manifest))
-        steps(fault)(plugin.repo)
-
-        done = CliRunner(mix_stderr=False).invoke(
-            app, ["evaluate", "--plugin-dir", str(plugin.repo), "--output", "json"]
-        )
-
-        assert done.exit_code == 1
-        assert stderr_error(done)["message"]
-        assert LEAK not in done.stderr + done.stdout
-        assert done.exception is None or isinstance(done.exception, SystemExit)

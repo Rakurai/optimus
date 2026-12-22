@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import shutil
+import stat
 import tempfile
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -322,6 +324,36 @@ def refuse_dirty_checkout(branch: str, *, cwd: Path) -> None:
         raise DirtyCheckoutError(branch, status)
 
 
+def current_branch(cwd: Path) -> str | None:
+    """The checked-out branch name, or ``None`` when ``HEAD`` is detached."""
+    repo = _repo(cwd)
+    return None if repo.head.is_detached else repo.active_branch.name
+
+
+def changed_paths(cwd: Path) -> list[str]:
+    """Uncommitted or untracked paths, ignoring run output and ``.clo-worktrees``."""
+    status = str(
+        _repo(cwd).git.status(
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--",
+            ".",
+            ":(exclude)clo/output",
+            ":(exclude).clo-worktrees",
+        )
+    )
+    paths: list[str] = []
+    entries = iter(status.split("\0"))
+    for entry in entries:
+        if not entry:
+            continue
+        paths.append(entry[3:])
+        if entry[0] in "RC":
+            next(entries, None)
+    return sorted(paths)
+
+
 def _checkouts(repo: git.Repo, branch: str) -> list[str]:
     """The worktrees that have ``branch`` checked out."""
     listing = str(repo.git.worktree("list", "--porcelain"))
@@ -604,7 +636,25 @@ def create_worktree(repo_path: Path, start: str, worktree_name: str) -> Path:
     return worktree_dir
 
 
+def _restore_owner_write(tree: Path) -> None:
+    """Give the owner write permission across ``tree``, leaving symbolic links alone.
+
+    A killed ``clo run`` leaves its worktree read-only, directories included, and Git cannot
+    force-remove such a tree.
+    """
+    paths = [tree]
+    for directory, directories, files in os.walk(tree):
+        paths.extend(Path(directory, entry) for entry in (*directories, *files))
+    for path in paths:
+        if path.is_symlink() or not path.exists():
+            continue
+        with contextlib.suppress(OSError):
+            path.chmod(path.stat().st_mode | stat.S_IWUSR)
+
+
 def remove_worktree(repo_path: Path, worktree_path: Path) -> None:
+    if worktree_path.is_dir():
+        _restore_owner_write(worktree_path)
     try:
         repo = _repo(repo_path)
         repo.git.worktree("remove", "--force", str(worktree_path))

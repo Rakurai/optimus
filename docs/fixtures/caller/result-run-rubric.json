@@ -1,0 +1,326 @@
+{
+  "operation": "run",
+  "run_id": "run-0018",
+  "disposition": "succeeded",
+  "pinned_revision": "9d2b4f6a8c0e1b3d5f7092a4c6e8f0b2d4f6a8c0",
+  "at": "9d2b4f6a8c0e1b3d5f7092a4c6e8f0b2d4f6a8c0",
+  "execution_id": "exec-12",
+  "batch_id": "batch-5",
+  "counts": {
+    "samples_requested": 2,
+    "samples_actual": 2,
+    "attempts": 1,
+    "completed": 2,
+    "abandoned": 0
+  },
+  "outputs": [
+    {
+      "output_id": "output-1",
+      "sample_id": "sample-1",
+      "media_type": "image/png",
+      "evidence": {
+        "path": "outputs/sample-1/output-1.png",
+        "media_type": "image/png",
+        "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+      }
+    },
+    {
+      "output_id": "output-2",
+      "sample_id": "sample-2",
+      "media_type": "image/png",
+      "evidence": {
+        "path": "outputs/sample-2/output-2.png",
+        "media_type": "image/png",
+        "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+      }
+    }
+  ],
+  "observations": [
+    {
+      "subject": {
+        "execution_id": "exec-12"
+      },
+      "question_id": "q-duration",
+      "source": "run",
+      "availability": "available",
+      "value": 12.5,
+      "provenance": {
+        "plugin": "example-image-plugin",
+        "revision": "3f9a1c2",
+        "measurement": "run_duration",
+        "settings": {
+          "steps": 30
+        },
+        "evidence": []
+      }
+    },
+    {
+      "subject": {
+        "execution_id": "exec-12"
+      },
+      "question_id": "q-warning-count",
+      "source": "run",
+      "availability": "available",
+      "value": 0,
+      "provenance": {
+        "plugin": "example-image-plugin",
+        "revision": "3f9a1c2",
+        "measurement": "warning_count",
+        "settings": {
+          "steps": 30
+        },
+        "evidence": []
+      }
+    },
+    {
+      "subject": {
+        "execution_id": "exec-12",
+        "sample_id": "sample-1",
+        "output_id": "output-1"
+      },
+      "question_id": "q-subject-present",
+      "source": "vlm",
+      "availability": "available",
+      "value": false,
+      "output": {
+        "output_id": "output-1",
+        "sample_id": "sample-1",
+        "media_type": "image/png",
+        "evidence": {
+          "path": "outputs/sample-1/output-1.png",
+          "media_type": "image/png",
+          "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+        }
+      },
+      "provenance": {
+        "plugin": "example-image-plugin",
+        "revision": "3f9a1c2",
+        "settings": {
+          "steps": 30
+        },
+        "evidence": []
+      }
+    },
+    {
+      "subject": {
+        "execution_id": "exec-12",
+        "sample_id": "sample-2",
+        "output_id": "output-2"
+      },
+      "question_id": "q-subject-present",
+      "source": "vlm",
+      "availability": "unavailable",
+      "reason": "The analyst endpoint returned no answer for this image.",
+      "output": {
+        "output_id": "output-2",
+        "sample_id": "sample-2",
+        "media_type": "image/png",
+        "evidence": {
+          "path": "outputs/sample-2/output-2.png",
+          "media_type": "image/png",
+          "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+        }
+      },
+      "provenance": {
+        "plugin": "example-image-plugin",
+        "revision": "3f9a1c2",
+        "settings": {
+          "steps": 30
+        },
+        "evidence": []
+      }
+    },
+    {
+      "subject": {
+        "execution_id": "exec-12",
+        "sample_id": "sample-1",
+        "output_id": "output-1"
+      },
+      "question_id": "q-caption",
+      "source": "vlm",
+      "availability": "available",
+      "value": "A rocky shore at dusk",
+      "output": {
+        "output_id": "output-1",
+        "sample_id": "sample-1",
+        "media_type": "image/png",
+        "evidence": {
+          "path": "outputs/sample-1/output-1.png",
+          "media_type": "image/png",
+          "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+        }
+      },
+      "provenance": {
+        "plugin": "example-image-plugin",
+        "revision": "3f9a1c2",
+        "settings": {
+          "steps": 30
+        },
+        "evidence": []
+      }
+    },
+    {
+      "subject": {
+        "execution_id": "exec-12",
+        "sample_id": "sample-2",
+        "output_id": "output-2"
+      },
+      "question_id": "q-caption",
+      "source": "vlm",
+      "availability": "available",
+      "value": "",
+      "output": {
+        "output_id": "output-2",
+        "sample_id": "sample-2",
+        "media_type": "image/png",
+        "evidence": {
+          "path": "outputs/sample-2/output-2.png",
+          "media_type": "image/png",
+          "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+        }
+      },
+      "provenance": {
+        "plugin": "example-image-plugin",
+        "revision": "3f9a1c2",
+        "settings": {
+          "steps": 30
+        },
+        "evidence": []
+      }
+    },
+    {
+      "subject": {
+        "execution_id": "exec-12",
+        "sample_id": "sample-1",
+        "output_id": "output-1"
+      },
+      "question_id": "q-dominant-style",
+      "source": "vlm",
+      "availability": "available",
+      "value": "photographic",
+      "output": {
+        "output_id": "output-1",
+        "sample_id": "sample-1",
+        "media_type": "image/png",
+        "evidence": {
+          "path": "outputs/sample-1/output-1.png",
+          "media_type": "image/png",
+          "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+        }
+      },
+      "provenance": {
+        "plugin": "example-image-plugin",
+        "revision": "3f9a1c2",
+        "settings": {
+          "steps": 30
+        },
+        "evidence": []
+      }
+    },
+    {
+      "subject": {
+        "execution_id": "exec-12",
+        "sample_id": "sample-2",
+        "output_id": "output-2"
+      },
+      "question_id": "q-dominant-style",
+      "source": "vlm",
+      "availability": "unavailable",
+      "reason": "The analyst endpoint returned no answer for this image.",
+      "output": {
+        "output_id": "output-2",
+        "sample_id": "sample-2",
+        "media_type": "image/png",
+        "evidence": {
+          "path": "outputs/sample-2/output-2.png",
+          "media_type": "image/png",
+          "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+        }
+      },
+      "provenance": {
+        "plugin": "example-image-plugin",
+        "revision": "3f9a1c2",
+        "settings": {
+          "steps": 30
+        },
+        "evidence": []
+      }
+    },
+    {
+      "subject": {
+        "execution_id": "exec-12",
+        "sample_id": "sample-1",
+        "output_id": "output-1"
+      },
+      "question_id": "q-cottage-visible",
+      "source": "vlm",
+      "availability": "available",
+      "value": true,
+      "output": {
+        "output_id": "output-1",
+        "sample_id": "sample-1",
+        "media_type": "image/png",
+        "evidence": {
+          "path": "outputs/sample-1/output-1.png",
+          "media_type": "image/png",
+          "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+        }
+      },
+      "provenance": {
+        "plugin": "example-image-plugin",
+        "revision": "3f9a1c2",
+        "settings": {
+          "steps": 30
+        },
+        "evidence": []
+      }
+    },
+    {
+      "subject": {
+        "execution_id": "exec-12",
+        "sample_id": "sample-2",
+        "output_id": "output-2"
+      },
+      "question_id": "q-cottage-visible",
+      "source": "vlm",
+      "availability": "available",
+      "value": false,
+      "output": {
+        "output_id": "output-2",
+        "sample_id": "sample-2",
+        "media_type": "image/png",
+        "evidence": {
+          "path": "outputs/sample-2/output-2.png",
+          "media_type": "image/png",
+          "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+        }
+      },
+      "provenance": {
+        "plugin": "example-image-plugin",
+        "revision": "3f9a1c2",
+        "settings": {
+          "steps": 30
+        },
+        "evidence": []
+      }
+    }
+  ],
+  "summaries": [
+    {
+      "summary_id": "s-duration-median",
+      "value": 12.5,
+      "total": 1,
+      "available": 1,
+      "missing": 0
+    },
+    {
+      "summary_id": "s-lighthouse-fraction",
+      "value": 0.0,
+      "total": 2,
+      "available": 1,
+      "missing": 1
+    }
+  ],
+  "failures": [],
+  "warnings": []
+}

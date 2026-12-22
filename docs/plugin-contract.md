@@ -81,7 +81,7 @@ class OptionalHooks(Protocol):
 | No method | Reuse measurements | Optional | Declared by `reuse` in `DomainDescription`. A plugin that declares it sets `content_digest` and `measurement_context` on every `OutputRecord` and reports `reused_from` on an observation. | | |
 | No hook | Native import | | Not part of the interface. A plugin's own import command serves callers. | | |
 
-A hook raises an exception only for a fault it cannot express as a failure fact. Optimus records the exception type, never its text, and treats it as an infrastructure failure.
+A hook raises an exception only for a fault it cannot express as a failure fact. Optimus records the exception type, never its text, and treats it as an infrastructure failure. A hook that returns a value of the wrong type is treated the same way, and Optimus records the returned type, never the value.
 
 ### Per-try call order
 
@@ -100,7 +100,7 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 |---|---|---|
 | `identity` | Required | Package name and source commit or installed revision (N3) |
 | `surface` | Required | Paths the builder may change, before operator limits |
-| `inputs` | When any | Each accepted input: name, `kind` (`file` or `directory`), destination path in the tree, allowed media types and whether it is required. A `directory` input accepts any number of files directly under its destination (O2). Each supplied file keeps its base name and no subdirectory is created. Two supplied files with the same base name are refused with a field-level error (O2). |
+| `inputs` | When any | Each accepted input: name, `kind` (`file` or `directory`), destination path in the tree, allowed media types and whether it is required. A `directory` input accepts any number of files directly under its destination (O2). Each supplied file keeps its base name and no subdirectory is created. Two supplied files with the same base name are refused with a field-level error (O2). A supplied input overrides a same-named file in the revision's tree for that run only. A file committed at the input's destination is readable through `project_dir`, so a caller need not supply it again. |
 | `environment` | When the plugin reads any | Each variable: name, whether it is required, the hooks that receive it, and whether its value is a secret. Optimus passes a hook only the variables declared for it, in the `environment` mapping of that hook's input (R1). Hooks share one process, so Optimus sets no process variable. A `secret` value is never recorded or logged (R1, N2). `cancel` receives the variables declared for `execute`, so it can reach the runtime it stops. `describe` receives none. |
 | `configuration` | When any | Domain configuration declarations for the published schema, including any analyst endpoint (C1) |
 | `row_kinds` | Required | Row kind declarations, below |
@@ -130,10 +130,10 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 | | `evidence_dir` | Writable directory unique to the attempt (F1) |
 | | `execution_id`, `attempt_id` | Identities Optimus assigned |
 | | `rubric` | The parsed rubric for the revision as a sequence of questions |
-| | `inputs` | Declared input name mapped to the frozen file's or directory's path |
+| | `inputs` | Declared input name mapped to the frozen file's or directory's path. A supplied input overrides a same-named file in the revision's tree for that run only, and a file committed at the input's destination is readable through `project_dir` without being supplied again. |
 | | `environment` | Name and value of each variable declared for `execute` or `execute_incrementally` |
-| | `first_sample_index`, `count` | The requested samples are those from `first_sample_index` for `count` more (C4) |
-| | `earlier_answers` | Each `EarlierAnswer`: `content_digest`, `question_id`, `measurement_context`, the answer and its source identity (N3) |
+| | `first_sample_index`, `count` | The requested samples are those from `first_sample_index` for `count` more (C4). `first_sample_index` follows the highest sample `index` Optimus recorded for the revision from the try and from every batch, and is 1 when it recorded none. |
+| | `earlier_answers` | Each `EarlierAnswer`: `content_digest`, `question_id`, `measurement_context`, the answer and its source identity (N3). Optimus supplies one for every available answer it recorded at the revision, the try's and every batch's, whose output carries a `content_digest` and a `measurement_context`, only when the plugin declares `reuse`, and an empty list otherwise. The try's answers appear once `change` records them; today only batches contribute. It records the context as the plugin gave it, so the plugin decides whether a context still matches. A plugin may ignore entries whose `content_digest` it will not see in this call. The list grows with each run at a revision and is not a worklist. |
 | | `settings` | Effective domain configuration and execution controls |
 | | `deadline_seconds` | The remaining N1 deadline for this call |
 | `ExecutionResult` | `samples` | One `SampleRecord` per realized sample: `sample_id`, `index` and `realized_inputs` such as a seed |
@@ -150,7 +150,7 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 | | `questions`, `earlier_answers` | Its `vlm` questions and the `EarlierAnswer` entries for the same digest |
 | | `deadline_seconds` | The remaining N1 deadline for this call |
 | | `environment` | Name and value of each variable declared for `analyze` |
-| `AnalysisResult` | `observations`, `commentary` | One `Observation` per question, and optional text. A question the plugin cannot answer is unavailable with a reason (R1). |
+| `AnalysisResult` | `observations`, `commentary` | One `Observation` per question, and optional text. A question the plugin cannot answer is unavailable with a reason (R1). The request holds no execution identity, so Optimus assigns each answer its subject from the output analyzed and does not read the `subject` the plugin gives. |
 
 ### Small types
 
@@ -270,6 +270,8 @@ Keys: `question_id`, `text`, `answer_type`, `source`, `subject_scope`, `measurem
 | Sample | Execution ID and sample or replica ID | Preserve grouping and realized sampling inputs when supported. |
 | Output | Execution ID, applicable sample ID and output ID | One result per output, including outputs with zero requested questions. |
 
+Optimus stores one observation for each requested question and subject. A pair the plugin returns no observation for, and an answer whose value the question cannot take (a wrong type, a nonfinite number, a value outside its bounds or allowed set), is stored as unavailable with a reason and no value. An observation that matches no requested pair is not stored. A failed `observe` or `analyze` call leaves its answers unavailable and keeps the output.
+
 ### Observation fields
 
 | Field | Presence | Constraint |
@@ -293,6 +295,7 @@ Keys: `question_id`, `text`, `answer_type`, `source`, `subject_scope`, `measurem
 | Provenance | `provenance` | Object with `plugin` (package name), `revision` (source commit or installed revision), `measurement` (the `measurement_id`, `run` source only), `settings` and `evidence` (a list of evidence references) |
 | Output record | `output` | An output record, output scope only |
 | Reused from | `reused_from` | The earlier answer's source identity |
+| Source identity | `source_identity` | `<execution_id>/<sample_id>/<output_id>` of the output the earlier answer was recorded for, as in the fixtures |
 | Earlier answer | `content_digest`, `question_id`, `measurement_context`, `answer`, `source_identity` | An `EarlierAnswer` entry |
 | Bounds | `bounds` | Object with `min` and `max`, either optional |
 | Failure fact evidence | `evidence` | An evidence reference |
@@ -308,7 +311,7 @@ Keys: `question_id`, `text`, `answer_type`, `source`, `subject_scope`, `measurem
 | `media_type` | Required | Media type of the retained output, such as `image/png` or `text/plain` |
 | `evidence` | Required | An evidence reference (see Evidence references) to the retained output |
 | `content_digest` | Required when the plugin declares reuse | Digest of the output bytes, spelled as in an evidence reference. Two outputs with equal digests keep separate IDs (N3). |
-| `measurement_context` | Required when the plugin declares reuse | Opaque string covering every setting that changes an answer, such as the analyst endpoint and instruction text. Two contexts are equivalent when the strings are equal (N3). |
+| `measurement_context` | Required when the plugin declares reuse | Opaque string covering every setting that changes an answer, such as the analyst endpoint and instruction text. Two contexts are equivalent when the strings are equal (N3). A question whose text, type or bounds changes is a different question, and Optimus compares that itself, so the context need not include the question text; it covers the settings of the measurement. When the try recorded answers, Optimus compares batches with them first, by the rule the caller contract owns. A batch's context for a question is the set of contexts on the outputs its observations of that question carry, and two batches have equivalent contexts when those sets are equal for every question both answered at output scope. |
 
 ### Conformance cases
 

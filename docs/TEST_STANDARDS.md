@@ -12,11 +12,11 @@ When a test and the code disagree, diagnose across code, expectation and environ
 
 ## Boundary and substitution
 
-Tests cross the same seam callers do. Drive the loop through `optimize` or the CLI for iteration claims. Substitute only at an established seam.
+Tests cross the same seam callers do. Drive the loop through `optimize` or the CLI for iteration claims. Substitute only at an established seam. For `clo run` that seam is `DomainPlugin`: drive the CLI in process against the fake plugin of `tests/plugin_support.py` (`RecordingPlugin`, `make_project`).
 
-Tests never make LLM calls. Script the model with `tests/scripted_run.py`, which answers the real Claude CLI over a loopback stub gateway. Do not mock internal functions or assert on private state.
+Tests never make LLM calls. Script the model of the optimize loop with `tests/scripted_run.py`, which answers the real Claude CLI over a loopback stub gateway. Do not mock internal functions or assert on private state.
 
-Use fixtures for deliberate scenario data and manifest/policy construction. `examples/invoice-extractor/` is the real plugin for end-to-end tests. Use a real git repository in a temporary directory for history, commit-trailer and worktree behavior. Do not mock git for those claims.
+Use fixtures for deliberate scenario data and manifest/policy construction. `examples/invoice-extractor/` is the real adapter for end-to-end tests of the baseline optimize loop. It implements no `DomainPlugin`, so `clo run` tests use the fake plugin, and the reference plugin replaces the example when the baseline loop goes. Use a real git repository in a temporary directory for history, commit-trailer and worktree behavior. Do not mock git for those claims.
 
 Test pure policy through the cheapest interface that establishes the claim. Reserve the full workflow for claims about routing, message passing and persistence.
 

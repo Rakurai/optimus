@@ -22,13 +22,11 @@ class SecretsConfig(DeclaredNames):
 
     ``required`` and ``optional`` are the runner's. ``evaluator`` is the evaluator's own set.
     ``scaffold`` names what the scaffold probe receives; it may repeat a runner name, such as an
-    endpoint. ``standalone_run_id`` names the variable that carries an operator-chosen run ID to a
-    standalone runner; an optimization run never sets it. Any other name has one recipient.
+    endpoint. Any other name has one recipient.
     """
 
     evaluator: DeclaredNames = Field(default_factory=DeclaredNames)
     scaffold: list[str] = Field(default_factory=list)
-    standalone_run_id: str | None = None
 
 
 class SurfaceEntry(BaseModel):
@@ -45,5 +43,6 @@ class Manifest(BaseModel):
     runtime: RuntimeConfig | None = None
     surface: list[SurfaceEntry] = Field(default_factory=list)
     secrets: SecretsConfig = Field(default_factory=SecretsConfig)
+    plugin: str | None = None
     platform: str | None = None
     platform_config: dict[str, Any] | None = None

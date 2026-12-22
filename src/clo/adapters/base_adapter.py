@@ -98,7 +98,7 @@ def evaluate_checked(
 
 
 def claim_output_leaf(config: ExecutionConfig) -> Path | None:
-    """Claim the fresh output leaf ``config.output_dir``; ``None`` when there is none (standalone).
+    """Claim the fresh output leaf ``config.output_dir``; ``None`` when there is none.
 
     Creates the leaf and its missing parents and refuses a leaf that exists, whatever it holds,
     so an earlier attempt or unrelated media is never overwritten or removed.
