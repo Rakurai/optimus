@@ -5,13 +5,6 @@
   "branch": "main",
   "pinned_revision": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
   "try_id": "try-4",
-  "counts": {
-    "samples_requested": 2,
-    "samples_actual": 0,
-    "attempts": 3,
-    "completed": 0,
-    "abandoned": 1
-  },
   "code": "CHANGE_ABANDONED",
   "category": "abandonment",
   "stage": "execution",

@@ -204,7 +204,7 @@ Every document, success or error, carries the keys that apply to it (C2). A key 
 | `pinned_revision` | The tip SHA pinned at submission | O7 |
 | `optimization_id`, `try_id` | Identities, where applicable | C2 |
 | `commit` | The resulting commit. For `optimize` the end commit, for `apply` the merge commit. | C2 |
-| `counts` | Object of integers: `samples_requested`, `samples_actual`, `attempts`, `completed` and `abandoned` | C2 |
+| `counts` | Object of integers: `samples_requested`, `samples_actual`, `attempts`, `completed` and `abandoned`. A change reports `abandoned` as 0 because it writes no abandonment marker, and the `CHANGE_ABANDONED` error carries no `counts`. | C2, F2 |
 | `warnings` | List of strings | C2 |
 | `stop_reason` | A value of the stop reason set in section 4 | S1 |
 | `target_status` | A value of the target status set in section 4 | S3 |
@@ -323,7 +323,7 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `NOT_A_PROJECT` | `refusal` | 1 | `project_state` | No manifest on any branch tip of the directory | G1 |
 | `DESTINATION_NOT_EMPTY` | `refusal` | 1 | `project_state` | `start` would overwrite existing work | O1 |
 | `BRANCH_NOT_FOUND` | `refusal` | 1 | `project_state` | A named branch is missing | G3, C2 |
-| `REVISION_NOT_FOUND` | `refusal` | 1 | `project_state` | A named revision, reference or integration source is missing | O4, O6 |
+| `REVISION_NOT_FOUND` | `refusal` | 1 | `project_state` | A named revision, reference or integration source is missing, or the `before` commit of a `history` request | O4, O5, O6 |
 | `OPTIMIZATION_NOT_FOUND` | `refusal` | 1 | `project_state` | No optimization has that ID | F3, O9 |
 | `DIRTY_CHECKOUT` | `refusal` | 1 | `project_state` | The target of a `change` or an `apply` is checked out in the project directory with changes | G3 |
 | `BRANCH_IN_USE` | `refusal` | 1 | `project_state` | The target of a `change` or an `apply` is checked out in another worktree | G3 |
@@ -384,7 +384,7 @@ A caller reads records only through `clo history` and `clo show`. Both make no m
 | `optimization_id` | Optimization cards | Identity of the optimization | G1 |
 | `state` | Optimization cards | A value of the optimization state set in section 4 | G1, G3 |
 | `last_durable` | `state` `unfinished` | A commit SHA string: the tip of the optimization branch, the last durable record. An error document spells `last_durable` as an object. | F3, O5 |
-| `goal` | Optimization cards | The optimization's `goal` as submitted | O5, G1 |
+| `goal` | Optimization cards, always | The optimization's `goal` as submitted. Every optimization card carries it, whatever its `state`. | O5, G1 |
 | `target` | Optimization cards | The branch the optimization applies to | G3 |
 | `reserves_target` | Optimization cards | Boolean. True while the optimization is unmerged. | G3 |
 | `stop_reason`, `target_status` | `optimization_end` and `adoption` | Values of the sets in section 4 | S1, S3 |
@@ -453,9 +453,11 @@ Every record document carries `kind`, `commit`, `parents` (list of SHA), `time` 
 
 An optimization whose members were all abandoned lists only the starting revision in `candidates` (S2).
 
+`clo history` takes only `branch`, `limit` and `before`. A caller reads an optimization or a commit with `clo show` (O5).
+
 | Command | Refusals | PRD |
 |---|---|---|
-| `clo history` | `NOT_A_PROJECT`, `BRANCH_NOT_FOUND` | G1 |
+| `clo history` | `NOT_A_PROJECT`, `BRANCH_NOT_FOUND`, and `REVISION_NOT_FOUND` when `before` names no commit on the branch | O5, G1 |
 | `clo show` | `NOT_A_PROJECT`, `BRANCH_NOT_FOUND`, `REVISION_NOT_FOUND`, `OPTIMIZATION_NOT_FOUND`, `NOT_A_RECORD` | O5, G1 |
 
 ## 6 · Progress, status and continue
@@ -609,29 +611,29 @@ A `change` commits on its `branch` and an `apply` merges onto its `target`. Each
 
 Each file below is a plain JSON document in `docs/fixtures/caller/`, except `events.jsonl`, which holds one JSON object per line. It shows one shape from this contract and carries only keys spelled above. The files agree on identities and reuse the spellings of the [plugin fixtures](plugin-contract.md#fixtures): run `run-0012` is the change `try-3` with execution `exec-7`, whose outputs, observations and evidence references are those of `docs/fixtures/plugin/`. Optimization `opt-4` and its records share one chain of commits.
 
-| File | Shape shown | CS |
+| File | Shape shown | PRD |
 |---|---|---|
-| `request-change.json` | A `change` request with `instruction`, `context`, `inputs`, a `rubric_edits` entry, `sample_count` and `execution_controls` | CS1 |
-| `request-optimize.json` | An `optimize` request with a relative mechanical condition, an interpretive condition, `direction` and `rubric_additions` | CS1, CS2 |
-| `validate-result.json` | A validate-only result with the effective controls | CS1, CS2 |
-| `rubric.json` | The rubric document: questions made from row kinds, a question with no kind, and two summary declarations | CS2 |
-| `result-change.json` | A `change` success document with `checkout_updated` | CS3 |
-| `error-change-abandoned.json` | The `CHANGE_ABANDONED` error with its `lesson` | CS3 |
-| `error-target-moved.json` | The `TARGET_MOVED` error with `details` | CS3 |
-| `record-project-setup.json` | A `project_setup` record | CS4 |
-| `record-change.json` | A `change` record | CS4 |
-| `record-optimization-start.json` | An `optimization_start` record with a relative condition's `reference_execution` | CS4 |
-| `record-optimization-try.json` | An `optimization_try` record with `condition_results` | CS4 |
-| `record-abandoned-member.json` | An `abandoned_member` record | CS4 |
-| `record-optimization-end.json` | An `optimization_end` record | CS4 |
-| `record-selection.json` | A `selection` record | CS4 |
-| `record-adoption.json` | An `adoption` record | CS4 |
-| `history-cards.json` | A `clo history` card list: setup, change with `request`, and adoption with `goal` | CS4 |
-| `events.jsonl` | The event sequence of a change, with `sequence`, an in-flight `diff` on a build and a repair event, and a terminal line | CS5 |
-| `status-active.json` | A `clo status` result for an active run | CS5 |
-| `status-dead-run.json` | A `clo status` result for a dead run: inactive, with an unfinished optimization | CS5 |
-| `request-evidence.json` | An evidence request naming two provisional references by `run_id` | CS6 |
-| `result-evidence.json` | The evidence resolution result, one entry per reference | CS6 |
+| `request-change.json` | A `change` request with `instruction`, `context`, `inputs`, a `rubric_edits` entry, `sample_count` and `execution_controls` | O2, C1 |
+| `request-optimize.json` | An `optimize` request with a relative mechanical condition, an interpretive condition, `direction` and `rubric_additions` | O3, S4 |
+| `validate-result.json` | A validate-only result with the effective controls | C1, N1 |
+| `rubric.json` | The rubric document: questions made from row kinds, a question with no kind, and two summary declarations | M1, M2 |
+| `result-change.json` | A `change` success document with `checkout_updated` | C2, G3 |
+| `error-change-abandoned.json` | The `CHANGE_ABANDONED` error with its `lesson` | F2, C2 |
+| `error-target-moved.json` | The `TARGET_MOVED` error with `details` | G3, C2 |
+| `record-project-setup.json` | A `project_setup` record | G1 |
+| `record-change.json` | A `change` record | G1 |
+| `record-optimization-start.json` | An `optimization_start` record with a relative condition's `reference_execution` | G1 |
+| `record-optimization-try.json` | An `optimization_try` record with `condition_results` | G1 |
+| `record-abandoned-member.json` | An `abandoned_member` record | G1 |
+| `record-optimization-end.json` | An `optimization_end` record | G1 |
+| `record-selection.json` | A `selection` record | G1 |
+| `record-adoption.json` | An `adoption` record | G1 |
+| `history-cards.json` | A `clo history` card list: setup, change with `request`, and adoption with `goal` | O5, G1 |
+| `events.jsonl` | The event sequence of a change, with `sequence`, an in-flight `diff` on a build and a repair event, and a terminal line | C3 |
+| `status-active.json` | A `clo status` result for an active run | O11 |
+| `status-dead-run.json` | A `clo status` result for a dead run: inactive, with an unfinished optimization | O11, F3 |
+| `request-evidence.json` | An evidence request naming two provisional references by `run_id` | G2, C3 |
+| `result-evidence.json` | The evidence resolution result, one entry per reference | G2 |
 
 ## 9 · Consumer gaps answered
 

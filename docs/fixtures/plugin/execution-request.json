@@ -15,6 +15,15 @@
       "bounds": {"min": 0}
     },
     {
+      "question_id": "q-warning-count",
+      "text": "How many warnings were logged during execution?",
+      "answer_type": "integer",
+      "source": "run",
+      "subject_scope": "execution",
+      "measurement": "warning_count",
+      "bounds": {"min": 0}
+    },
+    {
       "question_id": "q-subject-present",
       "text": "Is a lighthouse visible?",
       "answer_type": "boolean",
@@ -27,6 +36,14 @@
       "answer_type": "text",
       "source": "vlm",
       "subject_scope": "output"
+    },
+    {
+      "question_id": "q-dominant-style",
+      "text": "What is the dominant visual style?",
+      "answer_type": "text",
+      "source": "vlm",
+      "subject_scope": "output",
+      "allowed_values": ["photographic", "illustrated", "diagrammatic"]
     }
   ],
   "inputs": {

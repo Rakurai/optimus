@@ -15,6 +15,7 @@
       "optimization_id": "opt-4",
       "state": "unfinished",
       "last_durable": "b1d3f5a7c9e1233b5d7f9b1d3f5a7c9e1b2d4f6a",
+      "goal": "Cut the execution time and keep a lighthouse visible in every image.",
       "target": "main",
       "reserves_target": true,
       "counts": {

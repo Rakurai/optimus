@@ -156,7 +156,7 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 
 | Type | Fields | Used by |
 |---|---|---|
-| `GuidanceContext` | `project_dir`, `settings`, `environment`, `operation` (`change`, `optimize` or `run`). `project_dir` is the revision's tree with the rubric document withheld (R1). | `guidance`, `extend_guidance` |
+| `GuidanceContext` | `project_dir`, `settings`, `environment`, `operation` (`change` or `optimize`). `project_dir` is the revision's tree with the rubric document withheld (R1). | `guidance`, `extend_guidance` |
 | `CheckContext` | `project_dir`, `parent_dir`, `settings`, `environment`. `project_dir` is the candidate's tree and `parent_dir` its parent's tree, each with the rubric document withheld (R1). | `check` |
 | `Objection` | `message` and optional `path` | `check` |
 | `ResourceCatalog` | `choices` (id, label) and `unavailable` (id, reason) | `discover` |
@@ -174,6 +174,8 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 ### Failure facts
 
 A `FailureFact` holds `responsibility`, `kind`, a bounded `message`, an optional bounded `diagnostic`, an optional `subject` and an optional evidence reference. The plugin reports facts and a classification. Optimus decides retry, repair, abandonment or halt (F1). Failure to observe an answer is not a failure fact. It is an unavailable observation with a reason.
+
+A `message` states the failure and never quotes a rubric question, because failure details can reach the builder (F1, R1).
 
 | Kind | Responsibility | Meaning | F2 row it feeds |
 |---|---|---|---|
@@ -194,6 +196,7 @@ A `FailureFact` holds `responsibility`, `kind`, a bounded `message`, an optional
 | `media_type` | Media type of the file |
 | `digest` | `<algorithm>:<hex>`, such as `sha256:` followed by the hex digest |
 | Identity | The record that holds the reference supplies the revision or try, execution, attempt, sample and output IDs (G2). The reference does not repeat them. |
+| Location | A reference's `path` is relative to the attempt's evidence directory. Optimus chooses where that directory lives and the location is not part of this contract. Paths in the fixtures are examples (G2). |
 
 An escaping or absolute path is rejected when recorded. A reader reports exactly one of these outcomes for a reference (G2, C2):
 
@@ -212,6 +215,7 @@ An escaping or absolute path is rejected when recorded. A reader reports exactly
 | Sampling limits the plugin supports | Plugin | `execution_controls` and `sampling` | C1 |
 | Try, Check retry, repair and model-turn limits | Optimus | Effective controls | N1, F1 |
 | Domain configuration | Plugin | `configuration` in the description | C1 |
+| Credentials | Plugin declares, Optimus supplies | `environment` in the description, never `configuration`. Domain `configuration` is non-secret because it is recorded in provenance. | R1, N2, G2 |
 | Analyst endpoint | Plugin | Domain configuration | The PRD is silent. |
 | Frozen files or directories | Optimus | The request's supplied inputs (O2, O3), frozen for each try (M1, G1). The plugin declares which inputs it accepts and where they land in `inputs`. | The PRD is silent. |
 | Frozen regions inside an editable file | Plugin | Domain configuration, enforced by the plugin in `check` against `parent_dir`. Optimus has no knowledge of a file's internal structure. | The PRD is silent. |
@@ -220,33 +224,33 @@ An escaping or absolute path is rejected when recorded. A reader reports exactly
 
 ### Consumer gaps answered
 
-The comfy-opt requirements list eight gaps for Optimus. Their IDs below are that list's, not the PRD's.
+The comfy-opt requirements list eight gaps for Optimus. Their IDs below are that list's, labelled "comfy-opt", and are not the PRD's G1 to G3.
 
-| comfy-opt gap | Answered in |
+| Gap | Answered in |
 |---|---|
-| G1 · Receiving a revision | `ExecutionRequest.project_dir` and `evidence_dir` |
-| G2 · Sample sequence and earlier answers | `first_sample_index`, `count` and `earlier_answers` on `ExecutionRequest` |
-| G3 · Naming a `run` measurement | `Measurement` in the Question fields table |
-| G4 · Infrastructure versus candidate failure | Failure facts |
-| G5 · Delivering guidance | Guidance |
-| G6 · Settings ownership | Settings ownership |
-| G7 · Hook names, signatures, ordering, sync | Hooks, Per-try call order and the signatures |
-| G8 · Evidence reference | Evidence references |
+| comfy-opt G1 · Receiving a revision | `ExecutionRequest.project_dir` and `evidence_dir` |
+| comfy-opt G2 · Sample sequence and earlier answers | `first_sample_index`, `count` and `earlier_answers` on `ExecutionRequest` |
+| comfy-opt G3 · Naming a `run` measurement | `Measurement` in the Question fields table |
+| comfy-opt G4 · Infrastructure versus candidate failure | Failure facts |
+| comfy-opt G5 · Delivering guidance | Guidance |
+| comfy-opt G6 · Settings ownership | Settings ownership |
+| comfy-opt G7 · Hook names, signatures, ordering, sync | Hooks, Per-try call order and the signatures |
+| comfy-opt G8 · Evidence reference | Evidence references |
 
 ## Fixtures
 
 Each file below is a plain JSON document in `docs/fixtures/plugin/`. It shows one shape from this contract and carries only fields declared above.
 
-| File | Shape shown | PI |
+| File | Shape shown | PRD |
 |---|---|---|
-| `row-kinds.json` | Row kind declarations, including one non-image kind (N4) | PI9 |
-| `run-question.json` | A `run`-source question with its `measurement` | PI4 |
-| `execution-request.json` | An `ExecutionRequest` with a continuing sample index and earlier answers | PI2, PI3 |
-| `execution-result.json` | An `ExecutionResult` with samples and outputs | PI3, PI9 |
-| `observations.json` | Observations, including an output-scope answer with its output record | PI9 |
-| `evidence-reference.json` | An evidence reference | PI8 |
-| `failure-candidate.json` | A failure fact with responsibility `candidate` | PI5 |
-| `failure-infrastructure.json` | A failure fact with responsibility `infrastructure` | PI5 |
+| `row-kinds.json` | Row kind declarations, including one non-image kind (N4) | N4, M1 |
+| `run-question.json` | A `run`-source question with its `measurement` | M1 |
+| `execution-request.json` | An `ExecutionRequest` with a continuing sample index and earlier answers | C4, N3 |
+| `execution-result.json` | An `ExecutionResult` with samples and outputs | C4, G2 |
+| `observations.json` | Observations, including an output-scope answer with its output record | M2, N3 |
+| `evidence-reference.json` | An evidence reference | G2 |
+| `failure-candidate.json` | A failure fact with responsibility `candidate` | F1 |
+| `failure-infrastructure.json` | A failure fact with responsibility `infrastructure` | F1 |
 
 ## Configuration and discovery
 
