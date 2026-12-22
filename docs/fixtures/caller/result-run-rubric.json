@@ -1,11 +1,11 @@
 {
   "operation": "run",
-  "run_id": "run-0015",
+  "run_id": "run-0018",
   "disposition": "succeeded",
-  "pinned_revision": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
-  "at": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
-  "execution_id": "exec-9",
-  "batch_id": "batch-2",
+  "pinned_revision": "9d2b4f6a8c0e1b3d5f7092a4c6e8f0b2d4f6a8c0",
+  "at": "9d2b4f6a8c0e1b3d5f7092a4c6e8f0b2d4f6a8c0",
+  "execution_id": "exec-12",
+  "batch_id": "batch-5",
   "counts": {
     "samples_requested": 2,
     "samples_actual": 2,
@@ -38,7 +38,7 @@
   "observations": [
     {
       "subject": {
-        "execution_id": "exec-9"
+        "execution_id": "exec-12"
       },
       "question_id": "q-duration",
       "source": "run",
@@ -56,7 +56,7 @@
     },
     {
       "subject": {
-        "execution_id": "exec-9"
+        "execution_id": "exec-12"
       },
       "question_id": "q-warning-count",
       "source": "run",
@@ -74,7 +74,7 @@
     },
     {
       "subject": {
-        "execution_id": "exec-9",
+        "execution_id": "exec-12",
         "sample_id": "sample-1",
         "output_id": "output-1"
       },
@@ -103,7 +103,7 @@
     },
     {
       "subject": {
-        "execution_id": "exec-9",
+        "execution_id": "exec-12",
         "sample_id": "sample-2",
         "output_id": "output-2"
       },
@@ -132,7 +132,7 @@
     },
     {
       "subject": {
-        "execution_id": "exec-9",
+        "execution_id": "exec-12",
         "sample_id": "sample-1",
         "output_id": "output-1"
       },
@@ -161,7 +161,7 @@
     },
     {
       "subject": {
-        "execution_id": "exec-9",
+        "execution_id": "exec-12",
         "sample_id": "sample-2",
         "output_id": "output-2"
       },
@@ -190,7 +190,7 @@
     },
     {
       "subject": {
-        "execution_id": "exec-9",
+        "execution_id": "exec-12",
         "sample_id": "sample-1",
         "output_id": "output-1"
       },
@@ -219,7 +219,7 @@
     },
     {
       "subject": {
-        "execution_id": "exec-9",
+        "execution_id": "exec-12",
         "sample_id": "sample-2",
         "output_id": "output-2"
       },
@@ -248,7 +248,7 @@
     },
     {
       "subject": {
-        "execution_id": "exec-9",
+        "execution_id": "exec-12",
         "sample_id": "sample-1",
         "output_id": "output-1"
       },
@@ -277,7 +277,7 @@
     },
     {
       "subject": {
-        "execution_id": "exec-9",
+        "execution_id": "exec-12",
         "sample_id": "sample-2",
         "output_id": "output-2"
       },
@@ -321,5 +321,6 @@
       "missing": 1
     }
   ],
+  "failures": [],
   "warnings": []
 }

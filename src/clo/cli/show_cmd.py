@@ -21,7 +21,7 @@ from clo.cli.constraint_render import constraint_line
 from clo.cli.evidence import evidence_available
 from clo.cli.record_json import record_json
 from clo.cli.request_document import merge_flags, read_request
-from clo.core.batches import batches_at, entry_of, validate_combine
+from clo.core.batches import batches_at, entry_of, unreadable_batches, validate_combine
 from clo.core.combined import combine_batches
 from clo.core.git_ops import GitError, get_card, get_commit_diff, resolve_commit
 from clo.core.operation_error import OperationError
@@ -111,7 +111,7 @@ def _batches_view(
             read_rubric(project, revision).summaries,
             [by_id[str(name)] for name in named],
         )
-    return BatchesResult(batches=entries, combined=combined)
+    return BatchesResult(batches=entries, combined=combined, warnings=unreadable_batches(project))
 
 
 @app.command()

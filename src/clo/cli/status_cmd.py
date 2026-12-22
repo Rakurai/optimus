@@ -25,6 +25,8 @@ def status(
             kind=active.kind,
             run_id=active.run_id,
             branch=active.branch,
+            at=active.at,
+            pinned_revision=active.pinned_revision,
             events_file=active.events_file,
             unfinished=[],
         )

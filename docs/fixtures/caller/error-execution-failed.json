@@ -1,6 +1,6 @@
 {
   "operation": "run",
-  "run_id": "run-0015",
+  "run_id": "run-0019",
   "disposition": "abandoned",
   "pinned_revision": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
   "code": "EXECUTION_FAILED",
@@ -15,7 +15,7 @@
         "kind": "execution_error",
         "message": "The workflow stopped at node 14: input shapes do not match.",
         "diagnostic": "Node 14 expected a 1024x1024 latent and received 512x512.",
-        "subject": {"execution_id": "exec-8", "sample_id": "sample-1"}
+        "subject": {"execution_id": "exec-13", "sample_id": "sample-1"}
       }
     ]
   }

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from pydantic import JsonValue, ValidationError
 
-from clo.models.batch import StoredBatch
+from clo.models.batch import RecordedTry, StoredBatch
 from clo.models.caller import BatchEntry, EvidenceStatus
 from clo.models.plugin import EarlierAnswer, OutputRecord
 
@@ -43,33 +43,62 @@ def write_batch(project: Path, batch: StoredBatch) -> None:
 
 def batches_at(project: Path, revision: str) -> list[StoredBatch]:
     """The batches pinned at ``revision``, oldest first; a record that does not parse is skipped."""
-    found: list[StoredBatch] = []
-    for path in (project / "clo" / "output").glob(f"*/{BATCH_FILE}"):
-        try:
-            batch = StoredBatch.model_validate_json(path.read_bytes()).located_in(
-                path.parent.name
-            )
-        except (OSError, ValidationError):
-            continue
-        if batch.at == revision:
-            found.append(batch)
+    found = [
+        batch
+        for _, batch in _scan_records(project)
+        if batch is not None and batch.at == revision
+    ]
     return sorted(found, key=lambda batch: (batch.time, batch.batch_id))
 
 
-def next_sample_index(batches: list[StoredBatch]) -> int:
-    """One more than the highest sample index the ``batches`` recorded, or 1 with none."""
-    return 1 + max((sample.index for batch in batches for sample in batch.samples), default=0)
+def unreadable_batches(project: Path) -> list[str]:
+    """One warning per record that cannot be read or parsed, in run-directory name order."""
+    return [
+        f"infrastructure: could not read clo/output/{name}/{BATCH_FILE}"
+        for name, batch in _scan_records(project)
+        if batch is None
+    ]
 
 
-def earlier_answers_of(batches: list[StoredBatch]) -> list[EarlierAnswer]:
+def _scan_records(project: Path) -> list[tuple[str, StoredBatch | None]]:
+    """Every ``batch.json`` as its run directory name and parsed batch, or none if unreadable."""
+    records: list[tuple[str, StoredBatch | None]] = []
+    for path in sorted((project / "clo" / "output").glob(f"*/{BATCH_FILE}")):
+        name = path.parent.name
+        try:
+            batch: StoredBatch | None = StoredBatch.model_validate_json(
+                path.read_bytes()
+            ).located_in(name)
+        except (OSError, ValidationError):
+            batch = None
+        records.append((name, batch))
+    return records
+
+
+def next_sample_index(batches: list[StoredBatch], recorded: RecordedTry | None = None) -> int:
+    """One more than the highest sample index the recorded try and the ``batches`` recorded.
+
+    The recorded try is what ``change`` wrote at the revision; with neither it is 1.
+    """
+    indexes = [sample.index for batch in batches for sample in batch.samples]
+    if recorded is not None:
+        indexes.extend(sample.index for sample in recorded.samples)
+    return 1 + max(indexes, default=0)
+
+
+def earlier_answers_of(
+    batches: list[StoredBatch], recorded: RecordedTry | None = None
+) -> list[EarlierAnswer]:
     """One entry per available answer on an output with a digest and a measurement context.
 
-    Batches are taken in the order given and observations in stored order. Entries are never
-    merged, so identical bytes keep one entry per earlier output.
+    The recorded try's answers come first, then each batch's in the order given, observations in
+    stored order. Entries are never merged, so identical bytes keep one entry per earlier output.
     """
+    sequence = [recorded.observations] if recorded is not None else []
+    sequence.extend(batch.observations for batch in batches)
     answers: list[EarlierAnswer] = []
-    for batch in batches:
-        for observation in batch.observations:
+    for observations in sequence:
+        for observation in observations:
             output = observation.output
             if (
                 observation.availability != "available"
@@ -120,6 +149,7 @@ def entry_of(project: Path, batch: StoredBatch) -> BatchEntry:
         time=batch.time,
         counts=batch.counts,
         sampling_limitation=batch.sampling_limitation,
+        failures=batch.failures,
         outputs=batch.outputs,
         observations=batch.observations,
         summaries=batch.summaries,

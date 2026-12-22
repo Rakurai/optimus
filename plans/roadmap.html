@@ -40,7 +40,7 @@
 
     <li class="slice" id="s-change" data-state="proposed">
       <h3 id="f-change">Directed change on independent roles</h3>
-      <p>An operator or caller submits one change on a branch. A builder implements it without the rubric or history, an evaluator writes the lesson from the executed diff, and the result is a recorded try. Includes records and the <code>clo history</code> and <code>clo show</code> reads, status, the progress stream, schema export and validate-only, and failure handling for abandonment and halt.</p>
+      <p>An operator or caller submits one change on a branch. A builder implements it without the rubric or history, an evaluator writes the lesson from the executed diff, and the result is a recorded try. Includes records and the <code>clo history</code> and <code>clo show</code> reads, status, the progress stream, schema export and validate-only, and failure handling for abandonment and halt. The try's samples and answers are recorded where <code>next_sample_index</code> and <code>earlier_answers_of</code> in <code>core/batches.py</code> read them (as a <code>RecordedTry</code>) and are supplied to <code>combine_batches</code>, so a later <code>clo run</code> continues the try's sample sequence and judges batches against its answers.</p>
       <p class="why">Trellis needs the record reads, status and progress. Building roles here, not after <code>optimize</code>, prevents the single-conversation loop from re-forming around the new operations.</p>
       <aside>
         <p class="requires"><a href="#s-plugin-run">Plugin interface and <code>clo run</code></a></p>

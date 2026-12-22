@@ -12,7 +12,16 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, PrivateAttr
 
 from clo.models.caller import BatchCounts, Summary
-from clo.models.plugin import Observation, OutputRecord, SampleRecord
+from clo.models.plugin import FailureFact, Observation, OutputRecord, SampleRecord
+
+
+class RecordedTry(BaseModel):
+    """What a try recorded at a revision: its samples and its answers."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    samples: list[SampleRecord]
+    observations: list[Observation]
 
 
 class StoredBatch(BaseModel):
@@ -26,6 +35,7 @@ class StoredBatch(BaseModel):
     time: str
     counts: BatchCounts
     sampling_limitation: Literal["single_realization"] | None = None
+    failures: list[FailureFact]
     samples: list[SampleRecord]
     outputs: list[OutputRecord]
     observations: list[Observation]

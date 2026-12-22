@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from clo.models.plugin import AnswerValue, Observation, OutputRecord
+from clo.models.plugin import AnswerValue, FailureFact, Observation, OutputRecord
 
 OperationName = Literal[
     "start",
@@ -152,6 +152,7 @@ class Summary(_Document):
 class BatchCounts(_Document):
     samples_requested: int
     samples_actual: int
+    completed: int
 
 
 EvidenceStatus = Literal["ok", "missing", "unreadable", "unsupported", "mismatched"]
@@ -166,6 +167,7 @@ class BatchEntry(_Document):
     time: str
     counts: BatchCounts
     sampling_limitation: Literal["single_realization"] | None = None
+    failures: list[FailureFact]
     outputs: list[OutputRecord]
     observations: list[Observation]
     summaries: list[Summary]
@@ -251,6 +253,7 @@ class RunResult(_Document):
     observations: list[Observation]
     summaries: list[Summary]
     combined: Combined | None = None
+    failures: list[FailureFact]
     warnings: list[str]
 
 
@@ -261,6 +264,7 @@ class BatchesResult(_Document):
     disposition: Literal["succeeded"] = "succeeded"
     batches: list[BatchEntry]
     combined: Combined | None = None
+    warnings: list[str]
 
 
 class StatusResult(_Document):
@@ -273,6 +277,8 @@ class StatusResult(_Document):
     kind: Literal["change", "optimize", "run", "apply", "continue"] | None = None
     run_id: str | None = None
     branch: str | None = None
+    at: str | None = None
+    pinned_revision: str | None = None
     events_file: str | None = None
     unfinished: list[JsonValue]
 

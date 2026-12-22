@@ -27,6 +27,7 @@ from clo.core.batches import (
     earlier_answers_of,
     entry_of,
     next_sample_index,
+    unreadable_batches,
     validate_combine,
     write_batch,
 )
@@ -34,6 +35,7 @@ from clo.core.combined import combine_batches
 from clo.core.events import EventWriter
 from clo.core.git_ops import (
     GitError,
+    branch_exists,
     changed_paths,
     create_worktree,
     current_branch,
@@ -134,6 +136,13 @@ def run_on_current_tree(
         raise
 
 
+def _known_branch(project: Path, at: object) -> str | None:
+    """The branch the run is on: the checkout's with no ``at``, ``at`` only if it names a branch."""
+    if not isinstance(at, str):
+        return current_branch(project)
+    return at if branch_exists(at, cwd=project) else None
+
+
 def _run_identified(
     project: Path,
     request: Mapping[str, JsonValue],
@@ -144,6 +153,7 @@ def _run_identified(
 ) -> RunResult:
     """Hold the project and run once under ``run_id``; the caller stamps its identity on errors."""
     at = request.get("at")
+    branch = _known_branch(project, at)
     events_name, events_path = _events_location(project, run_id, events, head)
     writer = EventWriter(events_path, run_id=run_id, operation="run")
     outcome: RunResult | OperationError
@@ -152,14 +162,18 @@ def _run_identified(
             project,
             kind="run",
             run_id=run_id,
-            branch=current_branch(project),
+            branch=branch,
             events_file=events_name,
+            at=revision,
+            pinned_revision=revision,
         ):
             try:
                 _remove_run_orphans(project)
                 if not isinstance(at, str):
                     _refuse_changes(project)
-                outcome = _run_held(project, request, revision, run_id, writer, events_name)
+                outcome = _run_held(
+                    project, request, revision, run_id, writer, events_name, branch
+                )
             except OperationError as ended:
                 outcome = ended
     except RunInProgressError as refused:
@@ -303,18 +317,30 @@ def _write_terminal(writer: EventWriter, outcome: RunResult | OperationError) ->
     if isinstance(outcome, RunResult):
         writer.write("operation_finished", {"disposition": "succeeded"})
     elif outcome.code == "EXECUTION_FAILED":
-        writer.write("operation_finished", {"disposition": "abandoned"})
+        payload: dict[str, JsonValue] = {
+            "disposition": "abandoned",
+            "code": outcome.code,
+            "message": outcome.message,
+            **_failures_of(outcome),
+        }
+        writer.write("operation_finished", payload)
     else:
-        writer.write(
-            "operation_halted",
-            {
-                "code": outcome.code,
-                "stage": outcome.stage,
-                "message": outcome.message,
-                "guidance": outcome.guidance,
-                "continuation": "none",
-            },
-        )
+        halted: dict[str, JsonValue] = {
+            "code": outcome.code,
+            "stage": outcome.stage,
+            "message": outcome.message,
+            "guidance": outcome.guidance,
+            "continuation": "none",
+            **_failures_of(outcome),
+        }
+        writer.write("operation_halted", halted)
+
+
+def _failures_of(error: OperationError) -> dict[str, JsonValue]:
+    """The ``failures`` entry of the error's details, as a payload fragment, or nothing."""
+    if error.details is not None and "failures" in error.details:
+        return {"failures": error.details["failures"]}
+    return {}
 
 
 def _remove_run_orphans(project: Path) -> None:
@@ -343,6 +369,7 @@ def _run_held(
     run_id: str,
     events: EventWriter,
     events_name: str,
+    branch: str | None,
 ) -> RunResult:
     """Execute and observe the plugin once on ``head`` while the project is held."""
     blob = read_blob(head, MANIFEST_PATH, cwd=project)
@@ -373,14 +400,15 @@ def _run_held(
     count = request.get("count", 1)
     controls = request.get("execution_controls", {})
     settings = controls if isinstance(controls, dict) else {}
-    warnings: list[str] = []
+    warnings: list[str] = unreadable_batches(project)
 
     run_dir = _create_run_directory(project, run_id)
     execution_id, attempt_id = _new_id("exec"), _new_id("attempt")
     events.write(
         "operation_started",
         {
-            "branch": current_branch(project),
+            **({} if branch is None else {"branch": branch}),
+            "at": head,
             "pinned_revision": head,
             "events_file": events_name,
         },
@@ -481,8 +509,13 @@ def _run_held(
         execution_id=execution_id,
         at=head,
         time=batch_time(),
-        counts=BatchCounts(samples_requested=requested, samples_actual=len(result.samples)),
+        counts=BatchCounts(
+            samples_requested=requested,
+            samples_actual=len(result.samples),
+            completed=len({output.sample_id for output in result.outputs}),
+        ),
         sampling_limitation=result.sampling_limitation,
+        failures=list(result.failures),
         samples=list(result.samples),
         outputs=list(result.outputs),
         observations=observations,
@@ -517,6 +550,7 @@ def _run_held(
         observations=observations,
         summaries=summaries,
         combined=combined,
+        failures=list(result.failures),
         warnings=warnings,
     )
 

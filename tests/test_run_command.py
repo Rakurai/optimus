@@ -84,7 +84,7 @@ def test_the_result_has_the_caller_contract_keys_and_the_plugins_outputs(tmp_pat
 
     assert set(result) == {
         "operation", "run_id", "disposition", "pinned_revision", "at", "execution_id",
-        "batch_id", "counts", "outputs", "observations", "summaries", "warnings",
+        "batch_id", "counts", "outputs", "observations", "summaries", "failures", "warnings",
     }  # fmt: skip
     assert (result["operation"], result["disposition"]) == ("run", "succeeded")
     assert result["at"] == result["pinned_revision"] == head
@@ -103,7 +103,9 @@ def test_the_result_has_the_caller_contract_keys_and_the_plugins_outputs(tmp_pat
             "evidence": {"path": OUTPUT_PATH, "media_type": "text/plain", "digest": HELLO_DIGEST},
         }
     ]
-    assert (result["observations"], result["summaries"], result["warnings"]) == ([], [], [])
+    assert (result["observations"], result["summaries"], result["failures"], result["warnings"]) == (
+        [], [], [], []
+    )
     assert all(result[key] for key in ("run_id", "execution_id", "batch_id"))
 
 

@@ -63,6 +63,8 @@ def test_a_second_run_is_refused_while_one_runs_and_status_reports_the_first(
         "kind": "run",
         "run_id": run_id,
         "branch": _git(project, "branch", "--show-current"),
+        "at": outer["at"],
+        "pinned_revision": outer["pinned_revision"],
         "events_file": events_file,
         "unfinished": [],
     }

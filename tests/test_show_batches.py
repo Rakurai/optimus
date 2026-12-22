@@ -36,6 +36,7 @@ RUBRIC = rubric_text(
     [summary_declaration("s-median", "q-ticks", "sample", "median")],
 )
 ENTRY_KEYS = {
+    "failures",
     "batch_id",
     "execution_id",
     "at",
@@ -96,7 +97,7 @@ def test_the_listing_holds_each_batch_as_the_run_recorded_it_without_calling_the
         assert set(entry) == ENTRY_KEYS
         assert entry["execution_id"] == recorded["execution_id"]
         assert entry["at"] == recorded["at"]
-        assert entry["counts"] == {"samples_requested": 2, "samples_actual": 2}
+        assert entry["counts"] == {"samples_requested": 2, "samples_actual": 2, "completed": 2}
         assert entry["outputs"] == recorded["outputs"]
         assert entry["observations"] == recorded["observations"]
         assert entry["summaries"] == recorded["summaries"]
@@ -110,7 +111,7 @@ def test_a_reported_sampling_limitation_appears_in_the_batch_entry(tmp_path: Pat
 
     (entry,) = document(_show(project, "HEAD"))["batches"]
 
-    assert entry["counts"] == {"samples_requested": 3, "samples_actual": 1}
+    assert entry["counts"] == {"samples_requested": 3, "samples_actual": 1, "completed": 1}
     assert entry["sampling_limitation"] == "single_realization"
 
 
