@@ -2,7 +2,7 @@
 
 Every operation that lists batches reports it: ``clo run``, which lists earlier batches for
 continuation, reuse and ``--combine``, and ``clo show --view batches``. The warning is
-``batch: could not read clo/output/<run_id>/batch.json`` and the record never contributes samples,
+``infrastructure: could not read clo/output/<run_id>/batch.json`` and the record never contributes samples,
 answers or combined sources. The listing is not an error and writes nothing.
 """
 
@@ -57,7 +57,7 @@ class Switchable(SamplingPlugin):
 
 
 def _warning(project: Path, result: dict[str, Any]) -> str:
-    return f"batch: could not read clo/output/{result['run_id']}/batch.json"
+    return f"infrastructure: could not read clo/output/{result['run_id']}/batch.json"
 
 
 def _break(project: Path, result: dict[str, Any], how: str) -> None:
