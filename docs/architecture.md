@@ -28,7 +28,6 @@ Optimus never switches a branch. It creates one only in `clo start` and deletes 
 | `clo optimize --branch B [--instruction T [--experiment]] [--file DEST=SOURCE]` | A change with an instruction, otherwise the experiment loop, committing on `B` | O2 and O3 |
 | `clo run [--project DIR] [--at REVISION] [--count N] [--combine BATCH_ID]… [--events PATH] [--request PATH\|-]` | Executes the project's plugin once on `HEAD`, or on the named revision, for one or more samples that continue the revision's sample sequence, and observes the outputs. Records a batch, can return a combined view of named batches, and writes an event file. Creates no branch or commit and calls no model. See Plugin run. | O4 |
 | `clo status [--project DIR]` | Reports the operation that holds the project, if a live process holds it. | O11 |
-| `clo evaluate` | Runs and scores the working tree once through the adapter. Creates no commit. Stays beside `clo run` until a later slice removes it. | O4 |
 | `clo history`, `clo show` | Read recorded tries from commit trailers. No manifest, policy or model. `clo show <commit> --view batches [--combine BATCH_ID]… [--project DIR] [--request PATH\|-]` lists the local batches at a revision instead, calling no plugin. | O5 |
 | `clo integrate` | Squashes a branch into a target as one commit and deletes the branch. | O6 and O9 replace it |
 | `clo scaffold`, `clo init`, `clo scaffold-check` | Create and validate the built-in two-script plugin layout. | open (PRD Q2) |
@@ -115,7 +114,7 @@ Parsing and deriving history are pure functions over commit data (`core/experime
 
 ## Plugin run
 
-`clo run` is the plugin-run feature's command. It sits beside the adapter commands and shares none of their evaluation path.
+`clo run` is the plugin-run feature's command. It sits beside the adapter commands and shares none of their evaluation path. It is the only way to execute and observe the artifact outside an optimization.
 
 `clo run` loads a plugin that implements `DomainPlugin` (`models/plugin.py`), and it never starts a conversation or calls a model.
 
@@ -155,7 +154,7 @@ These are the places the code differs from intended behavior. Cleanup that depen
 |---|---|
 | R1 role independence | One conversation proposes, builds and writes the lesson. The evaluator is a plugin scoring script. Reads are worktree-wide. |
 | O2, O3, O9 | `optimize --instruction` for a change, `integrate` (squash and delete). No `change` or apply. |
-| O4 | `clo run` executes `HEAD` or a named revision, continues the revision's sample sequence, passes earlier answers to a plugin that declares `reuse`, records a batch and returns a combined view on request. `clo show --view batches` lists batches. `recorded` is never a combined source, `excluded` has only `evidence` reasons, and `show` answers no other view. `clo evaluate` remains. |
+| O4 | `clo run` executes `HEAD` or a named revision, continues the revision's sample sequence, passes earlier answers to a plugin that declares `reuse`, records a batch and returns a combined view on request. `clo show --view batches` lists batches. `recorded` is never a combined source, `excluded` has only `evidence` reasons, and `show` answers no other view. |
 | G1 branches and records | Tries commit in place on the caller's branch. No `optimize/<id>`, start, end or selection commit. An experiment is recognized by goal hash. |
 | M1, M2, S3 | Primary metric, constraints, eligibility, best, stall and `target_score`. No rubric, typed observations, summaries or target conditions. |
 | S1 | `max_iterations` counts non-abandoned tries and `max_abandoned_iterations` counts abandons separately. |
