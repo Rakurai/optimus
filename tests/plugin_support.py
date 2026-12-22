@@ -260,6 +260,89 @@ class AnalyzingPlugin(ObservingPlugin):
         )
 
 
+class ReusingPlugin(AnalyzingPlugin):
+    """A plugin that declares ``reuse`` and answers each ``vlm`` question from ``computed_answers``.
+
+    Every output carries a ``content_digest`` and ``measurement_context``. Sample ``i`` is
+    ``sample-<i>`` holding ``output-<i>-1``, and every output holds the bytes ``identical`` unless
+    ``distinct`` is set, which gives each its own bytes. ``analyze`` reuses an earlier answer whose
+    digest, question and context all match, reporting ``reused_from`` as the answer's source
+    identity, and otherwise computes the answer and appends ``(output_id, question_id)`` to
+    ``seen["computed"]``.
+    """
+
+    description: ClassVar[DomainDescription] = DomainDescription(
+        identity=Identity(plugin="fake-plugin", revision="r1"),
+        surface=["src"],
+        row_kinds=[],
+        measurements=[Measurement(measurement_id=m, label=m) for m in MEASUREMENTS],
+        reuse=True,
+    )
+    context: ClassVar[str] = "ctx-a"
+    distinct: ClassVar[bool] = False
+    computed_answers: ClassVar[dict[str, AnswerValue]] = {}
+
+    def execute(self, request: ExecutionRequest) -> ExecutionResult:
+        RecordingPlugin.execute(self, request)
+        indexes = range(request.first_sample_index, request.first_sample_index + request.count)
+        outputs: list[OutputRecord] = []
+        for i in indexes:
+            record = write_output(
+                request,
+                f"image {i}".encode() if self.distinct else b"identical",
+                path=f"outputs/sample-{i}/output-{i}-1.txt",
+                output_id=f"output-{i}-1",
+                sample_id=f"sample-{i}",
+            )
+            outputs.append(
+                record.model_copy(
+                    update={
+                        "content_digest": record.evidence.digest,
+                        "measurement_context": self.context,
+                    }
+                )
+            )
+        samples = [SampleRecord(sample_id=f"sample-{i}", index=i) for i in indexes]
+        return ExecutionResult(samples=samples, outputs=outputs)
+
+    def analyze(self, request: AnalysisRequest) -> AnalysisResult:
+        self.calls.append("analyze")
+        self.seen.setdefault("analyze", []).append(request)
+        observations: list[Observation] = []
+        for question in request.questions:
+            earlier = next(
+                (
+                    e
+                    for e in request.earlier_answers
+                    if e.question_id == question.question_id
+                    and e.content_digest == request.output.content_digest
+                    and e.measurement_context == self.context
+                ),
+                None,
+            )
+            if earlier is not None:
+                answer = make_observation(
+                    question.question_id,
+                    earlier.answer,
+                    subject=Subject(execution_id="analysis"),
+                    source="vlm",
+                    output=request.output,
+                ).model_copy(update={"reused_from": earlier.source_identity})
+            else:
+                self.seen.setdefault("computed", []).append(
+                    (request.output.output_id, question.question_id)
+                )
+                answer = make_observation(
+                    question.question_id,
+                    self.computed_answers[question.question_id],
+                    subject=Subject(execution_id="analysis"),
+                    source="vlm",
+                    output=request.output,
+                )
+            observations.append(answer)
+        return AnalysisResult(observations=observations)
+
+
 def write_output(
     request: ExecutionRequest,
     data: bytes,
@@ -428,3 +511,29 @@ def error(result: Result, exit_code: int) -> dict[str, Any]:
     assert result.exit_code == exit_code, result.stdout + result.stderr
     assert result.stdout == ""
     return json.loads(result.stderr)  # type: ignore[no-any-return]
+
+
+def run_directory(project: Path, run_id: str) -> Path:
+    """The directory ``clo run`` keeps its output in for ``run_id``."""
+    return project / "clo" / "output" / run_id
+
+
+def batch_files(project: Path) -> list[Path]:
+    """Every batch record under the project's run output, in path order."""
+    return sorted((project / "clo" / "output").glob("*/batch.json"))
+
+
+def output_snapshot(project: Path) -> dict[str, bytes]:
+    """Every file under ``clo/output`` by relative path, so a test can show nothing changed."""
+    root = project / "clo" / "output"
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def event_lines(path: Path) -> list[dict[str, Any]]:
+    """The JSON objects of an event file, one per line."""
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def evidence_file(attempt_dir: Path, output: dict[str, Any]) -> Path:
+    """The local file a result's output record points at, given the attempt's evidence directory."""
+    return attempt_dir / output["evidence"]["path"]

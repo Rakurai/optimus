@@ -53,7 +53,7 @@ class DescribeRaises(RecordingPlugin):
         ({"count": 0}, "count", "FIELD_BOUNDS"),
         ({"count": "two"}, "count", "FIELD_TYPE"),
         ({"execution_controls": {"bogus": 1}}, "execution_controls.bogus", "ID_UNKNOWN"),
-        ({"combine": ["batch-1"]}, "combine", "FIELD_VALUE"),
+        ({"combine": ["batch-1"]}, "combine[0]", "ID_UNKNOWN"),
     ],
 )
 def test_an_invalid_request_is_refused_with_a_field_error_before_any_execution(
