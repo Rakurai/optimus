@@ -11,11 +11,12 @@ import os
 import secrets
 import shutil
 import stat
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from typing import NoReturn
 
 from pydantic import JsonValue
 
@@ -26,6 +27,7 @@ from clo.core.batches import (
     earlier_answers_of,
     entry_of,
     next_sample_index,
+    validate_combine,
     write_batch,
 )
 from clo.core.combined import combine_batches
@@ -36,6 +38,7 @@ from clo.core.git_ops import (
     create_worktree,
     current_branch,
     read_blob,
+    registered_worktrees,
     remove_worktree,
     resolve_commit,
 )
@@ -57,6 +60,7 @@ from clo.models.caller import BatchCounts, Counts, RunResult
 from clo.models.manifest import Manifest
 from clo.models.plugin import (
     AnalysisRequest,
+    AnalysisResult,
     DomainDescription,
     DomainPlugin,
     EarlierAnswer,
@@ -122,7 +126,25 @@ def run_on_current_tree(
             None,
         )
     run_id = _new_run_id()
-    events_name, events_path = _events_location(project, run_id, events)
+    try:
+        return _run_identified(project, request, events, head, revision, run_id)
+    except OperationError as ended:
+        ended.run_id = run_id
+        ended.pinned_revision = revision
+        raise
+
+
+def _run_identified(
+    project: Path,
+    request: Mapping[str, JsonValue],
+    events: Path | None,
+    head: str,
+    revision: str,
+    run_id: str,
+) -> RunResult:
+    """Hold the project and run once under ``run_id``; the caller stamps its identity on errors."""
+    at = request.get("at")
+    events_name, events_path = _events_location(project, run_id, events, head)
     writer = EventWriter(events_path, run_id=run_id, operation="run")
     outcome: RunResult | OperationError
     try:
@@ -134,6 +156,7 @@ def run_on_current_tree(
             events_file=events_name,
         ):
             try:
+                _remove_run_orphans(project)
                 if not isinstance(at, str):
                     _refuse_changes(project)
                 outcome = _run_held(project, request, revision, run_id, writer, events_name)
@@ -166,21 +189,102 @@ def run_on_current_tree(
     return outcome
 
 
-def _events_location(project: Path, run_id: str, events: Path | None) -> tuple[str, Path]:
+def _events_location(
+    project: Path, run_id: str, events: Path | None, head: str
+) -> tuple[str, Path]:
     """The name a result and ``clo status`` report for the event file, and the file itself.
 
     A file inside the project is named relative to it with forward slashes; one outside is named as
-    the caller gave it.
+    the caller gave it. An existing file that holds earlier evidence is refused, so a run never
+    modifies it.
     """
     if events is None:
         name = f"clo/output/{run_id}/events.jsonl"
         return name, project / name
     path = Path(os.path.abspath(events))
     _require_appendable(path)
+    _refuse_protected(project, path, head)
     for candidate, root in ((path, project), (path.resolve(), project.resolve())):
         if candidate.is_relative_to(root):
             return candidate.relative_to(root).as_posix(), path
     return str(events), path
+
+
+OUTPUT_ROOT = ("clo", "output")
+
+
+def _refuse_protected(project: Path, path: Path, head: str) -> None:
+    """Refuse an existing ``--events`` file that is evidence, a recorded batch or tracked at HEAD."""
+    if not path.is_file():
+        return
+    relative = _relative_by_identity(project.resolve(), path.resolve())
+    if relative is not None:
+        parts = relative.parts
+        inside_run = parts[: len(OUTPUT_ROOT)] == OUTPUT_ROOT and len(parts) > len(OUTPUT_ROOT) + 1
+        below_run = parts[len(OUTPUT_ROOT) + 1 :]
+        recorded = inside_run and (
+            (below_run[0] == "evidence" and len(below_run) > 1) or below_run == ("batch.json",)
+        )
+        if recorded or read_blob(head, relative.as_posix(), cwd=project) is not None:
+            _refuse_events("Name a file that is not earlier evidence or tracked by Git.")
+
+
+def _relative_by_identity(root: Path, resolved: Path) -> Path | None:
+    """``resolved`` below ``root``, each component spelled as the directory itself spells it.
+
+    A case-insensitive filesystem opens the same file under any casing, so the guard cannot trust
+    the caller's spelling. Each component is matched to the directory entry that is the same file
+    (``os.path.samestat``), found through that directory's listing: one listing per ancestor, not
+    one stat per tracked file, and Git is then asked about the real spelling. ``None`` when the
+    path is not below ``root``.
+    """
+    base = next((a for a in (resolved, *resolved.parents) if _same_file(a, root)), None)
+    if base is None:
+        return None
+    current = root
+    names: list[str] = []
+    for part in resolved.relative_to(base).parts:
+        actual = _entry_named(current, part)
+        names.append(actual)
+        current = current / actual
+    return Path(*names)
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _entry_named(directory: Path, name: str) -> str:
+    """The entry of ``directory`` that is the same file as ``directory/name``, else ``name``."""
+    try:
+        wanted = os.stat(directory / name)
+        entries = os.listdir(directory)
+    except OSError:
+        return name
+    if name in entries:
+        return name
+    folded = name.casefold()
+    candidates = [e for e in entries if e.casefold() == folded] or entries
+    for entry in candidates:
+        try:
+            if os.path.samestat(wanted, os.stat(directory / entry)):
+                return entry
+        except OSError:
+            continue
+    return name
+
+
+def _refuse_events(correction: str) -> NoReturn:
+    raise OperationError(
+        "INVALID_REQUEST",
+        "input",
+        "The request document cannot be used.",
+        "Correct the request document and run again.",
+        {"errors": [{"path": "events", "code": "FIELD_VALUE", "correction": correction}]},
+    )
 
 
 def _require_appendable(path: Path) -> None:
@@ -191,21 +295,7 @@ def _require_appendable(path: Path) -> None:
         ancestor = next(parent for parent in path.parents if parent.exists())
         usable = ancestor.is_dir() and os.access(ancestor, os.W_OK | os.X_OK)
     if not usable:
-        raise OperationError(
-            "INVALID_REQUEST",
-            "input",
-            "The request document cannot be used.",
-            "Correct the request document and run again.",
-            {
-                "errors": [
-                    {
-                        "path": "events",
-                        "code": "FIELD_VALUE",
-                        "correction": "Name a file clo can append to, not a directory.",
-                    }
-                ]
-            },
-        )
+        _refuse_events("Name a file clo can append to, not a directory.")
 
 
 def _write_terminal(writer: EventWriter, outcome: RunResult | OperationError) -> None:
@@ -225,6 +315,13 @@ def _write_terminal(writer: EventWriter, outcome: RunResult | OperationError) ->
                 "continuation": "none",
             },
         )
+
+
+def _remove_run_orphans(project: Path) -> None:
+    """Remove the registered worktrees a killed ``clo run`` left; other kinds are not its own."""
+    for tree in registered_worktrees(project):
+        if tree.name.startswith("wt-run-"):
+            remove_worktree(project, tree)
 
 
 def _refuse_changes(project: Path) -> None:
@@ -257,6 +354,7 @@ def _run_held(
             plugin.describe,
             deadline_seconds=DESCRIBE_DEADLINE_SECONDS,
             stage="project_state",
+            accepts=lambda value: isinstance(value, DomainDescription),
         )
     except OperationError as exc:
         raise OperationError(
@@ -322,6 +420,7 @@ def _run_held(
             deadline_seconds=EXECUTE_DEADLINE_SECONDS,
             stage="execution",
             cancel=_cancel_of(plugin),
+            accepts=lambda value: isinstance(value, ExecutionResult),
         )
         _escaping_evidence(result, evidence_dir)
         warnings.extend(_failure_warnings(result))
@@ -342,6 +441,7 @@ def _run_held(
                     lambda: plugin.observe(observation),
                     deadline_seconds=OBSERVE_DEADLINE_SECONDS,
                     stage="observation",
+                    accepts=_is_observations,
                 )
             )
         except OperationError as exc:
@@ -522,6 +622,7 @@ def _analyze_outputs(
                     partial(analyze, request),
                     deadline_seconds=ANALYZE_DEADLINE_SECONDS,
                     stage="observation",
+                    accepts=lambda value: isinstance(value, AnalysisResult),
                 )
                 returned = [
                     answer.model_copy(update={"subject": subject})
@@ -594,23 +695,6 @@ def _validate_request(
             "Correct the listed fields and run again.",
             {"errors": list(errors)},
         )
-
-
-def validate_combine(
-    combine: JsonValue, batch_ids: set[str], add: Callable[[str, str, str], None]
-) -> None:
-    """Add a field error for a ``combine`` that is not a list of distinct batch ids at the revision."""
-    if not isinstance(combine, list) or not all(isinstance(item, str) for item in combine):
-        add("combine", "FIELD_TYPE", "Give combine as a list of batch id strings.")
-        return
-    seen: set[str] = set()
-    for index, batch_id in enumerate(combine):
-        where = f"combine[{index}]"
-        if batch_id in seen:
-            add(where, "FIELD_COMBINATION", "Name each batch once.")
-        elif batch_id not in batch_ids:
-            add(where, "ID_UNKNOWN", "Name a batch recorded at this revision.")
-        seen.add(str(batch_id))
 
 
 def _validate_inputs(
@@ -739,6 +823,15 @@ def _fact_json(fact: FailureFact) -> JsonValue:
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(4)}"
+
+
+def _is_observations(value: object) -> bool:
+    """Whether an ``observe`` return is a sequence, not text, of ``Observation`` values."""
+    return (
+        isinstance(value, Sequence)
+        and not isinstance(value, str | bytes)
+        and all(isinstance(item, Observation) for item in value)
+    )
 
 
 def _cancel_of(plugin: DomainPlugin) -> Callable[[], object] | None:

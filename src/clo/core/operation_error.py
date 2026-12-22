@@ -9,7 +9,7 @@ from clo.models.caller import ErrorCode, Stage
 
 class OperationError(Exception):
     """An operation ended with an error. It carries the fields of an error document that the
-    operation knows; the command boundary adds the operation, category, disposition and exit code."""
+    operation knows, including the run id and pinned revision once it has them; the command boundary adds the operation, category, disposition and exit code."""
 
     def __init__(
         self,
@@ -25,3 +25,5 @@ class OperationError(Exception):
         self.message = message
         self.guidance = guidance
         self.details = details
+        self.run_id: str | None = None
+        self.pinned_revision: str | None = None

@@ -26,12 +26,14 @@ def call_hook[T](
     deadline_seconds: float,
     stage: Stage,
     cancel: Callable[[], object] | None = None,
+    accepts: Callable[[object], bool] | None = None,
 ) -> T:
     """Run ``fn`` in a worker thread and return its value within ``deadline_seconds``.
 
     A lapsed deadline abandons the thread, calls ``cancel`` best effort without awaiting it, and
     raises ``DEADLINE_EXCEEDED``. An exception raises ``INFRASTRUCTURE_UNAVAILABLE`` naming only
-    the exception type.
+    the exception type. A value ``accepts`` refuses raises the same code naming the hook and the
+    returned type, never the value.
     """
     outcome: list[T] = []
     failure: list[BaseException] = []
@@ -63,6 +65,15 @@ def call_hook[T](
             f"The plugin hook {hook} raised {type(failure[0]).__name__}.",
             "Check the plugin's own logs for the cause.",
             {"hook": hook, "exception_type": type(failure[0]).__name__},
+        )
+    if accepts is not None and not accepts(outcome[0]):
+        returned = type(outcome[0]).__name__
+        raise OperationError(
+            "INFRASTRUCTURE_UNAVAILABLE",
+            stage,
+            f"The plugin hook {hook} returned a {returned}, which is not the value it must return.",
+            "Repair the plugin's hook so that it returns the value the plugin contract names.",
+            {"hook": hook, "returned_type": returned},
         )
     return outcome[0]
 

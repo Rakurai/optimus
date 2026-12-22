@@ -69,7 +69,8 @@ def exit_with_error(
     if fmt == OutputFormat.json:
         document = ErrorDocument(
             operation=operation,
-            run_id=run_id,
+            run_id=error.run_id or run_id,
+            pinned_revision=error.pinned_revision,
             disposition=disposition_for(category),
             code=error.code,
             category=category,
