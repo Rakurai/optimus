@@ -74,7 +74,7 @@ Every command except `schema` takes `--request` optionally. An absent request is
 | `schema` | `operation` | string | With selector `request` | Operation whose request is described | C1 |
 | `validate` | `operation` | string | Required | Any operation above | C1 |
 
-The same positional arguments and flags spell `branch`, `target`, `at`, `count`, `combine`, `optimization_id`, `select`, `ref` and `selector`. `continue` accepts no limit of its own, and the limits recorded at the optimization's start apply (O10, F3).
+`branch`, `target`, `at`, `count`, `combine`, `optimization_id`, `select`, `ref` and `selector` are spelled as the Commands table shows for each command. `continue` accepts no limit of its own, and the limits recorded at the optimization's start apply (O10, F3).
 
 ### Rubric edit entries
 
@@ -145,7 +145,7 @@ A target condition, a direction and a form row are not rubric content. A form of
 | `summary_id` | Required | Unique within the rubric. Conditions and `direction` name it. | M2, S3 |
 | `question_id` | Required | The question summarized | M2 |
 | `subject_scope` | Required | `execution`, `sample` or `output`, the scope of the subjects summarized | M2 |
-| `grouping` | Required | `all` (every subject of the scope in the try) or `by_sample` | M2 |
+| `grouping` | Required | `all` (every subject of the scope in the try). Other groupings are left to implementation, because no summary shape carries a group key. | M2 |
 | `operation` | Required | `count`, `fraction`, `median` or `range` | M2 |
 | `predicate` | With `fraction` | `comparator` and `threshold`, as in a mechanical condition | M2 |
 
@@ -235,7 +235,7 @@ Every document, success or error, carries the keys that apply to it (C2). A key 
 
 ### Error document
 
-The error document is written to stderr as one JSON object. Its `disposition` is the category.
+The error document is written to stderr as one JSON object. Its `disposition` is one value of the dispositions set in section 4.
 
 | Key | Presence | Meaning | PRD |
 |---|---|---|---|
@@ -328,7 +328,7 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `TARGET_RESERVED` | `refusal` | 1 | `project_state` | An unmerged optimization branch reserves the target | G3 |
 | `TARGET_MOVED` | `refusal` | 1 | `project_state` | An external writer moved the target | G3, C2 |
 | `NOT_A_RECORD` | `refusal` | 1 | `input` | `clo show` names a commit Optimus did not write | G1 |
-| `INVALID_FILE` | `refusal` | 1 | `input` | A supplied input path is refused | O7 |
+| `INVALID_FILE` | `refusal` | 1 | `input` | A supplied input path is refused | O2 |
 | `INPUT_MISSING` | `refusal` | 1 | `input` | A required external input is missing on continue | F3 |
 | `RUBRIC_CONFLICT` | `refusal` | 1 | `input` | Conflicting rubric edits need resolution | O6 |
 | `REFERENCE_MISSING` | `refusal` | 1 | `input` | A required reference for a relative condition cannot be produced | S4 |
@@ -424,7 +424,7 @@ Every record document carries `kind`, `commit`, `parents` (list of SHA), `time` 
 | `selection` | `optimization_id`, `selected_commit` | G1 |
 | `adoption` | `optimization_id`, `target`, `end_commit`, `selected_commit`, `integration_source` | G1 |
 
-A key with no recorded content is absent. An absent `lesson` always has `lesson_absent_reason` (F2, G1).
+A key with no recorded content is absent. On a try or change record, an absent `lesson` has `lesson_absent_reason` (F2, G1). An `abandoned_member` record and the `CHANGE_ABANDONED` error carry a `lesson` only when one exists, and have no reason key.
 
 | `evidence_status` entry | Meaning | PRD |
 |---|---|---|
@@ -484,7 +484,7 @@ An optimization whose members were all abandoned lists only the starting revisio
 |---|---|---|---|
 | `operation_started` | Operation started | `branch`, `target`, `pinned_revision`, `budget` for an optimization, `events_file` | C3 |
 | `try_started` | Try started | `ordinal`, `remaining_slots`. An optimization only: a change has no slots, so its sequence has no `try_started`. | C3, S1 |
-| `proposal_ready` | Proposal ready | `request`, `hypothesis` when available. An optimization only: a change has no proposer. | C3, O8 |
+| `proposal_ready` | Proposal ready | `request`, `hypothesis` when available. An optimization only: a change has no proposer. | C3, R1 |
 | `build_progress` | Build | The build payload below | C3 |
 | `check_objection` | Check objection | The build payload below | C3 |
 | `repair_started` | Repair | The build payload below | C3, F1 |
@@ -680,7 +680,7 @@ The Trellis caller-needs analysis lists the gaps below. Their IDs are that list'
 | X62 · Realized per-sample inputs | Plugin contract "Request and result", `SampleRecord.realized_inputs`, recorded under N3. No caller key. |
 | X63 · Batches and their summaries | Section 7, "Batches" |
 | X64 · Time, token and cost by role | Deliberate omission. N2 owns the reporting and it is an optional display, so no caller key is spelled here. |
-| `clo start` scaffold hook | Out of scope. The scaffold decision is deferred (roadmap `d-scaffold`), so section 1 spells only the O1 inputs and result. |
+| `clo start` scaffold hook | Out of scope. The scaffold decision is deferred (PRD open question Q2), so section 1 spells only the O1 inputs and result. |
 | Y1 · Row kinds for images | Plugin contract "Row kinds" and "Domain description" |
 | Y2 · Plugin configuration in the schema | Section 1, selector `plugin`, and the plugin contract's "Configuration and discovery" |
 | Y3 · Evidence layout and media type | Plugin contract "Evidence references" and "Output record fields". Read through section 7. |

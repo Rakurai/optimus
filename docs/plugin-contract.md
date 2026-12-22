@@ -143,7 +143,8 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 | `ProgressEvent` | `kind` | `sample`, `output` or `observation` |
 | | `execution_id`, `sample_id`, `output_id` | The same values the final result carries, so Optimus matches an event to its record |
 | | `output`, `observation` | The `OutputRecord` or `Observation` available so far, as provisional |
-| `ObservationRequest` | `request`, `result` | The `ExecutionRequest` and `ExecutionResult` being observed |
+| `ObservationRequest` | `request`, `result` | The `ExecutionRequest` without its `environment`, and the `ExecutionResult`, being observed |
+| | `environment` | The variables declared for `observe` (R1) |
 | | `questions` | The `run`-source questions |
 | | `environment` | Name and value of each variable declared for `observe` |
 | `AnalysisRequest` | `output`, `path` | One `OutputRecord` and the readable path of that image |
