@@ -1,10 +1,12 @@
 # Architecture
 
-## System overview
+**Status.** This document describes how the code works today, at the commit tagged `pre-roles-baseline`, and the constraints on its structure. It does not define intended behavior. [The PRD](PRD.md) does, and where the two differ the PRD wins and the difference is a gap, listed at the end. Executable owners hold the details this document omits: `clo --help` for flags, `models/` for record and policy shapes, `tests/test_layer_boundaries.py` for layering.
 
-`clo optimize` adds commits to a named, existing local branch. Each commit is one **try**: one pass of build, check, render, repair, evaluate and commit. With an instruction the command makes one try, a **change**. Without one it loops over tries, an **experiment**, until a stop condition in the policy is met. With `--experiment` an instruction instead directs the experiment's first try. Each try opens one experimenter conversation on the Claude Agent SDK, bound to a worktree at the branch tip. The conversation edits files and replies with structured output. The loop owns everything else: the Check stage, the runner, the evaluation, the commit, and the decision to retry, abandon or halt. No further agent role is added without evidence that the single conversation cannot do its job. The adapter supplies the platform-specific parts through the published contract.
+## Overview
 
-Optimus never switches a branch. It creates one only when `clo start` starts an empty project, and deletes one only when `clo integrate` integrates it. Otherwise the operator names the branch and chooses what to do with its commits.
+`clo optimize` adds commits to a named, existing local branch. Each commit is one **try**: build, check, execute, repair, evaluate and commit. With an instruction the command makes one try, a **change**. Without one it loops over tries, an **experiment** (the PRD's optimization), until a stop condition in the policy is met. With `--experiment` an instruction instead directs the first try. Each try opens one conversation on the Claude Agent SDK, bound to a worktree at the branch tip. The conversation proposes, edits files and writes the lesson. The loop owns everything else: the Check stage, the execution, the evaluation, the commit, and the decision to retry, abandon or halt. An adapter supplies the platform-specific parts.
+
+Optimus never switches a branch. It creates one only in `clo start` and deletes one only in `clo integrate`.
 
 ## Layers
 
@@ -13,195 +15,125 @@ Optimus never switches a branch. It creates one only when `clo start` starts an 
 | `models/` | `models/`, stdlib, third-party | Pydantic v2 data shared by every layer. No behavior |
 | `adapters/` | `adapters/`, `models/` | The adapter contract, its base class, the built-in subprocess adapter and the registry |
 | `core/` | `core/`, `adapters/`, `models/`, `prompts/` | Deterministic orchestration and the conversation driver |
-| `cli/` | anything | Thin Typer commands: load the manifest and policy, delegate, print the declared output. No business logic |
-| `prompts/` | | The experimenter's system prompt and one template per turn kind, as package data |
+| `cli/` | anything | Thin Typer commands: load the manifest and policy, delegate, print the declared output |
+| `prompts/` | | The system prompt and one template per turn kind, as package data |
 
-`core/conversation.py` is the only module that imports `claude_agent_sdk`. `adapters/` cannot import `core/`, so the contract types an adapter needs (`CheckContext`, `CheckObjection`) live in `models/`. The core knows no platform file names.
+`core/conversation.py` is the only module that imports `claude_agent_sdk`. Adapters cannot import `core/`, so the types an adapter needs (`CheckContext`, `CheckObjection`) live in `models/`. The core knows no platform file names.
 
-## CLI contract
+## Commands
 
-All commands support `--output json`. Exit 0 prints the bare typed result as JSON on stdout. A non-zero exit prints a `CLIError` (`code`, `message`, optional `details`) as JSON on stderr. Exit code 2 is reserved for halts.
+| Command | Behavior today | PRD |
+|---|---|---|
+| `clo start` | Creates an empty project's repository with one setup commit on `main` holding the manifest from the platform's `bootstrap` hook. Refuses before writing anything. | O1 |
+| `clo optimize --branch B [--instruction T [--experiment]] [--file DEST=SOURCE]` | A change with an instruction, otherwise the experiment loop, committing on `B` | O2 and O3 |
+| `clo evaluate` | Runs and scores the working tree once. Creates no commit. | O4 (`clo run` replaces it) |
+| `clo history`, `clo show` | Read recorded tries from commit trailers. No manifest, policy or model. | O5 |
+| `clo integrate` | Squashes a branch into a target as one commit and deletes the branch. | O6 and O9 replace it |
+| `clo scaffold`, `clo init`, `clo scaffold-check` | Create and validate the built-in two-script plugin layout. | open (PRD Q2) |
 
-**`clo optimize`.** `clo optimize --branch NAME [--instruction TEXT [--experiment]] [--file DEST=SOURCE]... [--plugin-dir DIR]`.
-- `--branch` is required and names an existing local branch (`BRANCH_NOT_FOUND` otherwise). The manifest and the policy are read from the branch tip, not from the caller's checkout.
-- `--instruction` present means one try, a change. Absent means the experiment loop under the policy's stop conditions. With `--experiment` the instruction does not make a change: the experiment runs, and its first try follows the instruction. The instruction applies to each try until the experiment's history holds a try that was not abandoned, so an abandoned first try is recorded as a marker and tried again within the abandon limit, and a restart after the first try does not apply it twice. The first try behaves as an instructed change (an empty edit is allowed, and the opening turn carries the instruction), counts as an iteration, and the stop conditions are checked as usual. The instruction is not part of the goal hash.
-- `--file DEST=SOURCE` is repeatable. SOURCE's bytes, binary included, are written to the repository-relative DEST in each try's worktree and included in that try's commit. A DEST that is absolute, leaves the repository, or lies in `.git`, `clo/output` or `.clo-worktrees` is refused (`INVALID_FILE`). The conversation may edit a supplied file only when the manifest surface already contains it, and the empty-candidate check compares against the supplied state. A `clo/policy.yaml` supplied this way is the policy for the run, and it is the `policy_path` the runner and evaluator receive.
-- A run refuses to start when the branch is checked out in this repository with tracked or untracked changes (`DIRTY_CHECKOUT`), or checked out in another worktree (`BRANCH_IN_USE`; detached worktrees do not count). `clo/output` and `.clo-worktrees` are output and do not count.
-- One run at a time per project: a lock (`flock` on `.clo-worktrees/run.lock`) refuses a second run with `RUN_IN_PROGRESS`. The operating system drops the lock when the process dies.
+Every command supports `--output json`. Success prints the typed result on stdout. A failure prints a `CLIError` (`code`, `message`, optional `details`) on stderr. Exit 0 is success, 1 a refusal or an abandoned change, 2 a halt and 130 an interrupt.
 
-**Reading history.** `clo history --branch NAME` lists the recorded tries on a branch, and `clo show SHA` prints one. Both read the commit trailers and need no manifest or policy. `clo show` prints the try's facts: outcome, metrics, constraints, eligibility, evidence (with whether the reference is available in this checkout) and its diff. For an abandoned try it prints the stage, the reason and the attempt count, and no objection text, model output or diagnosis. With `--output json` the object is the `ExperimentRecord` dump plus `diff`, and `clo history` prints a list of the same record dump. The `RunResult` printed by `clo optimize --output json` carries the same records. A missing local evidence file never invalidates a recorded metric.
-
-**`clo start`.** `clo start --platform NAME --project TEXT [--plugin-dir DIR]` creates the Git repository of an empty project with one setup commit on `main` that holds only `clo/manifest.json`, which the platform's optional `bootstrap(project_name)` hook supplies in memory. The commit has no CLO trailers and is not a card. Everything that can refuse runs before the first write: a platform without the hook, an invalid manifest, a blank name, and an existing `.git` or `clo` leave the directory as it was (`START_REFUSED`). A failed Git step removes what it made, so the command can be run again. `clo/output/` and `.clo-worktrees/` are listed in the new repository's `.git/info/exclude`, so the first `clo optimize --branch main` finds a clean checkout.
-
-**`clo integrate`.** `clo integrate --branch NAME --into NAME --message TEXT [--plugin-dir DIR]` is for a branch the operator approved. It involves no model, render, evaluation or policy and runs under the project lock. It refuses with exit 1 and changes nothing when the message is blank (`MESSAGE_REQUIRED`), when either branch is missing (`BRANCH_NOT_FOUND`), when the branch is the target or adds nothing (`NOTHING_TO_INTEGRATE`), when the target's tip is not an ancestor of the branch (`TARGET_MOVED`), when the target is checked out here with uncommitted work (`DIRTY_CHECKOUT`), when the branch is checked out anywhere or the target in another worktree (`BRANCH_IN_USE`), and when the latest non-abandoned card with output among the commits the branch adds does not have exactly the branch tip's tree, so the result was never rendered (`NOT_RENDERED`). The new commit has the target's tip as its only parent and the branch tip's tree. Its subject is `clo-integrate: <first line of the message, at most 60 characters>` and the whole message is the `Hypothesis:` section. The metrics, constraints, evidence, output directory, run and experiment trailers are those of that latest card, and there is no `CLO-Goal`, so `clo history` and `clo show` read it as a card. A checked-out target follows the commit as it does for a change. The branch is deleted only after the target moved, by compare-and-swap on its tip; when the target cannot move the command reports `BRANCH_MOVED` and keeps the branch. The JSON result is `commit_sha`, `into`, `deleted_branch` and `output_subpath`.
-
-### Run outcomes
-
-`clo optimize` ends in exactly one of the outcomes below. The exit status and the output identify it without reading prose.
-
-| Outcome | Exit | Output | Cause |
-|---|---|---|---|
-| Completed | 0 | `RunResult` on stdout, `status: completed`, with `branch` | A change was committed (`completion_reason: changed`); or an experiment met a stop condition (`max_iterations`, `target_score`, `no_improvement_after`, `max_abandoned_iterations`); or the conversation's stop decision (`stop_reason: agent_stop`, `completion_reason: converged`, nothing recorded for that try) |
-| Refused | 1 | `CLIError` on stderr (`Error: <message>` as text) | `BRANCH_NOT_FOUND`, `DIRTY_CHECKOUT`, `BRANCH_IN_USE`, `BRANCH_MOVED` (a try's commit could not reach the branch, for example because the operator edited an overlapping file or the tip moved: the commit and the try's output are kept and both are named in the message), `RUN_IN_PROGRESS`, `INVALID_FILE`, `missing_inputs` (a value the manifest declares as required for the runner or evaluator is unset or empty), `change_abandoned` (a change ended with no commit: the Check retries or repair turns ran out, a reply was malformed, or the conversation stopped), `ENDPOINT_UNCONFIGURED` (the credential variable named by `optimizer.api_key_env` is unset or empty), `OUTPUT_CLAIMED` (an adapter refused an output leaf that already exists), `DECLARATION_CONFLICT`, and the plugin-load error codes. The preflight refusals fire before anything is measured or recorded |
-| Halt | 2 | `CLIError` on stderr (`Error: <code>: <message>` as text) | `conversation_halt` with `details.halt_kind` (`api_error`, `authentication_failed`, `deadline_exceeded`, `interrupted_stream` or `unclassified`); `infrastructure_halt` (the adapter could not run, or an experiment's evaluator is broken). In process, the loop returns a `RunResult` with the typed `halt`, `status: aborted` and `completion_reason: halted`; the CLI prints the error above at exit 2, not that `RunResult` |
-| Interrupt | 130 | `CLIError` with `code: interrupted` on stderr | The engineer pressed Ctrl-C |
-
-A halt and an interrupt never consume an abandoned-iteration slot. Neither commits anything for a try that has no usable output, and its output is removed. Earlier commits stay. In an experiment an abandoned try is not an outcome of the command: it is a recorded marker, and the loop continues until `max_abandoned_iterations`. A change has no marker: with an instruction and no `--experiment`, an abandon or the conversation's stop decision ends the command at exit 1 with no commit. In an experiment's instructed first try, an abandon is a marker, and the conversation's stop decision ends the command as it does for a change.
-
-A run that exits 1, 2 or 130 can be repeated as is: the branch holds only what was committed, and nothing else is left behind. The message names what happened and says nothing was recorded for the try in flight. A halt says to fix the cause first. The message holds no raw SDK or process text.
-
-## Adapters
-
-`PlatformAdapter` is the published adapter contract: the protocol an adapter implements so the loop can run, score and review a platform's plugin without forking the optimizer. An external adapter is built against exactly these members and nothing else in `clo`. Optimus names no adapter consumer; the contract is the whole interface.
-
-The loop calls `scaffold_check` from `clo scaffold-check`; `run` once per attempt; `has_comparable_output` and `describe_runner_output` to start a repair turn; `evaluate` on a comparable run; `check` as the adapter's part of the Check stage; and `prompt_fragment` for the opening turn.
-
-The built-in `CLISubprocessAdapter` implements the two-script plugin contract (`clo/runner.py` and `clo/evaluator.py`) and is what `clo scaffold` generates and `examples/invoice-extractor/` uses. Its `has_comparable_output` is `output.exit_code == 0`, a CLI-subprocess concept and not a framework concept.
-
-An adapter makes no model call of its own through `clo`: the loop reaches the model only through the conversation. A platform that needs a model inside its evaluator brings its own client.
-
-## Optimization loop
-
-```mermaid
-flowchart TD
-    Start([clo optimize --branch]) --> Refuse{"Branch exists,\nlock free,\ncheckout clean?"}
-    Refuse -->|No| Refused["BRANCH_NOT_FOUND / RUN_IN_PROGRESS /\nDIRTY_CHECKOUT / BRANCH_IN_USE, exit 1"]
-    Refuse -->|Yes| Cleanup["Remove orphaned worktrees and their output"]
-    Cleanup --> CheckStop{"Experiment: stop\ncondition met?"}
-
-    CheckStop -->|No| CreateWT["Create worktree at the branch tip\nwrite supplied files"]
-    CreateWT --> Open["Open one conversation\nopening turn: task, surface, recent cards"]
-
-    subgraph Iteration["One try (one conversation)"]
-        direction TB
-        Propose["Conversation edits files\nreplies: hypothesis or stop"]
-        Check{"Check stage\nfloor + adapter.check()"}
-        Run["snapshot surface tree\nadapter.run()"]
-        Comparable{"has_comparable_output?"}
-        Eval["adapter.evaluate()"]
-        Lesson["evaluation turn\nreply: lesson"]
-
-        Propose --> Check
-        Check -->|objections, within cap| Propose
-        Check -->|pass| Run --> Comparable
-        Comparable -->|no, within cap| Propose
-        Comparable -->|yes| Eval --> Lesson
-    end
-
-    Open --> Propose
-    Lesson --> Commit["Commit the snapshot tree on the tip\nmeasured, or unscored"]
-    Commit --> CleanWT["Close conversation; remove worktree"]
-    CleanWT --> More{"Instruction?"}
-    More -->|"yes: one try"| Done
-    More -->|no| CheckStop
-
-    Check -. check_burnout .-> Failed
-    Comparable -. repair_burnout .-> Failed
-    Propose -. "proposal_malformed / response_too_long" .-> Failed
-    Failed{"Instruction?"} -->|no| AbandonCommit["Empty marker commit\nCLO-Abandoned / CLO-Stage"]
-    Failed -->|yes| NoCommit["change_abandoned, exit 1\nno commit, output removed"]
-    AbandonCommit --> CleanWT
-
-    Propose -. "stop decision" .-> AgentStop["agent_stop\nnothing recorded for the try"]
-    Iteration -. "Ctrl-C" .-> Discard["Interrupt: nothing committed,\noutput removed, exit 130"]
-    Iteration -. "halting turn ending" .-> Halt["Halt: exit 2 + structured stderr"]
-
-    CheckStop -->|"max_iterations\ntarget_score\nno_improvement\nmax_abandoned_iterations"| Done([RunResult])
-```
-
-At startup, under the lock, every registered worktree in `.clo-worktrees` is an orphan of a dead process: it is removed along with its `clo/output/<run>/<exp>` directory, and nothing else is touched.
+A run refuses to start when the branch is missing (`BRANCH_NOT_FOUND`), checked out here with changes (`DIRTY_CHECKOUT`), checked out in another worktree (`BRANCH_IN_USE`), or when another run holds the project lock (`RUN_IN_PROGRESS`, `flock` on `.clo-worktrees/run.lock`, dropped by the operating system when the process dies). The manifest and policy are read from the branch tip. A `--file` source is written into each try's worktree and committed with the try. The built-in `--file` rules refuse destinations outside the repository, in `.git`, `clo/output` or `.clo-worktrees` (`INVALID_FILE`).
 
 ## The try
 
-A try is one experimenter conversation on a worktree created at the branch tip. The conversation edits the worktree with built-in file tools; the loop does everything that decides what is recorded.
+1. **Open.** The loop sends the opening turn: the task (the instruction, or the objective with its metric and direction), the effective surface, a released projection of the latest ten recorded tries (idea, outcome, score, constraints, lesson, a bounded diff, and this process's evaluator feedback) and the adapter's `prompt_fragment`. The conversation has no history tool.
+2. **Propose.** The conversation edits the worktree and replies with a structured `TurnReply`: a `hypothesis`, or `stop: true`. A stop ends the try before any evaluation and ends the run.
+3. **Check.** The loop diffs the worktree against the tip, minus supplied files, and runs the framework floor (surface compliance, then syntax of each changed file) followed by `adapter.check`. The floor cannot be suppressed. Objections return as a `check` turn and count against `check_retry_cap`, and a cap of `N` allows `N + 1` attempts. Exhaustion abandons with `check_burnout`. An empty diff is an objection in an experiment. With an instruction it passes, because the instruction may ask for no edit.
+4. **Execute.** The loop snapshots the declared surface plus the supplied files (the surface tree) and calls `adapter.run`. Output the adapter calls non-comparable returns as a `repair` turn counted against `repair_attempts_cap`, and the repaired candidate passes the Check stage again with a fresh allowance. A repair that leaves the surface tree unchanged spends a repair turn without another execution. Exhaustion abandons with `repair_burnout`.
+5. **Evaluate.** The loop calls `adapter.evaluate`, sends the released result as the `evaluation` turn, and the conversation replies with a lesson. The loop commits the surface tree snapshotted before the execution, then closes the conversation. The transcript is not kept.
 
-1. **Open.** The loop opens the conversation and sends the opening turn: the task (the instruction, or the experiment's objective with the primary metric and direction), the effective surface, a released projection of the latest 10 recorded tries on the branch and the adapter's `prompt_fragment()`. The projection holds, for each try, the idea, outcome, failure reason and stage, score, constraint statuses, lesson, a bounded diff (4000 characters) and, for a try made in this process, the evaluator's feedback. Whatever made a card, a change or an experiment, it is projected the same way. The conversation has no history tool: the projection is all it learns of earlier tries.
-2. **Propose.** The conversation reads and edits the worktree and replies with a structured `TurnReply`: a `hypothesis`, or `stop: true` when no further change is worth trying. A stop decision ends the try before any edit is evaluated and ends the run.
-3. **Check.** The loop computes the candidate diff against the branch tip, minus the supplied files, and runs the Check stage: the framework floor (surface compliance, then syntax of each changed file), then, if the floor passes, `adapter.check`. The floor is non-suppressible. Any objection goes back as a `check` turn in the same conversation and counts against `check_retry_cap`; a cap of `N` allows `N + 1` attempts. Exhaustion abandons with `check_burnout`. An empty diff is an objection in an experiment. With an instruction (a change, or an experiment's instructed first try) it passes without calling `adapter.check`: the instruction may ask for no edit, and the try is a re-run that commits an unchanged tree with new output.
-4. **Run.** After the Check stage passes, the loop snapshots the declared surface plus the supplied files (the *surface tree*) and calls `adapter.run`; a repaired attempt is snapshotted again. Output the adapter calls non-comparable goes back as a `repair` turn carrying `describe_runner_output`, counted against `repair_attempts_cap`. After a repair turn the candidate passes through the Check stage again with a fresh Check retry allowance. A repair reply that leaves the surface tree identical to the execution that just failed spends no new execution: it takes no attempt identity, creates no output leaf and still counts as a repair turn. The cap bounds repair turns, so the candidate produced by the last repair turn still executes when it changed; when it did not, or the execution is again non-comparable, the try abandons once with `repair_burnout`.
-5. **Evaluate.** The loop calls `adapter.evaluate` and sends the released result as the `evaluation` turn. The conversation replies with a `lesson`. The loop commits the surface tree snapshotted before the render, with the hypothesis and lesson of that attempt, then closes the conversation. The transcript is not kept.
+Output is never discarded because scoring or the lesson failed afterwards. A try with output but no usable primary score commits as `unscored`. A failed evaluation turn commits with no lesson. Only an interrupt, or a failure before usable output, leaves no commit.
 
-Output is never thrown away because scoring or the lesson failed afterwards. Once the runner produced usable output the try is committed. An evaluation with no usable primary score (missing, malformed, nonfinite or `unjudged`) commits as `unscored`. A failed, malformed or timed-out evaluation turn commits with no lesson. Only an interrupt, or a failure before usable output, leaves no commit.
+**The diff is the record of what changed.** The commit holds the executed tree, and the change description is its diff against the parent. A check or evaluator may not depend on a self-reported file list or change description. Narrative such as hypothesis and lesson is supplementary. The record is built from the try's typed outcome by deterministic code. No model call or conversation state takes part in building it.
 
-The Check stage runs inline in the try; there is no peer validator and no separate validating agent. `clo scaffold-check` is the adapter's static scaffold check and is distinct from the per-try Check stage.
+## Tools and permissions
 
-**Tools and permissions.** The conversation has the five file tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`) and the structured reply. It has no shell and no network tools. The client loads no settings, hooks, servers or instruction files from the plugin, because the plugin is the thing being optimized and must not widen its own permissions. It runs in a mode that denies any tool call a rule does not allow. Path-scoped rules allow reads, search and listing anywhere inside the worktree and writes only inside the effective surface (the manifest's surface narrowed by `Policy.surface_constraints`); a symlink whose target leaves the worktree is unreadable and one whose target leaves the surface is unwritable. A denial is returned inside the turn as a tool error: it leaves nothing on disk, does not count against the Check cap, and is bounded only by the turn limit. The permission rules are the first layer of surface enforcement and the diff check is the second: the rules allow every write to the surface, and a change they allow can still fail the floor (invalid syntax, or a change in the diff outside the surface that got past the rules), which comes back as a Check objection. Rules do not rely on a hook, because a hook fails open. One gap remains: `Glob` checks its `path`, not its `pattern`, so an absolute pattern can list the names, never the contents, of files outside the worktree.
+The conversation has five file tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`) and the structured reply. It has no shell and no network tools. The client loads no settings, hooks, servers or instruction files from the plugin, because the plugin is the thing being optimized and must not widen its own permissions. The mode denies any call a rule does not allow. Rules allow reads, search and listing anywhere inside the worktree and writes only inside the effective surface. A symlink whose target leaves the worktree is unreadable and one whose target leaves the surface is unwritable. A denial is returned inside the turn as a tool error. It does not count against the Check cap and is bounded only by the turn limit.
 
-## Bounds and exits
+Surface enforcement has two layers. The permission rules deny an out-of-surface write when it is made, and the Check floor validates the diff before execution. Rules do not rely on a hook, because a hook fails open. `Glob` checks its `path` and not its `pattern`, so an absolute pattern can list the names, never the contents, of files outside the worktree.
 
-Every turn is bounded by a wall-clock deadline (`optimizer.turn_deadline_seconds`) and an SDK turn limit (`optimizer.turn_max_turns`), and each model response by a token limit (`optimizer.max_response_tokens`), all from policy. The loop owns the SDK client and can end it at any await point. On every exit the CLI child process is ended directly, because the SDK's close has no timeout, and the scratch configuration directory and the worktree are removed. The branch moves only by a commit. A try that leaves no commit also has its output directory removed: no commit means the work did not happen. Optimus adds no retry on top of the CLI's own.
+Reads are worktree-wide, so the conversation can read any rubric, policy or history file the branch holds. This is the gap R1 closes. [SDK permission findings](sdk-permissions.md) holds the evidence for scoping tools and reads per role.
 
-| Ending | Outcome | Abandoned slot | Recorded |
-|---|---|---|---|
-| A failed API call after the CLI's own retries (`is_error`, other than the structured-output retry limit), an authentication failure, a deadline exceeded, an interrupted stream (`error_during_execution` with no application cancel), or an ending the loop cannot classify | Halt: exit 2, `conversation_halt`, `halt_kind` names the ending | Not consumed | Nothing before output exists. After output exists, an experiment commits the try and then halts; a change commits the try and reports the error in `scoring_error` with exit 0 |
-| A missing or malformed structured reply on the opening, `check` or `repair` turn (no reply object, one that fails validation, an empty `hypothesis` on a turn that did not stop), including a turn that reaches its turn limit without one and a turn the CLI ends at its structured-output retry limit (`error_max_structured_output_retries`, which arrives with `is_error` true) | Abandon: `proposal_malformed` (stage `propose`) | Consumed | Marker (experiment); no commit and exit 1 (change) |
-| A model response cut at `optimizer.max_response_tokens` on the opening, `check` or `repair` turn. The loop ends the turn at the first cut response | Abandon: `response_too_long` (stage `propose`) | Consumed | Marker (experiment); no commit and exit 1 (change) |
-| The Check retry cap or the repair cap exhausted | Abandon: `check_burnout` (stage `check`) or `repair_burnout` (stage `repair`), with `CLO-Attempts` | Consumed | Marker (experiment); no commit and exit 1 (change) |
-| An evaluation with no usable primary score (missing, malformed, nonfinite or `unjudged`; zero is usable) | Commit as `unscored` | Not abandoned. It counts as an iteration and as a stall, and is never the best | Commit with the edit, `CLO-Output-Dir` and any evidence |
-| A missing or malformed reply on the `evaluation` turn, or one that halts or times out | Commit with no lesson. A halting ending is a halt for an experiment and a reported error for a change, as in the first row | n/a | Commit |
-| An evaluator that raises (`EvaluatorFailure`) | Experiment: commit the try as `unscored`, then halt (`infrastructure_halt`, exit 2). Change: commit it and report the scoring error in the JSON, exit 0 | n/a | Commit |
-| The adapter cannot run (`PlatformFailure` from the runner) | Halt: exit 2, `infrastructure_halt`. The last commit is the recovery point | Not consumed | Nothing |
-| The conversation's stop decision | The run ends, exit 0 for an experiment (`stop_reason: agent_stop`), exit 1 `change_abandoned` for a change | n/a | Nothing |
-| An application cancel (`KeyboardInterrupt`) | Interrupt: exit 130 | Not consumed | Nothing |
+## Bounds and failures
 
-A usable reply is not a complete conversation. If the SDK client's disconnect raises after a good reply, the loop ends the child process and treats the ending as an `unclassified` halt (`sdk_disconnect_failed`) without the raw exception text, with the same recording as the first row. If the disconnect instead exceeds its grace period, the loop force-ends the child and the reply stands.
+Every turn has a wall-clock deadline (`optimizer.turn_deadline_seconds`), an SDK turn limit (`turn_max_turns`) and a per-response token limit (`max_response_tokens`), all from policy. The loop owns the SDK client and ends it at any await point. On every exit the CLI child is ended directly, because the SDK's close has no timeout, and the scratch configuration directory and the worktree are removed. Optimus adds no retry on top of the CLI's own. A try that leaves no commit also has its output removed.
 
-A turn is classified from the result's `subtype`, `is_error`, the assistant message's error and whether the application cancelled, never from `subtype` alone: the structured-output retry limit is a malformed reply even though its result sets `is_error`; any other error result is `authentication_failed` when the assistant error says so and `api_error` otherwise; `error_during_execution` is `interrupted_stream`; `success` and `error_max_turns` without a valid reply are a malformed reply; any other subtype is `unclassified`. A halt is never an abandon, so infrastructure failure does not consume `max_abandoned_iterations`, which signals reply quality only.
+| Ending | Outcome | Abandoned slot |
+|---|---|---|
+| API error after the CLI's own retries, authentication failure, deadline exceeded, interrupted stream, or an unclassifiable ending | Halt, exit 2, `halt_kind` names it. After output exists, an experiment commits the try and then halts and a change commits and reports the error. | No |
+| Missing or malformed structured reply, including the CLI's structured-output retry limit | Abandon `proposal_malformed` | Yes |
+| Response cut at `max_response_tokens` | Abandon `response_too_long` | Yes |
+| Check retry or repair cap exhausted | Abandon `check_burnout` or `repair_burnout` | Yes |
+| No usable primary score | Commit `unscored` | No. It counts as an iteration and a stall. |
+| Missing or failed lesson | Commit with no lesson | n/a |
+| The adapter cannot run, or an experiment's evaluator raises | Halt `infrastructure_halt`, exit 2. An evaluator failure commits the try as `unscored` first. | No |
+| The conversation's stop decision | Experiment ends at exit 0 (`agent_stop`). A change ends `change_abandoned`, exit 1. | n/a |
+| Ctrl-C | Interrupt, exit 130, nothing committed | No |
 
-With a structured-output schema the CLI re-prompts after a failed call instead of returning it, and re-prompts a model that answers only in text, so in practice the turn deadline, not the turn limit or `is_error`, ends those turns, as a `deadline_exceeded` halt.
+An abandoned experiment try is a recorded marker. An abandoned change leaves no commit. A halt never consumes an abandoned slot: retrying a stage whose input does not change cannot succeed and spends budget, so it is a halt with no candidate to blame, while a quality failure is recoverable because the next try gets a different proposal and context. `max_abandoned_iterations` therefore measures reply quality only.
+
+**How a turn is classified.** From the result's `subtype`, `is_error`, the assistant message's error and whether the application cancelled, never from `subtype` alone. The structured-output retry limit is a malformed reply even though its result sets `is_error`. Any other error result is `authentication_failed` when the assistant error says so and `api_error` otherwise. `error_during_execution` is `interrupted_stream`. A disconnect that raises after a good reply is an `unclassified` halt.
+
+**Known SDK limits** (SDK 0.1.48, CLI 2.1.71):
+
+- With a structured-output schema the CLI re-prompts after a failed call and after text-only answers. A stalled endpoint therefore ends only at the deadline, as a `deadline_exceeded` halt. A turn limit of 2 ended the omission case in a scripted run and 5 did not.
+- No setting caps request count.
+- Closing concurrent clients in anything but reverse order raises an anyio cancel-scope error. This matters when roles run concurrent clients.
 
 ## Seams
 
-Three functions are the only path for their data, so a later configuration changes a rule, not its callers.
+Three functions are the only path for their data.
 
-- **Endpoint** (`core/endpoint.py`). `choose_endpoint(optimizer)` decides the base URL, model and credential for each conversation from the policy's `optimizer` settings, and the endpoint decides the child's environment. The base URL is `optimizer.base_url`, else the caller's `ANTHROPIC_BASE_URL`; the credential is read from the variable `optimizer.api_key_env` names. The child's environment clears inherited switches that would redirect it (cloud-provider modes, other credentials, model overrides). A missing credential is refused before anything is measured. The scratch configuration directory is fresh for each conversation and removed when it closes. These settings are local requests to the Claude CLI child and enforce nothing about the network. The seam sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and passes the base URL, but it cannot verify where requests go. `endpoint_name` is a label for the audit record and is never checked against the real destination. `turn_max_turns` bounds a turn's steps, and a step can involve more than one request, so no setting caps request count. Destination and volume are enforced outside `clo`.
-- **Release** (`core/release.py`). Every turn the conversation receives is built here from a typed feedback input, and `Released` is built nowhere else. It forwards numbers, constraint statuses, identifiers, `evidence_ref`, the Check objections, the adapter's runner-failure description and the evaluator's `feedback` (bounded to 4000 characters), and the history projection's diffs (bounded to 4000 characters each). `EvaluationResult.details` is not a field of any input type, so it cannot be forwarded by accident. The evaluator's `feedback` goes to the conversation only: it is never committed. A different rule replaces this module's, not its callers.
-- **Audit** (`core/audit.py`). Every conversation turn passes one hook that appends a record of run, experiment, conversation role, endpoint name, outcome (`completed`, `failed` or `cancelled`) and duration, and no prompt, response or file content, to `clo/output/<run-id>/audit.jsonl`. The role field is a fixed label, always `experimenter`, naming the one conversation that calls the model. It is a run output and is never committed. A failed append never replaces the cancellation or failure already in flight.
+- **Endpoint** (`core/endpoint.py`) chooses the base URL, model and credential from the policy's `optimizer` settings and decides the child's environment. It clears inherited switches that would redirect the child (cloud-provider modes, other credentials, model overrides), and gives each conversation a fresh scratch configuration directory. A missing credential is refused before anything runs. It cannot verify where requests go. Destination and volume are enforced outside `clo`.
+- **Release** (`core/release.py`) builds every turn the conversation receives from a typed feedback input. `EvaluationResult.details` is not a field of any input type, so it cannot be forwarded by accident. Evaluator `feedback` reaches the conversation only and is never committed. This is the pattern R1's per-role information limits extend.
+- **Audit** (`core/audit.py`) appends one record per turn (run, experiment, role, endpoint label, outcome, duration, never content) to `clo/output/<run-id>/audit.jsonl`. It is a run output and is never committed.
 
 ## Git-backed history
 
-Every try is a git commit on the named branch. No database, no state file, no run branch.
+Every try is a commit on the named branch. There is no database, state file or run branch.
 
-**Advancing the branch.** Each try's commit is a child of the branch tip. It is created by plumbing from an explicit tree (`git commit-tree`), and the ref is advanced by compare-and-swap `update-ref`, so a try is recorded whole or not at all. When the branch is checked out in this repository (the run requires it clean), the commit is followed by `git merge --ff-only`, which refuses to overwrite local changes, so HEAD, the index and the files match the tip. Otherwise only the ref moves and no checkout changes. Only `clo start` and `clo integrate` create or delete a branch.
+Parsing and deriving history are pure functions over commit data (`core/experiment_history.py`), so their tests need no repository. Subprocess Git lives in `core/git_ops.py`.
 
-**What a try commit holds.** Its tree is the tip's tree with the declared surface and the supplied files replaced by the surface tree, additions and deletions included. Nothing outside those paths is staged, so run output (`clo/output`), traces and unrelated files cannot enter the record. The plain `git show` of the commit is the edit. Subject and sections: `clo-change: <instruction line 1>` for a change or an experiment's instructed first try and `clo-exp: <hypothesis line 1>` for another experiment try, an instructed first try also carrying `CLO-Goal`, then `Request:` (the instruction, when the try applied one, cut at 2,000 characters), `Hypothesis:`, `Result:` and `Lesson:` sections, one trailer paragraph and a fenced `clo-metrics` block with the metric vector. A hypothesis or lesson is written only when the try has one. A commit with no `CLO-Outcome` trailer is not a try and is skipped. `CLO-Schema: 2` marks this layout.
+**Advancing the branch.** A try's commit is a child of the branch tip, built by plumbing from an explicit tree (`git commit-tree`), and the ref advances by compare-and-swap `update-ref`, so a try is recorded whole or not at all. When the branch is checked out here, `git merge --ff-only` follows so HEAD and the files match the tip. Otherwise only the ref moves.
 
-**Trailers.** `CLO-Run`, `CLO-Experiment`, `CLO-Outcome` (`measured`, `unscored` or `abandoned`), `CLO-Primary-Metric`, `CLO-Primary-After` (absent when unscored), `CLO-Check-Retries`, `CLO-Repairs`, `CLO-Constraint: <name>=<status>` (one per constraint), `CLO-Evidence: <ref>` when the evaluator gave one, `CLO-Output-Dir`, and on every experiment try `CLO-Goal`. A trailer whose constraint status is outside the closed set reads as `unverified`, and one without a name is ignored, so damage never makes a result eligible. Unknown trailers are ignored.
+**What a try commit holds.** The tip's tree with the declared surface and supplied files replaced by the surface tree, additions and deletions included. Nothing else is staged, so run output, traces and unrelated files cannot enter. The commit message holds a subject, `Request:`, `Hypothesis:`, `Result:` and `Lesson:` sections, `CLO-*` trailers and a fenced `clo-metrics` block. `CLO-Schema: 2` marks the layout. The shapes are owned by `models/experiment.py`, `core/git_ops.py` and `core/metrics_envelope.py`.
 
-**Unscored try.** Output exists but there is no usable primary: the same commit with `CLO-Outcome: unscored`. The edit, `CLO-Output-Dir` and `CLO-Evidence` are kept and usable metrics stay in the block. It is never eligible, so it never wins "best".
+**Abandoned try (experiment only).** An empty commit with its parent's tree, the hypothesis, reason, stage and attempt count. It holds no rejected edit, objection text, model output or diagnosis.
 
-**Abandoned try (experiment only).** An empty commit with its parent's tree: subject `clo-abandoned: exp-004 (check_burnout)`, a `Hypothesis:` section with the idea, and trailers `CLO-Run`, `CLO-Experiment`, `CLO-Outcome: abandoned`, `CLO-Abandoned: <reason>`, `CLO-Stage: <stage>`, `CLO-Attempts` (the Check attempts or repairs that ran out, absent for a malformed reply), `CLO-Check-Retries`, `CLO-Repairs`, `CLO-Goal`, and `CLO-Evidence`/`CLO-Output-Dir` if any. It holds no rejected edit, objection text, log or evaluator text. Reasons: `proposal_malformed`, `response_too_long`, `check_burnout`, `repair_burnout`. A reason outside this set is read as recorded and is never mapped to an active one.
+**An experiment's history** is the unbroken run of try commits at the branch tip whose `CLO-Goal` equals the current goal, a hash over the policy bytes and every supplied file. A changed goal or any other commit at the tip starts a new experiment. Stop conditions, best, stall and target read only that history, so a restart continues with the tries already committed. The goal hash is the only thing that recognizes an experiment across restarts today.
 
-**The experiment's history.** `CLO-Goal` is a short hash over the policy bytes and every file supplied with the command. An experiment's history is the unbroken run of try commits at the branch tip whose `CLO-Goal` equals the current one; it stops at the first other commit, so any commit that is not a try with the same goal ends the history. Stop conditions, best, stall, target and both limits read only that history, so a re-run after a restart continues with the tries already committed, and an earlier experiment's cards on the branch, a changed goal or policy, or a change in between start a new experiment. `CLO-Run` lets a reader group the tries of one invocation.
+**What the next try starts from.** The branch tip, whatever its outcome. "Best" is derived at query time from eligible measured tries, where eligible means every constraint passed.
 
-**What the next try starts from.** The branch tip, whatever its outcome. A regression, an ineligible result and an unscored try are all carried forward; the operator, not the loop, chooses what to keep, by choosing the branch and what to do with its commits. "Best" is derived at query time from the experiment's eligible measured tries; there is no `best.json`.
-
-**Evaluation constraints.** An evaluation carries `constraints` (a mapping from constraint name to `passed`, `failed` or `unverified`, empty by default), `evidence_ref` (an opaque single-line adapter pointer) and `feedback` (the evaluator's written note for the conversation) beside its metrics. `details` stays adapter-private: it is neither committed nor forwarded. A malformed constraint name or `evidence_ref` makes the evaluation invalid at the validation seam, so a malformed result is never silently feasible. A record is eligible when every status is `passed`, and when there are none. An ineligible result is still a measured try: it is committed with its metrics and statuses. Eligibility is checked before score everywhere a score is compared: `best` considers only eligible measured tries, so `target_score` is reached only by an eligible best, and an ineligible measured result or an unscored one counts as a non-improving iteration that increments the stall count and never resets it. An eligible improving result resets it.
-
-## Candidate isolation
-
-Each try runs in an isolated git worktree at the branch tip, under `.clo-worktrees/wt-<run-id>-exp-<n>/`. `run_id` is a per-invocation timestamp id. It is not a flag and not a branch. Output leaves are unique to the invocation (`clo/output/<run>/<experiment>/<attempt>`), created fresh by the adapter, and kept only when the try commits; the commit's `CLO-Output-Dir` names the final attempt, and earlier attempts of the same try remain beside it.
-
-**Interrupt, halt and kill.** A try with no usable output commits nothing: the loop removes the worktree and the try's experiment output directory, then re-raises or returns; a run that ends with no try output also removes its `clo/output/<run>` directory, the audit log included. A kill runs no cleanup, so the next start does it: under the lock, every registered worktree in `.clo-worktrees` is removed, and so is `clo/output/<run>/<exp>` parsed from the worktree name. Nothing else is touched, so an unregistered directory under `.clo-worktrees` and a foreign directory under `clo/output` survive. A restart begins a fresh conversation from the committed branch; no partial attempt is recovered.
-
-The Check stage's diff covers the worktree's edits against the branch tip, including untracked added files and excluding the supplied files and framework artifacts under `clo/traces/` and `clo/output/`.
-
-The conversation may read any file in the worktree but may only write files within the declared optimization surface. Surface compliance is enforced at two layers: the path-scoped permission rules deny an out-of-surface write when it is made, and the Check stage's framework floor validates the candidate diff before the runner executes. Adapters may add their own diff-shape rules via `check`; they cannot suppress the floor.
+**Isolation.** Each try runs in a git worktree at the tip under `.clo-worktrees/wt-<run-id>-exp-<n>/`. Output leaves are unique per invocation (`clo/output/<run>/<experiment>/<attempt>`) and kept only when the try commits. After a kill the next start, under the lock, removes every registered worktree and its output, and touches nothing else. A restart begins a fresh conversation from the committed branch and recovers no partial attempt.
 
 ## Plugin files
 
-`clo/manifest.json` and `clo/policy.yaml` are the only files the framework reads directly, and an adapter's own plugin layout must keep them there. The `PlatformAdapter` chosen by `manifest.platform` defines every other file. Manifest metadata has a stated purpose. The surface entries' `id`, `kind`, `path`, `directory` and `description` drive permissions, `surface_constraints` and the opening turn. `runtime.entrypoint` is what the built-in runner executes. The plugin `id` and `name` and `runtime.type` are labels for readers and records. They select no behavior.
+`clo/manifest.json` and `clo/policy.yaml` are the only files the framework reads directly. The adapter named by `manifest.platform` defines every other file. [The adapter interface](adapter-interface.md) describes the adapter API as implemented.
 
-## Non-goals
+## Non-goals that still hold
 
-Things `clo` deliberately does not attempt, which a design review should not flag as gaps:
+- No database or mutable promotion state. History and lineage live in Git.
+- No parallel tries. The loop is strictly sequential and one run owns a project.
+- No mid-try resumability. Resume granularity is the last commit.
+- No framework memory side-channel. The conversation learns of earlier tries only from the released projection.
+- No memory synthesis, output transform or confidential-data routing abstraction. A plugin that needs one makes its own model call through its own client.
+- No shared abstraction for one consumer. Extract a helper only when a second plugin duplicates more than about 100 lines of non-trivial logic.
+- No signal wiring beyond treating `KeyboardInterrupt` as an interrupt.
 
-- **No mutable promotion state and no database.** The "best" try is derived from history at query time, and history and lineage live entirely in git commits.
-- **No general branch management.** Optimus has no command that installs a result into a checkout. It never merges, rebases or pushes.
-- **No regression detection across non-surface files.** The optimizer only reasons about files declared in `manifest.surface`. Behavioral regressions in protected files (schemas, contracts) are out of scope by design: the surface boundary is a hard constraint.
-- **No cost or token-budget enforcement.** Observability and budget enforcement are adapter-side and endpoint-side concerns. The audit record holds durations and outcomes, not tokens or spend.
-- **No parallel tries and one run per project.** The loop is strictly sequential: each try sees the previous commit before it begins.
-- **No mid-try resumability.** Resume granularity is the last commit. A restart never recovers a partial conversation or agent state.
-- **No framework memory side-channel.** The conversation learns of earlier tries only from the released projection in its opening turn. The framework writes no durable state directory between tries and offers no hook for one.
-- **No signal handling, concurrency, or pause and resume in the loop.** The loop can end a turn at any await point and treats `KeyboardInterrupt` as an interrupt, but it wires no signals to it, and it does not pause a run mid-try.
-- **No hosted configuration.** Hosted reasoning and its release rule are not part of the product.
+## Gaps against the PRD
+
+These are the places the code differs from intended behavior. Cleanup that depends on a gap closing waits for its replacement.
+
+| PRD | Code today |
+|---|---|
+| R1 role independence | One conversation proposes, builds and writes the lesson. The evaluator is a plugin scoring script. Reads are worktree-wide. |
+| O2, O3, O4, O9 | `optimize --instruction` for a change, `evaluate`, `integrate` (squash and delete). No `change`, `run` or apply. |
+| G1 branches and records | Tries commit in place on the caller's branch. No `optimize/<id>`, start, end or selection commit. An experiment is recognized by goal hash. |
+| M1, M2, S3 | Primary metric, constraints, eligibility, best, stall and `target_score`. No rubric, typed observations, summaries or target conditions. |
+| S1 | `max_iterations` counts non-abandoned tries and `max_abandoned_iterations` counts abandons separately. |
+| F3 | A restart continues by goal hash, not by optimization ID. |
+| C1, C2, C3 | No JSON Schema export. Errors lack stage and guidance. Progress events lack version, kind, sequence and most identities. |
+| N1, N2 | The built-in adapter has a fixed 300 s timeout. The audit record has no tokens, cost or model. |
+| G2 | Evidence availability is a path-exists check with no integrity or format version. |
+| P1 | Adapters supply one `prompt_fragment`. No per-role advice or typed questions. |
