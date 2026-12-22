@@ -42,7 +42,11 @@ class CandidateFails(RecordingPlugin):
     def execute(self, request: ExecutionRequest) -> ExecutionResult:
         super().execute(request)
         return ExecutionResult(
-            failures=[FailureFact(responsibility="candidate", kind="bad", message="no output")]
+            failures=[
+                FailureFact(
+                    responsibility="candidate", kind="execution_error", message="no output"
+                )
+            ]
         )
 
 
