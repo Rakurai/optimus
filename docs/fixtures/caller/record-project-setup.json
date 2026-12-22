@@ -1,0 +1,9 @@
+{
+  "kind": "project_setup",
+  "commit": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+  "parents": [],
+  "time": "2026-12-20T10:00:00Z",
+  "branch": "main",
+  "project_name": "lighthouse-images",
+  "platform": "example-image"
+}

@@ -1,0 +1,28 @@
+{
+  "branch": "main",
+  "instruction": "Match the second-stage latent size to the first stage and use the supplied reference image.",
+  "context": "The reference image shows the intended lighthouse composition.",
+  "inputs": {
+    "reference_image": [
+      "refs/lighthouse.png"
+    ]
+  },
+  "rubric_edits": [
+    {
+      "op": "add",
+      "target": "question",
+      "id": "q-caption",
+      "definition": {
+        "question_id": "q-caption",
+        "text": "What does the image show, in a few words?",
+        "answer_type": "text",
+        "source": "vlm",
+        "subject_scope": "output"
+      }
+    }
+  ],
+  "sample_count": 2,
+  "execution_controls": {
+    "steps": 30
+  }
+}

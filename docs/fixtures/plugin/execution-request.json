@@ -47,5 +47,8 @@
     "steps": 30,
     "resolution": "1024x1024"
   },
+  "environment": {
+    "RUNTIME_URL": "runtime-a"
+  },
   "deadline_seconds": 600
 }

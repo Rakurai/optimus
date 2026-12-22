@@ -1,0 +1,85 @@
+{
+  "questions": [
+    {
+      "question_id": "q-duration",
+      "text": "How long did the execution take?",
+      "answer_type": "float",
+      "source": "run",
+      "subject_scope": "execution",
+      "measurement": "run_duration",
+      "units": "seconds",
+      "bounds": {
+        "min": 0
+      },
+      "kind_id": "execution_duration"
+    },
+    {
+      "question_id": "q-warning-count",
+      "text": "How many warnings were logged during execution?",
+      "answer_type": "integer",
+      "source": "run",
+      "subject_scope": "execution",
+      "measurement": "warning_count",
+      "bounds": {
+        "min": 0
+      },
+      "kind_id": "warning_count"
+    },
+    {
+      "question_id": "q-subject-present",
+      "text": "Is a lighthouse visible?",
+      "answer_type": "boolean",
+      "source": "vlm",
+      "subject_scope": "output",
+      "kind_id": "subject_present"
+    },
+    {
+      "question_id": "q-caption",
+      "text": "What does the image show, in a few words?",
+      "answer_type": "text",
+      "source": "vlm",
+      "subject_scope": "output"
+    },
+    {
+      "question_id": "q-dominant-style",
+      "text": "What is the dominant visual style?",
+      "answer_type": "text",
+      "source": "vlm",
+      "subject_scope": "output",
+      "allowed_values": [
+        "photographic",
+        "illustrated",
+        "diagrammatic"
+      ],
+      "kind_id": "dominant_style"
+    },
+    {
+      "question_id": "q-cottage-visible",
+      "text": "Is a keeper's cottage visible?",
+      "answer_type": "boolean",
+      "source": "vlm",
+      "subject_scope": "output",
+      "kind_id": "subject_present"
+    }
+  ],
+  "summaries": [
+    {
+      "summary_id": "s-duration-median",
+      "question_id": "q-duration",
+      "subject_scope": "execution",
+      "grouping": "all",
+      "operation": "median"
+    },
+    {
+      "summary_id": "s-lighthouse-fraction",
+      "question_id": "q-subject-present",
+      "subject_scope": "output",
+      "grouping": "all",
+      "operation": "fraction",
+      "predicate": {
+        "comparator": "eq",
+        "threshold": true
+      }
+    }
+  ]
+}

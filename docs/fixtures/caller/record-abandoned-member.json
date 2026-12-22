@@ -1,0 +1,32 @@
+{
+  "kind": "abandoned_member",
+  "commit": "b1d3f5a7c9e1233b5d7f9b1d3f5a7c9e1b2d4f6a",
+  "parents": [
+    "9fb1d3e5a7c9112b3d5f7a9c1e3b5d7f9a0c2e4b"
+  ],
+  "time": "2026-12-21T11:41:00Z",
+  "branch": "optimize/opt-4",
+  "optimization_id": "opt-4",
+  "try_id": "try-6",
+  "ordinal": 2,
+  "request": {
+    "branch": "optimize/opt-4",
+    "instruction": "Drop the second stage and upscale the first-stage image.",
+    "sample_count": 2
+  },
+  "hypothesis": "Skipping the second stage removes most of the run time.",
+  "criteria": [
+    "Duration falls by a quarter or more"
+  ],
+  "failed_stage": "execution",
+  "reason": "No attempt produced a runnable candidate within the repair allowance.",
+  "diagnostic": "Node 14 expected a 1024x1024 latent and received 512x512.",
+  "counts": {
+    "samples_requested": 2,
+    "samples_actual": 0,
+    "attempts": 3,
+    "completed": 0,
+    "abandoned": 1
+  },
+  "lesson": "A first-stage image cannot feed a node that expects the second-stage latent."
+}
