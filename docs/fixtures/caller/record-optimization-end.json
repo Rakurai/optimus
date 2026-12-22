@@ -1,0 +1,39 @@
+{
+  "kind": "optimization_end",
+  "commit": "f5a7c9e1b3d5677f9b1d3f5a7c9e1b3d5e6a8c0e",
+  "parents": [
+    "d3f5a7c9e1b3455d7f9b1d3f5a7c9e1b3c4e6a8c"
+  ],
+  "time": "2026-12-21T12:05:30Z",
+  "branch": "optimize/opt-4",
+  "optimization_id": "opt-4",
+  "stop_reason": "target_met",
+  "counts": {
+    "completed": 2,
+    "abandoned": 1,
+    "budget": 6
+  },
+  "target_status": "met",
+  "condition_results": [
+    {
+      "condition_id": "c-duration",
+      "status": "met",
+      "evidence": []
+    },
+    {
+      "condition_id": "c-lighthouse",
+      "status": "met",
+      "evidence": [
+        {
+          "path": "outputs/sample-1/output-1.png",
+          "media_type": "image/png",
+          "digest": "sha256:8ac5f1ab9e59d8013e08853ad7b09233dbde8cdf49b520f55b619ebf4c9b343a"
+        }
+      ]
+    }
+  ],
+  "assessed": {
+    "try_id": "try-7",
+    "commit": "d3f5a7c9e1b3455d7f9b1d3f5a7c9e1b3c4e6a8c"
+  }
+}

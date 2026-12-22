@@ -1,0 +1,63 @@
+{
+  "target": "main",
+  "goal": "Cut the execution time and keep a lighthouse visible in every image.",
+  "scope": "The workflow graph and its sampler settings. Not the reference image.",
+  "budget": 6,
+  "target_conditions": [
+    {
+      "condition_id": "c-duration",
+      "type": "mechanical",
+      "summary_id": "s-duration-median",
+      "comparator": "ge",
+      "threshold": 0.25,
+      "relative": {
+        "against": "starting_artifact",
+        "form": "fractional_reduction"
+      }
+    },
+    {
+      "condition_id": "c-lighthouse",
+      "type": "interpretive",
+      "text": "A lighthouse is clearly visible in every image",
+      "reference": {
+        "commit": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d"
+      }
+    }
+  ],
+  "direction": {
+    "sense": "minimize",
+    "summary_id": "s-duration-median"
+  },
+  "initial_instruction": "Start by lowering the cost of the second stage.",
+  "context": "Duration matters more than fine texture.",
+  "inputs": {
+    "reference_image": [
+      "refs/lighthouse.png"
+    ]
+  },
+  "rubric_additions": [
+    {
+      "op": "add",
+      "target": "question",
+      "id": "q-dominant-style",
+      "definition": {
+        "question_id": "q-dominant-style",
+        "text": "What is the dominant visual style?",
+        "answer_type": "text",
+        "source": "vlm",
+        "subject_scope": "output",
+        "allowed_values": [
+          "photographic",
+          "illustrated",
+          "diagrammatic"
+        ],
+        "kind_id": "dominant_style"
+      }
+    }
+  ],
+  "sample_count": 2,
+  "execution_controls": {
+    "steps": 30
+  },
+  "reference_commit": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d"
+}

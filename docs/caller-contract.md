@@ -594,3 +594,31 @@ A reference whose path is absolute or escapes the evidence location is refused w
 | A target that moved | Refused with `TARGET_MOVED` and `details.expected` and `details.actual` | G3 |
 | An optimization that is unfinished, applied, or a selection that is not a member | `OPTIMIZATION_UNFINISHED`, `ALREADY_APPLIED` or `NOT_A_MEMBER` | S2 |
 | An apply that fails after the end commit | `PERSISTENCE_FAILED` with `last_durable` naming the end commit. The same request may be sent again. | F3, F2 |
+
+## 8 · Fixtures
+
+Each file below is a plain JSON document in `docs/fixtures/caller/`, except `events.jsonl`, which holds one JSON object per line. It shows one shape from this contract and carries only keys spelled above. The files agree on identities and reuse the spellings of the [plugin fixtures](plugin-contract.md#fixtures): run `run-0012` is the change `try-3` with execution `exec-7`, whose outputs, observations and evidence references are those of `docs/fixtures/plugin/`. Optimization `opt-4` and its records share one chain of commits.
+
+| File | Shape shown | CS |
+|---|---|---|
+| `request-change.json` | A `change` request with `instruction`, `context`, `inputs`, a `rubric_edits` entry, `sample_count` and `execution_controls` | CS1 |
+| `request-optimize.json` | An `optimize` request with a relative mechanical condition, an interpretive condition, `direction` and `rubric_additions` | CS1, CS2 |
+| `validate-result.json` | A validate-only result with the effective controls | CS1, CS2 |
+| `rubric.json` | The rubric document: questions made from row kinds, a question with no kind, and two summary declarations | CS2 |
+| `result-change.json` | A `change` success document | CS3 |
+| `error-change-abandoned.json` | The `CHANGE_ABANDONED` error with its `lesson` | CS3 |
+| `error-target-moved.json` | The `TARGET_MOVED` error with `details` | CS3 |
+| `record-project-setup.json` | A `project_setup` record | CS4 |
+| `record-change.json` | A `change` record | CS4 |
+| `record-optimization-start.json` | An `optimization_start` record with a relative condition's `reference_execution` | CS4 |
+| `record-optimization-try.json` | An `optimization_try` record with `condition_results` | CS4 |
+| `record-abandoned-member.json` | An `abandoned_member` record | CS4 |
+| `record-optimization-end.json` | An `optimization_end` record | CS4 |
+| `record-selection.json` | A `selection` record | CS4 |
+| `record-adoption.json` | An `adoption` record | CS4 |
+| `history-cards.json` | A `clo history` card list: setup, change and adoption | CS4 |
+| `events.jsonl` | The event sequence of a change, with `sequence`, an in-flight `diff` on a build and a repair event, and a terminal line | CS5 |
+| `status-active.json` | A `clo status` result for an active run | CS5 |
+| `status-dead-run.json` | A `clo status` result for a dead run: inactive, with an unfinished optimization | CS5 |
+| `request-evidence.json` | An evidence request naming a provisional reference by `run_id` | CS6 |
+| `result-evidence.json` | The evidence resolution result | CS6 |

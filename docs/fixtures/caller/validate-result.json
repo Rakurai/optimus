@@ -1,0 +1,21 @@
+{
+  "operation": "optimize",
+  "disposition": "succeeded",
+  "valid": true,
+  "errors": [],
+  "effective": {
+    "sample_count": 2,
+    "check_retries": 2,
+    "repairs": 2,
+    "model_turns": 40,
+    "deadlines": {
+      "agent_seconds": 900,
+      "execution_seconds": 600,
+      "observation_seconds": 300
+    },
+    "execution_controls": {
+      "steps": 30
+    },
+    "budget": 6
+  }
+}

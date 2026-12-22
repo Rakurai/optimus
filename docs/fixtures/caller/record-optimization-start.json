@@ -1,0 +1,111 @@
+{
+  "kind": "optimization_start",
+  "commit": "7d9fb1c3e5a7092b4d6f8a0c2e4a6c8e0b1d3f5a",
+  "parents": [
+    "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d"
+  ],
+  "time": "2026-12-21T11:00:00Z",
+  "branch": "optimize/opt-4",
+  "optimization_id": "opt-4",
+  "target": "main",
+  "starting_revision": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+  "goal": "Cut the execution time and keep a lighthouse visible in every image.",
+  "target_conditions": [
+    {
+      "condition_id": "c-duration",
+      "type": "mechanical",
+      "summary_id": "s-duration-median",
+      "comparator": "ge",
+      "threshold": 0.25,
+      "relative": {
+        "against": "starting_artifact",
+        "form": "fractional_reduction"
+      }
+    },
+    {
+      "condition_id": "c-lighthouse",
+      "type": "interpretive",
+      "text": "A lighthouse is clearly visible in every image",
+      "reference": {
+        "commit": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d"
+      }
+    }
+  ],
+  "direction": {
+    "sense": "minimize",
+    "summary_id": "s-duration-median"
+  },
+  "scope": "The workflow graph and its sampler settings. Not the reference image.",
+  "budget": 6,
+  "effective_controls": {
+    "sample_count": 2,
+    "check_retries": 2,
+    "repairs": 2,
+    "model_turns": 40,
+    "deadlines": {
+      "agent_seconds": 900,
+      "execution_seconds": 600,
+      "observation_seconds": 300
+    },
+    "execution_controls": {
+      "steps": 30
+    },
+    "budget": 6
+  },
+  "initial_instruction": "Start by lowering the cost of the second stage.",
+  "context": "Duration matters more than fine texture.",
+  "inputs": [
+    {
+      "name": "reference_image",
+      "path": "inputs/reference.png",
+      "digest": "sha256:43a63f85d3dcd3191b2e86fb7194e6ea0db3181d2cbc13b4dcc05f8ce860facd"
+    }
+  ],
+  "reference_commit": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+  "rubric_additions": [
+    {
+      "op": "add",
+      "target": "question",
+      "id": "q-dominant-style",
+      "definition": {
+        "question_id": "q-dominant-style",
+        "text": "What is the dominant visual style?",
+        "answer_type": "text",
+        "source": "vlm",
+        "subject_scope": "output",
+        "allowed_values": [
+          "photographic",
+          "illustrated",
+          "diagrammatic"
+        ],
+        "kind_id": "dominant_style"
+      }
+    }
+  ],
+  "reference_execution": {
+    "observations": [
+      {
+        "subject": {
+          "execution_id": "exec-8"
+        },
+        "question_id": "q-duration",
+        "source": "run",
+        "availability": "available",
+        "value": 15.0,
+        "provenance": {
+          "plugin": "example-image-plugin",
+          "revision": "3f9a1c2",
+          "measurement": "run_duration",
+          "settings": {
+            "steps": 30
+          },
+          "evidence": []
+        }
+      }
+    ],
+    "settings": {
+      "steps": 30
+    },
+    "evidence": []
+  }
+}

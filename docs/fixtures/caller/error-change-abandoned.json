@@ -1,0 +1,24 @@
+{
+  "operation": "change",
+  "run_id": "run-0013",
+  "disposition": "abandoned",
+  "branch": "main",
+  "pinned_revision": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+  "try_id": "try-4",
+  "counts": {
+    "samples_requested": 2,
+    "samples_actual": 0,
+    "attempts": 3,
+    "completed": 0,
+    "abandoned": 1
+  },
+  "code": "CHANGE_ABANDONED",
+  "category": "abandonment",
+  "stage": "execution",
+  "message": "The change could not produce a candidate that runs within the repair allowance.",
+  "guidance": "No commit was made. Send the change again with a narrower instruction, using the lesson.",
+  "last_durable": {
+    "commit": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d"
+  },
+  "lesson": "Every attempt stopped at node 14 with a latent size mismatch. The instruction asked for a size the first stage cannot produce."
+}

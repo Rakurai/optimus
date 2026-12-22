@@ -1,0 +1,20 @@
+{
+  "operation": "apply",
+  "run_id": "run-0016",
+  "disposition": "refused",
+  "target": "main",
+  "optimization_id": "opt-4",
+  "code": "TARGET_MOVED",
+  "category": "refusal",
+  "stage": "project_state",
+  "message": "The target branch main moved after the optimization pinned it.",
+  "guidance": "Integrate the new tip of main into the optimization, then apply again.",
+  "last_durable": {
+    "commit": "f5a7c9e1b3d5677f9b1d3f5a7c9e1b3d5e6a8c0e",
+    "optimization_id": "opt-4"
+  },
+  "details": {
+    "expected": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+    "actual": "4d6f8a0c2e4a6c8e0b1d3f5a7c9e1b3d5f7a9c1e"
+  }
+}
