@@ -141,18 +141,41 @@ class Counts(_Document):
     abandoned: int
 
 
-class LastDurable(_Document):
-    commit: str
-    optimization_id: str | None = None
-    try_id: str | None = None
-
-
 class Summary(_Document):
     summary_id: str
     value: AnswerValue | None = None
     total: int
     available: int
     missing: int
+
+
+class BatchCounts(_Document):
+    samples_requested: int
+    samples_actual: int
+
+
+EvidenceStatus = Literal["ok", "missing", "unreadable", "unsupported", "mismatched"]
+
+
+class BatchEntry(_Document):
+    """One batch as a listing reports it. The ``combined`` view has no type here yet."""
+
+    batch_id: str
+    execution_id: str
+    at: str
+    time: str
+    counts: BatchCounts
+    sampling_limitation: Literal["single_realization"] | None = None
+    outputs: list[OutputRecord]
+    observations: list[Observation]
+    summaries: list[Summary]
+    evidence_status: EvidenceStatus
+
+
+class LastDurable(_Document):
+    commit: str
+    optimization_id: str | None = None
+    try_id: str | None = None
 
 
 class ErrorDocument(_Document):

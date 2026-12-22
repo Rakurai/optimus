@@ -1,0 +1,96 @@
+"""Batches: the record each successful run keeps under ``clo/output/<run_id>/batch.json``.
+
+A batch is written once by renaming a finished temporary file, so a reader never sees a partial
+record and an existing record is never replaced. Batches at a revision are found by reading every
+record and keeping those pinned there. ``evidence_status`` is read from the evidence on every call
+because the files can change after the write.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from clo.models.batch import StoredBatch
+from clo.models.caller import BatchEntry, EvidenceStatus
+from clo.models.plugin import OutputRecord
+
+BATCH_FILE = "batch.json"
+SUPPORTED_ALGORITHM = "sha256"
+
+
+def batch_time() -> str:
+    """Now as RFC 3339 in UTC with microsecond fractional seconds."""
+    return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def write_batch(project: Path, batch: StoredBatch) -> None:
+    """Record ``batch`` in its run directory, failing if a record is already there."""
+    directory = project / "clo" / "output" / batch.run_id
+    target = directory / BATCH_FILE
+    temporary = directory / f".{BATCH_FILE}.{os.getpid()}.tmp"
+    temporary.write_text(batch.model_dump_json(exclude_none=True, indent=2) + "\n")
+    try:
+        os.link(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def batches_at(project: Path, revision: str) -> list[StoredBatch]:
+    """The batches pinned at ``revision``, oldest first; a record that does not parse is skipped."""
+    found: list[StoredBatch] = []
+    for path in (project / "clo" / "output").glob(f"*/{BATCH_FILE}"):
+        try:
+            batch = StoredBatch.model_validate_json(path.read_bytes())
+        except (OSError, ValidationError):
+            continue
+        if batch.at == revision:
+            found.append(batch)
+    return sorted(found, key=lambda batch: (batch.time, batch.batch_id))
+
+
+def evidence_status(project: Path, batch: StoredBatch) -> EvidenceStatus:
+    """``ok``, or the first non-``ok`` outcome among the batch's outputs in listed order."""
+    attempt = project / "clo" / "output" / batch.run_id / "evidence" / batch.attempt_id
+    for output in batch.outputs:
+        outcome = _outcome(attempt, output)
+        if outcome != "ok":
+            return outcome
+    return "ok"
+
+
+def entry_of(project: Path, batch: StoredBatch) -> BatchEntry:
+    """The listing entry of a stored batch, with its evidence status read now."""
+    return BatchEntry(
+        batch_id=batch.batch_id,
+        execution_id=batch.execution_id,
+        at=batch.at,
+        time=batch.time,
+        counts=batch.counts,
+        sampling_limitation=batch.sampling_limitation,
+        outputs=batch.outputs,
+        observations=batch.observations,
+        summaries=batch.summaries,
+        evidence_status=evidence_status(project, batch),
+    )
+
+
+def _outcome(attempt: Path, output: OutputRecord) -> EvidenceStatus:
+    root = attempt.resolve()
+    path = (root / output.evidence.path).resolve()
+    if Path(output.evidence.path).is_absolute() or not path.is_relative_to(root):
+        return "unreadable"
+    if not path.exists():
+        return "missing"
+    algorithm, _, expected = output.evidence.digest.partition(":")
+    if algorithm != SUPPORTED_ALGORITHM:
+        return "unsupported"
+    try:
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "unreadable"
+    return "ok" if actual == expected else "mismatched"

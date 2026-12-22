@@ -20,6 +20,7 @@ from pathlib import Path
 from pydantic import JsonValue
 
 from clo.core.active_operation import hold_project
+from clo.core.batches import batch_time, write_batch
 from clo.core.git_ops import (
     GitError,
     changed_paths,
@@ -42,7 +43,8 @@ from clo.core.plugin_loader import load_plugin
 from clo.core.project_lock import RunInProgressError
 from clo.core.rubric import load_rubric
 from clo.core.summaries import summarize
-from clo.models.caller import Counts, RunResult
+from clo.models.batch import StoredBatch
+from clo.models.caller import BatchCounts, Counts, RunResult
 from clo.models.manifest import Manifest
 from clo.models.plugin import (
     AnalysisRequest,
@@ -254,14 +256,34 @@ def _run_held(
     )
     observations.extend(vlm_observations)
 
+    summaries = summarize(rubric.summaries, observations)
+    batch_id = _new_id("batch")
+    requested = int(count) if isinstance(count, int) else 1
+    write_batch(
+        project,
+        StoredBatch(
+            batch_id=batch_id,
+            run_id=run_id,
+            attempt_id=attempt_id,
+            execution_id=execution_id,
+            at=head,
+            time=batch_time(),
+            counts=BatchCounts(samples_requested=requested, samples_actual=len(result.samples)),
+            sampling_limitation=result.sampling_limitation,
+            samples=list(result.samples),
+            outputs=list(result.outputs),
+            observations=observations,
+            summaries=summaries,
+        ),
+    )
     return RunResult(
         run_id=run_id,
         pinned_revision=head,
         at=head,
         execution_id=execution_id,
-        batch_id=_new_id("batch"),
+        batch_id=batch_id,
         counts=Counts(
-            samples_requested=int(count) if isinstance(count, int) else 1,
+            samples_requested=requested,
             samples_actual=len(result.samples),
             attempts=1,
             completed=len({output.sample_id for output in result.outputs}),
@@ -270,7 +292,7 @@ def _run_held(
         sampling_limitation=result.sampling_limitation,
         outputs=list(result.outputs),
         observations=observations,
-        summaries=summarize(rubric.summaries, observations),
+        summaries=summaries,
         warnings=warnings,
     )
 
