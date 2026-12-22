@@ -8,7 +8,7 @@ It owns what an external platform adapter must do and what `clo` does with the r
 
 `registry.load_adapter(manifest, policy)` is the only way to obtain an adapter. `manifest.platform` selects it: a `pkg.mod:Class` string is an explicit import, a bare name is an entry point in the `clo.platforms` group, and unset is the built-in `CLISubprocessAdapter`. The class is constructed with no arguments. Its optional `platform_config_schema` and `platform_policy_schema` validate `manifest.platform_config` and `policy.platform_policy` at load time, before any model call or execution. Platform settings live only in those two sections.
 
-`clo scaffold-check`, `clo evaluate` and `clo optimize` all load the adapter this way and validate the manifest's declarations first (see [Environment](#environment)).
+`clo scaffold-check` and `clo optimize` both load the adapter this way and validate the manifest's declarations first (see [Environment](#environment)).
 
 ## Hooks
 
@@ -26,7 +26,6 @@ A complete synthetic adapter, loaded as `"platform": "render_platform:RenderAdap
 
 ```python
 import hashlib
-import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -53,12 +52,8 @@ class RenderAdapter(BasePlatformAdapter):
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         leaf = claim_output_leaf(config)
-        if leaf is None:  # standalone: choose a fresh directory under the project root
-            renders = plugin_dir / "renders"
-            renders.mkdir(exist_ok=True)
-            leaf = Path(tempfile.mkdtemp(prefix="render-", dir=renders))
-        run_id = config.run_id or config.env.get("RENDER_RUN_ID", "standalone")
-        basis = f"{run_id}/{config.experiment_id}"  # the same for every attempt of an experiment
+        assert leaf is not None  # an optimization execution always has an output leaf
+        basis = f"{config.run_id}/{config.experiment_id}"  # the same for every attempt of an experiment
         seed = int.from_bytes(hashlib.sha256(basis.encode()).digest()[:4], "big")
         render = leaf / "render.txt"
         render.write_text(f"synthetic render, seed {seed}\n")
@@ -78,7 +73,7 @@ class RenderAdapter(BasePlatformAdapter):
         return EvaluationResult(aggregate_metrics={"quality": 0.0}, evidence_ref=evidence)
 ```
 
-Its manifest declares `"secrets": {"optional": ["RENDER_URL"], "scaffold": ["RENDER_URL"], "standalone_run_id": "RENDER_RUN_ID", "evaluator": {"optional": ["ANALYST_KEY"]}}`. The example makes no claim about file names: the platform picks its own, and `clo` only records the `evidence_ref` it is given.
+Its manifest declares `"secrets": {"optional": ["RENDER_URL"], "scaffold": ["RENDER_URL"], "evaluator": {"optional": ["ANALYST_KEY"]}}`. The example makes no claim about file names: the platform picks its own, and `clo` only records the `evidence_ref` it is given.
 
 ## Environment
 
@@ -86,11 +81,11 @@ Its manifest declares `"secrets": {"optional": ["RENDER_URL"], "scaffold": ["REN
 
 | Recipient | Declared in | Receives |
 | --- | --- | --- |
-| Runner | `required`, `optional` | Those values. A standalone runner also receives the variable named by `standalone_run_id`, which carries an operator-chosen run ID. An optimization run never sets it. |
+| Runner | `required`, `optional` | Those values. |
 | Evaluator | `evaluator.required`, `evaluator.optional` | Those values only, such as an analyst key. |
 | Scaffold probe | `scaffold` | Those values only. A name here may repeat a runner name, such as an endpoint. |
 
-Declarations are validated as structure before any value is read or any expensive work starts. `check_declarations` rejects an invalid name, a name repeated for one recipient (including the same name both required and optional), a name declared for different recipients other than the runner and scaffold pair, and any optimizer credential: the SDK's own variables and the policy's `optimizer.api_key_env`. Standalone evaluation has no validated policy but still reads `optimizer.api_key_env` from the policy file, so a plugin cannot declare that name either. A conflict is refused before anything launches.
+Declarations are validated as structure before any value is read or any expensive work starts. `check_declarations` rejects an invalid name, a name repeated for one recipient (including the same name both required and optional), a name declared for different recipients other than the runner and scaffold pair, and any optimizer credential: the SDK's own variables and the policy's `optimizer.api_key_env`. A conflict is refused before anything launches.
 
 Values are read only after validation. An unset or empty required name refuses the command; `"0"` is a value, and an unset optional name stays absent. Each recipient gets its own copy: the runner's `config.env` never holds an evaluator value, and the evaluator's never holds a runner value.
 
@@ -100,17 +95,17 @@ A child process of `CLISubprocessAdapter` receives that recipient's declared val
 
 `ExecutionConfig` is the context of one actual execution.
 
-| Field | Optimization | Standalone `clo evaluate` |
-| --- | --- | --- |
-| `run_id`, `experiment_id`, `attempt_id` | Set. `run_id` is a timestamp id of the invocation, and attempts are numbered from `attempt-001` within each experiment. The adapter is never called with `experiment_id="baseline"`. | `None` |
-| `project_dir` | The original project root | The project root |
-| `policy_path` | A copy of the run's policy: the branch tip's `clo/policy.yaml`, or the one supplied with `--file` | The plugin's `clo/policy.yaml` |
-| `experiment_dir` | `<project>/clo/output/<run>/<experiment>/`, unique to the invocation | `None` |
-| `output_dir` | The fresh leaf `<experiment_dir>/<attempt_id>` | `None`; the runner chooses where its media goes |
-| `trace_dir` | Worktree-scoped and removed with the checkout | `clo/traces/` of the plugin |
-| `env` | The recipient's declared values | The recipient's declared values, with the declared run ID for the runner |
+| Field | Value |
+| --- | --- |
+| `run_id`, `experiment_id`, `attempt_id` | Set. `run_id` is a timestamp id of the invocation, and attempts are numbered from `attempt-001` within each experiment. The adapter is never called with `experiment_id="baseline"`. |
+| `project_dir` | The original project root |
+| `policy_path` | A copy of the run's policy: the branch tip's `clo/policy.yaml`, or the one supplied with `--file` |
+| `experiment_dir` | `<project>/clo/output/<run>/<experiment>/`, unique to the invocation |
+| `output_dir` | The fresh leaf `<experiment_dir>/<attempt_id>` |
+| `trace_dir` | Worktree-scoped and removed with the checkout |
+| `env` | The recipient's declared values |
 
-`run_id` and `experiment_id` stay the same across every repair of an experiment. Each actual execution gets its own `attempt_id`, so a repair never overwrites an earlier attempt. A candidate that fails Check consumes no execution and no attempt. A platform that needs a reproducible seed derives it from `run_id` and `experiment_id`, never from `attempt_id` or the leaf, so a repaired candidate differs from its failed predecessor only by the change. Optimus supplies no seed itself. Only optimization uses a linked checkout: there `plugin_dir` is the checkout being measured and `project_dir` the original project. Standalone, `plugin_dir` and `project_dir` are both the project root. Standalone has no run, experiment or attempt, so an adapter that wants a stable seed there takes the operator's declared run ID from `config.env`; the example above does. Each standalone execution still chooses a fresh location, because a fixed file name would overwrite the evidence of the previous run.
+`run_id` and `experiment_id` stay the same across every repair of an experiment. Each actual execution gets its own `attempt_id`, so a repair never overwrites an earlier attempt. A candidate that fails Check consumes no execution and no attempt. A platform that needs a reproducible seed derives it from `run_id` and `experiment_id`, never from `attempt_id` or the leaf, so a repaired candidate differs from its failed predecessor only by the change. Optimus supplies no seed itself. `plugin_dir` is the linked checkout being measured and `project_dir` the original project.
 
 ## Output and evidence
 
@@ -122,11 +117,11 @@ Evidence is local: `clo/output/` is excluded from every record, so no media ente
 
 ## Measurement and failure behavior
 
-- **Comparable output.** `has_comparable_output` is the platform's judgment, and it must be true only when `evaluate` can score the run. `False` is handled by context: standalone `clo evaluate` fails with `RUN_FAILED`, and in optimization the candidate is repairable. A candidate failure is released through `describe_runner_output`, retried within `repair_attempts_cap`, then abandoned once as `repair_burnout`. The author of `describe_runner_output` owns what it releases: the text goes to the conversation and may reach a record, so omit credentials and raw process output the plugin should not see.
+- **Comparable output.** `has_comparable_output` is the platform's judgment, and it must be true only when `evaluate` can score the run. `False` makes the candidate repairable. A candidate failure is released through `describe_runner_output`, retried within `repair_attempts_cap`, then abandoned once as `repair_burnout`. The author of `describe_runner_output` owns what it releases: the text goes to the conversation and may reach a record, so omit credentials and raw process output the plugin should not see.
 - **Usable primary.** Optimization needs a finite number for the configured primary metric to score a try. Zero is valid. `EvaluationResult` moves a reported non-number (a bool or string) or a nonfinite value out of `aggregate_metrics` into `unusable_metrics`, keeping the other metrics and constraints. A try with a missing, malformed or nonfinite primary is committed as `unscored`: its edit, `CLO-Output-Dir` and any evidence are kept, and it is never eligible, so it never wins "best". It counts as an iteration and as a stall. A result with no usable primary is a commit, not an abandon.
-- **Unjudged media.** Only `judgment="unjudged"`, with its media named in `evidence_ref` and no metrics, says an output is media with no score. Standalone evaluation succeeds on it with exit zero. An empty `aggregate_metrics` without that judgment says nothing and fails standalone with `NO_MEASUREMENT`. In optimization an unjudged result commits as `unscored`.
+- **Unjudged media.** Only `judgment="unjudged"`, with its media named in `evidence_ref` and no metrics, says an output is media with no score. It has no metrics, so it carries no usable primary and is not a usable measurement in a try: the try commits as `unscored`. An empty `aggregate_metrics` without that judgment says nothing and is handled the same way.
 - **Evaluator feedback.** `EvaluationResult.feedback` is optional text that tells the conversation why the result scored as it did. It goes to the conversation only, bounded to 4000 characters, and is never committed. Keep credentials and raw process output out of it. `details` stays unforwarded.
-- **Broken platform.** Raise `PlatformFailure` (`EvaluatorFailure` for the evaluator) with a fixed message that holds no process output or credential. `clo` reduces any other exception from `run`, `has_comparable_output`, `describe_runner_output` and `evaluate` to its type name, because its text may carry process output or a credential. `check`, `scaffold_check` and `prompt_fragment` are not wrapped this way, and `clo` cannot stop adapter code from relaying a raw stream itself, so keep streams out of any message you raise. Standalone it exits 1 with a typed error. A runner failure in optimization halts the run (exit 2) with no commit. An evaluator failure after the runner produced output commits the try as `unscored`, because the output exists: an experiment then halts with infrastructure as the cause, and a change exits 0 and reports the scoring error in its JSON. A nonzero evaluator exit, a timeout and a reply that is no `EvaluationResult` are this failure, not an empty result. The built-in adapter does this for its evaluator.
+- **Broken platform.** Raise `PlatformFailure` (`EvaluatorFailure` for the evaluator) with a fixed message that holds no process output or credential. `clo` reduces any other exception from `run`, `has_comparable_output`, `describe_runner_output` and `evaluate` to its type name, because its text may carry process output or a credential. `check`, `scaffold_check` and `prompt_fragment` are not wrapped this way, and `clo` cannot stop adapter code from relaying a raw stream itself, so keep streams out of any message you raise. A runner failure in optimization halts the run (exit 2) with no commit. An evaluator failure after the runner produced output commits the try as `unscored`, because the output exists: an experiment then halts with infrastructure as the cause, and a change exits 0 and reports the scoring error in its JSON. A nonzero evaluator exit, a timeout and a reply that is no `EvaluationResult` are this failure, not an empty result. The built-in adapter does this for its evaluator.
 
 ## Released feedback
 

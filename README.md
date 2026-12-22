@@ -22,7 +22,7 @@ Output that exists is always committed, so a failed score or lesson never discar
 - [uv](https://docs.astral.sh/uv/)
 - Git
 - A `python` executable on the `PATH` of the shell that runs `clo`. The built-in adapter starts `clo/runner.py` and `clo/evaluator.py` with the first `python` it finds there, which can be a different interpreter from the one `clo` runs on
-- A model endpoint for `clo optimize` only: an Anthropic-compatible API reachable with the credential in the environment variable named by `optimizer.api_key_env` (default `ANTHROPIC_API_KEY`). `clo evaluate` needs no optimizer credential, but a plugin can need its own credentials, which its manifest declares.
+- A model endpoint for `clo optimize` only: an Anthropic-compatible API reachable with the credential in the environment variable named by `optimizer.api_key_env` (default `ANTHROPIC_API_KEY`). A plugin can need its own credentials, which its manifest declares.
 
 ## Installation
 
@@ -96,16 +96,15 @@ stop_conditions:
 
 **Adapt the generated plugin before you optimize.** A generated plugin only echoes its sample input. Its prompt and config are not read, so editing the surface changes nothing and the model has nothing useful to try. Replace `plugin/run.py` with your plugin, the sample input in `clo/runner.py` with representative input, and the placeholder score in `clo/evaluator.py` (1.0 when the plugin prints back the sample, 0.0 otherwise) with a score for what your plugin should produce. Then commit the changes.
 
-### 3. Check the layout and measure once
+### 3. Check the layout and run the plugin
 
 ```bash
 clo scaffold-check    # check the layout, the policy and the secrets declarations
-clo evaluate          # run the plugin and score it once
 clo run               # run the project's DomainPlugin on the committed HEAD and observe the outputs
 clo status            # report the operation that holds the project, if any
 ```
 
-`clo scaffold-check` exits 1 and lists the problems it found when the layout is invalid. It loads the manifest's adapter and calls the adapter's own scaffold check, which a platform adapter can use to probe its platform, so it may need that platform's endpoint access. The built-in adapter probes nothing. `clo evaluate` needs no optimizer credential or experiment commit, but it runs your plugin, which can need its own values and can produce media that `clo evaluate` reports with the score and leaves in place. The sample plugin and the invoice example run offline. A runner or evaluator that fails makes `clo evaluate` exit nonzero with the reason, and it never turns a failure into a score.
+`clo scaffold-check` exits 1 and lists the problems it found when the layout is invalid. It loads the manifest's adapter and calls the adapter's own scaffold check, which a platform adapter can use to probe its platform, so it may need that platform's endpoint access. The built-in adapter probes nothing. The built-in runner and evaluator layout that `clo scaffold` generates implements no `DomainPlugin`, so `clo run` cannot execute it. `clo optimize` is what runs and scores a project in that layout.
 
 `clo run` needs a manifest `plugin` of the form `package.module:ClassName` that implements `DomainPlugin`. It executes the committed `HEAD` of a clean checkout once, writes its evidence under `clo/output/<run_id>/evidence/`, and creates no branch or commit. `clo run --request FILE` takes a JSON request. `clo status` reports whether a `clo run` is holding the project.
 

@@ -222,7 +222,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
     progress = ProgressEmitter(json_mode=config.json_output)
 
     try:
-        environments = resolve_environments(manifest, standalone=False)
+        environments = resolve_environments(manifest)
     except SecretsError as e:
         return RunResult(
             run_id=run_id,
