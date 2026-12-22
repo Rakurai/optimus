@@ -1,6 +1,6 @@
 # Meta-Layer Design
 
-**Status:** working design notes to guide further planning. Not a specification. Captures the discussion, the research it is grounded in, and the open questions.
+**Status:** working design notes for the layers above Optimus, to guide further planning. Not a specification and not canonical. Optimus neither implements these layers nor reserves interfaces for them, and [the PRD](../PRD.md) owns what Optimus does. Captures the discussion, the research it is grounded in, and the open questions.
 
 ---
 
@@ -10,18 +10,18 @@ Three tiers over the executor, plus a cross-cutting provenance model.
 
 | Module | Responsibility | Interface (consumes → produces) | Tier | Status |
 |---|---|---|---|---|
-| **Executor (Optimus)** | Pursue one direction to a self-judged terminal | branch and instruction or policy → committed tries + typed `RunResult` | 0 | built |
-| **Adapter** | Domain: intervention vocab, observables, run/eval, seed+variance discipline, domain confidence priors | `PlatformAdapter` protocol (extensible via optional hooks + base defaults) | 0↔1 | built |
+| **Executor (Optimus)** | Pursue one delegated goal through a bounded sequence of tries, or make one directed change | target branch, goal, scope, budget → recorded tries and candidate revisions in Git (PRD O2, O3) | 0 | partly built |
+| **Domain plugin** | Domain: intervention vocab, observables, run/eval, seed+variance discipline, domain confidence priors | the [plugin contract](../plugin-contract.md) | 0↔1 | specified; implementation partial |
 | **World model (KG)** | Beliefs: immutable evidence + mutable derived knowledge, each with provenance + confidence | query(research context, theory confidence, gaps) ↔ update(evidence, recompute derived) | 1 | sketch (ontology deferred, case-driven) |
-| **KG updater** | In-loop trusted ingest + derivative recompute | `IterationCommitted` → KG mutation (idempotent on commit_ref) | 1→0 | proposed; not built |
+| **KG updater** | In-loop trusted ingest + derivative recompute | recorded tries and progress events (PRD G1, C3) → KG mutation (idempotent on commit id) | 1→0 | proposed; not built |
 | **Confidence fn** | evidence → theory confidence ∈ [0,1] | `theory_confidence(theory, evidence) → float` | 1 | interface agreed; v1 heuristic, learned later |
 | **Seeding / prior admission** | Admit docs / user priors / migrated KG with provenance + initial confidence + transfer discount | `admit(source, claims, provenance) → belief nodes` | 1 (front door) | sketch |
-| **Dispatch / objective spec** | metric(s) + mode weight + confidence threshold + research direction + intent + seed-trust + parent_ref | meta → executor/planner | 2→0/1 | proposed; not built |
-| **Decision-value planner** | Score next experiment: `w·EIG + (1−w)·Δobjective − cost` | KG + objective → next plan | 2 (today: the experimenter conversation, implicit) | implicit today; explicit deferred |
+| **Dispatch / objective spec** | metric(s) + mode weight + confidence threshold + research direction + intent + seed-trust | meta → executor/planner. It reaches Optimus only as goal, target condition, scope, budget and caller context (PRD O3, O6, R3). | 2→0/1 | proposed; not built |
+| **Decision-value planner** | Score next experiment: `w·EIG + (1−w)·Δobjective − cost` | KG + objective → next plan | 2 (today: the proposer, implicit) | implicit today; explicit deferred |
 | **Verification step** | Convert a sharp belief into a committed decision via a falsification-capable test | `verify(claim) → verdict + commit/reject` | 2 (executed via verify intent) | likely collapses (§4) |
 | **Portfolio allocator** | Allocate risk/effort across branches & intents; fork/switch/stop; set thresholds + seed-trust; prune | dispatches runs; reads cross-branch KG | 2 (top) | deferrable |
 
-**The four tier-boundary contracts proposed to carry the system (none is built):** the dispatch spec (Tier 2→0/1), the `IterationCommitted` event (0→1, the KG updater's contract surface — *not* the commit format), the KG query (1→2 planner), and `theory_confidence` (the swappable heuristic→learned seam inside Tier 1).
+**The four tier-boundary contracts proposed to carry the system (none is built):** the dispatch spec (Tier 2→0/1), the recorded try and optimization records plus progress events (0→1, the KG updater's contract surface, specified by PRD G1 and C3), the KG query (1→2 planner), and `theory_confidence` (the swappable heuristic→learned seam inside Tier 1).
 
 ---
 
@@ -36,7 +36,7 @@ value = w · E[information gain]  +  (1 − w) · E[Δ objective]  −  cost
 - **`w` (mode weight)** is set by the dispatched objective: *artifact-primary* (pragmatic leads, understanding instrumental) vs. *knowledge-primary* (epistemic leads). Open question whether knowledge-primary is a real terminal objective or only a degenerate weighting (§5).
 - **Intents map onto the valuation** by where uncertainty lives: discover maximizes information about *structure*; tune maximizes objective within fixed structure; verify spends information budget to resolve one high-leverage structural claim.
 - **The science→engineering transition is emergent**: as structural uncertainty collapses, `E[information gain]` for structural probes drops and the objective term dominates.
-- Today this valuation is **implicit in the experimenter conversation**. The explicit form is a meta-layer concern; the conversation is an adequate stand-in until branches accumulate enough that principled allocation pays off.
+- Today this valuation is **implicit in the proposer**. The explicit form is a meta-layer concern; the proposer is an adequate stand-in until branches accumulate enough that principled allocation pays off.
 
 ---
 
@@ -91,7 +91,7 @@ Resolving these likely dissolves the "verification gate" into an annotation on t
 | Migrated-knowledge **transfer discount** (structural-similarity scoring) | high | cross-problem seeding only | deferrable — single-problem first; grounded in transportability |
 | **KG ontology** / evidence-confidence-theory data model | high, but **method is set** | pervasive | build the casebook (§7), let cases drive schema |
 | **Adapter-vs-meta epistemic split** | medium | *who builds what* (coordination, not just technical) | decide early |
-| Explicit decision-value valuation (EIG over causal theories) | high | planner quality | deferred — the conversation stands in |
+| Explicit decision-value valuation (EIG over causal theories) | high | planner quality | deferred — the proposer stands in |
 | Portfolio allocation policy | high | multi-branch only | deferred — human/trivial policy early |
 | Knowledge-primary as a terminal objective vs. degenerate weighting | medium | whether the allocator represents knowledge as a terminal good | decide when defining the allocator |
 | Multi-user / cross-instance **KG merge** | high | a problem we don't have yet | explicitly out of scope; provenance tagging keeps it tractable later |
@@ -109,7 +109,7 @@ A **causal experiment pattern casebook**, not a schema. For each representative 
 - **Primitives, not policy.** Optimus exposes clean seams; it does not encode research strategy.
 - **One controller, emergent modes.** Don't build separate science and engineering subsystems; expose regimes of one decision-value.
 - **Understanding is instrumental and bounded** by its expected value to the objective (except in any knowledge-primary mode).
-- **Machine zone vs. planner zone.** Structured metadata → trailers / envelope; human-legible narrative → prose. Don't cross them.
+- **Machine zone vs. planner zone.** Structured metadata → machine-readable records (the PRD specifies their content, not their encoding); human-legible narrative → prose. Don't cross them.
 - **Schema-first is an antipattern.** Reserve seams and names; let cases drive ontology.
-- **The autonomy unit is the research direction.** Optimus owns a direction to a self-judged terminal; the meta-layer owns which direction and all cross-branch decisions.
+- **The autonomy unit is a sequential line of work within one delegated goal.** Optimus owns that line and reports how it ended. The caller decides what to adopt, and the meta-layer owns which direction to pursue and all cross-branch decisions.
 - **Keep the two evaluation regimes distinct** — deterministic (exact counterfactuals) vs. sampled (surrogate + variance) — rather than forcing one causal model over both.
