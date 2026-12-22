@@ -1,0 +1,7 @@
+{
+  "subject": {"execution_id": "exec-7", "sample_id": "sample-3"},
+  "state": "incomplete",
+  "reason_code": "no_retrieval",
+  "message": "The host call record shows a submission for sample-3 and no retrieval of its output.",
+  "calls": ["call-3"]
+}
