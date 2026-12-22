@@ -80,8 +80,8 @@ def check_declarations(manifest: Manifest, optimizer: OptimizerConfig | None = N
 def policy_optimizer(path: Path) -> OptimizerConfig | None:
     """The credential name a policy file configures, read without validating the rest of it.
 
-    A policy that is not validated can still name the credential: a file that names ``optimizer.api_key_env``
-    still reserves that name. A missing or unreadable file reserves nothing.
+    A policy that is not validated can still name the credential: a file that names
+    ``optimizer.api_key_env`` still reserves that name. A missing or unreadable file reserves nothing.
     """
     try:
         section = (yaml.safe_load(path.read_text()) or {}).get("optimizer")
@@ -98,8 +98,9 @@ def _present(names: list[str]) -> dict[str, str]:
 def resolve_environments(manifest: Manifest) -> RecipientEnvironments:
     """Read the declared values from the process environment, one set per launching recipient.
 
-    The runner gets its ``required`` and ``optional`` names; the evaluator gets its own. Raises :class:`SecretsError` when a required name of
-    either is unset or empty; "0" is a value, and an unset optional name stays absent.
+    The runner gets its ``required`` and ``optional`` names; the evaluator gets its own. Raises
+    :class:`SecretsError` when a required name of either is unset or empty; "0" is a value, and an
+    unset optional name stays absent.
     """
     s = manifest.secrets
     missing = [n for n in (*s.required, *s.evaluator.required) if not os.environ.get(n)]

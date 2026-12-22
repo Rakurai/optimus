@@ -130,8 +130,8 @@ class ExecutionConfig(BaseModel):
     """The context of one actual execution, handed to ``adapter.run`` and ``adapter.evaluate``.
 
     Identity (``run_id``, ``experiment_id``, ``attempt_id``) is set for every optimization
-    execution and ``None`` when the context is built without an optimization run. A run and an experiment are stable across repairs; every
-    execution of an experiment gets its own attempt.
+    execution and ``None`` when the context is built without an optimization run. A run and an
+    experiment are stable across repairs; every execution of an experiment gets its own attempt.
 
     Path semantics:
 
@@ -143,7 +143,7 @@ class ExecutionConfig(BaseModel):
       try leaves no commit. It survives checkout removal.
     - ``output_dir`` is the fresh leaf of this attempt inside ``experiment_dir``. The platform
       claims it (see :func:`~clo.adapters.base_adapter.claim_output_leaf`); a second claim is
-      refused. ``None`` where the runner chooses where its media goes.
+      refused. ``None`` when the context is built without an optimization run.
     - ``trace_dir`` is **worktree-scoped and intentionally ephemeral** (lives inside
       ``.clo-worktrees/<iter-id>/``). It is torn down with the worktree at iteration end.
 
