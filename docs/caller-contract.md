@@ -19,9 +19,9 @@ This contract spells what a caller sends to `clo` and reads back: commands, requ
 | ID | Operation | Command | Request keys | Result keys |
 |---|---|---|---|---|
 | O1 | Start | `clo start --request <path>` | `project_name`, `platform` | `project_name`, `platform`, `branch`, `commit` |
-| O2 | Change | `clo change --request <path>` | `branch`, `instruction`, `context`, `inputs`, `rubric_edits`, `reference_commit`, `sample_count`, `execution_controls` | `branch`, `pinned_revision`, `try_id`, `commit`, `checkout_updated`, `counts`, `outputs`, `observations`, `summaries`, `measurement_status`, `lesson`, `warnings` |
-| O3 | Optimize | `clo optimize --request <path>` | `target`, `goal`, `scope`, `budget`, `target_conditions`, `direction`, `initial_instruction`, `context`, `inputs`, `rubric_additions`, `sample_count`, `execution_controls`, `reference_commit` | `optimization_id`, `branch`, `target`, `pinned_revision`, `commit`, `stop_reason`, `target_status`, `condition_results`, `members`, `candidates`, `counts`, `warnings` |
-| O4 | Run | `clo run [--at <revision>] [--count <n>] [--combine <batch_id>…] --request <path>` | `at`, `count`, `combine`, `execution_controls` | `at`, `pinned_revision`, `execution_id`, `batch_id`, `counts`, `outputs`, `observations`, `summaries`, `combined`, `warnings` |
+| O2 | Change | `clo change --request <path>` | `branch`, `instruction`, `context`, `inputs`, `rubric_edits`, `reference_commit`, `sample_count`, `execution_controls` | `branch`, `pinned_revision`, `try_id`, `commit`, `checkout_updated`, `counts`, `outputs`, `observations`, `summaries`, `usage`, `realized_settings`, `verification`, `excluded_samples`, `attempt_log`, `measurement_status`, `lesson`, `warnings` |
+| O3 | Optimize | `clo optimize --request <path>` | `target`, `goal`, `scope`, `budget`, `target_conditions`, `direction`, `initial_instruction`, `context`, `inputs`, `rubric_additions`, `sample_count`, `execution_controls`, `reference_commit` | `optimization_id`, `branch`, `target`, `pinned_revision`, `commit`, `stop_reason`, `target_status`, `condition_results`, `members`, `candidates`, `counts`, `usage`, `realized_settings`, `verification`, `attempt_log`, `warnings` |
+| O4 | Run | `clo run [--at <revision>] [--count <n>] [--combine <batch_id>…] --request <path>` | `at`, `count`, `combine`, `execution_controls` | `at`, `pinned_revision`, `execution_id`, `batch_id`, `counts`, `outputs`, `observations`, `summaries`, `usage`, `realized_settings`, `verification`, `excluded_samples`, `combined`, `warnings` |
 | O5 | History | `clo history [<branch>] [--limit <n>] [--before <commit>] --request <path>` | `branch`, `limit`, `before` | `branch`, `cards`, `next_before` |
 | O5 | Show | `clo show <ref> [--view <view>] [--path <path>] [--combine <batch_id>…] --request <path>` | `ref`, `view`, `path`, `combine` | The key the `view` names in section 5: `record`, `diff`, `rubric`, `artifact` or `batches`, with `combined` when `combine` is present |
 | O6 | Integrate | `clo optimize --request <path>` with `integration_source` | The O3 keys, `integration_source`, `rubric_resolutions` | The O3 keys, `integration_source` |
@@ -106,7 +106,7 @@ The entries apply in order to the branch rubric. An entry that addresses an unkn
 | `rubric` | JSON Schema of the rubric document in section 2 | C1, M1 |
 | `request <operation>` | JSON Schema of that operation's request, with valid reductions and invalid combinations | C1 |
 | `controls` | JSON Schema of the effective controls in section 2, with their defaults and bounds | C1, N1 |
-| `plugin` | The active plugin's declarations as JSON Schema: identity, inputs, environment names, configuration, sampling and `execution_controls` | C1 |
+| `plugin` | The active plugin's declarations as JSON Schema: identity, inputs, environment names, configuration, sampling, `execution_controls`, `execution` and `equipment` | C1 |
 | `row-kinds` | The plugin's `row_kinds` and `measurements` as the plugin contract declares them | C1 |
 
 `clo schema` and `clo validate` make no model call and have no side effect. A validate result has these keys, and the success document wraps them in the common keys of section 3.
@@ -117,7 +117,7 @@ The entries apply in order to the branch rubric. An entry that addresses an unkn
 | `errors` | List of `path` (field path), `code` (a field error code of section 4) and `correction` | C1 |
 | `effective` | The controls and defaults the CLI would apply to this request, spelled as the effective controls of section 2, and `readiness`, below, so the request cannot validate under one default and run under another | C1, N1 |
 
-Execution mode, runtime requirements and declared controls are published by `clo schema plugin` and `clo schema controls`. `effective` adds no key for them.
+The execution mode and equipment are published by `clo schema plugin`, and the declared controls by `clo schema plugin` and `clo schema controls`. `effective` adds no key for them.
 
 ### Readiness and control conflicts
 
@@ -304,6 +304,7 @@ The PRD fixes the behavior of these and the contract spells no shape for them, s
 |---|---|---|
 | The rule that sets `reexecution_cap` and the enforcement of the cap | Left to the enforcement spike, which owns the rule (pending E2) | F1 |
 | The `reason` wording of an abandonment caused by the cap | The PRD fixes that the try is abandoned, not the words | F1, F2 |
+| The capability-refusal code and the submission-cap controls | Pending E2 and not spelled, so a caller depends on neither the code nor a control until E2 spells them (A11, N1) | A11, N1 |
 | `message` and `explanation` text | A caller reads codes and never parses text | C2 |
 
 ### Exit codes

@@ -20,7 +20,7 @@
       "connections": [
         {
           "server": "example-runtime",
-          "reference": "example-runtime@1.4.2",
+          "reference": "example-runtime@sha256:4d8f2a6c0e1b3957a8c2d4f60b1e3a5c7d9f10243546576879a0b1c2d3e4f506",
           "permitted_actions": ["action-a", "action-b"],
           "settings": {"queue": "default", "timeout_seconds": 300}
         }
