@@ -11,7 +11,6 @@ import json
 from pathlib import Path
 
 import pytest
-from click.testing import Result
 from typer.testing import CliRunner
 
 from clo.adapters.base_adapter import OutputClaimError
@@ -27,11 +26,10 @@ from tests.scripted_run import configure_optimizer, optimize_cli, scripted_run, 
 
 cli = CliRunner(mix_stderr=False)
 ADAPTER = "tests.fixtures.scoped_adapter:ContextRecordingAdapter"
-RUNNER_KEY, ENDPOINT, ANALYST, STANDALONE_RUN, AMBIENT = (
+RUNNER_KEY, ENDPOINT, ANALYST, AMBIENT = (
     "TEST_RUNNER_KEY",
     "TEST_ENDPOINT_URL",
     "TEST_ANALYST_KEY",
-    "TEST_STANDALONE_RUN",
     "TEST_AMBIENT_TOKEN",
 )
 DEMO_KEY, EMPTY, ZERO = "DEMO_KEY", "TEST_EMPTY", "TEST_ZERO"
@@ -39,7 +37,6 @@ VALUES = {
     RUNNER_KEY: "runner-value",
     ENDPOINT: "http://endpoint.invalid",
     ANALYST: "analyst-value",
-    STANDALONE_RUN: "standalone-run-value",
     AMBIENT: "ambient-value",
     DEMO_KEY: "demo-value",
     EMPTY: "",
@@ -50,7 +47,6 @@ DECLARATIONS = {
     "optional": [ENDPOINT],
     "scaffold": [ENDPOINT],
     "evaluator": {"optional": [ANALYST]},
-    "standalone_run_id": STANDALONE_RUN,
 }
 
 CHILD = '''\
@@ -115,10 +111,6 @@ def _seen(log: Path, role: str) -> list[object]:
     return [child["seen"] for child in _children(log, role)]
 
 
-def _evaluate(plugin: Plugin) -> Result:
-    return cli.invoke(app, ["evaluate", "--plugin-dir", str(plugin.repo), "--output", "json"])
-
-
 @pytest.fixture
 def ambient(monkeypatch: pytest.MonkeyPatch) -> None:
     for name, value in VALUES.items():
@@ -127,21 +119,6 @@ def ambient(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("ambient")
 class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
-    def test_a_standalone_runner_gets_its_inputs_and_the_run_id_and_the_evaluator_only_the_key(
-        self, tmp_path: Path
-    ) -> None:
-        plugin, log = _plugin(tmp_path)
-        steps(7)(plugin.repo)
-
-        done = _evaluate(plugin)
-
-        assert done.exit_code == 0, done.stderr
-        assert _seen(log, "runner") == [
-            {k: VALUES[k] for k in (RUNNER_KEY, ENDPOINT, STANDALONE_RUN)}
-        ]
-        assert _seen(log, "evaluator") == [{ANALYST: VALUES[ANALYST]}]
-
-
     def test_optimize_with_a_required_input_unset_is_refused_for_missing_inputs_and_starts_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -165,12 +142,14 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
     ) -> None:
         plugin, log = _plugin(tmp_path, {"required": [DEMO_KEY]})
         (plugin.repo / "clo" / "policy.yaml").write_text(f"optimizer:\n  api_key_env: {DEMO_KEY}\n")
-        steps(7)(plugin.repo)
 
-        done = _evaluate(plugin)
+        done = cli.invoke(
+            app, ["scaffold-check", "--plugin-dir", str(plugin.repo), "--output", "json"]
+        )
 
         assert done.exit_code == 1
-        assert stderr_error(done)["code"] == "DECLARATION_CONFLICT"
+        assert json.loads(done.stdout)["valid"] is False
+        assert DEMO_KEY in stderr_error(done)["message"]  # type: ignore[operator]
         assert VALUES[DEMO_KEY] not in done.stdout + done.stderr
         assert not log.exists()
 

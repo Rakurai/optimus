@@ -1,99 +1,33 @@
-"""What counts as a measurement, standalone and in a run (#108 revision 2; R2, R4).
+"""What counts as a measurement in a run (#108 revision 2; R2, R4).
 
 The plugin of ``tests/platform_support.py`` plays each outcome a platform can produce, selected
-by the sampler's step count. Standalone cases run ``clo evaluate`` with no model and no optimizer
-settings; run cases drive ``clo optimize`` on the scripted conversation.
+by the sampler's step count. The cases drive ``clo optimize`` on the scripted conversation.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
-import pytest
 from click.testing import Result
 from typer.testing import CliRunner
 
-from clo.cli.app import app
 from clo.core.git_ops import get_experiment_log
 from tests.git_record_support import Plugin, experiment_branch, steps
 from tests.platform_support import (
-    CRASH,
     DECLARED_SECRET,
     DECLARED_VALUE,
-    FORBIDDEN_IN_CHILDREN,
     MALFORMED,
     MISSING_PRIMARY,
-    NOT_A_RESULT,
     NOT_FINITE,
     UNJUDGED,
-    UNSIGNALLED,
     Executions,
     seed_recording_plugin,
 )
-from tests.scripted_run import ScriptedRun, Steps, optimize_cli, scripted_run, stderr_error
+from tests.scripted_run import ScriptedRun, Steps, optimize_cli, scripted_run
 
 cli = CliRunner(mix_stderr=False)
 """A usable edit, so a run that wrongly goes on to a conversation completes instead of failing on
 an unscripted experiment."""
-
-
-def _evaluate(repo: Path) -> Result:
-    return cli.invoke(app, ["evaluate", "--plugin-dir", str(repo), "--output", "json"])
-
-
-def _standalone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sampler_steps: int, *, credentials: bool
-) -> tuple[Result, Executions]:
-    """``clo evaluate`` on a plugin with no policy file, with a developer's usual credentials in
-    the shell or none at all."""
-    plugin, executions = seed_recording_plugin(tmp_path, secrets=())
-    manifest_path = plugin.repo / "clo" / "manifest.json"
-    manifest = json.loads(manifest_path.read_text())
-    manifest["secrets"] = {"required": [], "optional": [DECLARED_SECRET]}
-    manifest_path.write_text(json.dumps(manifest))
-    (plugin.repo / "clo" / "policy.yaml").unlink()
-    steps(sampler_steps)(plugin.repo)
-    for name in FORBIDDEN_IN_CHILDREN:
-        if credentials:
-            monkeypatch.setenv(name, "ambient-credential")
-        else:
-            monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv(DECLARED_SECRET, DECLARED_VALUE)
-    return _evaluate(plugin.repo), executions
-
-
-class TestStandaloneEvaluation:
-    """Unjudged media is a success with no score only when the platform says so; a broken runner
-    or evaluator is a failure, and an empty metric map alone says neither."""
-
-    def test_unjudged_media_succeeds_without_any_optimizer_settings(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        done, _ = _standalone(tmp_path, monkeypatch, UNJUDGED, credentials=False)
-
-        assert done.exit_code == 0, done.stderr
-        result = json.loads(done.stdout)
-        assert result["judgment"] == "unjudged"
-        assert result["aggregate_metrics"] == {}
-        assert Path(result["evidence_ref"]).read_text() == f"steps={UNJUDGED}"
-
-
-    def test_a_failure_is_never_reported_as_an_empty_or_unjudged_result(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        for name, sampler_steps in (
-            ("runner", 0),
-            ("evaluator exits nonzero", CRASH),
-            ("evaluator prints no result", NOT_A_RESULT),
-            ("empty metrics with no unjudged signal", UNSIGNALLED),
-        ):
-            done, _ = _standalone(tmp_path / name.replace(" ", "-"), monkeypatch, sampler_steps,
-                                  credentials=False)
-
-            assert done.exit_code != 0, name
-            assert "aggregate_metrics" not in done.stdout, name
-            assert str(stderr_error(done)["message"]).strip(), name
 
 
 def _run(
