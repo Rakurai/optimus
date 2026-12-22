@@ -150,7 +150,7 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 | | `questions`, `earlier_answers` | Its `vlm` questions and the `EarlierAnswer` entries for the same digest |
 | | `deadline_seconds` | The remaining N1 deadline for this call |
 | | `environment` | Name and value of each variable declared for `analyze` |
-| `AnalysisResult` | `observations`, `commentary` | One `Observation` per question, and optional text. A question the plugin cannot answer is unavailable with a reason (R1). |
+| `AnalysisResult` | `observations`, `commentary` | One `Observation` per question, and optional text. A question the plugin cannot answer is unavailable with a reason (R1). The request holds no execution identity, so Optimus assigns each answer its subject from the output analyzed and does not read the `subject` the plugin gives. |
 
 ### Small types
 
@@ -269,6 +269,8 @@ Keys: `question_id`, `text`, `answer_type`, `source`, `subject_scope`, `measurem
 | Execution | Execution ID | Record each requested execution fact once, regardless of sample count. |
 | Sample | Execution ID and sample or replica ID | Preserve grouping and realized sampling inputs when supported. |
 | Output | Execution ID, applicable sample ID and output ID | One result per output, including outputs with zero requested questions. |
+
+Optimus stores one observation for each requested question and subject. A pair the plugin returns no observation for, and an answer whose value the question cannot take (a wrong type, a nonfinite number, a value outside its bounds or allowed set), is stored as unavailable with a reason and no value. An observation that matches no requested pair is not stored. A hook that fails leaves its answers unavailable and keeps the output.
 
 ### Observation fields
 
