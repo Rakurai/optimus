@@ -14,8 +14,8 @@
   <p class="project">Project roadmap</p>
   <h1>Optimus</h1>
   <dl>
-    <div><dt>Planned</dt><dd><time datetime="2026-12-21">21 Dec 2026</time> against <a href="../docs/PRD.md">the PRD</a> and <a href="../docs/plugin-contract.md">plugin contract</a></dd></div>
-    <div><dt>Code state</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/7e0cd0d">7e0cd0d</a>, code unchanged from the single-conversation baseline tagged <code>pre-roles-baseline</code></dd></div>
+    <div><dt>Planned</dt><dd><time datetime="2026-12-22">22 Dec 2026</time> against <a href="../docs/PRD.md">the PRD</a>, <a href="../docs/plugin-contract.md">plugin contract</a> and <a href="../docs/caller-contract.md">caller contract</a></dd></div>
+    <div><dt>Code state</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/6725a6f">6725a6f</a>. Both contracts are published, as documents and fixtures only. Code is unchanged from the single-conversation baseline tagged <code>pre-roles-baseline</code>.</dd></div>
   </dl>
 </header>
 
@@ -23,28 +23,18 @@
   <h2>Project outcome</h2>
   <p class="goal">An operator, or a caller acting for one, can direct a change, run a bounded optimization and adopt a chosen result on any domain plugin, with independent roles, Git-recorded history and published contracts.</p>
   <p>The code implements the baseline and little of the PRD. <a href="../docs/architecture.md#gaps-against-the-prd">The architecture's gap table</a> lists what differs. This route replaces the earlier one in full: <code>change</code>, <code>run</code>, <code>optimize</code> on <code>optimize/&lt;id&gt;</code> branches, apply and integrate replace the current commands. One cutover, no dual support, and no older format is read. The consumers (Trellis as caller, comfy-opt as plugin) cut over after the steps that unblock them. Every item below is proposed. None is authorized until its story and slices are approved.</p>
-  <p>Route decisions behind the order: contracts are published first because both consumers are blocked on them. <code>change</code> is built on independent roles from the start so later operations never retrofit them. The role comparison (E1) gates only the full domain guidance and the product limits.</p>
+  <p>Route decisions behind the order: the contracts were published first because both consumers were blocked on them, and they now are (<a href="https://github.com/Rakurai/optimus/pull/271">#271</a>). <code>change</code> is built on independent roles from the start so later operations never retrofit them. The role comparison (E1) gates only the full domain guidance and the product limits.</p>
 </section>
 
 <section class="route" id="route">
   <h2>Route toward the outcome</h2>
   <ol>
-    <li class="slice" id="s-contract" data-state="proposed" data-next>
-      <h3 id="f-contract">Publish the caller and plugin contracts</h3>
-      <p>A caller can build forms, submit requests, read history and follow progress from documents and schemas alone. A plugin author can implement the plugin interface from a Python interface specification. Both consumers review it before any code depends on it.</p>
-      <p class="why">Trellis is blocked on the record read shape, input schemas, progress transport and a status call. comfy-opt is blocked on hook names and signatures, how <code>run --at</code> delivers a revision, failure classification and settings ownership. Settling them together in one feature keeps the two consumers from designing against each other.</p>
-      <p>Outputs: a contract document, schemas, and a handful of fixture commits and envelopes that serve as worked examples. The contract carries no version fields and no compatibility machinery. Implementation may amend it with consumer review.</p>
-      <aside>
-        <p class="links">Writes against the PRD as amended in <a href="https://github.com/Rakurai/optimus/pull/254">#254</a> (merged). Cross-repository gate: the Trellis and comfy-opt agents review the PR.</p>
-      </aside>
-    </li>
-
-    <li class="slice" id="s-plugin-run" data-state="proposed">
+    <li class="slice" id="s-plugin-run" data-state="proposed" data-next>
       <h3 id="f-plugin-run">Plugin interface and <code>clo run</code></h3>
       <p>A plugin executes an artifact and reports typed observations under a rubric. <code>clo run [--at] [--count]</code> returns the result, with local evidence references, and creates no commit.</p>
-      <p class="why">The smallest capability that unblocks the comfy-opt port, and it builds the observation, rubric and summary model that records reuse.</p>
+      <p class="why">The smallest capability that unblocks the comfy-opt port, and it builds the observation, rubric and summary model that records reuse. It implements the interface spelled in <a href="../docs/plugin-contract.md">the plugin contract</a> and validates its fixtures. Where implementation finds a gap in a contract, it amends the document with consumer review.</p>
       <aside>
-        <p class="requires"><a href="#s-contract">Publish the caller and plugin contracts</a></p>
+        <p class="links">Next to plan. Needs no earlier feature: the contracts it builds on are published.</p>
       </aside>
     </li>
 
@@ -106,18 +96,20 @@
 
     <li class="decision" id="d-scaffold">
       <h3>What happens to <code>clo init</code>, <code>scaffold</code> and <code>scaffold-check</code>?</h3>
-      <p>PRD question Q2. Deferred by the engineer: they stay as they are until the plugin interface is published, because scaffolding must target it. <strong>Reopens when</strong> the plugin interface is published.</p>
+      <p>PRD question Q2. Deferred by the engineer: they stay as they are until the plugin interface is published, because scaffolding must target it. <strong>Now due:</strong> the interface is published in <a href="../docs/plugin-contract.md">the plugin contract</a>. The caller contract spells only the <code>clo start</code> inputs and result, with no scaffold hook. Awaiting the engineer's choice between deciding it with <code>s-plugin-run</code> and deferring it again.</p>
       <aside><p class="affects"><a href="#s-plugin-run">Plugin interface and <code>clo run</code></a></p></aside>
     </li>
 
-    <li class="decision" id="d-import">
-      <h3>Does <code>clo</code> expose a plugin's native import?</h3>
-      <p>Callers use the plugin's own command now. The contract feature decides whether an optional passthrough is worth adding. <strong>Reopens when</strong> a second caller or plugin needs import, or the contract feature reaches optional capabilities.</p>
-      <aside><p class="affects"><a href="#s-contract">Publish the caller and plugin contracts</a></p></aside>
-    </li>
   </ol>
 
   <details class="landed"><summary>Completed work</summary><ol>
+    <li class="slice" id="s-contract" data-state="delivered">
+      <h3 id="f-contract">Publish the caller and plugin contracts</h3>
+      <p>Merged 22 Dec 2026. <a href="../docs/caller-contract.md">The caller contract</a> spells every operation, the rubric and condition grammar, results and errors, history and show, the progress event file, status, continue, evidence and apply. <a href="../docs/plugin-contract.md">The plugin contract</a> gains the Python interface, per-hook environment, failure vocabulary and settings ownership. Both hold shape and spelling only, with worked fixtures in <code>docs/fixtures/</code>, no version fields, and no code. Implementation features validate conformance. The Trellis and comfy-opt agents reviewed it. See <a href="../docs/stories/contract/story.md">the story</a> and its retained plan.</p>
+      <p class="why">Settled on the way: <code>clo</code> exposes no import passthrough (a plugin's own command serves callers), and PRD G3 now applies the clean-checkout rule to a change as well as an apply (#268). Reopen the import question if a second caller or plugin needs it.</p>
+      <aside><p class="links"><a href="https://github.com/Rakurai/optimus/pull/271">#271</a> · <a href="https://github.com/Rakurai/optimus/pull/260">#260</a> · <a href="https://github.com/Rakurai/optimus/pull/267">#267</a> · <a href="https://github.com/Rakurai/optimus/pull/268">#268</a></p></aside>
+    </li>
+
     <li class="slice" id="s-baseline" data-state="delivered">
       <h3>Single-conversation loop on named branches</h3>
       <p>The code today: one SDK conversation proposes, edits and writes the lesson, and tries commit in place on a branch the operator names, with <code>clo start</code>, <code>evaluate</code> and <code>integrate</code>. Trellis and comfy-opt drive it. The PRD replaces it. Its design and findings remain in Git history and <a href="../docs/architecture.md">the architecture</a>.</p>
