@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import os
 import secrets
+import shutil
 import stat
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from pydantic import JsonValue
@@ -27,8 +29,10 @@ from clo.core.git_ops import (
     remove_worktree,
     resolve_commit,
 )
+from clo.core.observations import NOT_RETURNED, complete_observations
 from clo.core.operation_error import OperationError
 from clo.core.plugin_hooks import (
+    ANALYZE_DEADLINE_SECONDS,
     DESCRIBE_DEADLINE_SECONDS,
     EXECUTE_DEADLINE_SECONDS,
     OBSERVE_DEADLINE_SECONDS,
@@ -36,22 +40,26 @@ from clo.core.plugin_hooks import (
 )
 from clo.core.plugin_loader import load_plugin
 from clo.core.project_lock import RunInProgressError
+from clo.core.rubric import load_rubric
+from clo.core.summaries import summarize
 from clo.models.caller import Counts, RunResult
 from clo.models.manifest import Manifest
 from clo.models.plugin import (
+    AnalysisRequest,
     DomainDescription,
     DomainPlugin,
     ExecutionRequest,
     ExecutionResult,
     FailureFact,
+    Observation,
     ObservationRequest,
     ObservedExecutionRequest,
+    Question,
+    Subject,
 )
 
 MANIFEST_PATH = "clo/manifest.json"
-RUBRIC_PATH = "clo/rubric.json"
-REQUEST_KEYS = ("at", "count", "combine", "execution_controls")
-RUBRIC_WARNING = "the project's rubric was not observed: this slice of clo run passes an empty rubric"
+REQUEST_KEYS = ("at", "count", "combine", "execution_controls", "inputs")
 
 
 def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunResult:
@@ -162,26 +170,30 @@ def _run_held(
             exc.details,
         ) from exc
     _validate_request(request, description)
+    rubric = load_rubric(project, head, description)
+    sources = _input_sources(request)
+    _require_files(sources)
 
     count = request.get("count", 1)
     controls = request.get("execution_controls", {})
     settings = controls if isinstance(controls, dict) else {}
     warnings: list[str] = []
-    if read_blob(head, RUBRIC_PATH, cwd=project) is not None:
-        warnings.append(RUBRIC_WARNING)
 
     run_dir = _create_run_directory(project, run_id)
     execution_id, attempt_id = _new_id("exec"), _new_id("attempt")
     evidence_dir = run_dir / "evidence" / attempt_id
     evidence_dir.mkdir(parents=True)
+    inputs = _freeze_inputs(run_dir, description, sources)
 
+    run_questions = [q for q in rubric.questions if q.source == "run"]
     with _read_only_tree(project, head, f"wt-{run_id}") as tree:
         fields = {
             "project_dir": tree,
             "evidence_dir": evidence_dir,
             "execution_id": execution_id,
             "attempt_id": attempt_id,
-            "rubric": [],
+            "rubric": rubric.questions,
+            "inputs": inputs,
             "first_sample_index": 1,
             "count": count,
             "settings": settings,
@@ -203,15 +215,44 @@ def _run_held(
         observation = ObservationRequest(
             request=ObservedExecutionRequest(**fields),
             result=result,
-            questions=[],
+            questions=run_questions,
             environment=_environment(description, "observe"),
         )
-        observations = call_hook(
-            "observe",
-            lambda: plugin.observe(observation),
-            deadline_seconds=OBSERVE_DEADLINE_SECONDS,
-            stage="observation",
+        returned: list[Observation] = []
+        missing_reason = NOT_RETURNED
+        try:
+            returned = list(
+                call_hook(
+                    "observe",
+                    lambda: plugin.observe(observation),
+                    deadline_seconds=OBSERVE_DEADLINE_SECONDS,
+                    stage="observation",
+                )
+            )
+        except OperationError as exc:
+            warnings.append(f"infrastructure: {exc.message}")
+            missing_reason = "The plugin's observe hook failed, so no answer was returned."
+        vlm_observations = _analyze_outputs(
+            plugin,
+            description,
+            [q for q in rubric.questions if q.source == "vlm"],
+            result,
+            evidence_dir,
+            execution_id,
+            settings,
+            warnings,
         )
+
+    observations = complete_observations(
+        run_questions,
+        execution_id=execution_id,
+        result=result,
+        returned=returned,
+        identity=description.identity,
+        settings=settings,
+        missing_reason=missing_reason,
+    )
+    observations.extend(vlm_observations)
 
     return RunResult(
         run_id=run_id,
@@ -228,10 +269,74 @@ def _run_held(
         ),
         sampling_limitation=result.sampling_limitation,
         outputs=list(result.outputs),
-        observations=list(observations),
-        summaries=[],
+        observations=observations,
+        summaries=summarize(rubric.summaries, observations),
         warnings=warnings,
     )
+
+
+NO_ANALYZE = "The plugin defines no analyze hook, so no answer was returned."
+ANALYZE_FAILED = "The plugin's analyze hook failed, so no answer was returned."
+
+
+def _analyze_outputs(
+    plugin: DomainPlugin,
+    description: DomainDescription,
+    questions: list[Question],
+    result: ExecutionResult,
+    evidence_dir: Path,
+    execution_id: str,
+    settings: dict[str, JsonValue],
+    warnings: list[str],
+) -> list[Observation]:
+    """One observation per ``vlm`` question and output, asking ``analyze`` once per output."""
+    if not questions:
+        return []
+    analyze = getattr(plugin, "analyze", None)
+    stored: list[Observation] = []
+    for output in result.outputs:
+        subject = Subject(
+            execution_id=execution_id, sample_id=output.sample_id, output_id=output.output_id
+        )
+        returned: list[Observation] = []
+        reason = NOT_RETURNED
+        if not callable(analyze):
+            reason = NO_ANALYZE
+        else:
+            request = AnalysisRequest(
+                output=output,
+                path=(evidence_dir / output.evidence.path).resolve(),
+                questions=questions,
+                earlier_answers=[],
+                deadline_seconds=ANALYZE_DEADLINE_SECONDS,
+                environment=_environment(description, "analyze"),
+            )
+            try:
+                analysis = call_hook(
+                    "analyze",
+                    partial(analyze, request),
+                    deadline_seconds=ANALYZE_DEADLINE_SECONDS,
+                    stage="observation",
+                )
+                returned = [
+                    answer.model_copy(update={"subject": subject})
+                    for answer in analysis.observations
+                ]
+            except OperationError as exc:
+                warnings.append(f"infrastructure: {exc.message}")
+                reason = ANALYZE_FAILED
+        stored.extend(
+            complete_observations(
+                questions,
+                execution_id=execution_id,
+                result=result.model_copy(update={"outputs": [output]}),
+                returned=returned,
+                identity=description.identity,
+                settings=settings,
+                missing_reason=reason,
+            )
+        )
+    return stored
 
 
 def _validate_request(request: Mapping[str, JsonValue], description: DomainDescription) -> None:
@@ -273,6 +378,7 @@ def _validate_request(request: Mapping[str, JsonValue], description: DomainDescr
                         + (", ".join(sorted(map(str, declared))) or "it declares none")
                         + ".",
                     )
+    _validate_inputs(request, description, add)
     if errors:
         raise OperationError(
             "INVALID_REQUEST",
@@ -281,6 +387,80 @@ def _validate_request(request: Mapping[str, JsonValue], description: DomainDescr
             "Correct the listed fields and run again.",
             {"errors": list(errors)},
         )
+
+
+def _validate_inputs(
+    request: Mapping[str, JsonValue],
+    description: DomainDescription,
+    add: Callable[[str, str, str], None],
+) -> None:
+    """Add a field error for each supplied input the description does not accept."""
+    supplied = request.get("inputs", {})
+    if not isinstance(supplied, dict):
+        add("inputs", "FIELD_TYPE", "Give inputs as an object mapping input names to path lists.")
+        return
+    declared = {declaration.name: declaration for declaration in description.inputs}
+    for name, paths in supplied.items():
+        where = f"inputs.{name}"
+        if name not in declared:
+            add(
+                where,
+                "INPUT_UNDECLARED",
+                "Name an input the plugin declares: "
+                + (", ".join(sorted(declared)) or "it declares none")
+                + ".",
+            )
+        elif not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            add(where, "FIELD_TYPE", "Give the input as a list of path strings.")
+        elif declared[name].kind == "file" and len(paths) != 1:
+            add(where, "FIELD_BOUNDS", "Give exactly one path for a file input.")
+        elif declared[name].kind == "directory" and not paths:
+            add(where, "FIELD_BOUNDS", "Give at least one path for a directory input.")
+        elif len({Path(str(p)).name for p in paths}) != len(paths):
+            add(where, "FIELD_COMBINATION", "Give files with distinct base names.")
+    for name, declaration in declared.items():
+        if declaration.required and name not in supplied:
+            add(f"inputs.{name}", "FIELD_REQUIRED", f"Supply the required input {name}.")
+
+
+def _input_sources(request: Mapping[str, JsonValue]) -> dict[str, list[Path]]:
+    """The validated request's input paths by name."""
+    supplied = request.get("inputs", {})
+    assert isinstance(supplied, dict)
+    return {
+        name: [Path(str(path)) for path in paths]
+        for name, paths in supplied.items()
+        if isinstance(paths, list)
+    }
+
+
+def _require_files(sources: Mapping[str, list[Path]]) -> None:
+    missing: list[JsonValue] = [
+        str(path) for paths in sources.values() for path in paths if not path.is_file()
+    ]
+    if missing:
+        raise OperationError(
+            "INVALID_FILE",
+            "input",
+            "A supplied input path is not an existing file.",
+            "Give the path of an existing file.",
+            {"paths": missing},
+        )
+
+
+def _freeze_inputs(
+    run_dir: Path, description: DomainDescription, sources: Mapping[str, list[Path]]
+) -> dict[str, Path]:
+    """Copy each input under ``inputs/<name>/<base name>`` and map the name to its frozen path."""
+    kinds = {declaration.name: declaration.kind for declaration in description.inputs}
+    frozen: dict[str, Path] = {}
+    for name, paths in sources.items():
+        directory = run_dir / "inputs" / name
+        directory.mkdir(parents=True)
+        for path in paths:
+            shutil.copyfile(path, directory / path.name)
+        frozen[name] = directory / paths[0].name if kinds[name] == "file" else directory
+    return {name: path.resolve() for name, path in frozen.items()}
 
 
 def _escaping_evidence(result: ExecutionResult, evidence_dir: Path) -> None:

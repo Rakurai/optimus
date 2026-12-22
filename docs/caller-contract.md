@@ -21,7 +21,7 @@ This contract spells what a caller sends to `clo` and reads back: commands, requ
 | O1 | Start | `clo start --request <path>` | `project_name`, `platform` | `project_name`, `platform`, `branch`, `commit` |
 | O2 | Change | `clo change --request <path>` | `branch`, `instruction`, `context`, `inputs`, `rubric_edits`, `reference_commit`, `sample_count`, `execution_controls` | `branch`, `pinned_revision`, `try_id`, `commit`, `checkout_updated`, `counts`, `outputs`, `observations`, `summaries`, `measurement_status`, `lesson`, `warnings` |
 | O3 | Optimize | `clo optimize --request <path>` | `target`, `goal`, `scope`, `budget`, `target_conditions`, `direction`, `initial_instruction`, `context`, `inputs`, `rubric_additions`, `sample_count`, `execution_controls`, `reference_commit` | `optimization_id`, `branch`, `target`, `pinned_revision`, `commit`, `stop_reason`, `target_status`, `condition_results`, `members`, `candidates`, `counts`, `warnings` |
-| O4 | Run | `clo run [--at <revision>] [--count <n>] [--combine <batch_id>…] --request <path>` | `at`, `count`, `combine`, `execution_controls` | `at`, `pinned_revision`, `execution_id`, `batch_id`, `counts`, `outputs`, `observations`, `summaries`, `combined`, `warnings` |
+| O4 | Run | `clo run [--at <revision>] [--count <n>] [--combine <batch_id>…] --request <path>` | `at`, `count`, `combine`, `inputs`, `execution_controls` | `at`, `pinned_revision`, `execution_id`, `batch_id`, `counts`, `outputs`, `observations`, `summaries`, `combined`, `warnings` |
 | O5 | History | `clo history [<branch>] [--limit <n>] [--before <commit>] --request <path>` | `branch`, `limit`, `before` | `branch`, `cards`, `next_before` |
 | O5 | Show | `clo show <ref> [--view <view>] [--path <path>] [--combine <batch_id>…] --request <path>` | `ref`, `view`, `path`, `combine` | The key the `view` names in section 5: `record`, `diff`, `rubric`, `artifact` or `batches`, with `combined` when `combine` is present |
 | O6 | Integrate | `clo optimize --request <path>` with `integration_source` | The O3 keys, `integration_source`, `rubric_resolutions` | The O3 keys, `integration_source` |
@@ -43,7 +43,7 @@ Every command except `schema` takes `--request` optionally. An absent request is
 | `change` | `branch` | string | Required | Existing branch the change builds on. Its tip is pinned at submission. | O2, O7 |
 | `change` | `instruction` | string | Required | The builder's prescription and the change's only statement of intent. A change has no goal key. | O2, R3 |
 | `change`, `optimize` | `context` | string | Optional | Deliberate caller context. Passed to the builder unchanged for a change. | R3 |
-| `change`, `optimize`, `continue` | `inputs` | object | When the plugin requires any | Declared input name, from the plugin description's `inputs`, mapped to a list of caller source paths. A `file` input takes one path and a `directory` input takes one or more. The destination comes from the description and the caller never states it. | O2, O3, F3 |
+| `change`, `optimize`, `continue`, `run` | `inputs` | object | When the plugin requires any | Declared input name, from the plugin description's `inputs`, mapped to a list of caller source paths. A `file` input takes one path and a `directory` input takes one or more. The destination comes from the description and the caller never states it. A `run` freezes the files and passes `execute` each name mapped to the frozen file, or to the directory holding the files under their base names. It never reads an input from the operator's checkout. | O2, O3, F3, O4 |
 | `change` | `rubric_edits` | list | Optional | Ordered rubric edit entries, below, with `op` `add`, `replace` or `remove`. The builder never sees them. | O2, M1 |
 | `change`, `optimize` | `reference_commit` | string | Optional | Revision of the reference example. In an optimization the proposer receives it (R1). A change has no proposer, so the caller pastes what the builder should see into `context`. | O8, R1, R3 |
 | `change`, `optimize`, `run` | `sample_count` | integer | Optional | Positive sample request. Absent means the effective default in section 2. For `run` the key is `count`. | O2, O3, C4 |
@@ -151,6 +151,24 @@ A target condition, a direction and a form row are not rubric content. A form of
 | `operation` | Required | `count`, `fraction`, `median` or `range` | M2 |
 | `predicate` | With `fraction` | `comparator` and `threshold`, as in a mechanical condition | M2 |
 
+### Rubric validation
+
+A rubric that does not validate at the revision a command reads refuses with `INVALID_REQUEST` at stage `input` before any execution. Each field error names its `path` as `rubric`, followed by the JSON path of the member, such as `rubric.questions[0].answer_type`. A file that is not JSON has the path `rubric` and `FIELD_VALUE`.
+
+| Rule | Field error |
+|---|---|
+| A required key is absent: `question_id`, `text`, `answer_type`, `source`, `subject_scope`, a summary's `summary_id`, `question_id`, `subject_scope`, `grouping` or `operation` | `FIELD_REQUIRED` |
+| A key the declaration does not take | `FIELD_UNKNOWN` |
+| A value of the wrong type | `FIELD_TYPE` |
+| A value outside its closed set, including a `grouping` other than `all` | `FIELD_VALUE` |
+| A `question_id` or `summary_id` that repeats | `FIELD_VALUE` on the repeating entry's ID |
+| A `run` question without `measurement` | `FIELD_REQUIRED` |
+| A `run` question whose `measurement` the plugin description does not declare | `ID_UNKNOWN` |
+| A `vlm` question whose `subject_scope` is not `output` | `FIELD_VALUE` |
+| A summary whose `question_id` names no question | `ID_UNKNOWN` |
+| A summary of `median` or `range` over a question whose `answer_type` is not `integer` or `float` | `FIELD_VALUE` on `operation` |
+| A summary of `fraction` without `predicate` | `FIELD_REQUIRED` |
+
 ### Target conditions
 
 `target_conditions` is a list of entries and every entry is required (S3). Each entry has a `condition_id`, unique within the request, and a `type`.
@@ -205,7 +223,7 @@ Every document, success or error, carries the keys that apply to it (C2). A key 
 | `optimization_id`, `try_id` | Identities, where applicable | C2 |
 | `commit` | The resulting commit. For `optimize` the end commit, for `apply` the merge commit. | C2 |
 | `counts` | Object of integers: `samples_requested`, `samples_actual`, `attempts`, `completed` and `abandoned`. For a `run`, `samples_actual` is the number of samples the plugin realized and `completed` the number of those that produced output. A change reports `abandoned` as 0 because it writes no abandonment marker, and the `CHANGE_ABANDONED` error carries no `counts`. | C2, F2 |
-| `warnings` | List of strings | C2 |
+| `warnings` | List of strings. A `run` reports a failure that left output, and an observation or analysis hook that failed, as `<responsibility>: <message>`. | C2 |
 | `stop_reason` | A value of the stop reason set in section 4 | S1 |
 | `target_status` | A value of the target status set in section 4 | S3 |
 
@@ -216,7 +234,7 @@ Every document, success or error, carries the keys that apply to it (C2). A key 
 | `project_name`, `platform` | `start` | Strings | O1 |
 | `outputs` | `change`, `run` | List of output records as the plugin contract spells them. Each holds its evidence reference. | G2, O4 |
 | `observations` | `change`, `run` | List of observations as the plugin contract spells them | M1 |
-| `summaries` | `change`, `run` | List of `summary_id`, `value`, `total`, `available` and `missing`. `value` is absent when no available answer exists. | M2 |
+| `summaries` | `change`, `run` | List in declaration order of `summary_id`, `value`, `total`, `available` and `missing`. `total` is the number of subjects of the summarized question, `available` those with an answer and `missing` the rest. `value` is absent when no available answer exists, except for a `count`, which is 0. | M2 |
 | `measurement_status` | `change` | A value of the measurement status set in section 4 | F2 |
 | `lesson` | `change` | String, absent when none exists | F2 |
 | `condition_results` | `optimize`, `continue` | List of `condition_id`, `status` (a target status) and `evidence`, a list of evidence references as the plugin contract spells them (empty for a mechanical condition). Each is the last assessed completed member's result. | S3 |
@@ -261,6 +279,7 @@ The error document is written to stderr as one JSON object. Its `disposition` is
 | `TARGET_RESERVED` | `optimization_id` holding the reservation | G3 |
 | `DIRTY_CHECKOUT` | `paths`, a list of the changed paths | G3 |
 | `EXECUTION_FAILED` | `failures`, the plugin's failure facts as the plugin contract spells them | F1, O4 |
+| `INVALID_FILE` | `paths`, a list of the refused input source paths | O2, O4 |
 
 ### Exit codes
 
@@ -334,7 +353,7 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `TARGET_MOVED` | `refusal` | 1 | `project_state` | An external writer moved the target | G3, C2 |
 | `PLUGIN_UNAVAILABLE` | `refusal` | 1 | `project_state` | The project names no plugin, the plugin cannot be loaded or does not implement the plugin interface, or its `describe` hook raised | O4, C1 |
 | `NOT_A_RECORD` | `refusal` | 1 | `input` | `clo show` names a commit Optimus did not write | G1 |
-| `INVALID_FILE` | `refusal` | 1 | `input` | A supplied input path is refused | O2 |
+| `INVALID_FILE` | `refusal` | 1 | `input` | A supplied input path is refused, including a path of a `clo run` input that does not exist | O2, O4 |
 | `INPUT_MISSING` | `refusal` | 1 | `input` | A required external input is missing on continue | F3 |
 | `RUBRIC_CONFLICT` | `refusal` | 1 | `input` | Conflicting rubric edits need resolution | O6 |
 | `REFERENCE_MISSING` | `refusal` | 1 | `input` | A required reference for a relative condition cannot be produced | S4 |
@@ -361,9 +380,9 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `FIELD_REQUIRED` | A required key is absent | C1 |
 | `FIELD_UNKNOWN` | A key the operation does not take | C1 |
 | `FIELD_TYPE` | A value of the wrong type | C1 |
-| `FIELD_BOUNDS` | A value outside its declared bounds | C1, N1 |
+| `FIELD_BOUNDS` | A value outside its declared bounds, including a number of paths a `file` or `directory` input does not take | C1, N1 |
 | `FIELD_VALUE` | A value outside its allowed set | C1 |
-| `FIELD_COMBINATION` | Keys that cannot be given together, including one input named twice | C1 |
+| `FIELD_COMBINATION` | Keys that cannot be given together, including one input named twice and two files of a `directory` input with the same base name | C1 |
 | `ID_UNKNOWN` | A question, summary, condition, batch or input name that does not exist | C1, M2 |
 | `INPUT_UNDECLARED` | An input name the plugin description does not declare | O2 |
 | `RUBRIC_CONFLICT` | Conflicting rubric edits | O6 |
@@ -637,6 +656,7 @@ Each file below is a plain JSON document in `docs/fixtures/caller/`, except `eve
 | `result-run.json` | A `run` success document for one sample under an empty rubric | O4, C4 |
 | `result-run-samples.json` | A `run` success document for three requested samples of which the plugin realized one, with `sampling_limitation` | O4, C4, N3 |
 | `error-execution-failed.json` | The `EXECUTION_FAILED` error with its `details.failures` | F1, O4 |
+| `result-run-rubric.json` | A `run` success document for the rubric of `rubric.json` over two samples, with answers that are false, zero, empty and unavailable, and the two declared summaries with their coverage | O4, M1, M2 |
 | `status-active.json` | A `clo status` result for an active run | O11 |
 | `status-dead-run.json` | A `clo status` result for a dead run: inactive, with an unfinished optimization | O11, F3 |
 | `request-evidence.json` | An evidence request naming two provisional references by `run_id` | G2, C3 |

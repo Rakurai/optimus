@@ -16,6 +16,7 @@ from clo.models.caller import Stage
 DESCRIBE_DEADLINE_SECONDS: Final = 60.0
 EXECUTE_DEADLINE_SECONDS: Final = 900.0
 OBSERVE_DEADLINE_SECONDS: Final = 300.0
+ANALYZE_DEADLINE_SECONDS: Final = 300.0
 
 
 def call_hook[T](
