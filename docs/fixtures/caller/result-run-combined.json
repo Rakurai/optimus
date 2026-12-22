@@ -1,0 +1,95 @@
+{
+  "operation": "run",
+  "run_id": "run-0016",
+  "disposition": "succeeded",
+  "pinned_revision": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+  "at": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+  "execution_id": "exec-10",
+  "batch_id": "batch-3",
+  "counts": {
+    "samples_requested": 1,
+    "samples_actual": 1,
+    "attempts": 1,
+    "completed": 1,
+    "abandoned": 0
+  },
+  "outputs": [
+    {
+      "output_id": "output-1",
+      "sample_id": "sample-3",
+      "media_type": "text/plain",
+      "evidence": {
+        "path": "outputs/sample-3/output-1.txt",
+        "media_type": "text/plain",
+        "digest": "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+      }
+    }
+  ],
+  "observations": [
+    {
+      "subject": {
+        "execution_id": "exec-10"
+      },
+      "question_id": "q-duration",
+      "source": "run",
+      "availability": "available",
+      "value": 11.0,
+      "provenance": {
+        "plugin": "example-image-plugin",
+        "revision": "3f9a1c2",
+        "measurement": "run_duration",
+        "settings": {
+          "steps": 30
+        },
+        "evidence": []
+      }
+    }
+  ],
+  "summaries": [
+    {
+      "summary_id": "s-duration-median",
+      "value": 11.0,
+      "total": 1,
+      "available": 1,
+      "missing": 0
+    }
+  ],
+  "combined": {
+    "at": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+    "sources": [
+      "batch-2",
+      "batch-3"
+    ],
+    "summaries": [
+      {
+        "summary_id": "s-duration-median",
+        "value": 11.75,
+        "total": 2,
+        "available": 2,
+        "missing": 0,
+        "by_source": [
+          {
+            "source": "batch-2",
+            "total": 1,
+            "available": 1,
+            "missing": 0
+          },
+          {
+            "source": "batch-3",
+            "total": 1,
+            "available": 1,
+            "missing": 0
+          }
+        ]
+      }
+    ],
+    "excluded": [
+      {
+        "batch_id": "batch-1",
+        "reason": "evidence",
+        "outcome": "missing"
+      }
+    ]
+  },
+  "warnings": []
+}

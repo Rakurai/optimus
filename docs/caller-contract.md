@@ -545,6 +545,9 @@ An optimization whose members were all abandoned lists only the starting revisio
 | Provisional to durable | `try_committed` repeats the `try_id` and `execution_id` of the provisional events. A caller matches them by those IDs and by `output_id`. | C3, G2 |
 | Continuation | `continuation` is `continuable` (`clo continue` resumes it), `resubmit` (a change that can be sent again) or `none` | F3, O10 |
 | Provisional evidence | An `output_available` reference resolves through `clo evidence` with the event's `run_id` (section 7) | C3, G2 |
+| Events of a `run` | `operation_started` once the run holds the project and has begun work; `execution_started` before `execute`; one `sample_available` per realized sample, in order, with `samples_actual` counting the samples so far, each followed by one `output_available` for each of that sample's outputs; one `observation_available` per stored observation; then `operation_finished` with `disposition` `succeeded` or `abandoned` (an `EXECUTION_FAILED` ending), or `operation_halted`. A refusal before the run begins work writes no event and no file. | C3, O4 |
+| Halt of a `run` | `operation_halted` carries `continuation` `none` and no `last_durable`, because a run records nothing durable before it ends | C3, F3 |
+| Finish of a `run` | `operation_finished` carries `disposition` and no `commit` | C3 |
 
 ### Status
 
@@ -601,12 +604,21 @@ A reference whose path is absolute or escapes the evidence location refuses the 
 | Original evidence | A batch is listed apart from the try's recorded outputs and aggregate, which it never changes | C4 |
 | Combined view | `combined` in a `run` result, or in a `show` result with `view` `batches`, when `combine` is present. `show` computes it read-only and stores nothing, so a caller can read it again after a restart. | C4 |
 
+| Batch rule | Spelling | PRD |
+|---|---|---|
+| Order | The listing is oldest first by `time`, which is RFC 3339 in UTC with fractional seconds | C4 |
+| Continuing samples | A `run` at a revision that holds batches asks the plugin for the samples that follow the highest sample `index` of those batches, and from 1 when there are none | C4 |
+| Evidence status | `evidence_status` is one evidence outcome, read on every listing: `ok` when every output's evidence reference resolves `ok`, and for a batch with no output. Otherwise it is the outcome of the first output in the batch's `outputs` that is not `ok`. | G2, C4 |
+| Batch of a run | A `run` records its batch when it succeeds, including a run whose failures left output. A run that ends in an error records none. | C4 |
+| Batch IDs given to `combine` | Each must name a batch at the revision the command reads. An ID that names none is `ID_UNKNOWN` at `combine[<index>]`, an ID given twice is `FIELD_COMBINATION` at `combine[<index>]` of the second, and a value that is not a list of strings is `FIELD_TYPE` at `combine`. All are `INVALID_REQUEST` and nothing executes. | C4, C1 |
+| `show` views | `show` answers `view` `batches` for the revision `ref` names, and an unknown `ref` is `REVISION_NOT_FOUND`. A revision that holds no batch returns an empty `batches`. | O5, C4 |
+
 | `combined` key | Meaning | PRD |
 |---|---|---|
 | `at` | The revision | C4 |
-| `sources` | `recorded` for the try's own answers, then each named `batch_id` that contributed | C4 |
+| `sources` | `recorded` for the try's own answers when the revision holds any, then each named `batch_id` that contributed, in the order named. A `run` result lists its own `batch_id` last, because the combined view of a run includes the batch the run just recorded. | C4 |
 | `summaries` | List per declared summary: `summary_id`, `value`, `total`, `available`, `missing` over all sources, and `by_source`, a list of `source`, `total`, `available` and `missing` | C4, M2 |
-| `excluded` | List of a named batch left out: `batch_id`, `reason` (`evidence` or `context`) and `outcome` (an evidence outcome other than `ok`) when the reason is `evidence`. A left-out batch is never counted as zero. | C4, N3 |
+| `excluded` | Always present. List of a named batch left out: `batch_id`, `reason` (`evidence` or `context`) and `outcome` (an evidence outcome other than `ok`) when the reason is `evidence`. A left-out batch is never counted as zero. | C4, N3 |
 
 ### Branches, change and apply
 
@@ -657,6 +669,9 @@ Each file below is a plain JSON document in `docs/fixtures/caller/`, except `eve
 | `result-run-samples.json` | A `run` success document for three requested samples of which the plugin realized one, with `sampling_limitation` | O4, C4, N3 |
 | `error-execution-failed.json` | The `EXECUTION_FAILED` error with its `details.failures` | F1, O4 |
 | `result-run-rubric.json` | A `run` success document for the rubric of `rubric.json` over two samples, with answers that are false, zero, empty and unavailable, and the two declared summaries with their coverage | O4, M1, M2 |
+| `result-run-combined.json` | A `run` success document that continues the sample sequence and holds `combined` over two named batches, one of them left out for its evidence | O4, C4 |
+| `result-show-batches.json` | A `clo show --view batches` result with two batches, one whose evidence is missing, and `combined` | O5, C4 |
+| `events-run.jsonl` | The event sequence of a `run` of one sample: start, execution, sample, output, observation and a terminal `operation_finished` | C3, O4 |
 | `status-active.json` | A `clo status` result for an active run | O11 |
 | `status-dead-run.json` | A `clo status` result for a dead run: inactive, with an unfinished optimization | O11, F3 |
 | `request-evidence.json` | An evidence request naming two provisional references by `run_id` | G2, C3 |
