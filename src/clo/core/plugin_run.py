@@ -32,12 +32,15 @@ from clo.models.plugin import (
     DomainDescription,
     DomainPlugin,
     ExecutionRequest,
+    ExecutionResult,
+    FailureFact,
     ObservationRequest,
     ObservedExecutionRequest,
 )
 
 MANIFEST_PATH = "clo/manifest.json"
 RUBRIC_PATH = "clo/rubric.json"
+REQUEST_KEYS = ("at", "count", "combine", "execution_controls")
 RUBRIC_WARNING = "the project's rubric was not observed: this slice of clo run passes an empty rubric"
 
 
@@ -58,9 +61,22 @@ def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunR
             None,
         )
     plugin = load_plugin(Manifest.model_validate_json(blob))
-    description = call_hook(
-        "describe", plugin.describe, deadline_seconds=DESCRIBE_DEADLINE_SECONDS, stage="input"
-    )
+    try:
+        description = call_hook(
+            "describe",
+            plugin.describe,
+            deadline_seconds=DESCRIBE_DEADLINE_SECONDS,
+            stage="project_state",
+        )
+    except OperationError as exc:
+        raise OperationError(
+            "PLUGIN_UNAVAILABLE",
+            "project_state",
+            exc.message,
+            "Repair the plugin's describe hook so that it returns its description.",
+            exc.details,
+        ) from exc
+    _validate_request(request, description)
 
     count = request.get("count", 1)
     controls = request.get("execution_controls", {})
@@ -96,7 +112,10 @@ def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunR
             stage="execution",
             cancel=_cancel_of(plugin),
         )
-        observation = ObservationRequest(
+        _escaping_evidence(result, evidence_dir)
+        warnings.extend(_failure_warnings(result))
+        _halt_on_failures(result)
+        observation =ObservationRequest(
             request=ObservedExecutionRequest(**fields),
             result=result,
             questions=[],
@@ -127,6 +146,104 @@ def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunR
         summaries=[],
         warnings=warnings,
     )
+
+
+def _validate_request(request: Mapping[str, JsonValue], description: DomainDescription) -> None:
+    """Refuse a request this slice or the plugin's description cannot honor, listing every field."""
+    errors: list[dict[str, JsonValue]] = []
+
+    def add(path: str, code: str, correction: str) -> None:
+        errors.append({"path": path, "code": code, "correction": correction})
+
+    for key in request:
+        if key not in REQUEST_KEYS:
+            add(key, "FIELD_UNKNOWN", f"Remove {key}; the request keys are {', '.join(REQUEST_KEYS)}.")
+    for key in ("at", "combine"):
+        if key in request:
+            add(key, "FIELD_VALUE", f"Remove {key}; this slice of clo run cannot run it.")
+    if "count" in request:
+        count = request["count"]
+        if isinstance(count, bool) or not isinstance(count, int):
+            add("count", "FIELD_TYPE", "Give count as an integer.")
+        elif count < 1:
+            add("count", "FIELD_BOUNDS", "Give a count of at least 1.")
+    if "execution_controls" in request:
+        controls = request["execution_controls"]
+        if not isinstance(controls, dict):
+            add("execution_controls", "FIELD_TYPE", "Give execution_controls as an object.")
+        else:
+            declared = {
+                control["name"]
+                for control in description.execution_controls
+                if isinstance(control, dict) and isinstance(control.get("name"), str)
+            }
+            for name in controls:
+                if name not in declared:
+                    add(
+                        f"execution_controls.{name}",
+                        "ID_UNKNOWN",
+                        "Name a control the plugin declares: "
+                        + (", ".join(sorted(map(str, declared))) or "it declares none")
+                        + ".",
+                    )
+    if errors:
+        raise OperationError(
+            "INVALID_REQUEST",
+            "input",
+            "The request is not valid for this plugin.",
+            "Correct the listed fields and run again.",
+            {"errors": list(errors)},
+        )
+
+
+def _escaping_evidence(result: ExecutionResult, evidence_dir: Path) -> None:
+    """Reject an output whose evidence path is absolute or leaves the evidence directory."""
+    root = evidence_dir.resolve()
+    for output in result.outputs:
+        path = output.evidence.path
+        if Path(path).is_absolute() or not (root / path).resolve().is_relative_to(root):
+            raise OperationError(
+                "INFRASTRUCTURE_UNAVAILABLE",
+                "execution",
+                f"The plugin recorded evidence for output {output.output_id} outside the "
+                "evidence directory.",
+                "Record evidence paths relative to the attempt's evidence directory.",
+                {"output_id": output.output_id},
+            )
+
+
+def _failure_warnings(result: ExecutionResult) -> list[str]:
+    return [f"{fact.responsibility}: {fact.message}" for fact in result.failures]
+
+
+def _halt_on_failures(result: ExecutionResult) -> None:
+    """End the run when failures left no output: infrastructure halts, a candidate abandons."""
+    if result.outputs or not result.failures:
+        return
+    infrastructure = [f for f in result.failures if f.responsibility == "infrastructure"]
+    if infrastructure:
+        kinds = [fact.kind for fact in infrastructure]
+        authentication = "authentication_failed" in kinds
+        raise OperationError(
+            "AUTHENTICATION_FAILED" if authentication else "INFRASTRUCTURE_UNAVAILABLE",
+            "execution",
+            "The plugin could not authenticate." if authentication else infrastructure[0].message,
+            "Check the plugin's credentials and services, then run again."
+            if authentication
+            else "Check the services the plugin depends on, then run again.",
+            {"failures": [_fact_json(fact) for fact in infrastructure]},
+        )
+    raise OperationError(
+        "EXECUTION_FAILED",
+        "execution",
+        "The execution failed and produced no output.",
+        "Review the failure facts and the evidence they cite.",
+        {"failures": [_fact_json(fact) for fact in result.failures]},
+    )
+
+
+def _fact_json(fact: FailureFact) -> JsonValue:
+    return fact.model_dump(mode="json", exclude_none=True)
 
 
 def _new_id(prefix: str) -> str:
