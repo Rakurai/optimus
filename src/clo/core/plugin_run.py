@@ -317,18 +317,30 @@ def _write_terminal(writer: EventWriter, outcome: RunResult | OperationError) ->
     if isinstance(outcome, RunResult):
         writer.write("operation_finished", {"disposition": "succeeded"})
     elif outcome.code == "EXECUTION_FAILED":
-        writer.write("operation_finished", {"disposition": "abandoned"})
+        payload: dict[str, JsonValue] = {
+            "disposition": "abandoned",
+            "code": outcome.code,
+            "message": outcome.message,
+            **_failures_of(outcome),
+        }
+        writer.write("operation_finished", payload)
     else:
-        writer.write(
-            "operation_halted",
-            {
-                "code": outcome.code,
-                "stage": outcome.stage,
-                "message": outcome.message,
-                "guidance": outcome.guidance,
-                "continuation": "none",
-            },
-        )
+        halted: dict[str, JsonValue] = {
+            "code": outcome.code,
+            "stage": outcome.stage,
+            "message": outcome.message,
+            "guidance": outcome.guidance,
+            "continuation": "none",
+            **_failures_of(outcome),
+        }
+        writer.write("operation_halted", halted)
+
+
+def _failures_of(error: OperationError) -> dict[str, JsonValue]:
+    """The ``failures`` entry of the error's details, as a payload fragment, or nothing."""
+    if error.details is not None and "failures" in error.details:
+        return {"failures": error.details["failures"]}
+    return {}
 
 
 def _remove_run_orphans(project: Path) -> None:
