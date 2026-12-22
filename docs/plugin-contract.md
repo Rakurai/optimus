@@ -1,6 +1,6 @@
 # Optimus domain plugin contract
 
-This contract defines the capabilities and data exchanged by a domain plugin and Optimus, and the Python interface a plugin implements. The [product requirements](PRD.md) own the roles, information limits and failure semantics it relies on. [Adapter interface](adapter-interface.md) describes the adapter API as implemented today, which this contract replaces. The earlier API carries no obligation to be preserved. The interface tables and signatures below name the members of the Python types a plugin exchanges with Optimus. The measurement data tables further down give meaning only. How a caller sees these shapes in its schema is outside this document.
+This contract defines the capabilities and data exchanged by a domain plugin and Optimus, and the Python interface a plugin implements. The [product requirements](PRD.md) own the roles, information limits and failure semantics it relies on. [Adapter interface](adapter-interface.md) describes the adapter API as implemented today, which this contract replaces. The earlier API carries no obligation to be preserved. The interface tables and signatures below name the members of the Python types a plugin exchanges with Optimus. The measurement data tables further down give meaning, and the spelling tables name the keys the fixtures use. How a caller sees these shapes in its schema is outside this document.
 
 ## P1 · Capabilities
 
@@ -33,7 +33,7 @@ Required capabilities apply to every plugin. Optional capabilities apply when ad
 
 ## Plugin interface
 
-A plugin is one Python class, `DomainPlugin`. Each required capability in P1 is a method. An optional capability is a method whose presence declares it, as with `bootstrap` in the adapter interface. Where a capability needs no method, the table says which field carries it.
+A plugin is one Python class that implements `DomainPlugin`. Each required capability in P1 is a method of it. An optional capability is a method of `OptionalHooks` that the class may also define, and its presence declares the capability. Where a capability needs no method, the table says which field carries it.
 
 All hooks are synchronous. Optimus calls each from a worker thread under the deadline in N1 and treats a call that outlives it as an infrastructure failure. Synchronous hooks keep a plugin free of an event loop, and abandoning a thread is the only cancellation the deadline needs. A hook never receives the operator's checkout, credentials meant for other roles or search context beyond its table row (R1).
 
@@ -76,7 +76,7 @@ class OptionalHooks(Protocol):
 | `discover` | Discover resources | Optional | On caller demand outside a try | A topic name | `ResourceCatalog` |
 | No method | Retain local evidence | Required | Carried by `ExecutionResult`: each `OutputRecord` holds an evidence reference and the plugin writes the files under the attempt's evidence directory (G2) | | |
 | No method | Control sampling | Optional | Declared by `sampling` in `DomainDescription`, reported by `SampleRecord` | | |
-| No method | Reuse measurements | Optional | Declared by `content_digest` and `measurement_context` on every `OutputRecord`, reported by `reused_from` on an observation | | |
+| No method | Reuse measurements | Optional | Declared by `reuse` in `DomainDescription`. A plugin that declares it sets `content_digest` and `measurement_context` on every `OutputRecord` and reports `reused_from` on an observation. | | |
 | No hook | Native import | | Not part of the interface. A plugin's own import command serves callers. | | |
 
 A hook raises an exception only for a fault it cannot express as a failure fact. Optimus records the exception type, never its text, and treats it as an infrastructure failure.
@@ -89,8 +89,8 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 | 2 | `guidance`, then `extend_guidance` | A try with role calls. `clo run` has none (O4). | Once per role per operation |
 | 3 | `check` | Before each execution of a candidate | Each Check round (F1) |
 | 4 | `execute` or `execute_incrementally` | After Check passes | Each attempt, including a repair that changes the candidate (F1) |
-| 5 | `analyze` | The rubric has `vlm` questions for an output | Each output |
-| 6 | `observe` | After steps 4 and 5 complete or fail | Once per execution |
+| 5 | `observe` | After step 4 completes or fails | Once per execution |
+| 6 | `analyze` | The rubric has `vlm` questions for an output | Each output, after `observe` |
 
 ### Domain description
 
@@ -104,6 +104,7 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 | `measurements` | When any `run` row kind | Each measurement: `measurement_id` and a human label |
 | `execution_controls` | When any | Each control: name, type, default, bounds and units. Its limits stay within the N1 deadlines. |
 | `sampling` | When the plugin controls sampling | `seeded` or `single_realization` |
+| `reuse` | When the plugin reuses measurements | `true` |
 
 ### Row kinds
 
@@ -149,8 +150,8 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 
 | Type | Fields | Used by |
 |---|---|---|
-| `GuidanceContext` | `project_dir`, `settings`, `operation` (`change`, `optimize` or `run`) | `guidance`, `extend_guidance` |
-| `CheckContext` | `project_dir`, `settings` | `check` |
+| `GuidanceContext` | `project_dir`, `settings`, `operation` (`change`, `optimize` or `run`). `project_dir` is the revision's tree with the rubric document withheld (R1). | `guidance`, `extend_guidance` |
+| `CheckContext` | `project_dir`, `settings`. `project_dir` is the candidate's tree with the rubric document withheld (R1). | `check` |
 | `Objection` | `message` and optional `path` | `check` |
 | `ResourceCatalog` | `choices` (id, label) and `unavailable` (id, reason) | `discover` |
 | `Role` | `proposer`, `builder`, `evaluator` | `guidance`, `extend_guidance` |
@@ -260,6 +261,9 @@ Each file below is a plain JSON document in `docs/fixtures/plugin/`. It shows on
 | Subject scope | Required | `execution`, `sample` or `output`. Image analysis uses `output`. |
 | Measurement | Required when source is `run`, absent otherwise | The `measurement_id` of one measurement the plugin declared in its description. It names which plugin measurement answers the question (M1). |
 | Units, bounds, allowed values | When declared | Interpret and validate the answer. Categorical text uses an allowed set. |
+| Row kind | When the question was made from a declared row kind | The `kind_id` of that row kind, so a caller can show the question as its kind |
+
+Keys: `question_id`, `text`, `answer_type`, `source`, `subject_scope`, `measurement`, `units`, `bounds`, `allowed_values`, `kind_id`.
 
 ### Subject identity and coverage
 
@@ -289,7 +293,7 @@ Each file below is a plain JSON document in `docs/fixtures/plugin/`. It shows on
 | Subject | `subject` | Object with `execution_id`, and `sample_id` and `output_id` as the scope requires |
 | Question ID and source | `question_id`, `source` | Strings |
 | Availability, Value, Reason | `availability`, `value`, `reason` | `value` only when available, `reason` only when unavailable |
-| Provenance | `provenance` | Object with `plugin` (package name), `revision` (source commit or installed revision), `measurement` (`measurement_id`), `settings` and `evidence` (a list of evidence references) |
+| Provenance | `provenance` | Object with `plugin` (package name), `revision` (source commit or installed revision), `measurement` (the `measurement_id`, `run` source only), `settings` and `evidence` (a list of evidence references) |
 | Output record | `output` | An output record, output scope only |
 | Reused from | `reused_from` | The earlier answer's source identity |
 | Earlier answer | `content_digest`, `question_id`, `measurement_context`, `answer`, `source_identity` | An `EarlierAnswer` entry |

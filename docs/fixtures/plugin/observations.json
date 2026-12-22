@@ -48,7 +48,6 @@
     "provenance": {
       "plugin": "example-image-plugin",
       "revision": "3f9a1c2",
-      "measurement": "subject_present",
       "settings": {"endpoint": "analyst-a"},
       "evidence": [
         {
@@ -81,7 +80,6 @@
     "provenance": {
       "plugin": "example-image-plugin",
       "revision": "3f9a1c2",
-      "measurement": "caption",
       "settings": {"endpoint": "analyst-a"},
       "evidence": []
     }
@@ -107,7 +105,6 @@
     "provenance": {
       "plugin": "example-image-plugin",
       "revision": "3f9a1c2",
-      "measurement": "dominant_style",
       "settings": {"endpoint": "analyst-a"},
       "evidence": []
     }

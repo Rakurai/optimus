@@ -30,9 +30,9 @@
   "earlier_answers": [
     {
       "content_digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3",
-      "question_id": "q-subject-present",
+      "question_id": "q-caption",
       "measurement_context": "endpoint=analyst-a;instruction=lighthouse-check-1",
-      "answer": true,
+      "answer": "",
       "source_identity": "exec-6/sample-1/output-1"
     }
   ],
