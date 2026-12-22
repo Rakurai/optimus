@@ -45,5 +45,6 @@ class Manifest(BaseModel):
     runtime: RuntimeConfig | None = None
     surface: list[SurfaceEntry] = Field(default_factory=list)
     secrets: SecretsConfig = Field(default_factory=SecretsConfig)
+    plugin: str | None = None
     platform: str | None = None
     platform_config: dict[str, Any] | None = None

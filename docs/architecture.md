@@ -26,7 +26,9 @@ Optimus never switches a branch. It creates one only in `clo start` and deletes 
 |---|---|---|
 | `clo start` | Creates an empty project's repository with one setup commit on `main` holding the manifest from the platform's `bootstrap` hook. Refuses before writing anything. | O1 |
 | `clo optimize --branch B [--instruction T [--experiment]] [--file DEST=SOURCE]` | A change with an instruction, otherwise the experiment loop, committing on `B` | O2 and O3 |
-| `clo evaluate` | Runs and scores the working tree once. Creates no commit. | O4 (`clo run` replaces it) |
+| `clo run [--project DIR] [--request PATH\|-]` | Executes the project's plugin once on `HEAD` and observes the outputs. Creates no branch or commit and calls no model. See Plugin run. | O4 |
+| `clo status [--project DIR]` | Reports the operation that holds the project, if a live process holds it. | O11 |
+| `clo evaluate` | Runs and scores the working tree once through the adapter. Creates no commit. Stays beside `clo run` until a later slice removes it. | O4 |
 | `clo history`, `clo show` | Read recorded tries from commit trailers. No manifest, policy or model. | O5 |
 | `clo integrate` | Squashes a branch into a target as one commit and deletes the branch. | O6 and O9 replace it |
 | `clo scaffold`, `clo init`, `clo scaffold-check` | Create and validate the built-in two-script plugin layout. | open (PRD Q2) |
@@ -111,6 +113,22 @@ Parsing and deriving history are pure functions over commit data (`core/experime
 
 `clo/manifest.json` and `clo/policy.yaml` are the only files the framework reads directly. The adapter named by `manifest.platform` defines every other file. [The adapter interface](adapter-interface.md) describes the adapter API as implemented.
 
+## Plugin run
+
+`clo run` is the plugin-run feature's first slice. It sits beside the adapter commands and shares none of their evaluation path.
+
+`clo run` loads a plugin that implements `DomainPlugin` (`models/plugin.py`), and it never starts a conversation or calls a model.
+
+- **Naming the plugin.** `clo/manifest.json` carries `plugin`, an import path `package.module:ClassName`. Optimus imports it and constructs the class with no arguments. There is no entry-point lookup. A manifest with no `plugin`, a path that does not import, a class that is not a `DomainPlugin`, or a `describe` hook that fails is refused with `PLUGIN_UNAVAILABLE`. `platform` stays in the manifest for the adapter commands until they are removed.
+- **Order of checks.** No project (no repository, no `HEAD` or no manifest at `HEAD`) is `NOT_A_PROJECT` and writes nothing. Then the lock (`RUN_IN_PROGRESS`), the dirty check (`DIRTY_CHECKOUT`), plugin loading, `describe`, request validation (`INVALID_REQUEST` listing every field error), and only then `execute` and `observe`. The manifest is read from `HEAD`.
+- **Request.** `--request` names a JSON document or `-` for standard input; an absent or empty document is an empty request. The keys are `at`, `count`, `combine` and `execution_controls`. `at` and `combine` are refused with `FIELD_VALUE`, an unknown key with `FIELD_UNKNOWN`, a `count` that is not an integer of at least 1 with `FIELD_TYPE` or `FIELD_BOUNDS`, and an execution control the description does not declare with `ID_UNKNOWN`. `count` and the controls are passed to `execute`, which receives a first sample index of 1 and no `inputs`.
+- **What runs.** The revision at the project's `HEAD`, which the result reports as `at` and `pinned_revision`. A checkout with changes, untracked files included and `clo/output/` and `.clo-worktrees/` excluded, is refused after the lock is taken with `DIRTY_CHECKOUT`, because the executed revision would not be what the operator sees. Optimus materializes that revision as a detached worktree at `.clo-worktrees/wt-<run_id>`, makes it read-only, passes it as `project_dir`, and removes it on every exit. The operator's checkout path is never passed to a hook.
+- **Where evidence lives.** `clo/output/<run_id>/evidence/<attempt_id>/`, which project setup already keeps out of Git. Optimus creates the run directory with an exclusive `mkdir`, so a run id that exists is never reused and a repeat run, repair or resample cannot overwrite earlier evidence. A reference's `path` stays relative to the attempt directory. No batch store is persisted: `batch_id` is generated per run.
+- **The writer record.** While `clo run` holds the project lock it also writes `.clo-worktrees/active.json` with the operation kind, run id, branch, event file path and process id, and removes it last. The event file path is recorded and reported, but nothing writes that file. `clo status` reads that record and counts it only when its process is alive, so it never probes the lock and a killed run reads as inactive. A refused second writer reports the record's `run_id`, `kind` and `events_file` in `RUN_IN_PROGRESS`. The record is removed after cleanup, so `active` stays true until cleanup finishes. The optimize path takes the same lock and writes no record yet.
+- **Hook calls.** Every hook runs in a worker thread under a deadline: 900 seconds for `execute` and 300 for `observe`, module constants until the policy document owns the N1 deadlines. `describe` has a 60 second deadline. A hook that outlives its deadline or raises is an infrastructure failure. Optimus records the exception type and never its text, and calls `cancel` best effort when the plugin defines it. A hook's request carries only the environment variables the description declares for it that the process holds.
+- **Failure mapping.** A failure fact with infrastructure responsibility, a hook exception, a lapsed deadline or an output whose evidence path is absolute or leaves the attempt's evidence directory halts with `INFRASTRUCTURE_UNAVAILABLE`, `AUTHENTICATION_FAILED` for `authentication_failed`, or `DEADLINE_EXCEEDED`, exit 2. A candidate failure with no output is `EXECUTION_FAILED`, exit 1. Output that remains after any failure is returned with the failure in `warnings`, tagged with its responsibility. When infrastructure and candidate failures coexist without output, the infrastructure failure decides.
+- **Rubric.** `observe` receives an empty rubric and no questions, so `observations` carries only what the plugin returns and `summaries` is empty. A `clo/rubric.json` at `HEAD` is not read, and the result warns that it was ignored.
+
 ## Non-goals that still hold
 
 - No database or mutable promotion state. History and lineage live in Git.
@@ -128,12 +146,14 @@ These are the places the code differs from intended behavior. Cleanup that depen
 | PRD | Code today |
 |---|---|
 | R1 role independence | One conversation proposes, builds and writes the lesson. The evaluator is a plugin scoring script. Reads are worktree-wide. |
-| O2, O3, O4, O9 | `optimize --instruction` for a change, `evaluate`, `integrate` (squash and delete). No `change`, `run` or apply. |
+| O2, O3, O9 | `optimize --instruction` for a change, `integrate` (squash and delete). No `change` or apply. |
+| O4 | `clo run` executes the current tree once. No `--at`, no `--count` continuation across invocations, no rubric questions or summaries, no `combine` and no batches. `inputs` are not supplied to `execute`. `clo evaluate` remains. |
 | G1 branches and records | Tries commit in place on the caller's branch. No `optimize/<id>`, start, end or selection commit. An experiment is recognized by goal hash. |
 | M1, M2, S3 | Primary metric, constraints, eligibility, best, stall and `target_score`. No rubric, typed observations, summaries or target conditions. |
 | S1 | `max_iterations` counts non-abandoned tries and `max_abandoned_iterations` counts abandons separately. |
 | F3 | A restart continues by goal hash, not by optimization ID. |
-| C1, C2, C3 | No JSON Schema export. Errors lack stage and guidance. Progress events lack kind, sequence and most identities. [Caller contract](caller-contract.md) spells the intended shapes. |
-| N1, N2 | The built-in adapter has a fixed 300 s timeout. The audit record has no tokens, cost or model. |
+| C1, C2, C3 | No JSON Schema export. `clo run` and `clo status` use the caller documents, but the other commands' errors lack stage and guidance. No command writes the event file that `clo status` reports, and progress events lack kind, sequence and most identities. [Caller contract](caller-contract.md) spells the intended shapes. |
+| N1, N2 | The built-in adapter has a fixed 300 s timeout, and plugin hook deadlines are constants in `core/plugin_hooks.py`, not policy. The audit record has no tokens, cost or model. |
 | G2 | Evidence availability is a path-exists check with no integrity or format version. |
+| O11 | `clo status` always reports `unfinished` as empty. The optimize path takes the project lock but writes no writer record, so `clo status` reads it as idle. |
 | P1 | Adapters supply one `prompt_fragment`. No per-role advice or typed questions. |

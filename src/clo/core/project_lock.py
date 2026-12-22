@@ -4,12 +4,20 @@ import fcntl
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from clo.core.active_operation import ActiveOperation
 
 
 class RunInProgressError(Exception):
     """Another command holds this project's lock."""
 
     code = "RUN_IN_PROGRESS"
+
+    def __init__(self, message: str, active: ActiveOperation | None = None) -> None:
+        super().__init__(message)
+        self.active = active
 
     @property
     def message(self) -> str:
