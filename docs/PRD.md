@@ -97,7 +97,7 @@ The operation table is a **contract**. Names denote CLI operations. Inputs descr
 
 ## Domain plugins
 
-**P1 · Essential · Domain expertise.** A plugin can contribute expertise to each role, execute the artifact and report observations without replacing the loop. Verify these capabilities against the [plugin contract](plugin-contract.md).
+**P1 · Essential · Domain expertise.** A plugin can contribute expertise to each role, execute the artifact and report observations without replacing the loop. Verify these capabilities against the [plugin contract](plugin-contract.md), which also spells the Python interface a plugin implements.
 
 ## Rubric and observations
 
@@ -187,6 +187,8 @@ A clone with the optimization branch can identify a finished search before adopt
 **Acceptance.** Interrupt after a completed member while the next is running. Reopen from Git, locate the same optimization, preserve the completed member and calculate the remaining slots from recorded members under S1. A changed target blocks continuation. Missing required external inputs block continuation until the caller supplies matching inputs. An interrupted search retains its target reservation until application or discard under G3. A change interrupted before commit can be submitted again independently. This makes restarting safe without treating process memory as durable state.
 
 ## Caller contracts
+
+The [caller contract](caller-contract.md) spells the requests, results, records, events and closed sets these requirements describe, and the [plugin contract](plugin-contract.md) spells the plugin side. Neither states behavior that this document does not own.
 
 **C1 · Contract · Discover and validate.** A caller can request JSON Schema without importing Optimus or invoking a model. Include the manifest, policy, rubric, operation inputs, effective controls and the active plugin’s declarations. Expose valid reductions and incompatible combinations so callers can build forms and validate requests before submission.
 
