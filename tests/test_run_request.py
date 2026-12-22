@@ -53,7 +53,6 @@ class DescribeRaises(RecordingPlugin):
         ({"count": 0}, "count", "FIELD_BOUNDS"),
         ({"count": "two"}, "count", "FIELD_TYPE"),
         ({"execution_controls": {"bogus": 1}}, "execution_controls.bogus", "ID_UNKNOWN"),
-        ({"at": "HEAD~1"}, "at", "FIELD_VALUE"),
         ({"combine": ["batch-1"]}, "combine", "FIELD_VALUE"),
     ],
 )

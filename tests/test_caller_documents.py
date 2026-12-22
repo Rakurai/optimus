@@ -38,8 +38,9 @@ def test_status_documents_round_trip(fixture: str) -> None:
     _round_trip("StatusResult", fixture)
 
 
-def test_the_run_result_round_trips() -> None:
-    _round_trip("RunResult", "result-run.json")
+@pytest.mark.parametrize("fixture", ["result-run.json", "result-run-samples.json"])
+def test_the_run_result_round_trips(fixture: str) -> None:
+    _round_trip("RunResult", fixture)
 
 
 @pytest.mark.parametrize(

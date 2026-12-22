@@ -13,13 +13,13 @@ from clo.core.operation_error import OperationError
 from clo.core.plugin_run import run_on_current_tree
 
 
-def _refuse_request(code: str, correction: str) -> OperationError:
+def _refuse_request(code: str, correction: str, path: str = "request") -> OperationError:
     return OperationError(
         "INVALID_REQUEST",
         "input",
         "The request document cannot be used.",
         "Correct the request document and run again.",
-        {"errors": [{"path": "request", "code": code, "correction": correction}]},
+        {"errors": [{"path": path, "code": code, "correction": correction}]},
     )
 
 
@@ -44,17 +44,48 @@ def _read_request(source: str | None) -> dict[str, JsonValue]:
     return document
 
 
+def _merge_flags(
+    request: dict[str, JsonValue], flags: dict[str, JsonValue | None]
+) -> dict[str, JsonValue]:
+    """The request with each given flag as its key; a key given both ways is refused."""
+    merged = dict(request)
+    for key, value in flags.items():
+        if value is None:
+            continue
+        if key in merged:
+            raise _refuse_request(
+                "FIELD_VALUE", f"Give {key} by the flag or in the request, not both.", key
+            )
+        merged[key] = value
+    return merged
+
+
+def _count_value(text: str | None) -> JsonValue | None:
+    """The flag as the request's integer, or its text so validation refuses it as FIELD_TYPE."""
+    if text is None:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return text
+
+
 @app.command()
 def run(
     project: Annotated[Path, typer.Option(help="Project directory (default: cwd)")] = Path(),
     request: Annotated[
         str | None, typer.Option(help="Request document path, or - for stdin")
     ] = None,
+    at: Annotated[
+        str | None, typer.Option(help="Run this recorded revision instead of the current tree")
+    ] = None,
+    count: Annotated[str | None, typer.Option(help="Number of samples to request")] = None,
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Execute the project's plugin once on the current tree and observe the outputs."""
+    """Execute the project's plugin once and observe the outputs."""
     try:
-        result = run_on_current_tree(project.resolve(), _read_request(request))
+        document = _merge_flags(_read_request(request), {"at": at, "count": _count_value(count)})
+        result = run_on_current_tree(project.resolve(), document)
     except OperationError as error:
         exit_with_error(error, "run", output)
     if output == OutputFormat.json:

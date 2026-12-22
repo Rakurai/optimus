@@ -32,7 +32,7 @@ This contract spells what a caller sends to `clo` and reads back: commands, requ
 | C1 | Schema | `clo schema <selector>` | `selector`, `operation` | `selector`, `schema` |
 | C1 | Validate | `clo validate <operation> --request <path>` | `operation` and the request keys of that operation | `operation`, `valid`, `errors`, `effective` |
 
-Every command except `schema` takes `--request` optionally. An absent request is an empty document. A key is spelled once, in the table that owns it, and keeps its spelling in every operation that takes it. The common keys and the per-operation result keys are defined in section 3. `clo run` also reads `--at`, `--count` and `--combine` as spellings of `at`, `count` and `combine` (O4, C4).
+Every command except `schema` takes `--request` optionally. An absent request is an empty document. A key is spelled once, in the table that owns it, and keeps its spelling in every operation that takes it. The common keys and the per-operation result keys are defined in section 3. `clo run` also reads `--at`, `--count` and `--combine` as spellings of `at`, `count` and `combine` (O4, C4). A value given by flag and by request key together is refused with `INVALID_REQUEST`, `FIELD_VALUE` on that key, whatever the two values are.
 
 ### Request keys
 
@@ -204,7 +204,7 @@ Every document, success or error, carries the keys that apply to it (C2). A key 
 | `pinned_revision` | The tip SHA pinned at submission | O7 |
 | `optimization_id`, `try_id` | Identities, where applicable | C2 |
 | `commit` | The resulting commit. For `optimize` the end commit, for `apply` the merge commit. | C2 |
-| `counts` | Object of integers: `samples_requested`, `samples_actual`, `attempts`, `completed` and `abandoned`. A change reports `abandoned` as 0 because it writes no abandonment marker, and the `CHANGE_ABANDONED` error carries no `counts`. | C2, F2 |
+| `counts` | Object of integers: `samples_requested`, `samples_actual`, `attempts`, `completed` and `abandoned`. For a `run`, `samples_actual` is the number of samples the plugin realized and `completed` the number of those that produced output. A change reports `abandoned` as 0 because it writes no abandonment marker, and the `CHANGE_ABANDONED` error carries no `counts`. | C2, F2 |
 | `warnings` | List of strings | C2 |
 | `stop_reason` | A value of the stop reason set in section 4 | S1 |
 | `target_status` | A value of the target status set in section 4 | S3 |
@@ -225,6 +225,7 @@ Every document, success or error, carries the keys that apply to it (C2). A key 
 | `integration_source` | `optimize` | The source as submitted | O6 |
 | `execution_id`, `batch_id` | `run` | Strings | C4 |
 | `at` | `run` | The revision executed | O4 |
+| `sampling_limitation` | `run` | `single_realization`, present only when the plugin reported it. Spelled as a batch entry's key of section 7. | C4, N3 |
 | `combined` | `run` and `show` with `view` `batches`, when `combine` is present | The combined view of C4, spelled in section 7. In `show` it is computed on read and never stored. | C4 |
 | `selection` | `apply` | `selected_commit` and `selection_commit` (present only when one was written) | O9 |
 | `checkout_updated` | `change`, `apply` | Boolean. True when the target was checked out in the project directory, clean, and Optimus updated that checkout to the result. | G3 |
@@ -321,7 +322,7 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | Code | Category | Exit | Stage | Source | PRD |
 |---|---|---|---|---|---|
 | `INVALID_REQUEST` | `refusal` | 1 | `input` | A request with one or more field errors | F2, C1 |
-| `NOT_A_PROJECT` | `refusal` | 1 | `project_state` | No manifest on any branch tip of the directory | G1 |
+| `NOT_A_PROJECT` | `refusal` | 1 | `project_state` | No manifest on any branch tip of the directory, or none in the revision `clo run --at` names | G1, O4 |
 | `DESTINATION_NOT_EMPTY` | `refusal` | 1 | `project_state` | `start` would overwrite existing work | O1 |
 | `BRANCH_NOT_FOUND` | `refusal` | 1 | `project_state` | A named branch is missing | G3, C2 |
 | `REVISION_NOT_FOUND` | `refusal` | 1 | `project_state` | A named revision, reference or integration source is missing, or the `before` commit of a `history` request | O4, O5, O6 |
@@ -634,6 +635,7 @@ Each file below is a plain JSON document in `docs/fixtures/caller/`, except `eve
 | `history-cards.json` | A `clo history` card list: setup, change with `request`, and adoption with `goal` | O5, G1 |
 | `events.jsonl` | The event sequence of a change, with `sequence`, an in-flight `diff` on a build and a repair event, and a terminal line | C3 |
 | `result-run.json` | A `run` success document for one sample under an empty rubric | O4, C4 |
+| `result-run-samples.json` | A `run` success document for three requested samples of which the plugin realized one, with `sampling_limitation` | O4, C4, N3 |
 | `error-execution-failed.json` | The `EXECUTION_FAILED` error with its `details.failures` | F1, O4 |
 | `status-active.json` | A `clo status` result for an active run | O11 |
 | `status-dead-run.json` | A `clo status` result for a dead run: inactive, with an unfinished optimization | O11, F3 |
