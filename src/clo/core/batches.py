@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from clo.models.batch import StoredBatch
 from clo.models.caller import BatchEntry, EvidenceStatus
-from clo.models.plugin import OutputRecord
+from clo.models.plugin import EarlierAnswer, OutputRecord
 
 BATCH_FILE = "batch.json"
 SUPPORTED_ALGORITHM = "sha256"
@@ -51,6 +51,42 @@ def batches_at(project: Path, revision: str) -> list[StoredBatch]:
         if batch.at == revision:
             found.append(batch)
     return sorted(found, key=lambda batch: (batch.time, batch.batch_id))
+
+
+def next_sample_index(batches: list[StoredBatch]) -> int:
+    """One more than the highest sample index the ``batches`` recorded, or 1 with none."""
+    return 1 + max((sample.index for batch in batches for sample in batch.samples), default=0)
+
+
+def earlier_answers_of(batches: list[StoredBatch]) -> list[EarlierAnswer]:
+    """One entry per available answer on an output with a digest and a measurement context.
+
+    Batches are taken in the order given and observations in stored order. Entries are never
+    merged, so identical bytes keep one entry per earlier output.
+    """
+    answers: list[EarlierAnswer] = []
+    for batch in batches:
+        for observation in batch.observations:
+            output = observation.output
+            if (
+                observation.availability != "available"
+                or observation.value is None
+                or output is None
+                or output.content_digest is None
+                or output.measurement_context is None
+            ):
+                continue
+            subject = observation.subject
+            answers.append(
+                EarlierAnswer(
+                    content_digest=output.content_digest,
+                    question_id=observation.question_id,
+                    measurement_context=output.measurement_context,
+                    answer=observation.value,
+                    source_identity=f"{subject.execution_id}/{subject.sample_id}/{subject.output_id}",
+                )
+            )
+    return answers
 
 
 def evidence_status(project: Path, batch: StoredBatch) -> EvidenceStatus:

@@ -20,7 +20,13 @@ from pathlib import Path
 from pydantic import JsonValue
 
 from clo.core.active_operation import hold_project
-from clo.core.batches import batch_time, write_batch
+from clo.core.batches import (
+    batch_time,
+    batches_at,
+    earlier_answers_of,
+    next_sample_index,
+    write_batch,
+)
 from clo.core.git_ops import (
     GitError,
     changed_paths,
@@ -50,6 +56,7 @@ from clo.models.plugin import (
     AnalysisRequest,
     DomainDescription,
     DomainPlugin,
+    EarlierAnswer,
     ExecutionRequest,
     ExecutionResult,
     FailureFact,
@@ -187,6 +194,8 @@ def _run_held(
     evidence_dir.mkdir(parents=True)
     inputs = _freeze_inputs(run_dir, description, sources)
 
+    earlier = batches_at(project, head)
+    earlier_answers = earlier_answers_of(earlier) if description.reuse else []
     run_questions = [q for q in rubric.questions if q.source == "run"]
     with _read_only_tree(project, head, f"wt-{run_id}") as tree:
         fields = {
@@ -196,8 +205,9 @@ def _run_held(
             "attempt_id": attempt_id,
             "rubric": rubric.questions,
             "inputs": inputs,
-            "first_sample_index": 1,
+            "first_sample_index": next_sample_index(earlier),
             "count": count,
+            "earlier_answers": earlier_answers,
             "settings": settings,
             "deadline_seconds": EXECUTE_DEADLINE_SECONDS,
         }
@@ -243,6 +253,7 @@ def _run_held(
             execution_id,
             settings,
             warnings,
+            earlier_answers,
         )
 
     observations = complete_observations(
@@ -310,8 +321,12 @@ def _analyze_outputs(
     execution_id: str,
     settings: dict[str, JsonValue],
     warnings: list[str],
+    earlier_answers: list[EarlierAnswer],
 ) -> list[Observation]:
-    """One observation per ``vlm`` question and output, asking ``analyze`` once per output."""
+    """One observation per ``vlm`` question and output, asking ``analyze`` once per output.
+
+    Each call receives only the earlier answers recorded for the analyzed output's bytes.
+    """
     if not questions:
         return []
     analyze = getattr(plugin, "analyze", None)
@@ -329,7 +344,11 @@ def _analyze_outputs(
                 output=output,
                 path=(evidence_dir / output.evidence.path).resolve(),
                 questions=questions,
-                earlier_answers=[],
+                earlier_answers=[
+                    answer
+                    for answer in earlier_answers
+                    if answer.content_digest == output.content_digest
+                ],
                 deadline_seconds=ANALYZE_DEADLINE_SECONDS,
                 environment=_environment(description, "analyze"),
             )
