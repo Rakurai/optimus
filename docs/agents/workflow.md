@@ -6,7 +6,7 @@ This primer owns repository-specific choices. Setup resolves values from reposit
 | --- | --- |
 | GitHub repository (`host/owner/repo`) | `github.com/Rakurai/optimus` (public). The `bmw` remote (`bmw.ghe.com/TechOfficeUSA/BMW.TOUS.Agent.Optimizer`) is not part of this workflow. |
 | Default branch for feature integration | `main` |
-| Issue relationships | Native sub-issues and blocking relationships on github.com. Not yet exercised: verify on the first published issue and fall back to body links if the API refuses. |
+| Issue relationships | Native sub-issues and blocking relationships on github.com. Exercised on the contract feature (2026-12-22): sub-issues and blocking relationships worked. |
 | Feature branch convention | `feature/<slug>/main` |
 | Slice branch convention | `feature/<slug>/slice-<issue-number>` |
 | Feature planning directory | `plans/<feature>/` |
