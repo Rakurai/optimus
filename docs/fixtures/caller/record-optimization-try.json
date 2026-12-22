@@ -132,14 +132,20 @@
       "value": 10.5,
       "total": 1,
       "available": 1,
-      "missing": 0
+      "missing": 0,
+      "verified": 1,
+      "incomplete": 0,
+      "contradicted": 0
     },
     {
       "summary_id": "s-lighthouse-fraction",
       "value": 1,
       "total": 1,
       "available": 1,
-      "missing": 0
+      "missing": 0,
+      "verified": 1,
+      "incomplete": 0,
+      "contradicted": 0
     }
   ],
   "measurement_status": "measured",
@@ -167,6 +173,92 @@
       "output_id": "output-1",
       "sample_id": "sample-1",
       "outcome": "ok"
+    }
+  ],
+  "usage": [
+    {
+      "role": "readiness",
+      "model": null,
+      "elapsed_seconds": 0.4,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null
+    },
+    {
+      "role": "builder",
+      "model": "claude-sonnet-5-6",
+      "elapsed_seconds": 41.2,
+      "input_tokens": 18250,
+      "output_tokens": 3120,
+      "cost": 0.11
+    },
+    {
+      "role": "executor",
+      "model": null,
+      "elapsed_seconds": 12.5,
+      "input_tokens": null,
+      "output_tokens": null,
+      "cost": null
+    },
+    {
+      "role": "observer",
+      "model": "claude-sonnet-5-6",
+      "elapsed_seconds": 9.8,
+      "input_tokens": 6400,
+      "output_tokens": 410,
+      "cost": 0.03
+    }
+  ],
+  "realized_settings": [
+    {
+      "sample_id": "sample-1",
+      "settings": [
+        {
+          "kind": "control",
+          "name": "steps",
+          "original": 30,
+          "submitted": 30
+        },
+        {
+          "kind": "sampling",
+          "name": "seed",
+          "original": 1337,
+          "submitted": 1337
+        },
+        {
+          "kind": "supplied_input",
+          "name": "reference_image",
+          "original": "inputs/reference.png",
+          "submitted": "inputs/reference.png"
+        }
+      ]
+    }
+  ],
+  "verification": [
+    {
+      "subject": {
+        "execution_id": "exec-10",
+        "sample_id": "sample-1",
+        "output_id": "output-1"
+      },
+      "state": "verified",
+      "evidence": [
+        {
+          "path": "outputs/sample-1/output-1.png",
+          "media_type": "image/png",
+          "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+        }
+      ],
+      "calls": [
+        "call-1",
+        "call-2"
+      ]
+    }
+  ],
+  "attempt_log": [
+    {
+      "attempt_id": "attempt-1",
+      "origin": "initial"
     }
   ]
 }

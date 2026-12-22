@@ -1,0 +1,37 @@
+{
+  "operation": "change",
+  "run_id": "run-0017",
+  "disposition": "interrupted",
+  "branch": "main",
+  "pinned_revision": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+  "try_id": "try-4",
+  "code": "INTERRUPTED",
+  "category": "interruption",
+  "stage": "execution",
+  "message": "The caller interrupted the change while jobs were still running on the server.",
+  "guidance": "No commit was made. The listed jobs may still be running: check them on their server, then send the change again.",
+  "last_durable": {
+    "commit": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d"
+  },
+  "details": {
+    "outstanding_jobs": [
+      {
+        "run_id": "run-0017",
+        "execution_id": "exec-8",
+        "attempt_id": "attempt-1",
+        "sample_id": "sample-2",
+        "server": "example-runtime",
+        "job": "job-a",
+        "last_state": "running"
+      },
+      {
+        "run_id": "run-0017",
+        "execution_id": "exec-8",
+        "attempt_id": "attempt-1",
+        "sample_id": "sample-3",
+        "server": "example-runtime",
+        "uncertainty": "The stream ended before the server answered the submission."
+      }
+    ]
+  }
+}

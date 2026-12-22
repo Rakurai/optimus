@@ -1,0 +1,20 @@
+{
+  "operation": "change",
+  "run_id": "run-0019",
+  "disposition": "refused",
+  "code": "CONTROL_CONFLICT",
+  "category": "refusal",
+  "stage": "input",
+  "message": "A requested control conflicts with a frozen input.",
+  "guidance": "Remove the seed from the request or unfreeze the input, then send the change again.",
+  "details": {
+    "conflicts": [
+      {
+        "code": "FROZEN_INPUT_PREVAILS",
+        "input": "seed",
+        "prevailing": "frozen input seed",
+        "explanation": "The frozen seed overrides the requested seed, so the request could not change it."
+      }
+    ]
+  }
+}

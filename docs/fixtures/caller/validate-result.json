@@ -16,6 +16,7 @@
     "execution_controls": {
       "steps": 30
     },
-    "budget": 6
+    "budget": 6,
+    "reexecution_cap": 2
   }
 }

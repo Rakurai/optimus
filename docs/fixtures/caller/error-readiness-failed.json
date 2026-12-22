@@ -1,0 +1,20 @@
+{
+  "operation": "change",
+  "run_id": "run-0018",
+  "disposition": "refused",
+  "code": "READINESS_FAILED",
+  "category": "refusal",
+  "stage": "readiness",
+  "message": "A prerequisite of the change was not satisfied when the run began.",
+  "guidance": "Approve the server example-runtime for this project, then send the change again.",
+  "details": {
+    "prerequisites": [
+      {
+        "kind": "server",
+        "name": "example-runtime",
+        "status": "unsatisfied",
+        "code": "SERVER_UNAPPROVED"
+      }
+    ]
+  }
+}
