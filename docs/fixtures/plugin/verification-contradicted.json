@@ -1,0 +1,14 @@
+{
+  "subject": {"execution_id": "exec-7", "sample_id": "sample-2", "output_id": "output-1"},
+  "state": "contradicted",
+  "reason_code": "digest_mismatch",
+  "message": "The retained output digest differs from the digest the retrieval response reported.",
+  "evidence": [
+    {
+      "path": "outputs/sample-2/output-1.png",
+      "media_type": "image/png",
+      "digest": "sha256:1a3c5e7092b4d6f8a0c2e4f6081a3c5e7092b4d6f8a0c2e4f6081a3c5e7092b4"
+    }
+  ],
+  "calls": ["call-2"]
+}

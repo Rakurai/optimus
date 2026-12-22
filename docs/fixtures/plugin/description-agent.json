@@ -1,0 +1,35 @@
+{
+  "identity": {"plugin": "example-plugin", "revision": "3f9a1c2"},
+  "surface": ["src/**"],
+  "row_kinds": [
+    {
+      "kind_id": "subject_present",
+      "label": "Named subject is visible",
+      "answer_type": "boolean",
+      "source": "vlm",
+      "subject_scope": "output",
+      "parameters": [
+        {"name": "subject", "type": "text"}
+      ]
+    }
+  ],
+  "execution": "agent",
+  "equipment": {
+    "executor": {
+      "skills": ["render-sample"],
+      "connections": [
+        {
+          "server": "example-runtime",
+          "reference": "example-runtime@1.4.2",
+          "permitted_actions": ["action-a", "action-b"],
+          "settings": {"queue": "default", "timeout_seconds": 300}
+        }
+      ],
+      "environment": ["RUNTIME_URL"],
+      "instructions": "Run each assigned sample through the example runtime and retrieve its output."
+    },
+    "observer": {
+      "instructions": "Answer each question from the retained output files only."
+    }
+  }
+}
