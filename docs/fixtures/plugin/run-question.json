@@ -1,0 +1,10 @@
+{
+  "question_id": "q-duration",
+  "text": "How long did the execution take?",
+  "answer_type": "float",
+  "source": "run",
+  "subject_scope": "execution",
+  "measurement": "run_duration",
+  "units": "seconds",
+  "bounds": {"min": 0}
+}
