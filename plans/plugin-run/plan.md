@@ -10,8 +10,8 @@ Spec: [spec.md](spec.md). Story: [story.md](../../docs/stories/plugin-run/story.
 | 1. First run | `clo run` loads a fake plugin, validates against `describe`, executes the current tree once, observes under an empty rubric and returns outputs with local evidence. No commit. G3 writer and `clo status` kind `run`. | Merged: issue #275, PR #284 (independent review clean at `8572ad6`, CI green). |
 | 2. Revision and samples | `--at` runs a named revision from a read-only worktree without touching the operator's checkout. `--count` with requested and actual counts and the sampling limitation reported. Issue #285. | Merged: issue #285, PR #289 (independent review clean at `2ab8592`, CI green). Two designer tests were repaired independently on the way. |
 | 3. Rubric and summaries | The branch rubric supplies questions. Declared summaries (M2), `analyze` for `vlm` questions, supplied inputs, and the measurement failure cases. | Merged: issue #290, PR #296 (independent review clean at `2d9509d`, CI green). |
-| 4. Batches and progress | Persisted batches, sample continuation and earlier-answer reuse (both need the stored batches), `--combine` and the combined view, `clo show --view batches`, and the event file written. | Merged pending: issue #297, PR to be opened by the implementor |
-| 5. Cutover and contract | `clo evaluate` and the old adapter path removed, standards reassessed with the engineer's authorization, architecture updated, and consumer review of every contract amendment. | Tentative |
+| 4. Batches and progress | Persisted batches, sample continuation and earlier-answer reuse (both need the stored batches), `--combine` and the combined view, `clo show --view batches`, and the event file written. | Merged: issue #297, PR #305 (independent review accepted at `83bb732`, CI green). A tampered-record evidence escape found in review was fixed in task #304. |
+| 5. Cutover and contract | `clo evaluate` and the old adapter path removed, standards reassessed with the engineer's authorization, architecture updated, and consumer review of every contract amendment. | Next. Issue #306. The standards edit and the consumer review need the engineer and are returned, not performed. |
 
 Later slices stay tentative until the earlier slice merges. Slice 5 may split if the contract amendment needs its own review.
 
@@ -44,3 +44,5 @@ Slice 1 amended `docs/caller-contract.md` and the fixtures without consumer revi
 - `counts.completed` was always 1 in slice 1, even when failures became warnings. Slice 2 reports the samples that produced output (R3).
 - Slice 1 accepts `count` above 1 and passes it to `execute`. Slice 2 owns its behavior.
 - Reviewer suggestions from slice 3, not blocking: reject a fraction predicate whose threshold type cannot match its question at rubric load, check a summary's `subject_scope` and `grouping` against its question, and refuse a non-`Observation` return from `observe` with a typed failure. Fold into slice 4 or 5 where they touch the same code.
+
+- Reviewer residual from slice 4, not blocking: a symlinked `clo/output/<run_id>` or `evidence` directory is followed when checking batch evidence (status only, no content). Resolve the root against the unresolved path or reject symlinks in a follow-up.
