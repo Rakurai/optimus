@@ -1,0 +1,45 @@
+{
+  "measurements": [
+    {"measurement_id": "run_duration", "label": "Execution duration"},
+    {"measurement_id": "warning_count", "label": "Warnings logged during execution"}
+  ],
+  "row_kinds": [
+    {
+      "kind_id": "execution_duration",
+      "label": "Execution duration",
+      "answer_type": "float",
+      "source": "run",
+      "subject_scope": "execution",
+      "measurement": "run_duration",
+      "bounds": {"min": 0},
+      "units": "seconds"
+    },
+    {
+      "kind_id": "warning_count",
+      "label": "Warnings logged",
+      "answer_type": "integer",
+      "source": "run",
+      "subject_scope": "execution",
+      "measurement": "warning_count",
+      "bounds": {"min": 0}
+    },
+    {
+      "kind_id": "subject_present",
+      "label": "Named subject is visible",
+      "answer_type": "boolean",
+      "source": "vlm",
+      "subject_scope": "output",
+      "parameters": [
+        {"name": "subject", "type": "text"}
+      ]
+    },
+    {
+      "kind_id": "dominant_style",
+      "label": "Dominant visual style",
+      "answer_type": "text",
+      "source": "vlm",
+      "subject_scope": "output",
+      "allowed_values": ["photographic", "illustrated", "diagrammatic"]
+    }
+  ]
+}

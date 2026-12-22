@@ -1,0 +1,7 @@
+{
+  "responsibility": "infrastructure",
+  "kind": "service_unavailable",
+  "message": "The execution runtime did not answer before the deadline.",
+  "diagnostic": "Connection refused after 3 attempts.",
+  "subject": {"execution_id": "exec-7"}
+}

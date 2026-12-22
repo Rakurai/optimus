@@ -1,0 +1,44 @@
+{
+  "project_dir": "tree",
+  "evidence_dir": "evidence/attempt-2",
+  "execution_id": "exec-7",
+  "attempt_id": "attempt-2",
+  "rubric": [
+    {
+      "question_id": "q-duration",
+      "text": "How long did the execution take?",
+      "answer_type": "float",
+      "source": "run",
+      "subject_scope": "execution",
+      "measurement": "run_duration",
+      "units": "seconds",
+      "bounds": {"min": 0}
+    },
+    {
+      "question_id": "q-subject-present",
+      "text": "Is a lighthouse visible?",
+      "answer_type": "boolean",
+      "source": "vlm",
+      "subject_scope": "output"
+    }
+  ],
+  "inputs": {
+    "reference_image": "inputs/reference.png"
+  },
+  "first_sample_index": 2,
+  "count": 2,
+  "earlier_answers": [
+    {
+      "content_digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3",
+      "question_id": "q-subject-present",
+      "measurement_context": "endpoint=analyst-a;instruction=lighthouse-check-1",
+      "answer": true,
+      "source_identity": "exec-6/sample-1/output-1"
+    }
+  ],
+  "settings": {
+    "steps": 30,
+    "resolution": "1024x1024"
+  },
+  "deadline_seconds": 600
+}
