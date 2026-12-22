@@ -15,7 +15,7 @@
   <h1>Optimus</h1>
   <dl>
     <div><dt>Planned</dt><dd><time datetime="2026-12-21">21 Dec 2026</time> against <a href="../docs/PRD.md">the PRD</a> and <a href="../docs/plugin-contract.md">plugin contract</a></dd></div>
-    <div><dt>Code state</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/13fd149">13fd149</a>, the single-conversation baseline tagged <code>pre-roles-baseline</code></dd></div>
+    <div><dt>Code state</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/7e0cd0d">7e0cd0d</a>, code unchanged from the single-conversation baseline tagged <code>pre-roles-baseline</code></dd></div>
   </dl>
 </header>
 
@@ -35,8 +35,7 @@
       <p class="why">Trellis is blocked on the record read shape, input schemas, progress transport and a status call. comfy-opt is blocked on hook names and signatures, how <code>run --at</code> delivers a revision, failure classification and settings ownership. Settling them together in one feature keeps the two consumers from designing against each other.</p>
       <p>Outputs: a contract document, schemas, and a handful of fixture commits and envelopes that serve as worked examples. The contract carries no version fields and no compatibility machinery. Implementation may amend it with consumer review.</p>
       <aside>
-        <p class="awaits">The <a href="#d-prd-amendments">PRD amendments</a> the contract relies on, awaiting the engineer.</p>
-        <p class="links">Cross-repository gate: the Trellis and comfy-opt agents review the PR.</p>
+        <p class="links">Writes against the PRD as amended in <a href="https://github.com/Rakurai/optimus/pull/254">#254</a> (merged). Cross-repository gate: the Trellis and comfy-opt agents review the PR.</p>
       </aside>
     </li>
 
@@ -97,16 +96,6 @@
       <aside>
         <p class="requires"><a href="#s-apply">Apply a selection and integrate across branches</a></p>
       </aside>
-    </li>
-
-    <li class="decision" id="d-prd-amendments">
-      <h3>Are the PRD amendments approved?</h3>
-      <p>A separate PR changes the PRD where consumer review found gaps: removal of version fields, status and continue operations, the apply rule for a checked-out target, closed sets for stop reasons, target statuses, error codes and the <code>optimize/&lt;id&gt;</code> name, a range summary, the lesson in an abandoned change's error, an in-flight diff event, the <code>run</code> measurement wording, and a branch-independent project test. It needs the engineer, and the contract feature depends on it.</p>
-      <ul class="options">
-        <li data-recommended><strong>Approve before the contract feature starts</strong> <span class="then">The contract writes against settled requirements.</span></li>
-        <li><strong>Start the contract feature in parallel</strong> <span class="then">Work begins sooner, and the contract may need rework if the PRD changes.</span></li>
-      </ul>
-      <aside><p class="affects"><a href="#s-contract">Publish the caller and plugin contracts</a></p></aside>
     </li>
 
     <li class="decision" id="d-limits">
