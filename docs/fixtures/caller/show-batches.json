@@ -1,0 +1,139 @@
+{
+  "operation": "show",
+  "disposition": "succeeded",
+  "view": "batches",
+  "branch": "main",
+  "batches": [
+    {
+      "batch_id": "batch-1",
+      "execution_id": "exec-8",
+      "at": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+      "counts": {
+        "samples_requested": 2,
+        "samples_actual": 2,
+        "attempts": 1,
+        "completed": 1,
+        "abandoned": 0
+      },
+      "summaries": [
+        {
+          "summary_id": "s-lighthouse-fraction",
+          "value": 1,
+          "total": 2,
+          "available": 1,
+          "missing": 1,
+          "verified": 1,
+          "incomplete": 0,
+          "contradicted": 0
+        }
+      ],
+      "usage": [
+        {
+          "role": "builder",
+          "model": "claude-sonnet-5-6",
+          "elapsed_seconds": 41.2,
+          "input_tokens": 18250,
+          "output_tokens": 3120,
+          "cost": 0.11
+        },
+        {
+          "role": "executor",
+          "model": "claude-sonnet-5-6",
+          "elapsed_seconds": 12.5,
+          "input_tokens": null,
+          "output_tokens": null,
+          "cost": null
+        },
+        {
+          "role": "observer",
+          "model": "claude-sonnet-5-6",
+          "elapsed_seconds": 9.8,
+          "input_tokens": 6400,
+          "output_tokens": 410,
+          "cost": 0.03
+        }
+      ],
+      "realized_settings": [
+        {
+          "sample_id": "sample-1",
+          "settings": [
+            {
+              "kind": "control",
+              "name": "steps",
+              "original": 30,
+              "submitted": 30
+            },
+            {
+              "kind": "sampling",
+              "name": "seed",
+              "original": 1337,
+              "submitted": 1337
+            },
+            {
+              "kind": "supplied_input",
+              "name": "reference_image",
+              "original": "inputs/reference.png",
+              "submitted": "inputs/reference.png"
+            }
+          ]
+        },
+        {
+          "sample_id": "sample-2",
+          "settings": [
+            {
+              "kind": "control",
+              "name": "steps",
+              "original": 30,
+              "submitted": 30
+            },
+            {
+              "kind": "sampling",
+              "name": "seed",
+              "original": 1338,
+              "submitted": 1338
+            },
+            {
+              "kind": "supplied_input",
+              "name": "reference_image",
+              "original": "inputs/reference.png",
+              "submitted": "inputs/reference.png"
+            }
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "subject": {
+            "execution_id": "exec-8",
+            "sample_id": "sample-1",
+            "output_id": "output-1"
+          },
+          "state": "verified",
+          "evidence": [
+            {
+              "path": "outputs/sample-1/output-1.png",
+              "media_type": "image/png",
+              "digest": "sha256:9f2b6c1d4e8a7035b1c9d2e4f6a8b0c3d5e7f901a2b4c6d8e0f1a3b5c7d9e1f3"
+            }
+          ],
+          "calls": [
+            "call-1",
+            "call-2"
+          ]
+        },
+        {
+          "subject": {
+            "execution_id": "exec-8",
+            "sample_id": "sample-2"
+          },
+          "state": "incomplete",
+          "reason_code": "no_retrieval",
+          "message": "The host call record shows a submission for sample-2 and no retrieval of its output.",
+          "calls": [
+            "call-3"
+          ]
+        }
+      ]
+    }
+  ]
+}

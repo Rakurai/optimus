@@ -1,0 +1,19 @@
+{
+  "operation": "optimize",
+  "disposition": "halted",
+  "code": "INFRASTRUCTURE_UNAVAILABLE",
+  "category": "halt",
+  "stage": "readiness",
+  "message": "A prerequisite could not be probed because its service did not respond.",
+  "guidance": "Check that the server example-runtime is reachable, then submit again.",
+  "details": {
+    "prerequisites": [
+      {
+        "kind": "server",
+        "name": "example-runtime",
+        "status": "unsatisfied",
+        "code": "SERVER_UNAPPROVED"
+      }
+    ]
+  }
+}

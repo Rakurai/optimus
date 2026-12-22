@@ -1,0 +1,20 @@
+{
+  "identity": {"plugin": "example-plugin", "revision": "3f9a1c2"},
+  "surface": ["src/**"],
+  "row_kinds": [
+    {
+      "kind_id": "execution_duration",
+      "label": "Execution duration",
+      "answer_type": "float",
+      "source": "run",
+      "subject_scope": "execution",
+      "measurement": "run_duration",
+      "bounds": {"min": 0},
+      "units": "seconds"
+    }
+  ],
+  "measurements": [
+    {"measurement_id": "run_duration", "label": "Execution duration"}
+  ],
+  "execution": "hook"
+}
