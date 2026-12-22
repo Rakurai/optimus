@@ -16,7 +16,7 @@ from pathlib import Path
 
 from pydantic import JsonValue, ValidationError
 
-from clo.models.batch import StoredBatch
+from clo.models.batch import RecordedTry, StoredBatch
 from clo.models.caller import BatchEntry, EvidenceStatus
 from clo.models.plugin import EarlierAnswer, OutputRecord
 
@@ -75,20 +75,30 @@ def _scan_records(project: Path) -> list[tuple[str, StoredBatch | None]]:
     return records
 
 
-def next_sample_index(batches: list[StoredBatch]) -> int:
-    """One more than the highest sample index the ``batches`` recorded, or 1 with none."""
-    return 1 + max((sample.index for batch in batches for sample in batch.samples), default=0)
+def next_sample_index(batches: list[StoredBatch], recorded: RecordedTry | None = None) -> int:
+    """One more than the highest sample index the recorded try and the ``batches`` recorded.
+
+    The recorded try is what ``change`` wrote at the revision; with neither it is 1.
+    """
+    indexes = [sample.index for batch in batches for sample in batch.samples]
+    if recorded is not None:
+        indexes.extend(sample.index for sample in recorded.samples)
+    return 1 + max(indexes, default=0)
 
 
-def earlier_answers_of(batches: list[StoredBatch]) -> list[EarlierAnswer]:
+def earlier_answers_of(
+    batches: list[StoredBatch], recorded: RecordedTry | None = None
+) -> list[EarlierAnswer]:
     """One entry per available answer on an output with a digest and a measurement context.
 
-    Batches are taken in the order given and observations in stored order. Entries are never
-    merged, so identical bytes keep one entry per earlier output.
+    The recorded try's answers come first, then each batch's in the order given, observations in
+    stored order. Entries are never merged, so identical bytes keep one entry per earlier output.
     """
+    sequence = [recorded.observations] if recorded is not None else []
+    sequence.extend(batch.observations for batch in batches)
     answers: list[EarlierAnswer] = []
-    for batch in batches:
-        for observation in batch.observations:
+    for observations in sequence:
+        for observation in observations:
             output = observation.output
             if (
                 observation.availability != "available"

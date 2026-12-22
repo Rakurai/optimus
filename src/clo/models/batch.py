@@ -15,6 +15,15 @@ from clo.models.caller import BatchCounts, Summary
 from clo.models.plugin import FailureFact, Observation, OutputRecord, SampleRecord
 
 
+class RecordedTry(BaseModel):
+    """What a try recorded at a revision: its samples and its answers."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    samples: list[SampleRecord]
+    observations: list[Observation]
+
+
 class StoredBatch(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
