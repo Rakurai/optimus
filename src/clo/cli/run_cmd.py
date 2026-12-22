@@ -60,6 +60,16 @@ def _merge_flags(
     return merged
 
 
+def _count_value(text: str | None) -> JsonValue | None:
+    """The flag as the request's integer, or its text so validation refuses it as FIELD_TYPE."""
+    if text is None:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return text
+
+
 @app.command()
 def run(
     project: Annotated[Path, typer.Option(help="Project directory (default: cwd)")] = Path(),
@@ -69,11 +79,12 @@ def run(
     at: Annotated[
         str | None, typer.Option(help="Run this recorded revision instead of the current tree")
     ] = None,
+    count: Annotated[str | None, typer.Option(help="Number of samples to request")] = None,
     output: OutputOption = OutputFormat.text,
 ) -> None:
     """Execute the project's plugin once and observe the outputs."""
     try:
-        document = _merge_flags(_read_request(request), {"at": at})
+        document = _merge_flags(_read_request(request), {"at": at, "count": _count_value(count)})
         result = run_on_current_tree(project.resolve(), document)
     except OperationError as error:
         exit_with_error(error, "run", output)
