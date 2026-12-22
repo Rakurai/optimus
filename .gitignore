@@ -13,3 +13,4 @@ my-plugin/
 /.workflow/
 /.scratch/
 /.claude/worktrees/
+.vscode/mcp.json
