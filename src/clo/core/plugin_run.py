@@ -28,6 +28,7 @@ from clo.core.git_ops import (
     remove_worktree,
     resolve_commit,
 )
+from clo.core.observations import NOT_RETURNED, complete_observations
 from clo.core.operation_error import OperationError
 from clo.core.plugin_hooks import (
     DESCRIBE_DEADLINE_SECONDS,
@@ -37,6 +38,8 @@ from clo.core.plugin_hooks import (
 )
 from clo.core.plugin_loader import load_plugin
 from clo.core.project_lock import RunInProgressError
+from clo.core.rubric import load_rubric
+from clo.core.summaries import summarize
 from clo.models.caller import Counts, RunResult
 from clo.models.manifest import Manifest
 from clo.models.plugin import (
@@ -45,14 +48,13 @@ from clo.models.plugin import (
     ExecutionRequest,
     ExecutionResult,
     FailureFact,
+    Observation,
     ObservationRequest,
     ObservedExecutionRequest,
 )
 
 MANIFEST_PATH = "clo/manifest.json"
-RUBRIC_PATH = "clo/rubric.json"
 REQUEST_KEYS = ("at", "count", "combine", "execution_controls", "inputs")
-RUBRIC_WARNING = "the project's rubric was not observed: this slice of clo run passes an empty rubric"
 
 
 def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunResult:
@@ -163,6 +165,7 @@ def _run_held(
             exc.details,
         ) from exc
     _validate_request(request, description)
+    rubric = load_rubric(project, head, description)
     sources = _input_sources(request)
     _require_files(sources)
 
@@ -170,8 +173,6 @@ def _run_held(
     controls = request.get("execution_controls", {})
     settings = controls if isinstance(controls, dict) else {}
     warnings: list[str] = []
-    if read_blob(head, RUBRIC_PATH, cwd=project) is not None:
-        warnings.append(RUBRIC_WARNING)
 
     run_dir = _create_run_directory(project, run_id)
     execution_id, attempt_id = _new_id("exec"), _new_id("attempt")
@@ -179,13 +180,14 @@ def _run_held(
     evidence_dir.mkdir(parents=True)
     inputs = _freeze_inputs(run_dir, description, sources)
 
+    run_questions = [q for q in rubric.questions if q.source == "run"]
     with _read_only_tree(project, head, f"wt-{run_id}") as tree:
         fields = {
             "project_dir": tree,
             "evidence_dir": evidence_dir,
             "execution_id": execution_id,
             "attempt_id": attempt_id,
-            "rubric": [],
+            "rubric": rubric.questions,
             "inputs": inputs,
             "first_sample_index": 1,
             "count": count,
@@ -208,15 +210,33 @@ def _run_held(
         observation = ObservationRequest(
             request=ObservedExecutionRequest(**fields),
             result=result,
-            questions=[],
+            questions=run_questions,
             environment=_environment(description, "observe"),
         )
-        observations = call_hook(
-            "observe",
-            lambda: plugin.observe(observation),
-            deadline_seconds=OBSERVE_DEADLINE_SECONDS,
-            stage="observation",
-        )
+        returned: list[Observation] = []
+        missing_reason = NOT_RETURNED
+        try:
+            returned = list(
+                call_hook(
+                    "observe",
+                    lambda: plugin.observe(observation),
+                    deadline_seconds=OBSERVE_DEADLINE_SECONDS,
+                    stage="observation",
+                )
+            )
+        except OperationError as exc:
+            warnings.append(f"infrastructure: {exc.message}")
+            missing_reason = "The plugin's observe hook failed, so no answer was returned."
+
+    observations = complete_observations(
+        run_questions,
+        execution_id=execution_id,
+        result=result,
+        returned=returned,
+        identity=description.identity,
+        settings=settings,
+        missing_reason=missing_reason,
+    )
 
     return RunResult(
         run_id=run_id,
@@ -233,8 +253,8 @@ def _run_held(
         ),
         sampling_limitation=result.sampling_limitation,
         outputs=list(result.outputs),
-        observations=list(observations),
-        summaries=[],
+        observations=observations,
+        summaries=summarize(rubric.summaries, observations),
         warnings=warnings,
     )
 
