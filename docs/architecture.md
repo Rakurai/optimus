@@ -133,7 +133,7 @@ These are the places the code differs from intended behavior. Cleanup that depen
 | M1, M2, S3 | Primary metric, constraints, eligibility, best, stall and `target_score`. No rubric, typed observations, summaries or target conditions. |
 | S1 | `max_iterations` counts non-abandoned tries and `max_abandoned_iterations` counts abandons separately. |
 | F3 | A restart continues by goal hash, not by optimization ID. |
-| C1, C2, C3 | No JSON Schema export. Errors lack stage and guidance. Progress events lack version, kind, sequence and most identities. |
+| C1, C2, C3 | No JSON Schema export. Errors lack stage and guidance. Progress events lack kind, sequence and most identities. [Caller contract](caller-contract.md) spells the intended shapes. |
 | N1, N2 | The built-in adapter has a fixed 300 s timeout. The audit record has no tokens, cost or model. |
 | G2 | Evidence availability is a path-exists check with no integrity or format version. |
 | P1 | Adapters supply one `prompt_fragment`. No per-role advice or typed questions. |

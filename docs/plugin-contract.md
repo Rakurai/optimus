@@ -1,6 +1,6 @@
 # Optimus domain plugin contract
 
-This contract defines the capabilities and data exchanged by a domain plugin and Optimus. Field names below describe meaning. They do not prescribe a serialization or programming interface. The [product requirements](PRD.md) own the roles, information limits and failure semantics it relies on. [Adapter interface](adapter-interface.md) describes the adapter API as implemented today, which this contract replaces. The earlier API carries no compatibility obligation.
+This contract defines the capabilities and data exchanged by a domain plugin and Optimus, and the Python interface a plugin implements. The [product requirements](PRD.md) own the roles, information limits and failure semantics it relies on. [Adapter interface](adapter-interface.md) describes the adapter API as implemented today, which this contract replaces. The earlier API carries no obligation to be preserved. The interface tables and signatures below name the members of the Python types a plugin exchanges with Optimus. The measurement data tables further down give meaning, and the spelling tables name the keys the fixtures use. How a caller sees these shapes in its schema is outside this document.
 
 ## P1 · Capabilities
 
@@ -31,6 +31,212 @@ Required capabilities apply to every plugin. Optional capabilities apply when ad
 | Plugin | Domain expertise, native import and runtime discovery where supported, validation, execution, measurement and local evidence format | Guidance is advisory. Domain facts cannot grant wider access, impose a ranking or decide when to stop. |
 | Optimus | Role isolation, sequencing, bounds, records, declared summaries, mechanical conditions and termination | Reports candidates, observations, summaries, stop reason and target status. The evaluator interprets qualitative conditions. The caller chooses what to adopt. |
 
+## Plugin interface
+
+A plugin is one Python class that implements `DomainPlugin`. Each required capability in P1 is a method of it. An optional capability is a method of `OptionalHooks` that the class may also define, and its presence declares the capability. Where a capability needs no method, the table says which field carries it.
+
+All hooks are synchronous. Optimus calls each from a worker thread under the deadline in N1 and treats a call that outlives it as an infrastructure failure. Synchronous hooks keep a plugin free of an event loop. Optimus cancels by abandoning the thread, so a plugin tolerates a call that is abandoned while its own work continues. A plugin that can stop that work defines `cancel`. A later call can start while an abandoned call is still stopping, because Optimus does not wait for `cancel` or for the thread. A plugin therefore tolerates two calls in flight, or serializes them itself. The deadline covers the whole call, including every sample in an `execute` call, and the plugin budgets within it. A hook never receives the operator's checkout, credentials meant for other roles or search context beyond its table row (R1).
+
+```python
+from collections.abc import Callable, Mapping, Sequence
+from typing import Literal, Protocol
+
+Role = Literal["proposer", "builder", "evaluator"]
+
+
+class DomainPlugin(Protocol):
+    def describe(self) -> DomainDescription: ...
+    def guidance(self, role: Role, context: GuidanceContext) -> str: ...
+    def check(self, diff: str, context: CheckContext) -> Sequence[Objection]: ...
+    def execute(self, request: ExecutionRequest) -> ExecutionResult: ...
+    def observe(self, request: ObservationRequest) -> Sequence[Observation]: ...
+
+
+class OptionalHooks(Protocol):
+    def discover(self, topic: str, environment: Mapping[str, str]) -> ResourceCatalog: ...
+    def extend_guidance(self, role: Role, context: GuidanceContext) -> str: ...
+    def execute_incrementally(
+        self, request: ExecutionRequest, on_event: Callable[[ProgressEvent], None]
+    ) -> ExecutionResult: ...
+    def analyze(self, request: AnalysisRequest) -> AnalysisResult: ...
+    def cancel(self, execution_id: str, environment: Mapping[str, str]) -> None: ...
+```
+
+### Hooks
+
+| Hook | P1 capability | Level | Optimus calls it | Inputs | Returns |
+|---|---|---|---|---|---|
+| `describe` | Describe the domain | Required | Once per operation, before any other hook, so a request can be validated first (C1) | None | `DomainDescription` |
+| `guidance` | Advise the proposer, Support the builder, Advise the evaluator | Required | Once per role per operation. Optimus may cache the text for that operation (R1, R2). | A role and `GuidanceContext` | Plain text for that role. Empty text is valid. |
+| `extend_guidance` | Extend role guidance | Optional | At the same cadence as `guidance`. Optimus appends the text after the `guidance` text for that role. | As `guidance` | Plain text |
+| `check` | Validate the candidate | Required | After Optimus's surface and syntax rules pass, once per Check round (F1) | Diff of the candidate against its parent and `CheckContext` | Zero or more `Objection`. An empty sequence passes. |
+| `execute` | Execute, Retain local evidence, Control sampling, Reuse measurements | Required | Once per attempt (F1) | `ExecutionRequest` | `ExecutionResult` |
+| `execute_incrementally` | Report incremental results | Optional | In place of `execute` when present | `ExecutionRequest` and a callback that takes `ProgressEvent` | `ExecutionResult` |
+| `observe` | Observe | Required | Once per execution, after `execute`, for the `run`-source questions | `ObservationRequest` | One `Observation` per requested subject and question. An empty rubric still reaches the hook with no questions. |
+| `analyze` | Analyze an image | Optional | Once per output that has `vlm`-source questions, after `observe` | `AnalysisRequest` | `AnalysisResult` |
+| `discover` | Discover resources | Optional | On caller demand outside a try | A topic name and `environment` | `ResourceCatalog` |
+| `cancel` | Execute | Optional | Best effort, after an N1 deadline lapses or on interruption (F3), for the `execution_id` of the abandoned call. Optimus does not await it, applies no N1 deadline of its own to it, and ignores its outcome and any exception it raises. | An `execution_id` and `environment`, the variables declared for `execute` | Nothing |
+| No method | Retain local evidence | Required | Carried by `ExecutionResult`: each `OutputRecord` holds an evidence reference and the plugin writes the files under the attempt's evidence directory (G2) | | |
+| No method | Control sampling | Optional | Declared by `sampling` in `DomainDescription`, reported by `SampleRecord` | | |
+| No method | Reuse measurements | Optional | Declared by `reuse` in `DomainDescription`. A plugin that declares it sets `content_digest` and `measurement_context` on every `OutputRecord` and reports `reused_from` on an observation. | | |
+| No hook | Native import | | Not part of the interface. A plugin's own import command serves callers. | | |
+
+A hook raises an exception only for a fault it cannot express as a failure fact. Optimus records the exception type, never its text, and treats it as an infrastructure failure.
+
+### Per-try call order
+
+| Step | Hook | Condition | Repeats |
+|---|---|---|---|
+| 1 | `describe` | Always | Once per operation |
+| 2 | `guidance`, then `extend_guidance` | A try with role calls. `clo run` has none (O4). | Once per role per operation |
+| 3 | `check` | Before each execution of a candidate | Each Check round (F1) |
+| 4 | `execute` or `execute_incrementally` | After Check passes | Each attempt, including a repair that changes the candidate (F1) |
+| 5 | `observe` | After step 4 completes or fails | Once per execution |
+| 6 | `analyze` | The rubric has `vlm` questions for an output | Each output, after `observe` |
+
+### Domain description
+
+| Field | Presence | Meaning |
+|---|---|---|
+| `identity` | Required | Package name and source commit or installed revision (N3) |
+| `surface` | Required | Paths the builder may change, before operator limits |
+| `inputs` | When any | Each accepted input: name, `kind` (`file` or `directory`), destination path in the tree, allowed media types and whether it is required. A `directory` input accepts any number of files directly under its destination (O2). Each supplied file keeps its base name and no subdirectory is created. Two supplied files with the same base name are refused with a field-level error (O2). |
+| `environment` | When the plugin reads any | Each variable: name, whether it is required, the hooks that receive it, and whether its value is a secret. Optimus passes a hook only the variables declared for it, in the `environment` mapping of that hook's input (R1). Hooks share one process, so Optimus sets no process variable. A `secret` value is never recorded or logged (R1, N2). `cancel` receives the variables declared for `execute`, so it can reach the runtime it stops. `describe` receives none. |
+| `configuration` | When any | Domain configuration declarations for the published schema, including any analyst endpoint (C1) |
+| `row_kinds` | Required | Row kind declarations, below |
+| `measurements` | When any `run` row kind | Each measurement: `measurement_id` and a human label |
+| `execution_controls` | When any | Each control: name, type, default, bounds and units. Its limits stay within the N1 deadlines. |
+| `sampling` | When the plugin controls sampling | `seeded` or `single_realization` |
+| `reuse` | When the plugin reuses measurements | `true` |
+
+### Row kinds
+
+| Field | Presence | Meaning |
+|---|---|---|
+| `kind_id` | Required | Unique within the plugin |
+| `label` | Required | Human label a caller can show |
+| `answer_type` | Required | `boolean`, `integer`, `float` or `text` |
+| `source` | Required | `run` or `vlm` |
+| `subject_scope` | Required | `execution`, `sample` or `output` |
+| `measurement` | Required when source is `run` | A `measurement_id` from the description (M1) |
+| `parameters` | When any | Each parameter: name, type, bounds, allowed values and units |
+| `bounds`, `allowed_values`, `units` | When declared | As in the Question fields table |
+
+### Request and result
+
+| Type | Field | Meaning |
+|---|---|---|
+| `ExecutionRequest` | `project_dir` | Detached, read-only tree of the revision under execution. Optimus materializes it. The operator's checkout path is never supplied (O4). |
+| | `evidence_dir` | Writable directory unique to the attempt (F1) |
+| | `execution_id`, `attempt_id` | Identities Optimus assigned |
+| | `rubric` | The parsed rubric for the revision as a sequence of questions |
+| | `inputs` | Declared input name mapped to the frozen file's or directory's path |
+| | `environment` | Name and value of each variable declared for `execute` or `execute_incrementally` |
+| | `first_sample_index`, `count` | The requested samples are those from `first_sample_index` for `count` more (C4) |
+| | `earlier_answers` | Each `EarlierAnswer`: `content_digest`, `question_id`, `measurement_context`, the answer and its source identity (N3) |
+| | `settings` | Effective domain configuration and execution controls |
+| | `deadline_seconds` | The remaining N1 deadline for this call |
+| `ExecutionResult` | `samples` | One `SampleRecord` per realized sample: `sample_id`, `index` and `realized_inputs` such as a seed |
+| | `outputs` | `OutputRecord` entries, as in Output record fields |
+| | `sampling_limitation` | `single_realization` when only one realization was possible, else absent |
+| | `failures` | `FailureFact` entries |
+| `ProgressEvent` | `kind` | `sample`, `output` or `observation` |
+| | `execution_id`, `sample_id`, `output_id` | The same values the final result carries, so Optimus matches an event to its record |
+| | `output`, `observation` | The `OutputRecord` or `Observation` available so far, as provisional |
+| `ObservationRequest` | `request`, `result` | The `ExecutionRequest` without its `environment`, and the `ExecutionResult`, being observed |
+| | `questions` | The `run`-source questions |
+| | `environment` | Name and value of each variable declared for `observe` |
+| `AnalysisRequest` | `output`, `path` | One `OutputRecord` and the readable path of that image |
+| | `questions`, `earlier_answers` | Its `vlm` questions and the `EarlierAnswer` entries for the same digest |
+| | `deadline_seconds` | The remaining N1 deadline for this call |
+| | `environment` | Name and value of each variable declared for `analyze` |
+| `AnalysisResult` | `observations`, `commentary` | One `Observation` per question, and optional text. A question the plugin cannot answer is unavailable with a reason (R1). |
+
+### Small types
+
+| Type | Fields | Used by |
+|---|---|---|
+| `GuidanceContext` | `project_dir`, `settings`, `environment`, `operation` (`change` or `optimize`). `project_dir` is the revision's tree with the rubric document withheld (R1). | `guidance`, `extend_guidance` |
+| `CheckContext` | `project_dir`, `parent_dir`, `settings`, `environment`. `project_dir` is the candidate's tree and `parent_dir` its parent's tree, each with the rubric document withheld (R1). | `check` |
+| `Objection` | `message` and optional `path` | `check` |
+| `ResourceCatalog` | `choices` (id, label) and `unavailable` (id, reason) | `discover` |
+| `Role` | `proposer`, `builder`, `evaluator` | `guidance`, `extend_guidance` |
+
+### Guidance
+
+| Aspect | Rule |
+|---|---|
+| Shape | Plain text per role. No persona or role framing (R1). |
+| Cadence | Once per role per operation. Optimus may cache it. |
+| Roles | The R1 responsibilities that take domain guidance. The observer is not a role here, because `analyze` receives only an image and its questions. |
+| Limits | Guidance is advisory and cannot change a target, authorize a retry or end a search (P2). |
+
+### Failure facts
+
+A `FailureFact` holds `responsibility`, `kind`, a bounded `message`, an optional bounded `diagnostic`, an optional `subject` and an optional evidence reference. The plugin reports facts and a classification. Optimus decides retry, repair, abandonment or halt (F1). Failure to observe an answer is not a failure fact. It is an unavailable observation with a reason.
+
+A `message` states the failure and never quotes a rubric question, because failure details can reach the builder (F1, R1).
+
+| Kind | Responsibility | Meaning | F2 row it feeds |
+|---|---|---|---|
+| `invalid_candidate` | `candidate` | The artifact was refused as malformed or unsupported | Builder cannot supply a valid candidate within bounds |
+| `execution_error` | `candidate` | The artifact ran and failed because of its content | Builder cannot supply a valid candidate within bounds |
+| `no_usable_output` | `candidate` | Execution finished with no usable output | Builder cannot supply a valid candidate within bounds |
+| `partial_output` | `candidate` or `infrastructure` | Some requested samples or outputs are missing and usable output remains | Usable output with missing measurements, partial observation failure or failed lesson |
+| `service_unavailable` | `infrastructure` | The runtime or a required service could not be reached | Unavailable infrastructure, authentication failure, broken stream or deadline before usable output |
+| `authentication_failed` | `infrastructure` | A required credential was refused | Unavailable infrastructure, authentication failure, broken stream or deadline before usable output |
+| `resource_exhausted` | `candidate` or `infrastructure` | The runtime ran out of a resource. The plugin classifies it as `candidate` when the candidate's own settings caused it, such as an oversized output. | Builder cannot supply a valid candidate within bounds, or unavailable infrastructure |
+| `limit_exceeded` | `candidate` | Execution passed a limit the plugin itself declared in `execution_controls`. An N1 deadline lapsing is not this kind. Optimus records it as infrastructure. | Builder cannot supply a valid candidate within bounds |
+
+### Evidence references
+
+| Field | Rule |
+|---|---|
+| `path` | Relative to the attempt's evidence directory, with forward slashes. Never absolute and never containing a segment that escapes the root (G2). |
+| `media_type` | Media type of the file |
+| `digest` | `<algorithm>:<hex>`, such as `sha256:` followed by the hex digest |
+| Identity | The record that holds the reference supplies the revision or try, execution, attempt, sample and output IDs (G2). The reference does not repeat them. |
+| Location | A reference's `path` is relative to the attempt's evidence directory. Optimus chooses where that directory lives and the location is not part of this contract. Paths in the fixtures are examples (G2). |
+
+An escaping or absolute path is rejected when recorded. A reader reports exactly one of these outcomes for a reference (G2, C2):
+
+| Outcome | Condition |
+|---|---|
+| Missing | No file at the path |
+| Unreadable | The file exists and cannot be read |
+| Unsupported | The reader cannot handle the media type or digest algorithm |
+| Mismatched | The file's digest differs from the recorded one |
+
+### Settings ownership
+
+| Setting | Owner | Where it lives | Basis |
+|---|---|---|---|
+| Default sample count | Optimus | Effective controls | C1 |
+| Sampling limits the plugin supports | Plugin | `execution_controls` and `sampling` | C1 |
+| Try, Check retry, repair and model-turn limits | Optimus | Effective controls | N1, F1 |
+| Domain configuration | Plugin | `configuration` in the description | C1 |
+| Credentials | Plugin declares, Optimus supplies | `environment` in the description, never `configuration`. Domain `configuration` is non-secret because it is recorded in provenance. | R1, N2, G2 |
+| Analyst endpoint | Plugin | Domain configuration | The PRD is silent. |
+| Frozen files or directories | Optimus | The request's supplied inputs (O2, O3), frozen for each try (M1, G1). The plugin declares which inputs it accepts and where they land in `inputs`. | The PRD is silent. |
+| Frozen regions inside an editable file | Plugin | Domain configuration, enforced by the plugin in `check` against `parent_dir`. Optimus has no knowledge of a file's internal structure. | The PRD is silent. |
+| Time limits: deadlines | Optimus | Effective controls | N1 |
+| Time limits: plugin execution controls | Plugin | `execution_controls`, bounded by the N1 deadlines | N1 |
+
+## Fixtures
+
+Each file below is a plain JSON document in `docs/fixtures/plugin/`. It shows one shape from this contract and carries only fields declared above.
+
+| File | Shape shown | PRD |
+|---|---|---|
+| `row-kinds.json` | Row kind declarations, including one non-image kind (N4) | N4, M1 |
+| `run-question.json` | A `run`-source question with its `measurement` | M1 |
+| `execution-request.json` | An `ExecutionRequest` with a continuing sample index and earlier answers | C4, N3 |
+| `execution-result.json` | An `ExecutionResult` with samples and outputs | C4, G2 |
+| `observations.json` | Observations, including an output-scope answer with its output record | M2, N3 |
+| `evidence-reference.json` | An evidence reference | G2 |
+| `failure-candidate.json` | A failure fact with responsibility `candidate` | F1 |
+| `failure-infrastructure.json` | A failure fact with responsibility `infrastructure` | F1 |
+
 ## Configuration and discovery
 
 | Schema contribution | Plugin supplies | Optimus guarantees | Acceptance |
@@ -50,7 +256,11 @@ Required capabilities apply to every plugin. Optional capabilities apply when ad
 | Answer type | Required | `boolean`, `integer`, `float`, `text` |
 | Source | Required | `run` for execution facts or plugin-computed measurements, including deterministic image metrics. `vlm` for independent analysis of one image. |
 | Subject scope | Required | `execution`, `sample` or `output`. Image analysis uses `output`. |
+| Measurement | Required when source is `run`, absent otherwise | The `measurement_id` of one measurement the plugin declared in its description. It names which plugin measurement answers the question (M1). |
 | Units, bounds, allowed values | When declared | Interpret and validate the answer. Categorical text uses an allowed set. |
+| Row kind | When the question was made from a declared row kind | The `kind_id` of that row kind, so a caller can show the question as its kind |
+
+Keys: `question_id`, `text`, `answer_type`, `source`, `subject_scope`, `measurement`, `units`, `bounds`, `allowed_values`, `kind_id`.
 
 ### Subject identity and coverage
 
@@ -69,7 +279,36 @@ Required capabilities apply to every plugin. Optional capabilities apply when ad
 | Availability | Required | `available` or `unavailable`, independent of the answer |
 | Value | Available only | Exactly one value of the declared type satisfying its constraints. Numeric values must be finite. |
 | Reason | Unavailable only | Explain the missing answer, such as unreadable output, absent evidence or failed analysis. |
-| Provenance | Required for interpretation and replay | Identify the applicable plugin and measurement by package name plus source commit or installed revision, never a version number, with settings and evidence references. Shared execution facts may be referenced. |
+| Provenance | Required for interpretation and replay | Identify the applicable plugin and measurement by package name plus source commit or installed revision, never a version number, with settings and evidence references. The measurement applies for `run` source only. Shared execution facts may be referenced. |
+| Output record | Output scope only | The output record fields below, so each output-scope answer is tied to one output |
+| Reused from | When reused | The earlier answer the plugin reports as covering this output, by the earlier answer's source identity (N3). Both output identities remain recorded. |
+
+### Observation spelling
+
+| Row above | Key | Shape |
+|---|---|---|
+| Subject | `subject` | Object with `execution_id`, and `sample_id` and `output_id` as the scope requires |
+| Question ID and source | `question_id`, `source` | Strings |
+| Availability, Value, Reason | `availability`, `value`, `reason` | `value` only when available, `reason` only when unavailable |
+| Provenance | `provenance` | Object with `plugin` (package name), `revision` (source commit or installed revision), `measurement` (the `measurement_id`, `run` source only), `settings` and `evidence` (a list of evidence references) |
+| Output record | `output` | An output record, output scope only |
+| Reused from | `reused_from` | The earlier answer's source identity |
+| Earlier answer | `content_digest`, `question_id`, `measurement_context`, `answer`, `source_identity` | An `EarlierAnswer` entry |
+| Bounds | `bounds` | Object with `min` and `max`, either optional |
+| Failure fact evidence | `evidence` | An evidence reference |
+
+`project_dir` and `evidence_dir` are absolute paths Optimus supplies at call time. The fixtures show them as short placeholders.
+
+### Output record fields
+
+| Field | Presence | Constraint |
+|---|---|---|
+| `output_id` | Required | Unique within the execution. The plugin assigns it, and incremental events use the same value. |
+| `sample_id` | Required | The sample that produced the output |
+| `media_type` | Required | Media type of the retained output, such as `image/png` or `text/plain` |
+| `evidence` | Required | An evidence reference (see Evidence references) to the retained output |
+| `content_digest` | Required when the plugin declares reuse | Digest of the output bytes, spelled as in an evidence reference. Two outputs with equal digests keep separate IDs (N3). |
+| `measurement_context` | Required when the plugin declares reuse | Opaque string covering every setting that changes an answer, such as the analyst endpoint and instruction text. Two contexts are equivalent when the strings are equal (N3). |
 
 ### Conformance cases
 

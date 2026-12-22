@@ -1,0 +1,28 @@
+{
+  "operation": "status",
+  "disposition": "succeeded",
+  "active": true,
+  "kind": "optimize",
+  "run_id": "run-0015",
+  "branch": "optimize/opt-4",
+  "events_file": "clo/output/run-0015/events.jsonl",
+  "unfinished": [
+    {
+      "kind": "optimization_start",
+      "commit": "7d9fb1c3e5a7092b4d6f8a0c2e4a6c8e0b1d3f5a",
+      "time": "2026-12-21T11:00:00Z",
+      "branch": "optimize/opt-4",
+      "optimization_id": "opt-4",
+      "state": "unfinished",
+      "last_durable": "b1d3f5a7c9e1233b5d7f9b1d3f5a7c9e1b2d4f6a",
+      "goal": "Cut the execution time and keep a lighthouse visible in every image.",
+      "target": "main",
+      "reserves_target": true,
+      "counts": {
+        "completed": 1,
+        "abandoned": 1,
+        "budget": 6
+      }
+    }
+  ]
+}
