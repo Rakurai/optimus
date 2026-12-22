@@ -82,7 +82,7 @@
 
     <li class="slice" id="s-reference" data-state="proposed" data-tentative>
       <h3 id="f-reference">Reference plugin and acceptance sweep</h3>
-      <p>A tiny non-image plugin, such as one that runs a test command and reports its duration, lives in this repository as a portability check. The product scenarios A1 to A10 are exercised against it and the contract. It can arrive late.</p>
+      <p>A tiny non-image plugin, such as one that runs a test command and reports its duration, lives in this repository as a portability check. The product scenarios A1 to A10 are exercised against it and the contract. It can arrive late. When the baseline loop goes, the reference plugin replaces <code>examples/invoice-extractor/</code> as the end-to-end example and the test fixture; the example carries no <code>DomainPlugin</code> today, so <code>clo run</code> cannot execute it.</p>
       <aside>
         <p class="requires"><a href="#s-apply">Apply a selection and integrate across branches</a></p>
       </aside>
@@ -112,7 +112,7 @@
 
     <li class="slice" id="s-baseline" data-state="delivered">
       <h3>Single-conversation loop on named branches</h3>
-      <p>The code today: one SDK conversation proposes, edits and writes the lesson, and tries commit in place on a branch the operator names, with <code>clo start</code>, <code>evaluate</code> and <code>integrate</code>. Trellis and comfy-opt drive it. The PRD replaces it. Its design and findings remain in Git history and <a href="../docs/architecture.md">the architecture</a>.</p>
+      <p>The code today: one SDK conversation proposes, edits and writes the lesson, and tries commit in place on a branch the operator names, with <code>clo start</code> and <code>integrate</code> (<code>clo evaluate</code> was removed with the plugin run). Trellis and comfy-opt drive it. The PRD replaces it. Its design and findings remain in Git history and <a href="../docs/architecture.md">the architecture</a>.</p>
       <aside><p class="links"><a href="https://github.com/Rakurai/optimus/pull/244">#244</a> · <a href="https://github.com/Rakurai/optimus/pull/245">#245</a> · <a href="https://github.com/Rakurai/optimus/pull/250">#250</a></p></aside>
     </li>
   </ol></details>
