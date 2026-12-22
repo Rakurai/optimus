@@ -17,12 +17,9 @@ steps  evaluator output
 ====== ==========================================================================
 0      none: the runner fails (a non-comparable run)
 11     a result whose metrics omit the configured primary
-12     text that is not an evaluation result (broken infrastructure, not a bad metric)
 13     a result whose primary is NaN
-14     a crash: nonzero exit
 15     no metrics, an evidence reference and ``judgment: "unjudged"`` (signalled unjudged media)
 16     a result whose primary is not a number
-17     no metrics and an evidence reference with no signal (an empty map that says nothing)
 other  the primary of ``tests/git_record_support.py`` (``0.0`` from 40 steps on)
 ====== ==========================================================================
 """
@@ -45,9 +42,7 @@ FORBIDDEN_IN_CHILDREN = frozenset(
 """The optimizer's credential and endpoint, and credentials a shell happens to carry. A plugin
 child that did not declare them must not see them."""
 
-MISSING_PRIMARY, NOT_A_RESULT, NOT_FINITE, CRASH, UNJUDGED, MALFORMED, UNSIGNALLED = (
-    11, 12, 13, 14, 15, 16, 17
-)
+MISSING_PRIMARY, NOT_FINITE, UNJUDGED, MALFORMED = 11, 13, 15, 16
 
 SAMPLED_NAMES = tuple(sorted({DECLARED_SECRET, *FORBIDDEN_IN_CHILDREN, "PATH"}))
 
@@ -75,7 +70,7 @@ steps = None
 for line in (root / "surfaces" / "sampler.yaml").read_text().splitlines():
     if line.startswith("steps:"):
         steps = int(line.split(":")[1])
-out = Path(args.output_dir) if args.output_dir else root / "clo" / "output" / "standalone"
+out = Path(args.output_dir)
 policy = Path(args.policy) if args.policy else None
 entry = {
     "role": "runner",
@@ -116,20 +111,13 @@ for line in open(os.path.join(args.plugin_dir, "surfaces", "sampler.yaml")):
         steps = int(line.split(":")[1])
 if steps == 11:
     print(json.dumps({"aggregate_metrics": {"other_metric": 1.0}}))
-elif steps == 12:
-    print("this is not an evaluation result")
 elif steps == 13:
     print('{"aggregate_metrics": {"score": NaN}}')
-elif steps == 14:
-    sys.exit(1)
 elif steps == 15:
     media = json.loads(runner_output)["media"]
     print(json.dumps({"judgment": "unjudged", "aggregate_metrics": {}, "evidence_ref": media}))
 elif steps == 16:
     print(json.dumps({"aggregate_metrics": {"score": "high"}}))
-elif steps == 17:
-    media = json.loads(runner_output)["media"]
-    print(json.dumps({"aggregate_metrics": {}, "evidence_ref": media}))
 else:
     surfaces = os.path.join(args.plugin_dir, "surfaces")
     extra = os.path.exists(os.path.join(surfaces, "extra.yaml"))

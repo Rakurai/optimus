@@ -58,7 +58,6 @@ def check_declarations(manifest: Manifest, optimizer: OptimizerConfig | None = N
         "runner": [*s.required, *s.optional],
         "scaffold": s.scaffold,
         "evaluator": [*s.evaluator.required, *s.evaluator.optional],
-        "standalone_run_id": [s.standalone_run_id] if s.standalone_run_id else [],
     }
     forbidden = _SDK_AUTH | ({optimizer.api_key_env} if optimizer else set())
     problems: list[str] = []
@@ -81,7 +80,7 @@ def check_declarations(manifest: Manifest, optimizer: OptimizerConfig | None = N
 def policy_optimizer(path: Path) -> OptimizerConfig | None:
     """The credential name a policy file configures, read without validating the rest of it.
 
-    Standalone evaluation has no validated policy; a file that names ``optimizer.api_key_env``
+    A policy that is not validated can still name the credential: a file that names ``optimizer.api_key_env``
     still reserves that name. A missing or unreadable file reserves nothing.
     """
     try:
@@ -96,11 +95,10 @@ def _present(names: list[str]) -> dict[str, str]:
     return {n: os.environ[n] for n in names if n in os.environ}
 
 
-def resolve_environments(manifest: Manifest, *, standalone: bool) -> RecipientEnvironments:
+def resolve_environments(manifest: Manifest) -> RecipientEnvironments:
     """Read the declared values from the process environment, one set per launching recipient.
 
-    The runner gets its ``required`` and ``optional`` names and, standalone only, the declared run
-    ID variable; the evaluator gets its own. Raises :class:`SecretsError` when a required name of
+    The runner gets its ``required`` and ``optional`` names; the evaluator gets its own. Raises :class:`SecretsError` when a required name of
     either is unset or empty; "0" is a value, and an unset optional name stays absent.
     """
     s = manifest.secrets
@@ -108,8 +106,6 @@ def resolve_environments(manifest: Manifest, *, standalone: bool) -> RecipientEn
     if missing:
         raise SecretsError(f"Missing required secrets: {', '.join(missing)}")
     runner = _present([*s.required, *s.optional])
-    if standalone and s.standalone_run_id:
-        runner |= _present([s.standalone_run_id])
     return RecipientEnvironments(
         runner=runner, evaluator=_present([*s.evaluator.required, *s.evaluator.optional])
     )
