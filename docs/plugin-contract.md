@@ -69,7 +69,7 @@ Required capabilities apply to every plugin. Optional capabilities apply when ad
 | Availability | Required | `available` or `unavailable`, independent of the answer |
 | Value | Available only | Exactly one value of the declared type satisfying its constraints. Numeric values must be finite. |
 | Reason | Unavailable only | Explain the missing answer, such as unreadable output, absent evidence or failed analysis. |
-| Provenance | Required for interpretation and replay | Identify applicable plugin and measurement versions, settings and evidence references. Shared execution facts may be referenced. |
+| Provenance | Required for interpretation and replay | Identify the applicable plugin and measurement by package name plus source commit or installed revision, never a version number, with settings and evidence references. Shared execution facts may be referenced. |
 
 ### Conformance cases
 
