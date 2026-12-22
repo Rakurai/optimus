@@ -191,6 +191,7 @@ class RunResult(_Document):
     execution_id: str
     batch_id: str
     counts: Counts
+    sampling_limitation: Literal["single_realization"] | None = None
     outputs: list[OutputRecord]
     observations: list[Observation]
     summaries: list[Summary]
