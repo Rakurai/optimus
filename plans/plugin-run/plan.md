@@ -12,6 +12,7 @@ Spec: [spec.md](spec.md). Story: [story.md](../../docs/stories/plugin-run/story.
 | 3. Rubric and summaries | The branch rubric supplies questions. Declared summaries (M2), `analyze` for `vlm` questions, supplied inputs, and the measurement failure cases. | Merged: issue #290, PR #296 (independent review clean at `2d9509d`, CI green). |
 | 4. Batches and progress | Persisted batches, sample continuation and earlier-answer reuse (both need the stored batches), `--combine` and the combined view, `clo show --view batches`, and the event file written. | Merged: issue #297, PR #305 (independent review accepted at `83bb732`, CI green). A tampered-record evidence escape found in review was fixed in task #304. |
 | 5. Cutover and contract | `clo evaluate` and the old adapter path removed, standards reassessed with the engineer's authorization, architecture updated, and consumer review of every contract amendment. | In review: issue #306, slice PR open. The standards edit and the consumer review need the engineer and are returned to the engineer, not performed. |
+| 6. Corrective | Defects the whole-feature review found across the slice boundaries: `--events` overwriting evidence, error documents missing `run_id`, wrongly typed plugin returns, a read-only orphan worktree blocking `clo optimize`, the combined view ignoring measurement context, stale architecture text, `clo show` request keys. Issue #313. | Next. |
 
 Later slices stay tentative until the earlier slice merges. Slice 5 may split if the contract amendment needs its own review.
 
