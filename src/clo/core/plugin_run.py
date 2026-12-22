@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from typing import NoReturn
 
 from pydantic import JsonValue
 
@@ -122,7 +123,7 @@ def run_on_current_tree(
             None,
         )
     run_id = _new_run_id()
-    events_name, events_path = _events_location(project, run_id, events)
+    events_name, events_path = _events_location(project, run_id, events, head)
     writer = EventWriter(events_path, run_id=run_id, operation="run")
     outcome: RunResult | OperationError
     try:
@@ -166,21 +167,56 @@ def run_on_current_tree(
     return outcome
 
 
-def _events_location(project: Path, run_id: str, events: Path | None) -> tuple[str, Path]:
+def _events_location(
+    project: Path, run_id: str, events: Path | None, head: str
+) -> tuple[str, Path]:
     """The name a result and ``clo status`` report for the event file, and the file itself.
 
     A file inside the project is named relative to it with forward slashes; one outside is named as
-    the caller gave it.
+    the caller gave it. An existing file that holds earlier evidence is refused, so a run never
+    modifies it.
     """
     if events is None:
         name = f"clo/output/{run_id}/events.jsonl"
         return name, project / name
     path = Path(os.path.abspath(events))
     _require_appendable(path)
+    _refuse_protected(project, path, head)
     for candidate, root in ((path, project), (path.resolve(), project.resolve())):
         if candidate.is_relative_to(root):
             return candidate.relative_to(root).as_posix(), path
     return str(events), path
+
+
+OUTPUT_ROOT = ("clo", "output")
+
+
+def _refuse_protected(project: Path, path: Path, head: str) -> None:
+    """Refuse an existing ``--events`` file that is evidence, a recorded batch or tracked at HEAD."""
+    if not path.is_file():
+        return
+    resolved = path.resolve()
+    root = project.resolve()
+    if resolved.is_relative_to(root):
+        relative = resolved.relative_to(root)
+        parts = relative.parts
+        inside_run = parts[: len(OUTPUT_ROOT)] == OUTPUT_ROOT and len(parts) > len(OUTPUT_ROOT) + 1
+        below_run = parts[len(OUTPUT_ROOT) + 1 :]
+        recorded = inside_run and (
+            (below_run[0] == "evidence" and len(below_run) > 1) or below_run == ("batch.json",)
+        )
+        if recorded or read_blob(head, relative.as_posix(), cwd=project) is not None:
+            _refuse_events("Name a file that is not earlier evidence or tracked by Git.")
+
+
+def _refuse_events(correction: str) -> NoReturn:
+    raise OperationError(
+        "INVALID_REQUEST",
+        "input",
+        "The request document cannot be used.",
+        "Correct the request document and run again.",
+        {"errors": [{"path": "events", "code": "FIELD_VALUE", "correction": correction}]},
+    )
 
 
 def _require_appendable(path: Path) -> None:
@@ -191,21 +227,7 @@ def _require_appendable(path: Path) -> None:
         ancestor = next(parent for parent in path.parents if parent.exists())
         usable = ancestor.is_dir() and os.access(ancestor, os.W_OK | os.X_OK)
     if not usable:
-        raise OperationError(
-            "INVALID_REQUEST",
-            "input",
-            "The request document cannot be used.",
-            "Correct the request document and run again.",
-            {
-                "errors": [
-                    {
-                        "path": "events",
-                        "code": "FIELD_VALUE",
-                        "correction": "Name a file clo can append to, not a directory.",
-                    }
-                ]
-            },
-        )
+        _refuse_events("Name a file clo can append to, not a directory.")
 
 
 def _write_terminal(writer: EventWriter, outcome: RunResult | OperationError) -> None:
