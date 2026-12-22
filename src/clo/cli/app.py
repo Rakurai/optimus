@@ -3,9 +3,13 @@ from __future__ import annotations
 import json
 import sys
 from enum import StrEnum
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, NoReturn
 
 import typer
+
+if TYPE_CHECKING:
+    from clo.core.operation_error import OperationError
+    from clo.models.caller import OperationName
 
 app = typer.Typer(name="clo", no_args_is_help=True)
 
@@ -45,6 +49,39 @@ def output_result(data: object, fmt: OutputFormat) -> None:
             sys.stdout.write(f"{key}: {value}\n")
     else:
         sys.stdout.write(str(data) + "\n")
+
+
+def exit_with_error(
+    error: OperationError,
+    operation: OperationName,
+    fmt: OutputFormat,
+    run_id: str | None = None,
+) -> NoReturn:
+    """End a caller-contract command with its error document and the category's exit code."""
+    from clo.models.caller import (
+        ErrorDocument,
+        category_for,
+        disposition_for,
+        exit_code_for,
+    )
+
+    category = category_for(error.code)
+    if fmt == OutputFormat.json:
+        document = ErrorDocument(
+            operation=operation,
+            run_id=run_id,
+            disposition=disposition_for(category),
+            code=error.code,
+            category=category,
+            stage=error.stage,
+            message=error.message,
+            guidance=error.guidance,
+            details=error.details,
+        )
+        typer.echo(document.model_dump_json(exclude_none=True), err=True)
+    else:
+        typer.echo(f"Error: {error.message}", err=True)
+    raise typer.Exit(exit_code_for(category))
 
 
 def output_error(
