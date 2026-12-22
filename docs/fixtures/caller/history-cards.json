@@ -17,6 +17,7 @@
       "time": "2026-12-21T09:14:40Z",
       "branch": "main",
       "try_id": "try-3",
+      "request": "Match the second-stage latent size to the first stage and use the supplied reference image.",
       "counts": {
         "samples_requested": 2,
         "samples_actual": 2,
@@ -49,6 +50,7 @@
       "branch": "main",
       "optimization_id": "opt-4",
       "state": "applied",
+      "goal": "Cut the execution time and keep a lighthouse visible in every image.",
       "target": "main",
       "reserves_target": false,
       "stop_reason": "target_met",

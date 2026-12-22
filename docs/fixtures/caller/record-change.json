@@ -11,11 +11,6 @@
     "branch": "main",
     "instruction": "Match the second-stage latent size to the first stage and use the supplied reference image.",
     "context": "The reference image shows the intended lighthouse composition.",
-    "inputs": {
-      "reference_image": [
-        "refs/lighthouse.png"
-      ]
-    },
     "rubric_edits": [
       {
         "op": "add",

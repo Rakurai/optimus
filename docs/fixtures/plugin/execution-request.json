@@ -48,7 +48,7 @@
     "resolution": "1024x1024"
   },
   "environment": {
-    "ANALYST_ENDPOINT": "analyst-a"
+    "RUNTIME_URL": "runtime-a"
   },
   "deadline_seconds": 600
 }

@@ -35,7 +35,7 @@ Required capabilities apply to every plugin. Optional capabilities apply when ad
 
 A plugin is one Python class that implements `DomainPlugin`. Each required capability in P1 is a method of it. An optional capability is a method of `OptionalHooks` that the class may also define, and its presence declares the capability. Where a capability needs no method, the table says which field carries it.
 
-All hooks are synchronous. Optimus calls each from a worker thread under the deadline in N1 and treats a call that outlives it as an infrastructure failure. Synchronous hooks keep a plugin free of an event loop. Optimus cancels by abandoning the thread, so a plugin tolerates a call that is abandoned while its own work continues. A plugin that can stop that work defines `cancel`. The deadline covers the whole call, including every sample in an `execute` call, and the plugin budgets within it. A hook never receives the operator's checkout, credentials meant for other roles or search context beyond its table row (R1).
+All hooks are synchronous. Optimus calls each from a worker thread under the deadline in N1 and treats a call that outlives it as an infrastructure failure. Synchronous hooks keep a plugin free of an event loop. Optimus cancels by abandoning the thread, so a plugin tolerates a call that is abandoned while its own work continues. A plugin that can stop that work defines `cancel`. A later call can start while an abandoned call is still stopping, because Optimus does not wait for `cancel` or for the thread. A plugin therefore tolerates two calls in flight, or serializes them itself. The deadline covers the whole call, including every sample in an `execute` call, and the plugin budgets within it. A hook never receives the operator's checkout, credentials meant for other roles or search context beyond its table row (R1).
 
 ```python
 from collections.abc import Callable, Mapping, Sequence
@@ -59,7 +59,7 @@ class OptionalHooks(Protocol):
         self, request: ExecutionRequest, on_event: Callable[[ProgressEvent], None]
     ) -> ExecutionResult: ...
     def analyze(self, request: AnalysisRequest) -> AnalysisResult: ...
-    def cancel(self, execution_id: str) -> None: ...
+    def cancel(self, execution_id: str, environment: Mapping[str, str]) -> None: ...
 ```
 
 ### Hooks
@@ -75,7 +75,7 @@ class OptionalHooks(Protocol):
 | `observe` | Observe | Required | Once per execution, after `execute`, for the `run`-source questions | `ObservationRequest` | One `Observation` per requested subject and question. An empty rubric still reaches the hook with no questions. |
 | `analyze` | Analyze an image | Optional | Once per output that has `vlm`-source questions, after `observe` | `AnalysisRequest` | `AnalysisResult` |
 | `discover` | Discover resources | Optional | On caller demand outside a try | A topic name and `environment` | `ResourceCatalog` |
-| `cancel` | Execute | Optional | Best effort, after an N1 deadline lapses or on interruption (F3), for the `execution_id` of the abandoned call. Optimus does not await it, applies no N1 deadline of its own to it, and ignores its outcome and any exception it raises. | An `execution_id` | Nothing |
+| `cancel` | Execute | Optional | Best effort, after an N1 deadline lapses or on interruption (F3), for the `execution_id` of the abandoned call. Optimus does not await it, applies no N1 deadline of its own to it, and ignores its outcome and any exception it raises. | An `execution_id` and `environment`, the variables declared for `execute` | Nothing |
 | No method | Retain local evidence | Required | Carried by `ExecutionResult`: each `OutputRecord` holds an evidence reference and the plugin writes the files under the attempt's evidence directory (G2) | | |
 | No method | Control sampling | Optional | Declared by `sampling` in `DomainDescription`, reported by `SampleRecord` | | |
 | No method | Reuse measurements | Optional | Declared by `reuse` in `DomainDescription`. A plugin that declares it sets `content_digest` and `measurement_context` on every `OutputRecord` and reports `reused_from` on an observation. | | |
@@ -100,8 +100,8 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 |---|---|---|
 | `identity` | Required | Package name and source commit or installed revision (N3) |
 | `surface` | Required | Paths the builder may change, before operator limits |
-| `inputs` | When any | Each accepted input: name, `kind` (`file` or `directory`), destination path in the tree, allowed media types and whether it is required. A `directory` input accepts any number of files under its destination (O2). |
-| `environment` | When the plugin reads any | Each variable: name, whether it is required, the hooks that receive it, and whether its value is a secret. Optimus passes a hook only the variables declared for it, in the `environment` mapping of that hook's input (R1). Hooks share one process, so Optimus sets no process variable. A `secret` value is never recorded or logged (R1, N2). `describe` and `cancel` receive none. |
+| `inputs` | When any | Each accepted input: name, `kind` (`file` or `directory`), destination path in the tree, allowed media types and whether it is required. A `directory` input accepts any number of files directly under its destination (O2). Each supplied file keeps its base name and no subdirectory is created. Two supplied files with the same base name are refused with a field-level error (O2). |
+| `environment` | When the plugin reads any | Each variable: name, whether it is required, the hooks that receive it, and whether its value is a secret. Optimus passes a hook only the variables declared for it, in the `environment` mapping of that hook's input (R1). Hooks share one process, so Optimus sets no process variable. A `secret` value is never recorded or logged (R1, N2). `cancel` receives the variables declared for `execute`, so it can reach the runtime it stops. `describe` receives none. |
 | `configuration` | When any | Domain configuration declarations for the published schema, including any analyst endpoint (C1) |
 | `row_kinds` | Required | Row kind declarations, below |
 | `measurements` | When any `run` row kind | Each measurement: `measurement_id` and a human label |
@@ -212,11 +212,11 @@ An escaping or absolute path is rejected when recorded. A reader reports exactly
 | Sampling limits the plugin supports | Plugin | `execution_controls` and `sampling` | C1 |
 | Try, Check retry, repair and model-turn limits | Optimus | Effective controls | N1, F1 |
 | Domain configuration | Plugin | `configuration` in the description | C1 |
-| Analyst endpoint | Plugin | Domain configuration | Proposed allocation, for the comfy-opt agent to review in the slice PR. The PRD is silent. |
-| Frozen files or directories | Optimus | The request's supplied inputs (O2, O3), frozen for each try (M1, G1). The plugin declares which inputs it accepts and where they land in `inputs`. | Proposed allocation, for the comfy-opt agent to review in the slice PR. The PRD is silent. |
-| Frozen regions inside an editable file | Plugin | Domain configuration, enforced by the plugin in `check` against `parent_dir`. Optimus has no knowledge of a file's internal structure. | Proposed allocation, for the comfy-opt agent to review in the slice PR. The PRD is silent. |
-| Time limits: deadlines | Optimus | Effective controls | N1. Proposed allocation, for the comfy-opt agent to review in the slice PR. |
-| Time limits: plugin execution controls | Plugin | `execution_controls`, bounded by the N1 deadlines | Proposed allocation, for the comfy-opt agent to review in the slice PR. |
+| Analyst endpoint | Plugin | Domain configuration | The PRD is silent. |
+| Frozen files or directories | Optimus | The request's supplied inputs (O2, O3), frozen for each try (M1, G1). The plugin declares which inputs it accepts and where they land in `inputs`. | The PRD is silent. |
+| Frozen regions inside an editable file | Plugin | Domain configuration, enforced by the plugin in `check` against `parent_dir`. Optimus has no knowledge of a file's internal structure. | The PRD is silent. |
+| Time limits: deadlines | Optimus | Effective controls | N1 |
+| Time limits: plugin execution controls | Plugin | `execution_controls`, bounded by the N1 deadlines | N1 |
 
 ### Consumer gaps answered
 
