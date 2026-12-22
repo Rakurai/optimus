@@ -13,7 +13,7 @@ import hashlib
 import json
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from click.testing import Result
 from typer.testing import CliRunner
@@ -71,6 +71,8 @@ class RecordingPlugin:
             "has_manifest": (tree / "clo" / "manifest.json").is_file(),
             "writable": bool(tree.stat().st_mode & 0o222),
         }
+        marker = tree / "marker.txt"
+        self.seen["marker"] = marker.read_text() if marker.is_file() else None
         return ExecutionResult(
             samples=[SampleRecord(sample_id="sample-1", index=1)],
             outputs=[write_output(request, self.output_bytes)],
@@ -82,16 +84,55 @@ class RecordingPlugin:
         return []
 
 
+class SamplingPlugin(RecordingPlugin):
+    """Realizes the requested samples, one output each, up to ``realizable`` of them.
+
+    Sample ``i`` is ``sample-<i>`` with index ``i``, counted from ``first_sample_index``, and holds
+    ``outputs_per_sample`` outputs. A subclass sets ``realizable`` and ``limitation`` as its test
+    needs; ``None`` means every requested sample is realized.
+    """
+
+    realizable: ClassVar[int | None] = None
+    limitation: ClassVar[Literal["single_realization"] | None] = None
+    outputs_per_sample: ClassVar[int] = 1
+
+    def execute(self, request: ExecutionRequest) -> ExecutionResult:
+        super().execute(request)
+        count = request.count if self.realizable is None else min(request.count, self.realizable)
+        indexes = range(request.first_sample_index, request.first_sample_index + count)
+        samples = [SampleRecord(sample_id=f"sample-{i}", index=i) for i in indexes]
+        outputs = [
+            write_output(
+                request,
+                f"sample {i} output {n}".encode(),
+                path=f"outputs/sample-{i}/output-{n}.txt",
+                output_id=f"output-{i}-{n}",
+                sample_id=f"sample-{i}",
+            )
+            for i in indexes
+            for n in range(1, self.outputs_per_sample + 1)
+        ]
+        return ExecutionResult(
+            samples=samples, outputs=outputs, sampling_limitation=self.limitation
+        )
+
+
 def write_output(
-    request: ExecutionRequest, data: bytes, *, path: str = OUTPUT_PATH, media_type: str = "text/plain"
+    request: ExecutionRequest,
+    data: bytes,
+    *,
+    path: str = OUTPUT_PATH,
+    media_type: str = "text/plain",
+    output_id: str = "output-1",
+    sample_id: str = "sample-1",
 ) -> OutputRecord:
     """Write ``data`` under the attempt's evidence directory and return its output record."""
     target = request.evidence_dir / path
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
     return OutputRecord(
-        output_id="output-1",
-        sample_id="sample-1",
+        output_id=output_id,
+        sample_id=sample_id,
         media_type=media_type,
         evidence=EvidenceReference(
             path=path, media_type=media_type, digest=f"sha256:{hashlib.sha256(data).hexdigest()}"
@@ -130,6 +171,35 @@ def make_project(
     exclude.write_text("clo/output/\n.clo-worktrees/\n")
     add_and_commit("project", cwd=project)
     return project
+
+
+def project_history(tmp_path: Path, revisions: Sequence[dict[str, str]]) -> tuple[Path, list[str]]:
+    """A repository whose commits each hold the given files, oldest first, with run output excluded.
+
+    A revision's files are written over the previous ones, so give ``clo/manifest.json`` in every
+    revision a test needs it. Returns the project and the commit SHAs, oldest first.
+    """
+    project = tmp_path / "project"
+    project.mkdir()
+    init_repo(project)
+    exclude = project / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    exclude.write_text("clo/output/\n.clo-worktrees/\n")
+    shas: list[str] = []
+    for number, files in enumerate(revisions, start=1):
+        for rel, text in files.items():
+            (project / rel).parent.mkdir(parents=True, exist_ok=True)
+            (project / rel).write_text(text)
+        shas.append(add_and_commit(f"revision {number}", cwd=project))
+    return project, shas
+
+
+def manifest(plugin: str | None) -> str:
+    """The text of a ``clo/manifest.json`` that names ``plugin``, or names none."""
+    document: dict[str, object] = {"id": "p", "name": "p"}
+    if plugin is not None:
+        document["plugin"] = plugin
+    return json.dumps(document)
 
 
 def clo(project: Path, *args: str, request: object | None = None, stdin: str | None = None) -> Result:
