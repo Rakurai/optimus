@@ -33,6 +33,10 @@ FailureKind = Literal[
 ProgressKind = Literal["sample", "output", "observation"]
 InputKind = Literal["file", "directory"]
 Sampling = Literal["seeded", "single_realization"]
+ExecutionMode = Literal["hook", "agent"]
+EquippedRole = Literal["executor", "observer"]
+VerificationState = Literal["verified", "incomplete", "contradicted"]
+UsageRole = Literal["proposer", "builder", "evaluator", "executor", "observer", "readiness"]
 
 AnswerValue = bool | int | float | str
 """One observed value. ``False``, ``0`` and the empty string are values like any other."""
@@ -143,6 +147,8 @@ class DomainDescription(_Shape):
     execution_controls: list[JsonValue] = []
     sampling: Sampling | None = None
     reuse: Literal[True] | None = None
+    execution: ExecutionMode = "hook"
+    equipment: dict[EquippedRole, Equipment] = {}
 
 
 class OutputRecord(_Shape):
@@ -295,13 +301,89 @@ class ResourceCatalog(_Shape):
     unavailable: list[Unavailable] = []
 
 
+class ToolConnection(_Shape):
+    """One tool server a plugin equips a role with. ``permitted_actions`` values are opaque
+    strings: the grant vocabulary is pending and is not spelled here."""
+
+    server: str
+    reference: str
+    permitted_actions: list[str]
+    settings: Settings = {}
+
+
+class Equipment(_Shape):
+    """What a plugin supplies to one agent-run responsibility. ``environment`` lists names only."""
+
+    skills: list[str] = []
+    connections: list[ToolConnection] = []
+    environment: list[str] = []
+    instructions: str | None = None
+
+
+class Verification(_Shape):
+    """A verification record, scoped by ``subject``. The state is deliberately not a field of
+    ``Observation``, ``OutputRecord``, ``FailureFact``, ``EvidenceReference`` or
+    ``ExecutionResult``, so it stays separate from availability, outcome and file evidence."""
+
+    subject: Subject
+    state: VerificationState
+    reason_code: str | None = None
+    message: str | None = None
+    evidence: list[EvidenceReference] = []
+    calls: list[str] = []
+
+
+class HostCall(_Shape):
+    """One entry of the host call record. Optimus writes it; a plugin only reads it."""
+
+    call_id: str
+    at: str
+    server: str
+    tool: str
+    arguments: dict[str, JsonValue]
+    response: JsonValue
+    sample_id: str | None = None
+
+
+class VerificationRequest(_Shape):
+    request: ObservedExecutionRequest
+    result: ExecutionResult
+    calls: list[HostCall]
+    environment: dict[str, str] = {}
+
+
+class RoleUsage(_Shape):
+    """Usage of one role. ``None`` states missing data explicitly."""
+
+    role: UsageRole
+    model: str | None
+    elapsed_seconds: float
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cost: float | None = None
+
+
 @runtime_checkable
 class DomainPlugin(Protocol):
     def describe(self) -> DomainDescription: ...
     def guidance(self, role: Role, context: GuidanceContext) -> str: ...
     def check(self, diff: str, context: CheckContext) -> Sequence[Objection]: ...
+
+
+@runtime_checkable
+class HookExecution(Protocol):
+    """Required of a plugin that declares ``hook`` execution."""
+
     def execute(self, request: ExecutionRequest) -> ExecutionResult: ...
     def observe(self, request: ObservationRequest) -> Sequence[Observation]: ...
+
+
+@runtime_checkable
+class AgentVerification(Protocol):
+    """Required of a plugin that declares ``agent`` execution: the small deterministic check that
+    compares the host call record with the assignment and retained evidence."""
+
+    def verify(self, request: VerificationRequest) -> Sequence[Verification]: ...
 
 
 @runtime_checkable
