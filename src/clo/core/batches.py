@@ -45,7 +45,9 @@ def batches_at(project: Path, revision: str) -> list[StoredBatch]:
     found: list[StoredBatch] = []
     for path in (project / "clo" / "output").glob(f"*/{BATCH_FILE}"):
         try:
-            batch = StoredBatch.model_validate_json(path.read_bytes())
+            batch = StoredBatch.model_validate_json(path.read_bytes()).located_in(
+                path.parent.name
+            )
         except (OSError, ValidationError):
             continue
         if batch.at == revision:
@@ -91,12 +93,21 @@ def earlier_answers_of(batches: list[StoredBatch]) -> list[EarlierAnswer]:
 
 def evidence_status(project: Path, batch: StoredBatch) -> EvidenceStatus:
     """``ok``, or the first non-``ok`` outcome among the batch's outputs in listed order."""
-    attempt = project / "clo" / "output" / batch.run_id / "evidence" / batch.attempt_id
+    directory = batch.found_in if batch.found_in is not None else batch.run_id
+    if not _single_component(directory) or not _single_component(batch.attempt_id):
+        return "unreadable"
+    if batch.run_id != directory:
+        return "unreadable"
+    attempt = project / "clo" / "output" / directory / "evidence" / batch.attempt_id
     for output in batch.outputs:
         outcome = _outcome(attempt, output)
         if outcome != "ok":
             return outcome
     return "ok"
+
+
+def _single_component(name: str) -> bool:
+    return name not in ("", ".", "..") and "/" not in name and "\\" not in name and "\0" not in name
 
 
 def entry_of(project: Path, batch: StoredBatch) -> BatchEntry:

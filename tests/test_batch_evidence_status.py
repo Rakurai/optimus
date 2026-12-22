@@ -100,3 +100,34 @@ def test_a_missing_file_is_missing_even_when_the_digest_is_unsupported(tmp_path:
     _rewrite_record(project, result, lambda evidence: evidence.update(digest="md5:" + "0" * 32))
 
     assert _status(project, result) == "missing"
+
+
+def _tamper_identity(project: Path, result: dict[str, object], **change: str) -> Path:
+    path = run_directory(project, str(result["run_id"])) / "batch.json"
+    record = json.loads(path.read_text())
+    record.update(change)
+    path.write_text(json.dumps(record))
+    return Path(record["outputs"][0]["evidence"]["path"])
+
+
+def test_an_attempt_id_that_leaves_the_evidence_directory_is_unreadable(tmp_path: Path) -> None:
+    project, result, evidence = _recorded_run(tmp_path)
+    relative = _tamper_identity(project, result, attempt_id="../../../../..")
+    landing = (
+        run_directory(project, str(result["run_id"])) / "evidence" / "../../../../.."
+    ).resolve()
+    (landing / relative).parent.mkdir(parents=True, exist_ok=True)
+    (landing / relative).write_bytes(evidence.read_bytes())
+
+    assert _status(project, result) == "unreadable"
+
+
+def test_a_run_id_that_names_another_directory_is_unreadable(tmp_path: Path) -> None:
+    project, result, evidence = _recorded_run(tmp_path)
+    attempt = evidence.relative_to(run_directory(project, str(result["run_id"]))).parts[1]
+    relative = _tamper_identity(project, result, run_id="../..")
+    landing = (project / "clo" / "output" / ".." / ".." / "evidence" / attempt).resolve()
+    (landing / relative).parent.mkdir(parents=True, exist_ok=True)
+    (landing / relative).write_bytes(evidence.read_bytes())
+
+    assert _status(project, result) == "unreadable"

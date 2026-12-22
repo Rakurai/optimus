@@ -156,7 +156,11 @@ def run_on_current_tree(
             details,
         ) from None
     if writer.started:
-        _write_terminal(writer, outcome)
+        try:
+            _write_terminal(writer, outcome)
+        except OSError:
+            if isinstance(outcome, RunResult):
+                outcome.warnings.append("infrastructure: could not write the event file")
     if isinstance(outcome, OperationError):
         raise outcome
     return outcome
@@ -172,10 +176,36 @@ def _events_location(project: Path, run_id: str, events: Path | None) -> tuple[s
         name = f"clo/output/{run_id}/events.jsonl"
         return name, project / name
     path = Path(os.path.abspath(events))
+    _require_appendable(path)
     for candidate, root in ((path, project), (path.resolve(), project.resolve())):
         if candidate.is_relative_to(root):
             return candidate.relative_to(root).as_posix(), path
     return str(events), path
+
+
+def _require_appendable(path: Path) -> None:
+    """Refuse an ``--events`` path ``clo`` could not append to, before anything is created."""
+    if path.exists():
+        usable = path.is_file() and os.access(path, os.W_OK)
+    else:
+        ancestor = next(parent for parent in path.parents if parent.exists())
+        usable = ancestor.is_dir() and os.access(ancestor, os.W_OK | os.X_OK)
+    if not usable:
+        raise OperationError(
+            "INVALID_REQUEST",
+            "input",
+            "The request document cannot be used.",
+            "Correct the request document and run again.",
+            {
+                "errors": [
+                    {
+                        "path": "events",
+                        "code": "FIELD_VALUE",
+                        "correction": "Name a file clo can append to, not a directory.",
+                    }
+                ]
+            },
+        )
 
 
 def _write_terminal(writer: EventWriter, outcome: RunResult | OperationError) -> None:

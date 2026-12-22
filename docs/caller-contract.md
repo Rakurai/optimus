@@ -490,7 +490,7 @@ An optimization whose members were all abandoned lists only the starting revisio
 | Part | Spelling | PRD |
 |---|---|---|
 | Default path | `clo/output/<run_id>/events.jsonl`. Project setup already excludes `clo/output/` from Git. | C3, G2 |
-| Named path | `--events <path>` on any operation that writes. The file is created if absent and is appended to, never rewritten. | C3 |
+| Named path | `--events <path>` on any operation that writes. The file is created if absent and is appended to, never rewritten. A path naming a directory, or one `clo` cannot append to, is refused before the operation starts with `INVALID_REQUEST` and `FIELD_VALUE` on `events`. | C3 |
 | Path in a result | Relative to the project directory with forward slashes when inside it, else as the caller named it | C3 |
 | Line | One JSON object per line. Nothing else is written to the file. | C3 |
 | Stdout and stderr | Never carry an event. The success document and the error document stay alone on their streams. | C2, C3 |

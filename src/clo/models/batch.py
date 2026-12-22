@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PrivateAttr
 
 from clo.models.caller import BatchCounts, Summary
 from clo.models.plugin import Observation, OutputRecord, SampleRecord
@@ -30,3 +30,15 @@ class StoredBatch(BaseModel):
     outputs: list[OutputRecord]
     observations: list[Observation]
     summaries: list[Summary]
+
+    _found_in: str | None = PrivateAttr(default=None)
+
+    @property
+    def found_in(self) -> str | None:
+        """The name of the run directory the record was read from, or ``None`` when not read."""
+        return self._found_in
+
+    def located_in(self, directory: str) -> StoredBatch:
+        """The same record, remembering the run directory it was found in."""
+        self._found_in = directory
+        return self
