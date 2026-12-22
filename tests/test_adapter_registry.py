@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,8 +10,6 @@ from clo.adapters.registry import AdapterLoadError, load_adapter
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 
-
-FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
 
 def _make_manifest(**kwargs: Any) -> Manifest:
