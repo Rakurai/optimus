@@ -14,296 +14,133 @@
   <p class="project">Project roadmap</p>
   <h1>Optimus</h1>
   <dl>
-    <div><dt>Reconciled</dt><dd><time datetime="2026-12-19">19 Dec 2026</time></dd></div>
-    <div><dt>Revision</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/666e374">666e374</a></dd></div>
+    <div><dt>Planned</dt><dd><time datetime="2026-12-21">21 Dec 2026</time> against <a href="../docs/PRD.md">the PRD</a> and <a href="../docs/plugin-contract.md">plugin contract</a></dd></div>
+    <div><dt>Code state</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/13fd149">13fd149</a>, the single-conversation baseline tagged <code>pre-roles-baseline</code></dd></div>
   </dl>
 </header>
 
 <section class="outcome" id="outcome">
   <h2>Project outcome</h2>
-  <p class="goal">Make one change or run an experiment on a branch you name, then review the branch and decide what to keep.</p>
-  <p>Merged: the SDK loop records every try as a commit on a branch the operator names (<code>clo optimize --branch</code>), <code>clo start</code> creates an empty project, and <code>clo integrate</code> squashes a finished branch into another. Trellis drives all three with comfy-opt, real ComfyUI renders and a local model. No next feature is committed: a gap reported by Trellis, comfy-opt or the engineer picks it. See <a href="#d-next-feature">What is the next feature?</a></p>
+  <p class="goal">An operator, or a caller acting for one, can direct a change, run a bounded optimization and adopt a chosen result on any domain plugin, with independent roles, Git-recorded history and published contracts.</p>
+  <p>The code implements the baseline and little of the PRD. <a href="../docs/architecture.md#gaps-against-the-prd">The architecture's gap table</a> lists what differs. This route replaces the earlier one in full: <code>change</code>, <code>run</code>, <code>optimize</code> on <code>optimize/&lt;id&gt;</code> branches, apply and integrate replace the current commands. One cutover, no dual support, and no older format is read. The consumers (Trellis as caller, comfy-opt as plugin) cut over after the steps that unblock them. Every item below is proposed. None is authorized until its story and slices are approved.</p>
+  <p>Route decisions behind the order: contracts are published first because both consumers are blocked on them. <code>change</code> is built on independent roles from the start so later operations never retrofit them. The role comparison (E1) gates only the full domain guidance and the product limits.</p>
 </section>
 
 <section class="route" id="route">
   <h2>Route toward the outcome</h2>
   <ol>
-    <li class="slice" id="s-record" data-state="delivered">
-      <h3 id="f-record">Git-recorded experiments</h3>
-      <p>A fresh clone can recover committed files and scores. The comparison revision can differ from the preceding commit. Recording additions and deletions protects against a score pointing to the wrong files.</p>
+    <li class="slice" id="s-contract" data-state="proposed" data-next>
+      <h3 id="f-contract">Publish the caller and plugin contracts</h3>
+      <p>A caller can build forms, submit requests, read history and follow progress from documents and schemas alone. A plugin author can implement the plugin interface from a Python interface specification. Both consumers review it before any code depends on it.</p>
+      <p class="why">Trellis is blocked on the record read shape, input schemas, progress transport and a status call. comfy-opt is blocked on hook names and signatures, how <code>run --at</code> delivers a revision, failure classification and settings ownership. Settling them together in one feature keeps the two consumers from designing against each other.</p>
+      <p>Outputs: a contract document, schemas, and a handful of fixture commits and envelopes that serve as worked examples. The contract carries no version fields and no compatibility machinery. Implementation may amend it with consumer review.</p>
       <aside>
-        <p class="requires"><a href="#k-git-truth">Research: Git records the tree that was evaluated</a> — delivered.</p>
-        <p class="links"><a href="#d-current-fix">Git record repair</a> and <a href="#d-failed-edits">failed edit retention</a> — settled</p>
-        <p class="links"><a href="../docs/stories/git-recorded-experiments/plan.html">Slice plan</a> · <a href="../docs/stories/git-recorded-experiments/story.md">Story</a> · slice PRs <a href="https://github.com/Rakurai/optimus/pull/21">#21</a>, <a href="https://github.com/Rakurai/optimus/pull/27">#27</a> and <a href="https://github.com/Rakurai/optimus/pull/35">#35</a> merged into the feature branch</p>
+        <p class="awaits">The <a href="#d-prd-amendments">PRD amendments</a> the contract relies on, awaiting the engineer.</p>
+        <p class="links">Cross-repository gate: the Trellis and comfy-opt agents review the PR.</p>
       </aside>
     </li>
 
-    <li class="slice" id="s-sdk-loop" data-state="delivered">
-      <h3 id="f-sdk-loop">SDK-native experiment loop</h3>
-      <p><a href="https://github.com/Rakurai/optimus/pull/91">PR #91</a> moved <code>clo optimize</code> to the Claude Agent SDK. One conversation edits a candidate and receives Check objections and evaluation feedback. The loop decides what to commit. Callers can start from a recorded revision, supply a policy and read committed experiments during a run.</p>
-      <p>Keep one conversation until a measured need justifies another role. The first release uses one local endpoint. Endpoint selection, feedback release and a content-free turn audit allow later work on hosted evaluation.</p>
+    <li class="slice" id="s-plugin-run" data-state="proposed">
+      <h3 id="f-plugin-run">Plugin interface and <code>clo run</code></h3>
+      <p>A plugin executes an artifact and reports typed observations under a rubric. <code>clo run [--at] [--count]</code> returns the result, with local evidence references, and creates no commit.</p>
+      <p class="why">The smallest capability that unblocks the comfy-opt port, and it builds the observation, rubric and summary model that records reuse.</p>
       <aside>
-        <p class="requires"><a href="#s-record">Git-recorded experiments</a></p>
-        <p class="links"><a href="../docs/stories/sdk-native-loop/story.md">Story</a> · <a href="../docs/stories/sdk-native-loop/plan.md">Accepted slices and follow-ups</a> · <a href="../docs/architecture.md#adapters">Adapter contract</a> · <a href="../docs/architecture.md#cli-run-outcomes">CLI outcomes</a></p>
+        <p class="requires"><a href="#s-contract">Publish the caller and plugin contracts</a></p>
       </aside>
     </li>
 
-    <li class="slice" id="s-sdk-only" data-state="delivered">
-      <h3>Show what the SDK experiment actually measured</h3>
-      <p><a href="https://github.com/Rakurai/optimus/pull/151">#151</a> records the comparison revision, metrics and evidence. A fresh clone can show the real diff across an intervening ineligible result. <a href="https://github.com/Rakurai/optimus/pull/158">#158</a> isolates each child run. Each try is a commit on the branch.</p>
+    <li class="slice" id="s-change" data-state="proposed">
+      <h3 id="f-change">Directed change on independent roles</h3>
+      <p>An operator or caller submits one change on a branch. A builder implements it without the rubric or history, an evaluator writes the lesson from the executed diff, and the result is a recorded try. Includes records and the <code>clo history</code> and <code>clo show</code> reads, status, the progress stream, schema export and validate-only, and failure handling for abandonment and halt.</p>
+      <p class="why">Trellis needs the record reads, status and progress. Building roles here, not after <code>optimize</code>, prevents the single-conversation loop from re-forming around the new operations.</p>
       <aside>
-        <p class="requires"><a href="#s-sdk-loop">SDK-native experiment loop</a></p>
-        <p class="links"><a href="https://github.com/Rakurai/optimus/issues/99">#99</a> · <a href="../docs/stories/sdk-only/story.md">Story, agreement and slice plan</a></p>
+        <p class="requires"><a href="#s-plugin-run">Plugin interface and <code>clo run</code></a></p>
       </aside>
     </li>
 
-    <li class="slice" id="s-consumer" data-state="delivered">
-      <h3>Verify the installed consumer</h3>
-      <p><a href="https://github.com/Rakurai/comfy-opt/pull/135">comfy-opt #135</a> merged on 18 Dec 2026 and owns the installed port and its evidence. The engineer reports that Trellis drives change, experiment and integrate with comfy-opt, real ComfyUI renders and a local model. That is the engineer's report and not an Optimus-side record.</p>
-      <aside><p class="requires"><a href="#s-sdk-only">Released SDK contract and child run isolation</a></p></aside>
-    </li>
-
-    <li class="slice" id="s-named-branch" data-state="delivered">
-      <h3>Change or experiment on a named branch</h3>
-      <p class="why">An operator names a branch and gets one change as a commit, or an experiment as a chain of commits. Output that exists is committed even when scoring fails, and Optimus never creates a branch.</p>
-      <p><a href="https://github.com/Rakurai/optimus/pull/244">#244</a> replaced run branches with named-branch tries and removed about 7,900 lines of older code and tests. <a href="https://github.com/Rakurai/optimus/pull/246">#246</a> lets an instruction direct an experiment's first try, and <a href="https://github.com/Rakurai/optimus/pull/247">#247</a> keeps the full request in a change's commit. Goal and policy files come in with <code>--file</code>, one project runs at a time, and nothing is left behind after an interrupt.</p>
-      <p>Commit 19d05de added <code>optimizer.max_response_tokens</code>, which abandons a runaway response as <code>response_too_long</code>. It came from the engineer's debugging round. An independent read-only review on 19 Dec 2026 found no defect that affects the operator or the recorded history, and one stale label in the architecture's state diagram, now corrected. Whether the 8000 default and the CLI's output-token cap interact with extended thinking is untested against a real CLI.</p>
+    <li class="slice" id="s-optimize" data-state="proposed">
+      <h3 id="f-optimize">Optimization on <code>optimize/&lt;id&gt;</code></h3>
+      <p>A caller delegates a bounded search. The proposer chooses changes, mechanical and interpretive target conditions and relative references apply, and the finished search stays unapplied until the caller chooses. An interrupted or halted search can be continued by ID.</p>
       <aside>
-        <p class="requires"><a href="#s-sdk-only">Run isolation</a></p>
-        <p class="links"><a href="../docs/stories/named-branch-runs/story.md">Story</a></p>
+        <p class="requires"><a href="#s-change">Directed change on independent roles</a></p>
       </aside>
     </li>
 
-    <li class="slice" id="s-start-integrate" data-state="delivered">
-      <h3>Start a project and integrate a finished branch</h3>
-      <p class="why">An operator starts an empty project with its platform's manifest, so the first change has a branch to run on, and squashes an approved branch into another as one commit that reads as a card. These two commands are the only places Optimus creates or deletes a branch.</p>
-      <p>Merged in <a href="https://github.com/Rakurai/optimus/pull/245">#245</a>.</p>
+    <li class="slice" id="s-apply" data-state="proposed">
+      <h3 id="f-apply">Apply a selection and integrate across branches</h3>
+      <p>A caller adopts a chosen member or the starting revision by merge, and carries intent from a source revision onto another target through a new optimization with a reference example. Replaces <code>clo integrate</code>.</p>
       <aside>
-        <p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p>
-        <p class="links"><a href="../docs/stories/start-and-integrate/story.md">Story</a></p>
+        <p class="requires"><a href="#s-optimize">Optimization on <code>optimize/&lt;id&gt;</code></a></p>
       </aside>
     </li>
 
-    <li class="slice" id="s-tests" data-state="delivered">
-      <h3>Run only the tests that protect behavior</h3>
-      <p><a href="https://github.com/Rakurai/optimus/pull/243">#243</a> stopped full test runs, and <a href="https://github.com/Rakurai/optimus/pull/250">#250</a> cut the suite from 425 to 119 tests under the rule now in <a href="../docs/TEST_STANDARDS.md">TEST_STANDARDS.md</a>: when in doubt, prefer missing coverage to an extra test. A task runs <code>make check-fast</code> and the tests its assignment names. Only the engineer asks for a full run, and CI runs no tests.</p>
-    </li>
-
-    <li class="slice" id="k-value" data-kind="spike" data-state="proposed" data-tentative>
-      <h3>Can a local model find a useful edit?</h3>
-      <p class="why">First show offline that a known allowed edit changes the score. The invoice example ignores both declared surfaces. Choose a small nonconfidential task, measure its starting score and reserve unseen cases.</p>
-      <p>A live run needs separate approval. Give the model the goal and diagnostic feedback while withholding the repair. Record a distinct eligible edit if found, reproducibility on held-out cases, time, model calls and available cost evidence. This investigation is independent of contract verification. If it fails, check the feedback, choice of edit and evaluation. A single result applies only to that task.</p>
-      <aside><p class="requires"><a href="#s-sdk-loop">SDK-native experiment loop</a></p></aside>
-    </li>
-
-    <li class="slice" id="s-cancel" data-state="proposed" data-tentative>
-      <h3 id="f-cancel">Stop a run with SIGTERM</h3>
-      <p>Interrupt (exit 130) is delivered: it leaves no commit and no leftovers, and the same command can run again. What remains is whether SIGTERM gets the same treatment, with the same exit status and records. Trellis stops runs with SIGINT today, so nothing needs it yet.</p>
+    <li class="slice" id="k-e1" data-kind="spike" data-state="proposed">
+      <h3>Live comparison of independent roles with the baseline (E1)</h3>
+      <p class="why">E1 gates the full domain guidance and the product limits. It compares whole sequences of tries under equal budgets on a real ComfyUI workload. The baseline arm is the tagged checkout with comfy-opt at its current pin. The new arm is the new Optimus with the ported comfy-opt, and neither arm needs Trellis's cutover. The owner starts ComfyUI and authorizes any paid endpoint for each run.</p>
       <aside>
-        <p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p>
-        <p class="awaits">A caller that stops runs with SIGTERM. Until one exists this is tentative.</p>
+        <p class="requires"><a href="#s-optimize">Optimization on <code>optimize/&lt;id&gt;</code></a> and the comfy-opt port, owned by comfy-opt</p>
+        <p class="informs"><a href="#s-guidance">Full role guidance and product limits</a>, <a href="#d-limits">Product limits</a></p>
       </aside>
     </li>
 
-    <li class="slice" id="s-run-control" data-state="proposed" data-tentative>
-      <h3 id="f-run-control">Concurrent runs and run control</h3>
-      <p>Let an engineer pause, resume or cancel one exploration without disturbing others. A paused run should stop at a safe point and resume from the last completed try.</p>
-      <p>Today a project lock refuses a second run (<code>RUN_IN_PROGRESS</code>), a killed run frees it, and startup removes the orphaned worktrees and output of a killed run while leaving unrelated directories alone. Concurrency would need runs on different branches to coexist, which the lock and the one-active-run assumption forbid.</p>
+    <li class="slice" id="s-guidance" data-state="proposed" data-tentative>
+      <h3 id="f-guidance">Full role guidance and product limits</h3>
+      <p>Each role receives the plugin's domain guidance under the information limits, and product limits are set from E1's measured cost and latency. Tentative until E1 reports.</p>
       <aside>
-        <p class="requires"><a href="#s-named-branch">Change or experiment on a named branch</a></p>
-        <p class="awaits">A consumer that needs two runs at once, or a pause. Define the CLI, status and durable state callers would see only then.</p>
+        <p class="requires"><a href="#k-e1">Live comparison of independent roles</a></p>
       </aside>
     </li>
 
-    <li class="slice" id="s-hosted" data-state="proposed" data-tentative>
-      <h3 id="f-hosted">Hosted endpoint release boundary</h3>
-      <p>Deferred from the first release, which is the local optimizer. This feature returns to the route when a consumer needs hosted reasoning together with private evaluation. The text below is planning context.</p>
-      <p>An engineer uses a hosted model with a local evaluator, and only approved facts leave the local boundary. The hosted requests, durable lessons, history and audit carry only approved evidence. Release failure halts before publication, hosted conversations cannot reach local evidence or resume local transcripts, and the intended deployment enforces gateway-only egress and a forwarded-request ceiling for metered use, each demonstrated and not assumed. A separately authorized live spike observes whether a hosted model can repair a file from approved evidence when the exact action is withheld. The value spike in the SDK-native loop asks whether an agent can find a useful edit at all. This one asks only whether the restricted feedback still carries enough information. The feature ends by publishing the adapter contract for execution, release and audit. Hosted configuration stays disabled until its controls pass.</p>
-      <p>Inherited-regression recovery, long and compacted conversations and the cost of work lost on restart are not scheduled. Each becomes a targeted, separately authorized live run if a result would change a settled or recommended decision, and until then claims stay scoped to short conversations.</p>
+    <li class="slice" id="s-reference" data-state="proposed" data-tentative>
+      <h3 id="f-reference">Reference plugin and acceptance sweep</h3>
+      <p>A tiny non-image plugin, such as one that runs a test command and reports its duration, lives in this repository as a portability check. The product scenarios A1 to A10 are exercised against it and the contract. It can arrive late.</p>
       <aside>
-        <p class="requires"><a href="#s-sdk-loop">SDK-native experiment loop</a></p>
-        <p class="awaits"><a href="#d-endpoint">Release of local evidence</a>, <a href="#d-lesson">Lesson authorship</a>, <a href="#d-hosted-reach">Hosted conversation reach</a>, <a href="#d-transcripts">Transcript lifetime</a>, <a href="#d-egress">Network egress</a>, and a deployment owner for filesystem, process and egress enforcement</p>
-        <p class="links"><a href="sdk-integration/plan.html">Historical planning input for hosted experiments</a></p>
+        <p class="requires"><a href="#s-apply">Apply a selection and integrate across branches</a></p>
       </aside>
     </li>
 
-
-
-    <li class="decision" id="d-next-feature">
-      <h3>What is the next feature?</h3>
-      <p><strong>Deferred by the engineer, 2026-12-19:</strong> none is committed. The route toward the outcome is merged and Trellis exercises it, so a consumer-reported gap is better evidence than a guess. Candidates, all tentative: <a href="#s-cancel">SIGTERM</a>, <a href="#k-value">the local-model value spike</a>, <a href="#s-run-control">run control</a>, <a href="#s-hosted">hosted endpoints</a> and the deferred items in <a href="../docs/FUTURE.md">FUTURE.md</a>. <strong>Reopens when</strong> Trellis, comfy-opt or the engineer reports a gap.</p>
-      <aside><p class="affects"><a href="#s-cancel">SIGTERM</a>, <a href="#k-value">Value spike</a>, <a href="#s-run-control">Run control</a>, <a href="#s-hosted">Hosted endpoint release boundary</a></p></aside>
-    </li>
-
-    <li class="decision" id="d-lesson">
-      <h3>What evidence may a hosted lesson use?</h3>
-      <p>The local experimenter writes the lesson from released feedback. For hosted use, decide whether approved facts suffice or a separate local step must prepare the lesson. A hosted lesson in one trial omitted withheld material. A local lesson with full evidence repeated evaluator phrases.</p>
-      <aside><p class="affects"><a href="#d-conversation">Conversation shape</a>, <a href="#d-endpoint">Release rule</a>, <a href="#s-hosted">Hosted endpoint release boundary</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a> — a lesson committed as written carried the value when its author had seen it.</p></aside>
-    </li>
-
-
-
-
-    <li class="decision" id="d-follow-up">
-      <h3>What happens if conditions change during a run?</h3>
-      <p>A disconnect error after a successful reply can lose an uncommitted iteration. Decide whether to retain the result or halt and repeat the slot. The <a href="#s-sdk-only">SDK contract</a> requires an observable failure and checks the policy-narrowed surface before execution.</p>
-      <aside><p class="links"><a href="../docs/stories/sdk-native-loop/plan.md">Follow-up cases</a></p></aside>
-    </li>
-
-    <li class="decision" id="d-endpoint">
-      <h3>What may a hosted conversation be told about local evidence?</h3>
-      <p><strong>Starting answer used in the first live trial, still not a decision:</strong> approved facts define what may leave the local boundary, and a transform or analyst is only one way to produce them. The smallest useful contract is a public surface identifier, an approved metric or comparison, and a repair action with validated parameters, such as "set sampler <code>cfg</code> to <code>5.5</code>" when the field and value are both approved. In the trial a hosted model given only those facts repaired the file and wrote a lesson without the withheld evidence, though it was handed the exact repair action, so the run shows it applied one, not that it could find one. A local model given the full evidence repeated the evaluator's phrases in its lesson. The release rule was approved for that trial only.</p>
-      <p>A conversation has one fixed endpoint, and the evidence it needs decides which endpoint may host it. When evaluation runs locally, something must build the feedback a hosted conversation receives. Forwarding evaluator or analyst text unchanged put a confidential value on the hosted endpoint in every case run, an exact-value scan missed an altered spelling, and a failed transform halted before forwarding. The same rule has to cover lessons, history, malformed-output envelopes and error details. A partial value appeared in an audit detail even where the transform halted correctly. No real model's scrubbing was measured.</p>
+    <li class="decision" id="d-prd-amendments">
+      <h3>Are the PRD amendments approved?</h3>
+      <p>A separate PR changes the PRD where consumer review found gaps: removal of version fields, status and continue operations, the apply rule for a checked-out target, closed sets for stop reasons, target statuses, error codes and the <code>optimize/&lt;id&gt;</code> name, a range summary, the lesson in an abandoned change's error, an in-flight diff event, the <code>run</code> measurement wording, and a branch-independent project test. It needs the engineer, and the contract feature depends on it.</p>
       <ul class="options">
-        <li><strong>Approved facts only</strong> The local evaluator or adapter produces feedback from a small set of approved facts, such as a surface identifier, a metric or an allowed repair action. <span class="then">The release rule is checkable and auditable. The live run must show the feedback is useful enough to repair from.</span></li>
-        <li><strong>Free text rewritten by a transform</strong> A model or rule rewrites the evaluator's prose before forwarding. <span class="then">Carries more detail. Its safety rests on scrubbing quality that is unmeasured, and a transform failure must halt before forwarding.</span></li>
-        <li><strong>A trusted local analyst writes the feedback</strong> <span class="then">Handles evidence no fixed fact anticipates. The analyst's output needs its own check, and an exact-value scan alone is not enough.</span></li>
+        <li data-recommended><strong>Approve before the contract feature starts</strong> <span class="then">The contract writes against settled requirements.</span></li>
+        <li><strong>Start the contract feature in parallel</strong> <span class="then">Work begins sooner, and the contract may need rework if the PRD changes.</span></li>
       </ul>
-      <aside><p class="affects"><a href="#s-hosted">Hosted endpoint release boundary</a></p><p class="informs"><a href="#d-lesson">Lesson authorship</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a></p></aside>
+      <aside><p class="affects"><a href="#s-contract">Publish the caller and plugin contracts</a></p></aside>
     </li>
 
-    <li class="decision" id="d-hosted-reach">
-      <h3>What can a hosted conversation's tools reach?</h3>
-      <p>A hosted conversation with a shell read a gitignored sidecar by its path, listed another conversation's process environment, and returned both to the hosted endpoint in its next request. So the sidecar's presence anywhere the shell can reach is enough for the value to be sent, whatever route the feedback took. A shared config directory also let a resumed conversation send a local transcript to the hosted endpoint, and separate directories stopped that on CLI 2.1.71.</p>
-      <ul class="options">
-        <li><strong>No shell on hosted conversations</strong> Approved reads and surface-scoped edits only, with path rules and the shell disabled. <span class="then">Narrows what can leak by default. Whether search tools still reach protected files needs the surface decision's rules.</span></li>
-        <li><strong>A shell confined by the operating system</strong> A separate account, sandbox or container. <span class="then">Protects against paths the rules miss. It is a deployment control outside Optimus.</span></li>
-        <li><strong>Keep confidential data off the machine the hosted conversation runs on</strong> <span class="then">Strongest. It changes where local evaluation runs.</span></li>
-      </ul>
-      <aside><p class="affects"><a href="#d-surface">Surface enforcement</a>, <a href="#d-transcripts">Transcript lifetime</a>, <a href="#s-hosted">Hosted endpoint release boundary</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a></p></aside>
+    <li class="decision" id="d-limits">
+      <h3>What are the product's cost and latency limits?</h3>
+      <p>PRD question Q1. Set from E1's measured results with all role calls and repairs included. An information boundary is never removed to meet an unmeasured target.</p>
+      <aside><p class="affects"><a href="#s-guidance">Full role guidance and product limits</a></p><p class="links">Reopens when <a href="#k-e1">E1</a> reports.</p></aside>
     </li>
 
-    <li class="decision" id="d-transcripts">
-      <h3>What transcript and audit rules would hosted use require?</h3>
-      <p>The local loop removes its scratch directory after the iteration and records a content-free audit per turn. Transcripts can contain rejected edits and objections. Decide what a hosted deployment must retain and whether operators need individual model-call accounting.</p>
-      <ul class="options">
-        <li><strong>Ephemeral</strong> Delete transcripts after the iteration. <span class="then">Least exposure. Debugging relies on a separate audit record.</span></li>
-        <li><strong>Retained for a defined period</strong> <span class="then">Helps debugging and review. Needs a storage location outside Git and a confidentiality review.</span></li>
-      </ul>
-      <aside><p class="affects"><a href="#d-hosted-reach">Hosted conversation reach</a>, <a href="#s-hosted">Hosted endpoint release boundary</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a></p></aside>
+    <li class="decision" id="d-scaffold">
+      <h3>What happens to <code>clo init</code>, <code>scaffold</code> and <code>scaffold-check</code>?</h3>
+      <p>PRD question Q2. Deferred by the engineer: they stay as they are until the plugin interface is published, because scaffolding must target it. <strong>Reopens when</strong> the plugin interface is published.</p>
+      <aside><p class="affects"><a href="#s-plugin-run">Plugin interface and <code>clo run</code></a></p></aside>
     </li>
 
-    <li class="decision" id="d-egress">
-      <h3>What network access may the CLI have?</h3>
-      <p>On bundled CLI 2.1.71 the CLI attempts a connection to <code>raw.githubusercontent.com</code> at about every start. A trap that decrypted requests with a test certificate authority and never contacted upstream captured one keyless request there with the traffic flags on. With the flags off it captured requests addressed to <code>api.anthropic.com</code> that carried the configured gateway key, and an event batch of 38 to 61 KB. The CLI completed the workload when every other host was refused, dropped, held or absent at the proxy. Operating-system firewall behavior and a CLI that ignores the proxy variable were not tested.</p>
-      <ul class="options">
-        <li><strong>Require gateway-only egress as a deployment control</strong> <span class="then">Needs verifying in the intended environment. A deployment without such a control leaks the request's existence, and with the flags off the gateway key as well.</span></li>
-        <li><strong>Accept it with the traffic flags on</strong> <span class="then">One request without a key or the scanned identifiers, on one version and one configuration. Optimus would depend on the flags staying effective.</span></li>
-        <li><strong>Seed the CLI's cache</strong> <span class="then">Suppresses the call while the seed is fresh. It expires hourly and relies on undocumented behavior, which would make a CLI cache part of Optimus.</span></li>
-      </ul>
-      <aside><p class="affects"><a href="#s-sdk-loop">SDK-native experiment loop</a>, <a href="#s-hosted">Hosted endpoint release boundary</a></p><p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a> · <a href="research/trust-failure-failure-findings.md">Failure findings</a></p></aside>
+    <li class="decision" id="d-import">
+      <h3>Does <code>clo</code> expose a plugin's native import?</h3>
+      <p>Callers use the plugin's own command now. The contract feature decides whether an optional passthrough is worth adding. <strong>Reopens when</strong> a second caller or plugin needs import, or the contract feature reaches optional capabilities.</p>
+      <aside><p class="affects"><a href="#s-contract">Publish the caller and plugin contracts</a></p></aside>
     </li>
-
-
   </ol>
 
-  <details class="landed">
-    <summary>Settled decisions</summary>
-    <ol>
-      <li class="decision" id="d-conversation">
-        <h3>Conversation lifetime</h3>
-        <p class="findings">One conversation carries feedback across a try. Starting over at each turn lost a standing constraint in a scripted trial.</p>
-      </li>
-      <li class="decision" id="d-hook-denial">
-        <h3>Denied tools</h3>
-        <p class="findings">A permission denial returns feedback within the turn. Counting it as a Check rejection could exhaust a zero retry cap before any change reached the Check stage.</p>
-      </li>
-      <li class="decision" id="d-surface">
-        <h3>Local file access</h3>
-        <p class="findings">Path rules enforce writes to the effective surface. A hook alone failed open in trials. The accepted filename limitation allows an absolute Glob pattern to list names outside the worktree. Read exclusions are cooperative. Use nonconfidential examples. Broader isolation is deferred.</p>
-      </li>
-      <li class="decision" id="d-history">
-        <h3>History in the opening turn</h3>
-        <p class="findings">A released projection gives the conversation prior results without a history tool. Search across an unrestricted worktree exposed protected fixtures in research.</p>
-      </li>
-      <li class="decision" id="d-halt-abandon">
-        <h3>Failure accounting</h3>
-        <p class="findings">A halt preserves completed work. An unrecorded attempt may be discarded on restart. An abandoned iteration consumes a slot. The turn limit bounds tool use. For an endpoint that keeps failing, the deadline bounds elapsed time but leaves the request count uncapped.</p>
-      </li>
-      <li class="decision" id="d-hosted-need">
-        <h3>Is hosted reasoning required for the first useful comfy-opt deployment?</h3>
-        <p class="findings"><strong>Settled</strong> by the engineer, 2026-12-16: no. The first useful demo uses no confidential inputs, so comfy-opt ports onto the local release in single-tier mode and does not wait for the hosted feature. comfy-opt's mixed-trust operation (frontier reasoning with local evaluation of confidential inputs) lands later with the <a href="#s-hosted">hosted endpoint release boundary</a>, and plans on both sides keep that path open. Reopens if a consumer needs hosted reasoning on confidential inputs before then.</p>
-        <aside><p class="affects"><a href="#s-hosted">Hosted endpoint release boundary</a>, <a href="#s-consumer">Verify the installed consumer</a></p></aside>
-      </li>
-      <li class="decision" id="d-failed-edits">
-        <h3>What must an engineer be able to explain from a fresh clone after an abandonment?</h3>
-        <p class="findings"><strong>Settled:</strong> which try was abandoned, at what stage and why it stopped. A releasable diagnostic sufficient to answer those questions is recorded in Git. The rejected bytes and the transcript are discarded, and the 7-versus-20 defect, which made a completed measurement false, is a different need from forensic inspection. The audit record a hosted deployment requires remains open under <a href="#d-transcripts">transcript lifetime</a>.</p>
-        <aside><p class="affects"><a href="#d-transcripts">Transcript lifetime</a>, <a href="#s-record">Git-recorded experiments</a></p></aside>
-      </li>
-      <li class="decision" id="d-current-fix">
-        <h3>Why repair Git records before replacing the loop?</h3>
-        <p class="findings">A lost edit invalidates a measured result regardless of the runtime. <a href="#s-record">Git-recorded experiments</a> addressed that first, including zero scores, deletions and added files that previously escaped Checks.</p>
-        <aside><p class="links"><a href="research/findings.md">Git-truth findings</a></p></aside>
-      </li>
-      <li class="decision" id="d-commit-shape">
-        <h3>What does an experiment commit contain?</h3>
-        <p class="findings"><strong>Settled:</strong> one commit per try, whose tree is what the platform evaluated. The record is built from a snapshot taken at evaluation, and the commit is checked against it, including additions and deletions. An abandoned try in an experiment is an empty marker commit with its idea, reason and stage, and a change that fails before usable output leaves no commit. An experiment makes no baseline commit. Owner: <a href="../docs/architecture.md">architecture</a>; <a href="../docs/intent.md">intent</a> states the operator-visible rule.</p>
-        <aside><p class="links"><a href="research/findings.md">Git-truth findings</a></p></aside>
-      </li>
-      <li class="decision" id="d-next-tree">
-        <h3>Which tree does the next try start from?</h3>
-        <p class="findings">The tip of the branch the operator names, whatever the last try scored. A regression, an ineligible result and an unscored try are all carried forward, and the operator chooses what to keep by reviewing the branch and integrating it with <code>clo integrate</code>. Whether a model can recover from a carried regression remains unmeasured.</p>
-      </li>
-      <li class="decision" id="d-restart">
-        <h3>What happens to an interrupted iteration on restart?</h3>
-        <p class="findings"><strong>Settled:</strong> an interrupt (exit 130) or a killed run leaves no commit and no output for the in-flight try, and the same command runs again from the branch tip. Every committed result is kept, an experiment's count continues from the unbroken run of tries at the tip, and the next try begins in a fresh conversation, so transcripts are not part of recovery. Orphaned worktrees from a killed run are removed at the next start. Recovering a pending patch stays available if a measured cost of lost work justifies it, and the cost of lost work is still unmeasured.</p>
-      </li>
-    </ol>
-  </details>
-
-  <details class="landed">
-    <summary>Completed work</summary>
-    <ol>
-      <li class="slice" id="k-git-truth" data-state="delivered" data-kind="spike">
-        <h3>Research: Git records the tree that was evaluated</h3>
-        <p class="findings">Before the Git record repair, a seven-step candidate scored 0.875 but the commit retained 20 steps. Applying it restored the baseline. A single commit of the evaluated tree and a patch-plus-metadata pair both let a fresh checkout recover the change and reproduce the recorded scores in every traced case, including a regression, zero score, added file and deletion. Other faults appear under every shape, and bulky run output committed by broad staging makes a fresh clone about 50 times larger. Evidence is a synthetic evaluator and a simulator of the commit shapes, not an implementation.</p>
-        <aside>
-          <p class="informs"><a href="#d-commit-shape">Commit shape</a>, <a href="#d-next-tree">Inherited tree</a></p>
-          <p class="informs"><a href="#d-restart">Restart behavior</a></p>
-          <p class="informs"><a href="#d-failed-edits">Failed edits</a></p>
-          <p class="informs"><a href="#d-current-fix">Git record repair</a></p>
-          <p class="links"><a href="research/report.md">Report</a> · <a href="research/findings.md">Findings</a> · <a href="https://github.com/Rakurai/optimus/pull/3">PR #3</a> merged</p>
-        </aside>
-      </li>
-      <li class="slice" id="k-conversation" data-state="delivered" data-kind="spike">
-        <h3>Research: conversations, edits and permissions</h3>
-        <p class="findings">One conversation carried a rejected edit through correction and repair with no repair history assembled by Optimus. Fresh seeded conversations needed a selection rule, and a lean one dropped a standing constraint, a result that follows from the stub's scripted habits. A hook denial reached the model inside the same turn. A crash lost the in-flight edit from Git, and resuming a conversation depended on directory and CLI version. A hook alone failed open, deny rules held, and default search tools reached protected files. The CLI contacts an external host at every start. A plain options function and the SDK client covered everything, so no wrapper or second session API was needed. Evidence is a scripted stub on one workload, with no model measured.</p>
-        <aside>
-          <p class="informs"><a href="#d-conversation">Conversation shape</a>, <a href="#d-restart">Restart behavior</a>, <a href="#d-lesson">Lesson authorship</a>, <a href="#d-hook-denial">Hook denial</a>, <a href="#d-surface">Surface enforcement</a>, <a href="#d-history">History access</a>, <a href="#d-egress">Network egress</a></p>
-          <p class="links"><a href="research/conversation-edits-permissions.md">Report</a> · <a href="research/conversation-findings.md">Conversation findings</a> · <a href="research/conversation-permissions-findings.md">Permissions findings</a> · <a href="https://github.com/Rakurai/optimus/pull/5">PR #5</a> merged · <a href="https://github.com/Rakurai/optimus/pull/6">completion PR #6</a> closed as superseded · <a href="../docs/stories/conversation/plan.html">Archived plan</a></p>
-        </aside>
-      </li>
-      <li class="slice" id="k-trust-failure" data-state="delivered" data-kind="spike">
-        <h3>Research: confidentiality and failure behavior</h3>
-        <p class="findings">Against scripted gateways and models, a synthetic confidential value reached the hosted endpoint in every case where evaluator or analyst text was forwarded unchanged. An exact-value scan missed an altered spelling, and a failed transform halted before forwarding. A lesson committed as written carried the value when its author had seen it. A hosted conversation's shell read a gitignored sidecar by path and another conversation's process environment. A shared config directory let a resumed conversation send a local transcript to the hosted endpoint, and separate directories stopped it on CLI 2.1.71. With the traffic flags off, requests addressed to <code>api.anthropic.com</code> carried the gateway key, captured by a trap that never contacted upstream. Every failed API call returned <code>subtype: success</code> with <code>is_error: true</code>, interrupted turns and exhausted streams returned <code>is_error: false</code>, and the CLI retried ten times internally. A model that never called the structured-output tool made the CLI send 2,331 requests in 21 seconds with no bound observed. The whole workload completed with other hosts refused, dropped, held or absent at the proxy. Evidence is scripted stubs on one CLI version and one machine. No real model, operating-system firewall or Optimus run loop was involved.</p>
-        <aside>
-          <p class="informs"><a href="#d-endpoint">Release rule</a>, <a href="#d-hosted-reach">Hosted conversation reach</a>, <a href="#d-transcripts">Transcript lifetime</a>, <a href="#d-egress">Network egress</a>, <a href="#d-lesson">Lesson authorship</a>, <a href="#d-halt-abandon">Halt versus abandon</a>, <a href="#d-hook-denial">Hook denial</a>, <a href="#k-runtime-evidence">Structured output bounds and the working gateway</a></p>
-          <p class="links"><a href="research/trust-failure-confidentiality-findings.md">Confidentiality findings</a> · <a href="research/trust-failure-failure-findings.md">Failure findings</a> · <a href="https://github.com/Rakurai/optimus/pull/9">PR #9</a> merged</p>
-        </aside>
-      </li>
-      <li class="slice" id="k-runtime-evidence" data-state="delivered" data-kind="spike">
-        <h3>Research: structured output bounds and the working gateway</h3>
-        <p class="findings">Against a scripted stub, a model that never called the structured-output tool got no bound from the CLI (5,731 requests in 126 seconds, and a refused request did not end it). A turn limit of 2 and a budget at the stub's reported usage ended it, and a limit of 5 and the CLI's retries variable did not. Malformed output ended itself after five failed calls with <code>is_error: true</code>, the only limit ending that set it. <code>subtype</code> plus the tree separated every ending, and <code>is_error</code> and the error field did not. In one live run each, <code>sonnet</code> and <code>qwen3.8-27b</code> through LiteLLM kept a standing constraint across four turns in one conversation, repaired <code>cfg</code> in the actual file from approved feedback, and returned a conforming structured result every turn. Neither reproduced the runaway. A hosted model given only approved facts wrote a lesson without the withheld evidence, and the local model's lesson repeated the evaluator's phrases. Both were handed the exact repair action. <code>qwen3.8-27b</code> took 422 seconds against 39, and LiteLLM reported tokens but no cost. Evidence is one sample per model on a small scripted workload of about 6,000 prompt tokens. The fresh seeded conversation was not run, and length, compaction, an inherited regression and an unaided repair were not tested.</p>
-        <aside>
-          <p class="informs"><a href="#d-conversation">Conversation shape</a>, <a href="#d-endpoint">Release rule</a>, <a href="#d-lesson">Lesson authorship</a>, <a href="#d-halt-abandon">Halt versus abandon</a></p>
-          <p class="links"><a href="research/runtime-evidence-report.md">Report</a> · <a href="research/runtime-evidence-findings.md">Structured-output findings</a> · <a href="research/runtime-evidence-gateway-findings.md">Gateway findings</a> · <a href="https://github.com/Rakurai/optimus/pull/12">PR #12</a> merged</p>
-        </aside>
-      </li>
-    </ol>
-  </details>
+  <details class="landed"><summary>Completed work</summary><ol>
+    <li class="slice" id="s-baseline" data-state="delivered">
+      <h3>Single-conversation loop on named branches</h3>
+      <p>The code today: one SDK conversation proposes, edits and writes the lesson, and tries commit in place on a branch the operator names, with <code>clo start</code>, <code>evaluate</code> and <code>integrate</code>. Trellis and comfy-opt drive it. The PRD replaces it. Its design and findings remain in Git history and <a href="../docs/architecture.md">the architecture</a>.</p>
+      <aside><p class="links"><a href="https://github.com/Rakurai/optimus/pull/244">#244</a> · <a href="https://github.com/Rakurai/optimus/pull/245">#245</a> · <a href="https://github.com/Rakurai/optimus/pull/250">#250</a></p></aside>
+    </li>
+  </ol></details>
 </section>
 
-<section id="ground-rules">
-  <h2>Ground rules for research</h2>
-  <ul>
-    <li>Offline fixtures, temporary Git repositories and a scripted gateway establish deterministic claims. A real CLI against a stub establishes permission and protocol behavior.</li>
-    <li>A live model run needs the engineer's explicit authorization each time, naming the endpoint and the observation it should establish.</li>
-    <li>A finding states what was observed and the limits of the evidence. Choices among options belong to planning.</li>
-    <li>The reference point for research is the native SDK client, a plain options function and one conversation for work that shares an endpoint and evidence. A finding that justifies splitting a conversation or adding application-owned machinery names the first concrete reason.</li>
-    <li>Preserve independent scope checks, operator authority and recoverable evidence. Distinguish search outcomes from execution status and assessment. Raise any proposed change in observable behavior for review.</li>
-  </ul>
+<section class="outcome" id="deferred">
+  <h2>Deferred</h2>
+  <p>History compaction, staleness detection, <code>clo package</code>, evaluator utilities, per-role model selection and lean mode wait in <a href="../docs/FUTURE.md">FUTURE.md</a> and are not on the route. Hosted endpoints and mixed-trust operation are retired: the PRD fixes one trust domain.</p>
 </section>
-
 </main>
 </body>
 </html>

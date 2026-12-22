@@ -23,7 +23,7 @@ Python 3.12+, Ruff lint with line length 100 (no `ruff format`), `mypy --strict`
 - `docs/adapter-interface.md` describes the adapter API as implemented until the plugin contract replaces it.
 - `docs/adr/` records consequential decisions and their reasons. Operative rules live in their owning documents; superseded decisions are history in Git.
 - `docs/stories/<slug>/story.md` owns an active feature's outcome, behavior and acceptance criteria. This project keeps stories in the repository.
-- `plans/roadmap.html` owns project outcomes, the feature sequence, and cross-feature route decisions. The current file is superseded and awaits replacement through fresh planning against the PRD. Do not let its contents influence feature planning.
+- `plans/roadmap.html` owns project outcomes, the feature sequence, and cross-feature route decisions. The file was replaced on 2026-12-21 by a route planned against the PRD.
 - `plans/<feature>/spec.md` owns the feature's approved implementation requirements and changes to established behavior.
 - `plans/<feature>/plan.md` (or `plan.html` for a feature that already has one) owns the feature's route through slices and spikes. Tentative later work is planning context.
 - `plans/<feature>/notes.md` and `spike-results/` hold unresolved reasoning and supporting evidence.
