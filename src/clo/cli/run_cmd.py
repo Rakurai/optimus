@@ -80,11 +80,20 @@ def run(
         str | None, typer.Option(help="Run this recorded revision instead of the current tree")
     ] = None,
     count: Annotated[str | None, typer.Option(help="Number of samples to request")] = None,
+    combine: Annotated[
+        list[str] | None,
+        typer.Option(help="Batch id to include in the combined view; repeat for more"),
+    ] = None,
     output: OutputOption = OutputFormat.text,
 ) -> None:
     """Execute the project's plugin once and observe the outputs."""
     try:
-        document = _merge_flags(_read_request(request), {"at": at, "count": _count_value(count)})
+        flags: dict[str, JsonValue | None] = {
+            "at": at,
+            "count": _count_value(count),
+            "combine": list(combine) if combine else None,
+        }
+        document = _merge_flags(_read_request(request), flags)
         result = run_on_current_tree(project.resolve(), document)
     except OperationError as error:
         exit_with_error(error, "run", output)

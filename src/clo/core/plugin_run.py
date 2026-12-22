@@ -24,9 +24,11 @@ from clo.core.batches import (
     batch_time,
     batches_at,
     earlier_answers_of,
+    entry_of,
     next_sample_index,
     write_batch,
 )
+from clo.core.combined import combine_batches
 from clo.core.git_ops import (
     GitError,
     changed_paths,
@@ -178,7 +180,8 @@ def _run_held(
             "Repair the plugin's describe hook so that it returns its description.",
             exc.details,
         ) from exc
-    _validate_request(request, description)
+    earlier = batches_at(project, head)
+    _validate_request(request, description, {batch.batch_id for batch in earlier})
     rubric = load_rubric(project, head, description)
     sources = _input_sources(request)
     _require_files(sources)
@@ -194,7 +197,6 @@ def _run_held(
     evidence_dir.mkdir(parents=True)
     inputs = _freeze_inputs(run_dir, description, sources)
 
-    earlier = batches_at(project, head)
     earlier_answers = earlier_answers_of(earlier) if description.reuse else []
     run_questions = [q for q in rubric.questions if q.source == "run"]
     with _read_only_tree(project, head, f"wt-{run_id}") as tree:
@@ -270,23 +272,31 @@ def _run_held(
     summaries = summarize(rubric.summaries, observations)
     batch_id = _new_id("batch")
     requested = int(count) if isinstance(count, int) else 1
-    write_batch(
-        project,
-        StoredBatch(
-            batch_id=batch_id,
-            run_id=run_id,
-            attempt_id=attempt_id,
-            execution_id=execution_id,
-            at=head,
-            time=batch_time(),
-            counts=BatchCounts(samples_requested=requested, samples_actual=len(result.samples)),
-            sampling_limitation=result.sampling_limitation,
-            samples=list(result.samples),
-            outputs=list(result.outputs),
-            observations=observations,
-            summaries=summaries,
-        ),
+    stored = StoredBatch(
+        batch_id=batch_id,
+        run_id=run_id,
+        attempt_id=attempt_id,
+        execution_id=execution_id,
+        at=head,
+        time=batch_time(),
+        counts=BatchCounts(samples_requested=requested, samples_actual=len(result.samples)),
+        sampling_limitation=result.sampling_limitation,
+        samples=list(result.samples),
+        outputs=list(result.outputs),
+        observations=observations,
+        summaries=summaries,
     )
+    write_batch(project, stored)
+    combine = request.get("combine")
+    combined = None
+    if isinstance(combine, list):
+        by_id = {batch.batch_id: batch for batch in earlier}
+        named = [by_id[str(name)] for name in combine]
+        combined = combine_batches(
+            head,
+            rubric.summaries,
+            [entry_of(project, batch) for batch in [*named, stored]],
+        )
     return RunResult(
         run_id=run_id,
         pinned_revision=head,
@@ -304,6 +314,7 @@ def _run_held(
         outputs=list(result.outputs),
         observations=observations,
         summaries=summaries,
+        combined=combined,
         warnings=warnings,
     )
 
@@ -380,7 +391,9 @@ def _analyze_outputs(
     return stored
 
 
-def _validate_request(request: Mapping[str, JsonValue], description: DomainDescription) -> None:
+def _validate_request(
+    request: Mapping[str, JsonValue], description: DomainDescription, batch_ids: set[str]
+) -> None:
     """Refuse a request this slice or the plugin's description cannot honor, listing every field."""
     errors: list[dict[str, JsonValue]] = []
 
@@ -391,7 +404,7 @@ def _validate_request(request: Mapping[str, JsonValue], description: DomainDescr
         if key not in REQUEST_KEYS:
             add(key, "FIELD_UNKNOWN", f"Remove {key}; the request keys are {', '.join(REQUEST_KEYS)}.")
     if "combine" in request:
-        add("combine", "FIELD_VALUE", "Remove combine; this slice of clo run cannot run it.")
+        _validate_combine(request["combine"], batch_ids, add)
     if "at" in request and not isinstance(request["at"], str):
         add("at", "FIELD_TYPE", "Give at as a revision string.")
     if "count" in request:
@@ -428,6 +441,23 @@ def _validate_request(request: Mapping[str, JsonValue], description: DomainDescr
             "Correct the listed fields and run again.",
             {"errors": list(errors)},
         )
+
+
+def _validate_combine(
+    combine: JsonValue, batch_ids: set[str], add: Callable[[str, str, str], None]
+) -> None:
+    """Add a field error for a ``combine`` that is not a list of distinct batch ids at the revision."""
+    if not isinstance(combine, list) or not all(isinstance(item, str) for item in combine):
+        add("combine", "FIELD_TYPE", "Give combine as a list of batch id strings.")
+        return
+    seen: set[str] = set()
+    for index, batch_id in enumerate(combine):
+        where = f"combine[{index}]"
+        if batch_id in seen:
+            add(where, "FIELD_COMBINATION", "Name each batch once.")
+        elif batch_id not in batch_ids:
+            add(where, "ID_UNKNOWN", "Name a batch recorded at this revision.")
+        seen.add(str(batch_id))
 
 
 def _validate_inputs(

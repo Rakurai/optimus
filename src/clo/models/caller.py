@@ -158,7 +158,7 @@ EvidenceStatus = Literal["ok", "missing", "unreadable", "unsupported", "mismatch
 
 
 class BatchEntry(_Document):
-    """One batch as a listing reports it. The ``combined`` view has no type here yet."""
+    """One batch as a listing reports it."""
 
     batch_id: str
     execution_id: str
@@ -170,6 +170,38 @@ class BatchEntry(_Document):
     observations: list[Observation]
     summaries: list[Summary]
     evidence_status: EvidenceStatus
+
+
+class SourceCoverage(_Document):
+    """How many answers one source of a combined view holds for a summary's question."""
+
+    source: str
+    total: int
+    available: int
+    missing: int
+
+
+class CombinedSummary(Summary):
+    """A summary over every source of a combined view, with the coverage of each source."""
+
+    by_source: list[SourceCoverage]
+
+
+class ExcludedBatch(_Document):
+    """A named batch the combined view left out. It is never counted as zero."""
+
+    batch_id: str
+    reason: Literal["evidence", "context"]
+    outcome: EvidenceStatus | None = None
+
+
+class Combined(_Document):
+    """The combined view of named batches, computed on request and stored nowhere."""
+
+    at: str
+    sources: list[str]
+    summaries: list[CombinedSummary]
+    excluded: list[ExcludedBatch]
 
 
 class LastDurable(_Document):
@@ -204,7 +236,7 @@ class ErrorDocument(_Document):
 
 
 class RunResult(_Document):
-    """The result of ``clo run``. ``combined`` is absent until ``combine`` is accepted."""
+    """The result of ``clo run``. ``combined`` is present only when ``combine`` was given."""
 
     operation: Literal["run"] = "run"
     run_id: str
@@ -218,6 +250,7 @@ class RunResult(_Document):
     outputs: list[OutputRecord]
     observations: list[Observation]
     summaries: list[Summary]
+    combined: Combined | None = None
     warnings: list[str]
 
 
