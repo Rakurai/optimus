@@ -217,10 +217,8 @@ def _refuse_protected(project: Path, path: Path, head: str) -> None:
     """Refuse an existing ``--events`` file that is evidence, a recorded batch or tracked at HEAD."""
     if not path.is_file():
         return
-    resolved = path.resolve()
-    root = project.resolve()
-    if resolved.is_relative_to(root):
-        relative = resolved.relative_to(root)
+    relative = _relative_by_identity(project.resolve(), path.resolve())
+    if relative is not None:
         parts = relative.parts
         inside_run = parts[: len(OUTPUT_ROOT)] == OUTPUT_ROOT and len(parts) > len(OUTPUT_ROOT) + 1
         below_run = parts[len(OUTPUT_ROOT) + 1 :]
@@ -229,6 +227,54 @@ def _refuse_protected(project: Path, path: Path, head: str) -> None:
         )
         if recorded or read_blob(head, relative.as_posix(), cwd=project) is not None:
             _refuse_events("Name a file that is not earlier evidence or tracked by Git.")
+
+
+def _relative_by_identity(root: Path, resolved: Path) -> Path | None:
+    """``resolved`` below ``root``, each component spelled as the directory itself spells it.
+
+    A case-insensitive filesystem opens the same file under any casing, so the guard cannot trust
+    the caller's spelling. Each component is matched to the directory entry that is the same file
+    (``os.path.samestat``), found through that directory's listing: one listing per ancestor, not
+    one stat per tracked file, and Git is then asked about the real spelling. ``None`` when the
+    path is not below ``root``.
+    """
+    base = next((a for a in (resolved, *resolved.parents) if _same_file(a, root)), None)
+    if base is None:
+        return None
+    current = root
+    names: list[str] = []
+    for part in resolved.relative_to(base).parts:
+        actual = _entry_named(current, part)
+        names.append(actual)
+        current = current / actual
+    return Path(*names)
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _entry_named(directory: Path, name: str) -> str:
+    """The entry of ``directory`` that is the same file as ``directory/name``, else ``name``."""
+    try:
+        wanted = os.stat(directory / name)
+        entries = os.listdir(directory)
+    except OSError:
+        return name
+    if name in entries:
+        return name
+    folded = name.casefold()
+    candidates = [e for e in entries if e.casefold() == folded] or entries
+    for entry in candidates:
+        try:
+            if os.path.samestat(wanted, os.stat(directory / entry)):
+                return entry
+        except OSError:
+            continue
+    return name
 
 
 def _refuse_events(correction: str) -> NoReturn:
