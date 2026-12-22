@@ -123,6 +123,24 @@ def run_on_current_tree(
             None,
         )
     run_id = _new_run_id()
+    try:
+        return _run_identified(project, request, events, head, revision, run_id)
+    except OperationError as ended:
+        ended.run_id = run_id
+        ended.pinned_revision = revision
+        raise
+
+
+def _run_identified(
+    project: Path,
+    request: Mapping[str, JsonValue],
+    events: Path | None,
+    head: str,
+    revision: str,
+    run_id: str,
+) -> RunResult:
+    """Hold the project and run once under ``run_id``; the caller stamps its identity on errors."""
+    at = request.get("at")
     events_name, events_path = _events_location(project, run_id, events, head)
     writer = EventWriter(events_path, run_id=run_id, operation="run")
     outcome: RunResult | OperationError
