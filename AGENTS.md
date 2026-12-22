@@ -1,6 +1,6 @@
 # Project guidance
 
-`clo` (Closed-Loop Plugin Optimizer) is a CLI that makes one change, or runs a closed experiment loop, on a named existing branch of an LLM-based plugin's repository. Each try is a commit on that branch, and Git commits are the only state store.
+`clo` (Closed-Loop Plugin Optimizer) is a domain-independent CLI that improves executable artifacts. It makes one directed change, or runs a bounded optimization toward a goal, on a named branch of a project's repository. Git commits are the only state store. `docs/PRD.md` describes the intended product. The code does not implement all of it yet, and `docs/architecture.md` says what it does today.
 
 Read `docs/agents/workflow.md` for repository choices and validation sources. Read `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` for design, implementation, and review; read `docs/DOC_STANDARDS.md` before prose edits. Use these committed documents as the project's operative standards.
 
@@ -17,18 +17,18 @@ Python 3.12+, Ruff lint with line length 100 (no `ruff format`), `mypy --strict`
 
 ## Document owners
 
-- `docs/intent.md` owns durable product purpose, users, behavior, and boundaries across features.
-- `docs/architecture.md` owns approved engineering structure and architectural constraints: the try and the optimization loop, the named-branch commit format, layer boundaries, the SDK conversation, halt versus abandon semantics, the CLI output contract, and non-goals.
-- `docs/adapter-interface.md` owns what an external platform adapter must do: hooks, discovery, environment scoping, execution identity, output and evidence, and failure behavior.
-- `docs/GLOSSARY.md` owns the canonical terms (try, change, experiment, Check stage, halt, abandon, conversation, terminal). Use them exactly in code, comments, ADRs and plans.
-- `docs/adr/` records consequential decisions and rationale. Operative rules live in their owning documents; superseded decisions are history.
-- `docs/stories/<slug>/story.md` owns a feature's outcome, behavior and acceptance criteria. This project keeps stories in the repository.
+- `docs/PRD.md` owns intended product behavior: users, scope, terminology, operations, contracts and acceptance. A cleanup or simplification may not remove behavior it marks Essential.
+- `docs/plugin-contract.md` owns what a domain plugin supplies and exchanges with Optimus. Role limits and failure semantics stay with the PRD.
+- `docs/architecture.md` owns the actual implementation's structure and constraints: layers, the SDK conversation, permissions, bounds, commit mechanics and known gaps against the PRD. It does not define intended behavior.
+- `docs/adapter-interface.md` describes the adapter API as implemented until the plugin contract replaces it.
+- `docs/adr/` records consequential decisions and their reasons. Operative rules live in their owning documents; superseded decisions are history in Git.
+- `docs/stories/<slug>/story.md` owns an active feature's outcome, behavior and acceptance criteria. This project keeps stories in the repository.
 - `plans/roadmap.html` owns project outcomes, the feature sequence, and cross-feature route decisions.
 - `plans/<feature>/spec.md` owns the feature's approved implementation requirements and changes to established behavior.
 - `plans/<feature>/plan.md` (or `plan.html` for a feature that already has one) owns the feature's route through slices and spikes. Tentative later work is planning context.
 - `plans/<feature>/notes.md` and `spike-results/` hold unresolved reasoning and supporting evidence.
 - `docs/FUTURE.md` lists deferred capabilities and is input to roadmap planning, not an approved commitment.
-- `docs/discussions/` holds working material for the planned meta-layer. It is not canonical and approves nothing.
+- `docs/discussions/` holds the vision for the scientific workflow above Optimus. It is not canonical and approves nothing. Optimus neither implements it nor reserves interfaces for it.
 
 The slice issue selects an increment and its acceptance criteria against the feature specification and applicable repository docs. Read those owners before design or implementation. Setup placeholders identify missing decisions, not approved requirements.
 
@@ -38,7 +38,7 @@ Put temporary documents in the checkout's gitignored `.scratch/<scope>/<purpose>
 
 The session that settles a durable decision updates its owner. Approved intent may lead code on development branches; actual implementation and verification establish progress. Completed work merged into the default branch supports its documentation claims.
 
-Feature completion preserves only still-relevant durable meaning, retains the plan (`plan.md` or `plan.html`) beside the story in `docs/stories/<slug>/`, and removes that feature's spent planning directory. Slice completion retains it. Keep one home per fact and use Git history for obsolete material.
+Feature completion preserves only still-relevant durable meaning in the PRD, architecture or plugin contract, retains the plan (`plan.md` or `plan.html`) beside the story in `docs/stories/<slug>/`, and removes that feature's spent planning directory. Slice completion retains it. When the PRD or a later decision supersedes a story or its plan, remove both after transferring what still matters. Keep one home per fact and use Git history for obsolete material.
 
 Outcomes and tests provide evidence, not authority to redefine requirements. The repository primer records branch, tracker and validation choices. The implementor supplies workers with their assignment and applicable workflow guidance.
 
@@ -57,4 +57,4 @@ A slice PR merges into its feature branch under the lead's authorization or the 
 
 ## Sibling repositories
 
-optimus publishes the adapter contract its consumers build on. Do not edit a consumer's checkout. A contract gap a consumer reports arrives as an issue filed by the cross-repository coordinator.
+optimus publishes the plugin contract its consumers build on. Do not edit a consumer's checkout. A contract gap a consumer reports arrives as an issue filed by the cross-repository coordinator.

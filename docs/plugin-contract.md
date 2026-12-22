@@ -1,8 +1,6 @@
 # Optimus domain plugin contract
 
-**Draft for review**
-
-This contract defines the capabilities and data exchanged by a domain plugin and Optimus. Field names below describe meaning. They do not prescribe a serialization or programming interface.
+This contract defines the capabilities and data exchanged by a domain plugin and Optimus. Field names below describe meaning. They do not prescribe a serialization or programming interface. The [product requirements](PRD.md) own the roles, information limits and failure semantics it relies on. [Adapter interface](adapter-interface.md) describes the adapter API as implemented today, which this contract replaces. The earlier API carries no compatibility obligation.
 
 ## P1 · Capabilities
 

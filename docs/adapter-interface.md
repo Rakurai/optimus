@@ -1,6 +1,8 @@
 # Adapter interface
 
-This document owns what an external platform adapter must do and what `clo` does with the result. The typed owners hold names and signatures: `PlatformAdapter` in `src/clo/adapters/base.py`, `BasePlatformAdapter` and its helpers in `src/clo/adapters/base_adapter.py`, and `ExecutionConfig`, `RunnerOutput` and `EvaluationResult` in `src/clo/models/evaluation.py`. An adapter is trusted local code that runs in the optimizer's process.
+**Current implementation.** This document describes the adapter API the code supports today. The intended contract is [plugin-contract.md](plugin-contract.md), which replaces this API without a compatibility obligation. This document retires when the implementation catches up.
+
+It owns what an external platform adapter must do and what `clo` does with the result today. The typed owners hold names and signatures: `PlatformAdapter` in `src/clo/adapters/base.py`, `BasePlatformAdapter` and its helpers in `src/clo/adapters/base_adapter.py`, and `ExecutionConfig`, `RunnerOutput` and `EvaluationResult` in `src/clo/models/evaluation.py`. An adapter is trusted local code that runs in the optimizer's process.
 
 ## Discovery and configuration
 
