@@ -132,8 +132,8 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 | | `rubric` | The parsed rubric for the revision as a sequence of questions |
 | | `inputs` | Declared input name mapped to the frozen file's or directory's path |
 | | `environment` | Name and value of each variable declared for `execute` or `execute_incrementally` |
-| | `first_sample_index`, `count` | The requested samples are those from `first_sample_index` for `count` more (C4) |
-| | `earlier_answers` | Each `EarlierAnswer`: `content_digest`, `question_id`, `measurement_context`, the answer and its source identity (N3) |
+| | `first_sample_index`, `count` | The requested samples are those from `first_sample_index` for `count` more (C4). `first_sample_index` follows the highest sample `index` Optimus recorded for the revision, and is 1 when it recorded none. |
+| | `earlier_answers` | Each `EarlierAnswer`: `content_digest`, `question_id`, `measurement_context`, the answer and its source identity (N3). Optimus supplies one for every available answer it recorded at the revision whose output carries a `content_digest` and a `measurement_context`, only when the plugin declares `reuse`, and an empty list otherwise. It records the context as the plugin gave it, so the plugin decides whether a context still matches. |
 | | `settings` | Effective domain configuration and execution controls |
 | | `deadline_seconds` | The remaining N1 deadline for this call |
 | `ExecutionResult` | `samples` | One `SampleRecord` per realized sample: `sample_id`, `index` and `realized_inputs` such as a seed |
@@ -295,6 +295,7 @@ Optimus stores one observation for each requested question and subject. A pair t
 | Provenance | `provenance` | Object with `plugin` (package name), `revision` (source commit or installed revision), `measurement` (the `measurement_id`, `run` source only), `settings` and `evidence` (a list of evidence references) |
 | Output record | `output` | An output record, output scope only |
 | Reused from | `reused_from` | The earlier answer's source identity |
+| Source identity | `source_identity` | `<execution_id>/<sample_id>/<output_id>` of the output the earlier answer was recorded for, as in the fixtures |
 | Earlier answer | `content_digest`, `question_id`, `measurement_context`, `answer`, `source_identity` | An `EarlierAnswer` entry |
 | Bounds | `bounds` | Object with `min` and `max`, either optional |
 | Failure fact evidence | `evidence` | An evidence reference |

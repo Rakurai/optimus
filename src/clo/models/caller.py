@@ -141,18 +141,73 @@ class Counts(_Document):
     abandoned: int
 
 
-class LastDurable(_Document):
-    commit: str
-    optimization_id: str | None = None
-    try_id: str | None = None
-
-
 class Summary(_Document):
     summary_id: str
     value: AnswerValue | None = None
     total: int
     available: int
     missing: int
+
+
+class BatchCounts(_Document):
+    samples_requested: int
+    samples_actual: int
+
+
+EvidenceStatus = Literal["ok", "missing", "unreadable", "unsupported", "mismatched"]
+
+
+class BatchEntry(_Document):
+    """One batch as a listing reports it."""
+
+    batch_id: str
+    execution_id: str
+    at: str
+    time: str
+    counts: BatchCounts
+    sampling_limitation: Literal["single_realization"] | None = None
+    outputs: list[OutputRecord]
+    observations: list[Observation]
+    summaries: list[Summary]
+    evidence_status: EvidenceStatus
+
+
+class SourceCoverage(_Document):
+    """How many answers one source of a combined view holds for a summary's question."""
+
+    source: str
+    total: int
+    available: int
+    missing: int
+
+
+class CombinedSummary(Summary):
+    """A summary over every source of a combined view, with the coverage of each source."""
+
+    by_source: list[SourceCoverage]
+
+
+class ExcludedBatch(_Document):
+    """A named batch the combined view left out. It is never counted as zero."""
+
+    batch_id: str
+    reason: Literal["evidence", "context"]
+    outcome: EvidenceStatus | None = None
+
+
+class Combined(_Document):
+    """The combined view of named batches, computed on request and stored nowhere."""
+
+    at: str
+    sources: list[str]
+    summaries: list[CombinedSummary]
+    excluded: list[ExcludedBatch]
+
+
+class LastDurable(_Document):
+    commit: str
+    optimization_id: str | None = None
+    try_id: str | None = None
 
 
 class ErrorDocument(_Document):
@@ -181,7 +236,7 @@ class ErrorDocument(_Document):
 
 
 class RunResult(_Document):
-    """The result of ``clo run``. ``combined`` is absent until ``combine`` is accepted."""
+    """The result of ``clo run``. ``combined`` is present only when ``combine`` was given."""
 
     operation: Literal["run"] = "run"
     run_id: str
@@ -195,7 +250,17 @@ class RunResult(_Document):
     outputs: list[OutputRecord]
     observations: list[Observation]
     summaries: list[Summary]
+    combined: Combined | None = None
     warnings: list[str]
+
+
+class BatchesResult(_Document):
+    """The result of ``clo show --view batches``. ``combined`` is present only when asked for."""
+
+    operation: Literal["show"] = "show"
+    disposition: Literal["succeeded"] = "succeeded"
+    batches: list[BatchEntry]
+    combined: Combined | None = None
 
 
 class StatusResult(_Document):
@@ -210,3 +275,42 @@ class StatusResult(_Document):
     branch: str | None = None
     events_file: str | None = None
     unfinished: list[JsonValue]
+
+
+EventKind = Literal[
+    "operation_started",
+    "try_started",
+    "proposal_ready",
+    "build_progress",
+    "check_objection",
+    "repair_started",
+    "execution_started",
+    "sample_available",
+    "output_available",
+    "observation_available",
+    "evaluation_completed",
+    "try_committed",
+    "try_abandoned",
+    "search_ended",
+    "selection_applied",
+    "operation_halted",
+    "operation_interrupted",
+    "operation_finished",
+]
+
+
+class EventLine(_Document):
+    """One line of an event file (caller contract section 6)."""
+
+    kind: EventKind
+    run_id: str
+    sequence: int
+    time: str
+    operation: OperationName
+    optimization_id: str | None = None
+    try_id: str | None = None
+    execution_id: str | None = None
+    attempt_id: str | None = None
+    sample_id: str | None = None
+    output_id: str | None = None
+    payload: dict[str, JsonValue]

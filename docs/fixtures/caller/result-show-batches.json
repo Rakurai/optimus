@@ -1,0 +1,141 @@
+{
+  "operation": "show",
+  "disposition": "succeeded",
+  "batches": [
+    {
+      "batch_id": "batch-1",
+      "execution_id": "exec-8",
+      "at": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+      "time": "2026-12-22T09:10:00.500000Z",
+      "counts": {
+        "samples_requested": 1,
+        "samples_actual": 1
+      },
+      "outputs": [
+        {
+          "output_id": "output-1",
+          "sample_id": "sample-1",
+          "media_type": "text/plain",
+          "evidence": {
+            "path": "outputs/sample-1/output-1.txt",
+            "media_type": "text/plain",
+            "digest": "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+          }
+        }
+      ],
+      "observations": [
+        {
+          "subject": {
+            "execution_id": "exec-8"
+          },
+          "question_id": "q-duration",
+          "source": "run",
+          "availability": "available",
+          "value": 11.0,
+          "provenance": {
+            "plugin": "example-image-plugin",
+            "revision": "3f9a1c2",
+            "measurement": "run_duration",
+            "settings": {
+              "steps": 30
+            },
+            "evidence": []
+          }
+        }
+      ],
+      "summaries": [
+        {
+          "summary_id": "s-duration-median",
+          "value": 11.0,
+          "total": 1,
+          "available": 1,
+          "missing": 0
+        }
+      ],
+      "evidence_status": "missing"
+    },
+    {
+      "batch_id": "batch-2",
+      "execution_id": "exec-9",
+      "at": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+      "time": "2026-12-22T09:12:30.250000Z",
+      "counts": {
+        "samples_requested": 1,
+        "samples_actual": 1
+      },
+      "sampling_limitation": "single_realization",
+      "outputs": [
+        {
+          "output_id": "output-1",
+          "sample_id": "sample-2",
+          "media_type": "text/plain",
+          "evidence": {
+            "path": "outputs/sample-2/output-1.txt",
+            "media_type": "text/plain",
+            "digest": "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+          }
+        }
+      ],
+      "observations": [
+        {
+          "subject": {
+            "execution_id": "exec-9"
+          },
+          "question_id": "q-duration",
+          "source": "run",
+          "availability": "available",
+          "value": 12.5,
+          "provenance": {
+            "plugin": "example-image-plugin",
+            "revision": "3f9a1c2",
+            "measurement": "run_duration",
+            "settings": {
+              "steps": 30
+            },
+            "evidence": []
+          }
+        }
+      ],
+      "summaries": [
+        {
+          "summary_id": "s-duration-median",
+          "value": 12.5,
+          "total": 1,
+          "available": 1,
+          "missing": 0
+        }
+      ],
+      "evidence_status": "ok"
+    }
+  ],
+  "combined": {
+    "at": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d",
+    "sources": [
+      "batch-2"
+    ],
+    "summaries": [
+      {
+        "summary_id": "s-duration-median",
+        "value": 12.5,
+        "total": 1,
+        "available": 1,
+        "missing": 0,
+        "by_source": [
+          {
+            "source": "batch-2",
+            "total": 1,
+            "available": 1,
+            "missing": 0
+          }
+        ]
+      }
+    ],
+    "excluded": [
+      {
+        "batch_id": "batch-1",
+        "reason": "evidence",
+        "outcome": "missing"
+      }
+    ]
+  }
+}

@@ -20,6 +20,16 @@ from pathlib import Path
 from pydantic import JsonValue
 
 from clo.core.active_operation import hold_project
+from clo.core.batches import (
+    batch_time,
+    batches_at,
+    earlier_answers_of,
+    entry_of,
+    next_sample_index,
+    write_batch,
+)
+from clo.core.combined import combine_batches
+from clo.core.events import EventWriter
 from clo.core.git_ops import (
     GitError,
     changed_paths,
@@ -42,18 +52,21 @@ from clo.core.plugin_loader import load_plugin
 from clo.core.project_lock import RunInProgressError
 from clo.core.rubric import load_rubric
 from clo.core.summaries import summarize
-from clo.models.caller import Counts, RunResult
+from clo.models.batch import StoredBatch
+from clo.models.caller import BatchCounts, Counts, RunResult
 from clo.models.manifest import Manifest
 from clo.models.plugin import (
     AnalysisRequest,
     DomainDescription,
     DomainPlugin,
+    EarlierAnswer,
     ExecutionRequest,
     ExecutionResult,
     FailureFact,
     Observation,
     ObservationRequest,
     ObservedExecutionRequest,
+    OutputRecord,
     Question,
     Subject,
 )
@@ -62,11 +75,14 @@ MANIFEST_PATH = "clo/manifest.json"
 REQUEST_KEYS = ("at", "count", "combine", "execution_controls", "inputs")
 
 
-def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunResult:
+def run_on_current_tree(
+    project: Path, request: Mapping[str, JsonValue], events: Path | None = None
+) -> RunResult:
     """Preflight, hold the project as its writer, then execute and observe once.
 
     The revision is ``HEAD`` of the operator's checkout, or the one the request's ``at`` names; an
-    ``at`` run never reads or requires a clean checkout.
+    ``at`` run never reads or requires a clean checkout. The run's progress is appended to
+    ``events``, or to ``clo/output/<run_id>/events.jsonl`` when none is named.
     """
     try:
         head = resolve_commit("HEAD", cwd=project)
@@ -106,17 +122,23 @@ def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunR
             None,
         )
     run_id = _new_run_id()
+    events_name, events_path = _events_location(project, run_id, events)
+    writer = EventWriter(events_path, run_id=run_id, operation="run")
+    outcome: RunResult | OperationError
     try:
         with hold_project(
             project,
             kind="run",
             run_id=run_id,
             branch=current_branch(project),
-            events_file=f"clo/output/{run_id}/events.jsonl",
+            events_file=events_name,
         ):
-            if not isinstance(at, str):
-                _refuse_changes(project)
-            return _run_held(project, request, revision, run_id)
+            try:
+                if not isinstance(at, str):
+                    _refuse_changes(project)
+                outcome = _run_held(project, request, revision, run_id, writer, events_name)
+            except OperationError as ended:
+                outcome = ended
     except RunInProgressError as refused:
         active = refused.active
         details: dict[str, JsonValue] | None = None
@@ -133,6 +155,76 @@ def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunR
             "Wait for it to finish; clo status names it.",
             details,
         ) from None
+    if writer.started:
+        try:
+            _write_terminal(writer, outcome)
+        except OSError:
+            if isinstance(outcome, RunResult):
+                outcome.warnings.append("infrastructure: could not write the event file")
+    if isinstance(outcome, OperationError):
+        raise outcome
+    return outcome
+
+
+def _events_location(project: Path, run_id: str, events: Path | None) -> tuple[str, Path]:
+    """The name a result and ``clo status`` report for the event file, and the file itself.
+
+    A file inside the project is named relative to it with forward slashes; one outside is named as
+    the caller gave it.
+    """
+    if events is None:
+        name = f"clo/output/{run_id}/events.jsonl"
+        return name, project / name
+    path = Path(os.path.abspath(events))
+    _require_appendable(path)
+    for candidate, root in ((path, project), (path.resolve(), project.resolve())):
+        if candidate.is_relative_to(root):
+            return candidate.relative_to(root).as_posix(), path
+    return str(events), path
+
+
+def _require_appendable(path: Path) -> None:
+    """Refuse an ``--events`` path ``clo`` could not append to, before anything is created."""
+    if path.exists():
+        usable = path.is_file() and os.access(path, os.W_OK)
+    else:
+        ancestor = next(parent for parent in path.parents if parent.exists())
+        usable = ancestor.is_dir() and os.access(ancestor, os.W_OK | os.X_OK)
+    if not usable:
+        raise OperationError(
+            "INVALID_REQUEST",
+            "input",
+            "The request document cannot be used.",
+            "Correct the request document and run again.",
+            {
+                "errors": [
+                    {
+                        "path": "events",
+                        "code": "FIELD_VALUE",
+                        "correction": "Name a file clo can append to, not a directory.",
+                    }
+                ]
+            },
+        )
+
+
+def _write_terminal(writer: EventWriter, outcome: RunResult | OperationError) -> None:
+    """End the stream once the project is released: finished, abandoned or halted."""
+    if isinstance(outcome, RunResult):
+        writer.write("operation_finished", {"disposition": "succeeded"})
+    elif outcome.code == "EXECUTION_FAILED":
+        writer.write("operation_finished", {"disposition": "abandoned"})
+    else:
+        writer.write(
+            "operation_halted",
+            {
+                "code": outcome.code,
+                "stage": outcome.stage,
+                "message": outcome.message,
+                "guidance": outcome.guidance,
+                "continuation": "none",
+            },
+        )
 
 
 def _refuse_changes(project: Path) -> None:
@@ -148,7 +240,12 @@ def _refuse_changes(project: Path) -> None:
 
 
 def _run_held(
-    project: Path, request: Mapping[str, JsonValue], head: str, run_id: str
+    project: Path,
+    request: Mapping[str, JsonValue],
+    head: str,
+    run_id: str,
+    events: EventWriter,
+    events_name: str,
 ) -> RunResult:
     """Execute and observe the plugin once on ``head`` while the project is held."""
     blob = read_blob(head, MANIFEST_PATH, cwd=project)
@@ -169,7 +266,8 @@ def _run_held(
             "Repair the plugin's describe hook so that it returns its description.",
             exc.details,
         ) from exc
-    _validate_request(request, description)
+    earlier = batches_at(project, head)
+    _validate_request(request, description, {batch.batch_id for batch in earlier})
     rubric = load_rubric(project, head, description)
     sources = _input_sources(request)
     _require_files(sources)
@@ -181,10 +279,19 @@ def _run_held(
 
     run_dir = _create_run_directory(project, run_id)
     execution_id, attempt_id = _new_id("exec"), _new_id("attempt")
+    events.write(
+        "operation_started",
+        {
+            "branch": current_branch(project),
+            "pinned_revision": head,
+            "events_file": events_name,
+        },
+    )
     evidence_dir = run_dir / "evidence" / attempt_id
     evidence_dir.mkdir(parents=True)
     inputs = _freeze_inputs(run_dir, description, sources)
 
+    earlier_answers = earlier_answers_of(earlier) if description.reuse else []
     run_questions = [q for q in rubric.questions if q.source == "run"]
     with _read_only_tree(project, head, f"wt-{run_id}") as tree:
         fields = {
@@ -194,13 +301,20 @@ def _run_held(
             "attempt_id": attempt_id,
             "rubric": rubric.questions,
             "inputs": inputs,
-            "first_sample_index": 1,
+            "first_sample_index": next_sample_index(earlier),
             "count": count,
+            "earlier_answers": earlier_answers,
             "settings": settings,
             "deadline_seconds": EXECUTE_DEADLINE_SECONDS,
         }
         execution = ExecutionRequest(
             **fields, environment=_environment(description, "execute")
+        )
+        events.write(
+            "execution_started",
+            {"samples_requested": int(count) if isinstance(count, int) else 1},
+            execution_id=execution_id,
+            attempt_id=attempt_id,
         )
         result = call_hook(
             "execute",
@@ -212,6 +326,7 @@ def _run_held(
         _escaping_evidence(result, evidence_dir)
         warnings.extend(_failure_warnings(result))
         _halt_on_failures(result)
+        _write_outputs(events, result, execution_id, attempt_id, count)
         observation = ObservationRequest(
             request=ObservedExecutionRequest(**fields),
             result=result,
@@ -241,6 +356,7 @@ def _run_held(
             execution_id,
             settings,
             warnings,
+            earlier_answers,
         )
 
     observations = complete_observations(
@@ -254,14 +370,43 @@ def _run_held(
     )
     observations.extend(vlm_observations)
 
+    _write_observations(events, observations, execution_id)
+    summaries = summarize(rubric.summaries, observations)
+    batch_id = _new_id("batch")
+    requested = int(count) if isinstance(count, int) else 1
+    stored = StoredBatch(
+        batch_id=batch_id,
+        run_id=run_id,
+        attempt_id=attempt_id,
+        execution_id=execution_id,
+        at=head,
+        time=batch_time(),
+        counts=BatchCounts(samples_requested=requested, samples_actual=len(result.samples)),
+        sampling_limitation=result.sampling_limitation,
+        samples=list(result.samples),
+        outputs=list(result.outputs),
+        observations=observations,
+        summaries=summaries,
+    )
+    write_batch(project, stored)
+    combine = request.get("combine")
+    combined = None
+    if isinstance(combine, list):
+        by_id = {batch.batch_id: batch for batch in earlier}
+        named = [by_id[str(name)] for name in combine]
+        combined = combine_batches(
+            head,
+            rubric.summaries,
+            [entry_of(project, batch) for batch in [*named, stored]],
+        )
     return RunResult(
         run_id=run_id,
         pinned_revision=head,
         at=head,
         execution_id=execution_id,
-        batch_id=_new_id("batch"),
+        batch_id=batch_id,
         counts=Counts(
-            samples_requested=int(count) if isinstance(count, int) else 1,
+            samples_requested=requested,
             samples_actual=len(result.samples),
             attempts=1,
             completed=len({output.sample_id for output in result.outputs}),
@@ -270,9 +415,61 @@ def _run_held(
         sampling_limitation=result.sampling_limitation,
         outputs=list(result.outputs),
         observations=observations,
-        summaries=summarize(rubric.summaries, observations),
+        summaries=summaries,
+        combined=combined,
         warnings=warnings,
     )
+
+
+def _write_outputs(
+    events: EventWriter,
+    result: ExecutionResult,
+    execution_id: str,
+    attempt_id: str,
+    count: JsonValue,
+) -> None:
+    """One ``sample_available`` per sample in order, each followed by its outputs, then the rest."""
+    requested = int(count) if isinstance(count, int) else 1
+    listed = {sample.sample_id for sample in result.samples}
+    identities = {"execution_id": execution_id, "attempt_id": attempt_id}
+    for actual, sample in enumerate(result.samples, start=1):
+        events.write(
+            "sample_available",
+            {"samples_requested": requested, "samples_actual": actual},
+            sample_id=sample.sample_id,
+            **identities,
+        )
+        for output in result.outputs:
+            if output.sample_id == sample.sample_id:
+                _write_output(events, output, identities)
+    for output in result.outputs:
+        if output.sample_id not in listed:
+            _write_output(events, output, identities)
+
+
+def _write_output(events: EventWriter, output: OutputRecord, identities: dict[str, str]) -> None:
+    events.write(
+        "output_available",
+        {"output": output.model_dump(mode="json", exclude_none=True), "provisional": True},
+        sample_id=output.sample_id,
+        output_id=output.output_id,
+        **identities,
+    )
+
+
+def _write_observations(
+    events: EventWriter, observations: list[Observation], execution_id: str
+) -> None:
+    """One ``observation_available`` per stored observation, in stored order."""
+    for observation in observations:
+        subject = observation.subject
+        events.write(
+            "observation_available",
+            {"observation": observation.model_dump(mode="json", exclude_none=True)},
+            execution_id=execution_id,
+            sample_id=subject.sample_id,
+            output_id=subject.output_id,
+        )
 
 
 NO_ANALYZE = "The plugin defines no analyze hook, so no answer was returned."
@@ -288,8 +485,12 @@ def _analyze_outputs(
     execution_id: str,
     settings: dict[str, JsonValue],
     warnings: list[str],
+    earlier_answers: list[EarlierAnswer],
 ) -> list[Observation]:
-    """One observation per ``vlm`` question and output, asking ``analyze`` once per output."""
+    """One observation per ``vlm`` question and output, asking ``analyze`` once per output.
+
+    Each call receives only the earlier answers recorded for the analyzed output's bytes.
+    """
     if not questions:
         return []
     analyze = getattr(plugin, "analyze", None)
@@ -307,7 +508,11 @@ def _analyze_outputs(
                 output=output,
                 path=(evidence_dir / output.evidence.path).resolve(),
                 questions=questions,
-                earlier_answers=[],
+                earlier_answers=[
+                    answer
+                    for answer in earlier_answers
+                    if answer.content_digest == output.content_digest
+                ],
                 deadline_seconds=ANALYZE_DEADLINE_SECONDS,
                 environment=_environment(description, "analyze"),
             )
@@ -339,7 +544,9 @@ def _analyze_outputs(
     return stored
 
 
-def _validate_request(request: Mapping[str, JsonValue], description: DomainDescription) -> None:
+def _validate_request(
+    request: Mapping[str, JsonValue], description: DomainDescription, batch_ids: set[str]
+) -> None:
     """Refuse a request this slice or the plugin's description cannot honor, listing every field."""
     errors: list[dict[str, JsonValue]] = []
 
@@ -350,7 +557,7 @@ def _validate_request(request: Mapping[str, JsonValue], description: DomainDescr
         if key not in REQUEST_KEYS:
             add(key, "FIELD_UNKNOWN", f"Remove {key}; the request keys are {', '.join(REQUEST_KEYS)}.")
     if "combine" in request:
-        add("combine", "FIELD_VALUE", "Remove combine; this slice of clo run cannot run it.")
+        validate_combine(request["combine"], batch_ids, add)
     if "at" in request and not isinstance(request["at"], str):
         add("at", "FIELD_TYPE", "Give at as a revision string.")
     if "count" in request:
@@ -387,6 +594,23 @@ def _validate_request(request: Mapping[str, JsonValue], description: DomainDescr
             "Correct the listed fields and run again.",
             {"errors": list(errors)},
         )
+
+
+def validate_combine(
+    combine: JsonValue, batch_ids: set[str], add: Callable[[str, str, str], None]
+) -> None:
+    """Add a field error for a ``combine`` that is not a list of distinct batch ids at the revision."""
+    if not isinstance(combine, list) or not all(isinstance(item, str) for item in combine):
+        add("combine", "FIELD_TYPE", "Give combine as a list of batch id strings.")
+        return
+    seen: set[str] = set()
+    for index, batch_id in enumerate(combine):
+        where = f"combine[{index}]"
+        if batch_id in seen:
+            add(where, "FIELD_COMBINATION", "Name each batch once.")
+        elif batch_id not in batch_ids:
+            add(where, "ID_UNKNOWN", "Name a batch recorded at this revision.")
+        seen.add(str(batch_id))
 
 
 def _validate_inputs(
