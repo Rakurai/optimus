@@ -17,7 +17,16 @@ from pathlib import Path
 
 from pydantic import JsonValue
 
-from clo.core.git_ops import create_worktree, read_blob, remove_worktree, resolve_commit
+from clo.core.active_operation import hold_project
+from clo.core.git_ops import (
+    GitError,
+    changed_paths,
+    create_worktree,
+    current_branch,
+    read_blob,
+    remove_worktree,
+    resolve_commit,
+)
 from clo.core.operation_error import OperationError
 from clo.core.plugin_hooks import (
     DESCRIBE_DEADLINE_SECONDS,
@@ -26,6 +35,7 @@ from clo.core.plugin_hooks import (
     call_hook,
 )
 from clo.core.plugin_loader import load_plugin
+from clo.core.project_lock import RunInProgressError
 from clo.models.caller import Counts, RunResult
 from clo.models.manifest import Manifest
 from clo.models.plugin import (
@@ -42,14 +52,20 @@ RUBRIC_WARNING = "the project's rubric was not observed: this slice of clo run p
 
 
 def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunResult:
-    """Execute and observe the plugin once on ``project``'s ``HEAD`` and return the result."""
-    head = resolve_commit("HEAD", cwd=project)
+    """Preflight, hold the project as its writer, then execute and observe once on ``HEAD``."""
+    try:
+        head = resolve_commit("HEAD", cwd=project)
+    except GitError:
+        head = None
     if head is None:
         raise OperationError(
-            "NOT_A_PROJECT", "project_state", "The project has no commits.", "Run clo start.", None
+            "NOT_A_PROJECT",
+            "project_state",
+            "The directory is not a repository with commits.",
+            "Run clo start.",
+            None,
         )
-    blob = read_blob(head, MANIFEST_PATH, cwd=project)
-    if blob is None:
+    if read_blob(head, MANIFEST_PATH, cwd=project) is None:
         raise OperationError(
             "NOT_A_PROJECT",
             "project_state",
@@ -57,6 +73,53 @@ def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunR
             "Run clo start.",
             None,
         )
+    run_id = _new_run_id()
+    try:
+        with hold_project(
+            project,
+            kind="run",
+            run_id=run_id,
+            branch=current_branch(project),
+            events_file=f"clo/output/{run_id}/events.jsonl",
+        ):
+            _refuse_changes(project)
+            return _run_held(project, request, head, run_id)
+    except RunInProgressError as refused:
+        active = refused.active
+        details: dict[str, JsonValue] | None = None
+        if active is not None:
+            details = {
+                "run_id": active.run_id,
+                "kind": active.kind,
+                "events_file": active.events_file,
+            }
+        raise OperationError(
+            "RUN_IN_PROGRESS",
+            "project_state",
+            "Another clo command holds this project.",
+            "Wait for it to finish; clo status names it.",
+            details,
+        ) from None
+
+
+def _refuse_changes(project: Path) -> None:
+    paths = changed_paths(project)
+    if paths:
+        raise OperationError(
+            "DIRTY_CHECKOUT",
+            "project_state",
+            "The checkout has uncommitted changes.",
+            "Commit or discard them, then run again.",
+            {"paths": list(paths)},
+        )
+
+
+def _run_held(
+    project: Path, request: Mapping[str, JsonValue], head: str, run_id: str
+) -> RunResult:
+    """Execute and observe the plugin once on ``head`` while the project is held."""
+    blob = read_blob(head, MANIFEST_PATH, cwd=project)
+    assert blob is not None
     plugin = load_plugin(Manifest.model_validate_json(blob))
     description = call_hook(
         "describe", plugin.describe, deadline_seconds=DESCRIBE_DEADLINE_SECONDS, stage="input"
@@ -69,7 +132,7 @@ def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunR
     if read_blob(head, RUBRIC_PATH, cwd=project) is not None:
         warnings.append(RUBRIC_WARNING)
 
-    run_id, run_dir = _create_run_directory(project)
+    run_dir = _create_run_directory(project, run_id)
     execution_id, attempt_id = _new_id("exec"), _new_id("attempt")
     evidence_dir = run_dir / "evidence" / attempt_id
     evidence_dir.mkdir(parents=True)
@@ -147,18 +210,17 @@ def _environment(description: DomainDescription, hook: str) -> dict[str, str]:
     }
 
 
-def _create_run_directory(project: Path) -> tuple[str, Path]:
-    """Reserve ``clo/output/<run_id>/`` with an exclusive ``mkdir``, retrying with a new id."""
+def _new_run_id() -> str:
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    return f"run-{stamp}-{secrets.token_hex(3)}"
+
+
+def _create_run_directory(project: Path, run_id: str) -> Path:
+    """Reserve ``clo/output/<run_id>/`` with an exclusive ``mkdir``; the id is unique per run."""
     output = project / "clo" / "output"
     output.mkdir(parents=True, exist_ok=True)
-    while True:
-        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-        run_id = f"run-{stamp}-{secrets.token_hex(3)}"
-        try:
-            (output / run_id).mkdir()
-        except FileExistsError:
-            continue
-        return run_id, output / run_id
+    (output / run_id).mkdir()
+    return output / run_id
 
 
 @contextmanager
