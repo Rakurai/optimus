@@ -45,7 +45,7 @@ Every command except `schema` takes `--request` optionally. An absent request is
 | `change`, `optimize` | `context` | string | Optional | Deliberate caller context. Passed to the builder unchanged for a change. | R3 |
 | `change`, `optimize`, `continue` | `inputs` | object | When the plugin requires any | Declared input name, from the plugin description's `inputs`, mapped to a list of caller source paths. A `file` input takes one path and a `directory` input takes one or more. The destination comes from the description and the caller never states it. | O2, O3, F3 |
 | `change` | `rubric_edits` | list | Optional | Ordered rubric edit entries, below. The builder never sees them. | O2, M1 |
-| `change`, `optimize` | `reference_commit` | string | Optional | Revision of the reference example. For a change the caller pastes what the builder should see into `context`. | O8, R3 |
+| `change`, `optimize` | `reference_commit` | string | Optional | Revision of the reference example. In an optimization the proposer receives it (R1). A change has no proposer, so the caller pastes what the builder should see into `context`. | O8, R1, R3 |
 | `change`, `optimize`, `run` | `sample_count` | integer | Optional | Positive sample request. Absent means the effective default in section 2. For `run` the key is `count`. | O2, O3, C4 |
 | `change`, `optimize`, `run` | `execution_controls` | object | Optional | Control name, from the description's `execution_controls`, mapped to a value within the declared bounds | O2, N1 |
 | `optimize` | `target` | string | Required | Existing branch to optimize. Its tip is pinned at submission. | O3, O7 |
@@ -196,7 +196,7 @@ Every document, success or error, carries the keys that apply to it (C2). A key 
 |---|---|---|
 | `operation` | The operation name used in section 1 | C2 |
 | `run_id` | Identity of the operation, where one is assigned. A read assigns none. | C2 |
-| `disposition` | One value of the disposition set in section 4 | C2 |
+| `disposition` | One value of the disposition set in section 4. A `validate` or `status` result carries `succeeded`. | C2 |
 | `branch` | The branch the operation worked on. For `optimize` it is `optimize/<id>`. | C2, G1 |
 | `target` | The branch designated to receive a result | C2, G3 |
 | `pinned_revision` | The tip SHA pinned at submission | O7 |
@@ -217,7 +217,7 @@ Every document, success or error, carries the keys that apply to it (C2). A key 
 | `summaries` | `change`, `run` | List of `summary_id`, `value`, `total`, `available` and `missing`. `value` is absent when no available answer exists. | M2 |
 | `measurement_status` | `change` | A value of the measurement status set in section 4 | F2 |
 | `lesson` | `change` | String, absent when none exists | F2 |
-| `condition_results` | `optimize`, `continue` | List of `condition_id`, `status` (a target status) and `evidence`. Each is the last assessed completed member's result. | S3 |
+| `condition_results` | `optimize`, `continue` | List of `condition_id`, `status` (a target status) and `evidence`, a list of evidence references as the plugin contract spells them (empty for a mechanical condition). Each is the last assessed completed member's result. | S3 |
 | `members` | `optimize`, `continue` | List in order of `try_id`, `ordinal`, `kind` (`optimization_try` or `abandoned_member`) and `commit` | G1 |
 | `candidates` | `optimize`, `continue` | The starting revision and each completed member: `commit`, `role` (`start` or `member`), `try_id` when a member, and `evidence` (a list of evidence references) | S2, O3 |
 | `integration_source` | `optimize` | The source as submitted | O6 |
@@ -379,7 +379,7 @@ A caller reads records only through `clo history` and `clo show`. Both make no m
 | `try_id` | `change` | Identity of the try | G1 |
 | `optimization_id` | Optimization cards | Identity of the optimization | G1 |
 | `state` | Optimization cards | A value of the optimization state set in section 4 | G1, G3 |
-| `last_durable` | `state` `unfinished` | Tip commit of the optimization branch: the last durable record | F3, O5 |
+| `last_durable` | `state` `unfinished` | A commit SHA string: the tip of the optimization branch, the last durable record. An error document spells `last_durable` as an object. | F3, O5 |
 | `target` | Optimization cards | The branch the optimization applies to | G3 |
 | `reserves_target` | Optimization cards | Boolean. True while the optimization is unmerged. | G3 |
 | `stop_reason`, `target_status` | `optimization_end` and `adoption` | Values of the sets in section 4 | S1, S3 |
@@ -417,10 +417,10 @@ Every record document carries `kind`, `commit`, `parents` (list of SHA), `time` 
 | Kind | Keys | PRD |
 |---|---|---|
 | `project_setup` | `project_name`, `platform` | G1 |
-| `change`, `optimization_try` | `try_id`, `optimization_id` and `ordinal` (a try only), `request` (the frozen request as submitted, with the keys of section 1), `pinned_revision`, `supplied_inputs` (list of `name`, `path` and `digest`), `hypothesis` when supplied, `intervention`, `criteria`, `execution_id`, `counts`, `effective_controls` (as `effective` in section 1), `provenance`, `outputs`, `observations`, `measurement_failures` (the unavailable observations), `summaries`, `measurement_status`, `lesson` or `lesson_absent_reason`, `reference_commit`, `condition_results` and `evidence_status` | G1, M2 |
-| `optimization_start` | `optimization_id`, `target`, `starting_revision`, `goal`, `target_conditions`, `direction`, `scope`, `budget`, `effective_controls`, `initial_instruction`, `context`, `inputs` (identities), `reference_commit`, `rubric_additions` (pending) and, for a relative condition, `reference_execution` holding `observations`, `settings` and `evidence` | G1, S4 |
-| `abandoned_member` | `optimization_id`, `try_id`, `ordinal`, `request`, `hypothesis`, `criteria`, `rubric_additions`, `failed_stage` (a stage of section 4), `reason`, `diagnostic`, `counts` and `lesson` | G1 |
-| `optimization_end` | `optimization_id`, `stop_reason`, `strategic_explanation`, `counts`, `target_status`, `condition_results`, `assessed` (`try_id` and `commit` of the last assessed member) and `explanation` of insufficient evidence | G1, S3 |
+| `change`, `optimization_try` | `try_id`, `optimization_id` and `ordinal` (a try only), `request` (the frozen request as submitted, with the keys of section 1), `pinned_revision`, `supplied_inputs` (list of `name`, `path` and `digest`; `path` is the in-tree destination, never the caller's source path), `hypothesis` when supplied, `intervention` (string), `criteria` (list of strings), `execution_id`, `counts`, `effective_controls` (as `effective` in section 1), `provenance` (object with `plugin` and `revision`), `outputs`, `observations`, `measurement_failures` (the unavailable observations), `summaries`, `measurement_status`, `lesson` or `lesson_absent_reason`, `reference_commit`, `condition_results` and `evidence_status` | G1, M2 |
+| `optimization_start` | `optimization_id`, `target`, `starting_revision`, `goal`, `target_conditions`, `direction`, `scope`, `budget`, `effective_controls`, `initial_instruction`, `context`, `inputs` (the identities, spelled as `supplied_inputs`), `reference_commit`, `rubric_additions` (pending) and, for a relative condition, `reference_execution` holding `observations`, `settings` and `evidence` | G1, S4 |
+| `abandoned_member` | `optimization_id`, `try_id`, `ordinal`, `request`, `hypothesis`, `criteria` (list of strings), `rubric_additions`, `failed_stage` (a stage of section 4), `reason`, `diagnostic`, `counts` and `lesson` | G1 |
+| `optimization_end` | `optimization_id`, `stop_reason`, `strategic_explanation`, `counts` (`completed`, `abandoned` and `budget`, as on the card), `target_status`, `condition_results`, `assessed` (`try_id` and `commit` of the last assessed member) and `explanation` of insufficient evidence | G1, S3 |
 | `selection` | `optimization_id`, `selected_commit` | G1 |
 | `adoption` | `optimization_id`, `target`, `end_commit`, `selected_commit`, `integration_source` | G1 |
 
@@ -483,8 +483,8 @@ An optimization whose members were all abandoned lists only the starting revisio
 | Kind | C3 family | Payload keys | PRD |
 |---|---|---|---|
 | `operation_started` | Operation started | `branch`, `target`, `pinned_revision`, `budget` for an optimization, `events_file` | C3 |
-| `try_started` | Try started | `ordinal`, `remaining_slots` | C3, S1 |
-| `proposal_ready` | Proposal ready | `request`, `hypothesis` when available | C3 |
+| `try_started` | Try started | `ordinal`, `remaining_slots`. An optimization only: a change has no slots, so its sequence has no `try_started`. | C3, S1 |
+| `proposal_ready` | Proposal ready | `request`, `hypothesis` when available. An optimization only: a change has no proposer. | C3, O8 |
 | `build_progress` | Build | The build payload below | C3 |
 | `check_objection` | Check objection | The build payload below | C3 |
 | `repair_started` | Repair | The build payload below | C3, F1 |
@@ -518,7 +518,7 @@ An optimization whose members were all abandoned lists only the starting revisio
 
 ### Status
 
-`clo status` returns these keys. It is read-only and probes no lock (O11).
+`clo status` returns these keys with `operation` and `disposition` `succeeded`. It is read-only and probes no lock (O11).
 
 | Key | Presence | Meaning | PRD |
 |---|---|---|---|
@@ -528,6 +528,7 @@ An optimization whose members were all abandoned lists only the starting revisio
 | `unfinished` | Always | List of the optimization cards (above) whose `state` is `unfinished`. Empty when none. | O11, F3 |
 
 A dead run reads as `active` false with an `unfinished` entry. Status records no cause for the end of a process, and the caller reconciles with `clo history` (O11, F3).
+
 ### Continue
 
 | Part | Spelling | PRD |
@@ -622,3 +623,68 @@ Each file below is a plain JSON document in `docs/fixtures/caller/`, except `eve
 | `status-dead-run.json` | A `clo status` result for a dead run: inactive, with an unfinished optimization | CS5 |
 | `request-evidence.json` | An evidence request naming a provisional reference by `run_id` | CS6 |
 | `result-evidence.json` | The evidence resolution result | CS6 |
+
+## 9 · Consumer gaps answered
+
+The Trellis caller-needs analysis lists the gaps below. Their IDs are that list's (X for the caller, Y for the plugin), not the PRD's. No row answers with a version field, a negotiation or a compatibility table, because the contract has none by design (G1, N3). A record names the plugin that produced it by `provenance.revision`, which is an installed revision and not a version number.
+
+| Gap | Answered in |
+|---|---|
+| X1 · Start a project | Section 1, O1 row |
+| X2 · Recognize a project from any branch | PRD G1: the manifest on any branch tip. No command added. A directory with none is refused with `NOT_A_PROJECT` (section 4). |
+| X3 · Directed change inputs | Section 1: the `change` request keys, `inputs` (destination from the plugin description) and `rubric_edits` entries |
+| X4 · A change's goal | Section 1: `instruction` and `rubric_edits` are separate keys and a change has no goal key |
+| X5 · Exploration inputs, direction, condition grammar, "every check passes" | Sections 1 and 2: `optimize` keys, `direction`, and `target_conditions`, in which every entry is required |
+| X6 · Render more at a commit | Section 1, O4 row. Batches in section 7. |
+| X7 · Integration, rubric conflict, reference example | Section 1: `integration_source`, "Rubric conflict" and the `reference_commit` row |
+| X8 · Apply a chosen try | Section 1, O9 row. Apply rules in section 7. |
+| X9 · Apply to a checked-out target | Section 7, "Apply onto" table |
+| X10 · Schema command | Section 1, "Schema and validation". No version in any result: deliberate omission, as above. |
+| X11 · Validate-only call | Section 1: `clo validate <operation>` and its `effective` key |
+| X12 · Continue | Section 6, "Continue" |
+| X13 · Discard, branch name, leftover worktree | Section 7, "Branches and apply". The worktree is left to implementation, with the reason there. |
+| X14 · Convert a UI export | Out of scope. No import passthrough or hook: a plugin's own import command serves callers, as the plugin contract's hook table says. Spelling it here would couple this contract to one plugin's command. |
+| X15 · Stop a running operation | Section 7, Interrupt row |
+| X16 · `clo run` as a writer | Section 7, "Batches" |
+| X20 · Success and error documents | Section 3. The version field is a deliberate omission, as above. |
+| X21 · Refusal, abandonment, halt, interruption | Section 3 "Exit codes" and section 4 "Error codes", each with its category |
+| X22 · Lesson of an abandoned change | Section 3, error document: `lesson` |
+| X23 · Closed sets | Section 4 |
+| X30 · Card kinds and non-Optimus commits | Section 4 "Record kinds". Section 5: a commit Optimus did not write is `NOT_A_RECORD`. |
+| X31 · Change and try record content | Section 5, "Record document", with the plugin contract for output records, observations, evidence references and failure facts |
+| X32 · Summaries with counts | Section 5, cards and records. Optimus computes them on read (M2). |
+| X33 · Expand one optimization | Section 5, "Optimization record" |
+| X34 · Abandoned member | Section 5, `abandoned_member` row |
+| X35 · Unmerged optimizations and their targets | Section 5, cards `state` and `reserves_target`. Section 6, `unfinished` in status. |
+| X36 · Rubric at any commit | Section 2 "Rubric document" and section 5, `rubric` view |
+| X37 · Artifact and inputs at any commit | Section 5, `artifact` view |
+| X38 · Diff of a try | Section 5, `diff` view |
+| X39 · Cheap change detection | Section 6: the event file and `clo status` |
+| X40 · Ordered events | Section 6, "Event line" and "Event kinds". No version key, as above. |
+| X41 · Where the stream goes | Section 6, "Event file" |
+| X42 · Find an operation the caller did not start | Section 6, "Status" |
+| X43 · In-flight candidate diff | Section 6, build payload `diff`, a transient event payload |
+| X44 · Provisional evidence | Section 7, "Evidence resolution" with `run_id` |
+| X45 · Live to durable | Section 6, rule "Provisional to durable" |
+| X46 · Halted or interrupted, can it continue | Section 6, `continuation` and "Continue" |
+| X47 · A run that died | Section 6, "Status": inactive with an `unfinished` entry |
+| X48 · Selectable revisions | Section 5, `candidates` in the optimization record |
+| X49 · Refusal codes | Section 4, "Error codes" |
+| X50 · Rubric path and format | Section 2, "Rubric document" |
+| X51 · Row kinds | Section 2, "Question made from a row kind", and the plugin contract's "Row kinds" |
+| X52 · Question, summary and condition as form rows | Section 2: three separate declarations, none of them rubric content except the question and the summary |
+| X53 · Seed a draft from the rubric | Section 5, `rubric` view at the branch tip |
+| X54 · Effective defaults | Section 2, "Effective controls". The project default sample count lives in Optimus's policy document. |
+| X60 · Resolve evidence | Section 7, "Evidence resolution" |
+| X61 · Per-output media type and observations | Section 3, `outputs` and `observations`, with the plugin contract's "Output record fields" and "Observation fields" |
+| X62 · Realized per-sample inputs | Plugin contract "Request and result", `SampleRecord.realized_inputs`, recorded under N3. No caller key. |
+| X63 · Batches and their summaries | Section 7, "Batches" |
+| X64 · Time, token and cost by role | Deliberate omission. N2 owns the reporting and it is an optional display, so no caller key is spelled here. |
+| `clo start` scaffold hook | Out of scope. The scaffold decision is deferred (roadmap `d-scaffold`), so section 1 spells only the O1 inputs and result. |
+| Y1 · Row kinds for images | Plugin contract "Row kinds" and "Domain description" |
+| Y2 · Plugin configuration in the schema | Section 1, selector `plugin`, and the plugin contract's "Configuration and discovery" |
+| Y3 · Evidence layout and media type | Plugin contract "Evidence references" and "Output record fields". Read through section 7. |
+| Y4 · Incremental output events | Plugin contract P1 "Report incremental results" and "Hooks" (`execute_incrementally`). Reach the caller as `output_available` in section 6. |
+| Y5 · Sample sequence | Plugin contract "Request and result" |
+| Y6 · `import` command | As X14 |
+| Y7 · No analyst configured | Plugin contract "Observation fields": the answer is unavailable with a reason, and `measurement_status` `unscored` in section 4 |

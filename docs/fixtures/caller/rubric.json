@@ -52,6 +52,14 @@
         "diagrammatic"
       ],
       "kind_id": "dominant_style"
+    },
+    {
+      "question_id": "q-cottage-visible",
+      "text": "Is a keeper's cottage visible?",
+      "answer_type": "boolean",
+      "source": "vlm",
+      "subject_scope": "output",
+      "kind_id": "subject_present"
     }
   ],
   "summaries": [

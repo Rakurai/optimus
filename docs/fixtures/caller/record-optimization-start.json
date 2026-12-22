@@ -66,19 +66,14 @@
     {
       "op": "add",
       "target": "question",
-      "id": "q-dominant-style",
+      "id": "q-cottage-visible",
       "definition": {
-        "question_id": "q-dominant-style",
-        "text": "What is the dominant visual style?",
-        "answer_type": "text",
+        "question_id": "q-cottage-visible",
+        "text": "Is a keeper's cottage visible?",
+        "answer_type": "boolean",
         "source": "vlm",
         "subject_scope": "output",
-        "allowed_values": [
-          "photographic",
-          "illustrated",
-          "diagrammatic"
-        ],
-        "kind_id": "dominant_style"
+        "kind_id": "subject_present"
       }
     }
   ],
