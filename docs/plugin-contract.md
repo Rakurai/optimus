@@ -282,6 +282,22 @@ Each file below is a plain JSON document in `docs/fixtures/plugin/`. It shows on
 | Output record | Output scope only | The output record fields below, so each output-scope answer is tied to one output |
 | Reused from | When reused | The earlier answer the plugin reports as covering this output, by the earlier answer's source identity (N3). Both output identities remain recorded. |
 
+### Observation spelling
+
+| Row above | Key | Shape |
+|---|---|---|
+| Subject | `subject` | Object with `execution_id`, and `sample_id` and `output_id` as the scope requires |
+| Question ID and source | `question_id`, `source` | Strings |
+| Availability, Value, Reason | `availability`, `value`, `reason` | `value` only when available, `reason` only when unavailable |
+| Provenance | `provenance` | Object with `plugin` (package name), `revision` (source commit or installed revision), `measurement` (`measurement_id`), `settings` and `evidence` (a list of evidence references) |
+| Output record | `output` | An output record, output scope only |
+| Reused from | `reused_from` | The earlier answer's source identity |
+| Earlier answer | `content_digest`, `question_id`, `measurement_context`, `answer`, `source_identity` | An `EarlierAnswer` entry |
+| Bounds | `bounds` | Object with `min` and `max`, either optional |
+| Failure fact evidence | `evidence` | An evidence reference |
+
+`project_dir` and `evidence_dir` are absolute paths Optimus supplies at call time. The fixtures show them as short placeholders.
+
 ### Output record fields
 
 | Field | Presence | Constraint |
