@@ -27,7 +27,7 @@ This contract spells what a caller sends to `clo` and reads back: commands, requ
 | O6 | Integrate | `clo optimize --request <path>` with `integration_source` | The O3 keys, `integration_source`, `rubric_resolutions` | The O3 keys, `integration_source` |
 | O9 | Apply | `clo apply <optimization_id> --select <commit> --request <path>` | `optimization_id`, `select` | `optimization_id`, `target`, `pinned_revision`, `commit`, `selection`, `checkout_updated`, `warnings` |
 | O10 | Continue | `clo continue <optimization_id> --request <path>` | `optimization_id`, `inputs` | The O3 keys |
-| O11 | Status | `clo status --request <path>` | None | `active`, `kind`, `run_id`, `branch`, `events_file`, `unfinished` |
+| O11 | Status | `clo status --request <path>` | None | `active`, `kind`, `run_id`, `branch`, `events_file`, `unfinished`, `outstanding_jobs` |
 | G2 | Evidence | `clo evidence --request <path>` | `references` | `results` |
 | C1 | Schema | `clo schema <selector>` | `selector`, `operation` | `selector`, `schema` |
 | C1 | Validate | `clo validate <operation> --request <path>` | `operation` and the request keys of that operation | `operation`, `valid`, `errors`, `effective` |
@@ -115,7 +115,34 @@ The entries apply in order to the branch rubric. An entry that addresses an unkn
 |---|---|---|
 | `valid` | Boolean | C1 |
 | `errors` | List of `path` (field path), `code` (a field error code of section 4) and `correction` | C1 |
-| `effective` | The controls and defaults the CLI would apply to this request, spelled as the effective controls of section 2, so the request cannot validate under one default and run under another | C1, N1 |
+| `effective` | The controls and defaults the CLI would apply to this request, spelled as the effective controls of section 2, and `readiness`, below, so the request cannot validate under one default and run under another | C1, N1 |
+
+Execution mode, runtime requirements and declared controls are published by `clo schema plugin` and `clo schema controls`. `effective` adds no key for them.
+
+### Readiness and control conflicts
+
+`effective.readiness` is a list with one entry per prerequisite of the request. Validation reads configuration and the environment and makes no model call and no server call, so it never probes a live server (C1, O4).
+
+| `readiness` key | Presence | Meaning | PRD |
+|---|---|---|---|
+| `kind` | Always | `model`, `environment` or `server` | C1, O4 |
+| `name` | Always | The role for `model`, the variable name for `environment`, the logical server name for `server` | C1, O4 |
+| `status` | Always | `satisfied`, `unsatisfied` or `not_probed`. `not_probed` means validation could not check it. | C1, O4 |
+| `code` | Exactly when `status` is `unsatisfied` | `MODEL_NOT_CONFIGURED`, `ENVIRONMENT_MISSING` or `SERVER_UNAPPROVED` | C1, O4 |
+
+| Part | Spelling | PRD |
+|---|---|---|
+| Validation | An `unsatisfied` entry adds one `errors` entry with the same `code` and `path` `readiness[<index>]`, and `valid` is false. A `not_probed` entry is valid and a caller shows it as not checked. | C1 |
+| Submission | A request with an `unsatisfied` prerequisite is refused with that code, category `refusal`, exit 1 and stage `input` | C1, O4 |
+| Live readiness | Before any execution Optimus probes the prerequisites validation could not. A failure is `READINESS_FAILED`, category `refusal`, exit 1, stage `readiness`, with `guidance` and `details.prerequisites`, a list of the failed `readiness` entries. The document carries no `last_durable`, `commit`, `try_id`, `optimization_id` or `counts`, because the stage runs before any execution, try slot, commit or card. | C1, N2 |
+| Control conflict | A request whose control or input collides with a frozen input or a fixed control is refused with `CONTROL_CONFLICT`, category `refusal`, exit 1 and stage `input`. `clo validate` reports the same entries in `errors` with code `CONTROL_CONFLICT`. | C5 |
+
+| `details.conflicts` key | Meaning | PRD |
+|---|---|---|
+| `code` | `FROZEN_INPUT_PREVAILS`, `CONTROL_PREVAILS` or `RANDOMNESS_NOT_ELIGIBLE` | C5 |
+| `input` | Non-empty name of the affected input or control | C5 |
+| `prevailing` | Non-empty name of the constraint that wins | C5 |
+| `explanation` | Text of 1 to 500 characters. Its wording is left to implementation, because a caller reads `code` and never parses text. | C5, C2 |
 
 ## 2 · Rubric, conditions and controls
 
@@ -184,6 +211,7 @@ A form that divides by an s of zero is undefined, and the request is refused wit
 | Repairs | `repairs` | Optimus policy document | No | Non-negative integer, published by `controls` | F1, N1 |
 | Model turns | `model_turns` | Optimus policy document | No | Positive integer, published by `controls` | N1 |
 | Deadlines | `deadlines` | Optimus policy document. An object with `agent_seconds`, `execution_seconds` and `observation_seconds`. | No | Positive numbers, published by `controls` | N1 |
+| Re-execution cap | `reexecution_cap` | Optimus policy document. The rule that sets it is pending E2 and is not spelled. | No | Non-negative integer. Pending E2. | F1, N1 |
 | Plugin execution controls | `execution_controls` | The plugin description's `execution_controls` | Yes, with `execution_controls`, within the declared bounds | As declared. Within the N1 deadlines. | N1, P1 |
 
 The project default sample count has no operation that sets it. It is the value in the policy document at the branch tip, so it can differ between branches, and a caller reads it from `effective` in a `clo validate` result. The operator changes it by editing the policy document on a branch. A request overrides only the rows marked "Yes" (O7).
@@ -216,7 +244,12 @@ Every document, success or error, carries the keys that apply to it (C2). A key 
 | `project_name`, `platform` | `start` | Strings | O1 |
 | `outputs` | `change`, `run` | List of output records as the plugin contract spells them. Each holds its evidence reference. | G2, O4 |
 | `observations` | `change`, `run` | List of observations as the plugin contract spells them | M1 |
-| `summaries` | `change`, `run` | List of `summary_id`, `value`, `total`, `available` and `missing`. `value` is absent when no available answer exists. | M2 |
+| `summaries` | `change`, `run` | List of `summary_id`, `value`, `total`, `available`, `missing`, `verified`, `incomplete` and `contradicted`, all counts required integers. `verified` and `incomplete` count among `available`. `contradicted` counts answers excluded for a contradicted verification, never in `missing`, and `total` equals `available` plus `missing`, so it leaves them out. `value` is absent when no available answer exists. | M2 |
+| `usage` | `change`, `run`, `optimize`, `continue` | List of `RoleUsage` as the plugin contract spells it: one entry per role that worked, `readiness`, `executor` and `observer` included. A missing figure is `null`. | C2, N2 |
+| `realized_settings` | `change`, `run`, `optimize`, `continue` | List of `sample_id` and `settings`, a list of `kind` (`control`, `sampling` or `supplied_input`), `name`, `original` and `submitted`. Independent of rubric answers. | C2, N3 |
+| `verification` | `change`, `run`, `optimize`, `continue` | List of `Verification` as the plugin contract spells it, one per sample and output | C2, M2 |
+| `excluded_samples` | `change`, `run` | List of `sample_id`, `output_id` when output-scoped, `source` (`recorded` or a `batch_id`) and `reason_code` (the verification's). A contradicted sample is listed here and in no reduction. | M2, C4 |
+| `attempt_log` | `change`, `optimize`, `continue` | List of `attempt_id` and `origin` (`initial`, `repair` or `reexecution`). `counts.attempts` equals its length. | F1 |
 | `measurement_status` | `change` | A value of the measurement status set in section 4 | F2 |
 | `lesson` | `change` | String, absent when none exists | F2 |
 | `condition_results` | `optimize`, `continue` | List of `condition_id`, `status` (a target status) and `evidence`, a list of evidence references as the plugin contract spells them (empty for a mechanical condition). Each is the last assessed completed member's result. | S3 |
@@ -232,7 +265,7 @@ Every document, success or error, carries the keys that apply to it (C2). A key 
 | `next_before` | `history` | Commit of the oldest card returned, present only when older cards remain. A caller sends it as `before` for the next page. | O5 |
 | `record`, `diff`, `rubric`, `artifact`, `batches` | `show` | The one the `view` names, section 5 | O5 |
 | `results` | `evidence` | List with one result per reference, in request order, section 7 | G2 |
-| `active`, `kind`, `events_file`, `unfinished` | `status` | Section 6 | O11 |
+| `active`, `kind`, `events_file`, `unfinished`, `outstanding_jobs` | `status` | Section 6 | O11 |
 | `valid`, `errors`, `effective` | `validate` | Section 1 | C1 |
 | `selector`, `schema` | `schema` | A selector and its JSON Schema | C1 |
 
@@ -259,6 +292,19 @@ The error document is written to stderr as one JSON object. Its `disposition` is
 | `RUN_IN_PROGRESS` | `run_id`, `kind` and `events_file` of the active operation | G3, O11 |
 | `TARGET_RESERVED` | `optimization_id` holding the reservation | G3 |
 | `DIRTY_CHECKOUT` | `paths`, a list of the changed paths | G3 |
+| `READINESS_FAILED` | `prerequisites`, a list of the failed `readiness` entries, spelled in section 1 | C1 |
+| `CONTROL_CONFLICT` | `conflicts`, spelled in section 1 | C5 |
+| A halt or an interruption with a job still outstanding | `outstanding_jobs`, spelled in section 6 | F3, O11 |
+
+### Left to implementation
+
+The PRD fixes the behavior of these and the contract spells no shape for them, so a caller never depends on one.
+
+| Part | Reason | PRD |
+|---|---|---|
+| The rule that sets `reexecution_cap` and the enforcement of the cap | Left to the enforcement spike, which owns the rule (pending E2) | F1 |
+| The `reason` wording of an abandonment caused by the cap | The PRD fixes that the try is abandoned, not the words | F1, F2 |
+| `message` and `explanation` text | A caller reads codes and never parses text | C2 |
 
 ### Exit codes
 
@@ -314,6 +360,7 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `evaluation` | The evaluator wrote a lesson or judged a condition | F2 |
 | `persistence` | A record or a merge was being written | F2 |
 | `apply` | A selection was applied | O9 |
+| `readiness` | A live prerequisite was probed before any execution | C1 |
 
 ### Error codes
 
@@ -336,6 +383,11 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `RUBRIC_CONFLICT` | `refusal` | 1 | `input` | Conflicting rubric edits need resolution | O6 |
 | `REFERENCE_MISSING` | `refusal` | 1 | `input` | A required reference for a relative condition cannot be produced | S4 |
 | `RELATIVE_CONDITION_UNDEFINED` | `refusal` | 1 | `input` | The requested comparison is undefined | S4 |
+| `MODEL_NOT_CONFIGURED` | `refusal` | 1 | `input` | A role that needs a model has none configured | C1, O4 |
+| `ENVIRONMENT_MISSING` | `refusal` | 1 | `input` | A required environment variable is absent | C1, O4 |
+| `SERVER_UNAPPROVED` | `refusal` | 1 | `input` | A declared server has no operator approval | C1, O4 |
+| `READINESS_FAILED` | `refusal` | 1 | `readiness` | A live probe before execution failed. No execution, try slot or commit exists. | C1, N2 |
+| `CONTROL_CONFLICT` | `refusal` | 1 | `input` | A control or input collides with a frozen input or a fixed control | C5 |
 | `OPTIMIZATION_UNFINISHED` | `refusal` | 1 | `apply` | Apply was requested before an end commit | S2 |
 | `OPTIMIZATION_FINISHED` | `refusal` | 1 | `project_state` | Continue was requested on a finished optimization | O10 |
 | `ALREADY_APPLIED` | `refusal` | 1 | `apply` | The optimization is already applied | S2, O10 |
@@ -363,6 +415,8 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `ID_UNKNOWN` | A question, summary, condition, batch or input name that does not exist | C1, M2 |
 | `INPUT_UNDECLARED` | An input name the plugin description does not declare | O2 |
 | `RUBRIC_CONFLICT` | Conflicting rubric edits | O6 |
+| `MODEL_NOT_CONFIGURED`, `ENVIRONMENT_MISSING`, `SERVER_UNAPPROVED` | An unsatisfied prerequisite, as the error codes table spells | C1 |
+| `CONTROL_CONFLICT` | A control collision, with `details.conflicts` spelled in section 1 | C5 |
 
 ## 5 · History and show
 
@@ -391,7 +445,7 @@ A caller reads records only through `clo history` and `clo show`. Both make no m
 | `selected_commit` | `adoption` | The caller-selected SHA | G1 |
 | `integration_source` | `adoption`, when one was recorded | The source as submitted | O6, G1 |
 | `counts` | `change` and optimization cards | For a change, the counts of section 3. For an optimization, `completed`, `abandoned` and `budget`. | G1, S1 |
-| `summaries` | `change` | List of `summary_id`, `value`, `total`, `available` and `missing`, as in section 3 | M2 |
+| `summaries` | `change` | List of `summary_id`, `value` and the counts, as in section 3 | M2 |
 | `measurement_status` | `change` | A value of the measurement status set in section 4 | F2 |
 
 | Rule | Spelling | PRD |
@@ -422,8 +476,8 @@ Every record document carries `kind`, `commit`, `parents` (list of SHA), `time` 
 | Kind | Keys | PRD |
 |---|---|---|
 | `project_setup` | `project_name`, `platform` | G1 |
-| `change`, `optimization_try` | `try_id`, `optimization_id` and `ordinal` (a try only), `request` (the frozen request as submitted, with the keys of section 1 except `inputs`, which is omitted so no caller source path is stored), `pinned_revision`, `supplied_inputs` (list of `name`, `path` and `digest`; `path` is the in-tree destination, never the caller's source path), `hypothesis` when supplied, `intervention` (string), `criteria` (list of strings), `execution_id`, `counts`, `effective_controls` (as `effective` in section 1), `provenance` (object with `plugin` and `revision`), `outputs`, `observations`, `measurement_failures` (the unavailable observations), `summaries`, `measurement_status`, `lesson` or `lesson_absent_reason`, `reference_commit`, `condition_results` and `evidence_status` | G1, M2 |
-| `optimization_start` | `optimization_id`, `target`, `starting_revision`, `goal`, `target_conditions`, `direction`, `scope`, `budget`, `effective_controls`, `initial_instruction`, `context`, `inputs` (the identities, spelled as `supplied_inputs`), `reference_commit`, `rubric_additions` (pending) and, for a relative condition, `reference_execution` holding `observations`, `settings` and `evidence` | G1, S4 |
+| `change`, `optimization_try` | `try_id`, `optimization_id` and `ordinal` (a try only), `request` (the frozen request as submitted, with the keys of section 1 except `inputs`, which is omitted so no caller source path is stored), `pinned_revision`, `supplied_inputs` (list of `name`, `path` and `digest`; `path` is the in-tree destination, never the caller's source path), `hypothesis` when supplied, `intervention` (string), `criteria` (list of strings), `execution_id`, `counts`, `effective_controls` (as `effective` in section 1), `provenance` (object with `plugin` and `revision`), `outputs`, `observations`, `measurement_failures` (the unavailable observations), `summaries` (with the counts of section 3), `usage`, `realized_settings`, `verification` and `excluded_samples` (as in section 3), `attempt_log`, `measurement_status`, `lesson` or `lesson_absent_reason`, `reference_commit`, `condition_results` and `evidence_status` | G1, M2, C2, F1 |
+| `optimization_start` | `optimization_id`, `target`, `starting_revision`, `goal`, `target_conditions`, `direction`, `scope`, `budget`, `effective_controls`, `initial_instruction`, `context`, `inputs` (the identities, spelled as `supplied_inputs`), `reference_commit`, `rubric_additions` (pending) and, for a relative condition, `reference_execution` holding `observations`, `settings`, `evidence`, `verification` and `usage` | G1, S4, M2 |
 | `abandoned_member` | `optimization_id`, `try_id`, `ordinal`, `request`, `hypothesis`, `criteria` (list of strings), `rubric_additions`, `failed_stage` (a stage of section 4), `reason`, `diagnostic`, `counts` and `lesson` | G1 |
 | `optimization_end` | `optimization_id`, `stop_reason`, `strategic_explanation`, `counts` (`completed`, `abandoned` and `budget`, as on the card), `target_status`, `condition_results`, `assessed` (`try_id` and `commit` of the last assessed member) and `explanation` of insufficient evidence | G1, S3 |
 | `selection` | `optimization_id`, `selected_commit` | G1 |
@@ -504,9 +558,9 @@ An optimization whose members were all abandoned lists only the starting revisio
 | `try_abandoned` | Try abandoned | `failed_stage`, `reason` and `commit` when a marker was written. A change writes none. | C3, F2 |
 | `search_ended` | Search ended | `commit`, `stop_reason`, `target_status`, `condition_results` | C3, S1 |
 | `selection_applied` | Selection applied | `selected_commit`, `merge_commit` | C3, O9 |
-| `operation_halted` | Halt | `code`, `stage`, `message`, `guidance`, `last_durable`, `continuation`. `message` and `guidance` are those of the error document. | C3, F2 |
-| `operation_interrupted` | Interrupt | `message`, `guidance`, `last_durable`, `continuation`. `message` and `guidance` are those of the error document. | C3, F3 |
-| `operation_finished` | Search ended, selection applied and every other success or abandonment | `disposition`, and `commit` when one resulted | C3, C2 |
+| `operation_halted` | Halt | `code`, `stage`, `message`, `guidance`, `last_durable`, `continuation`, and `outstanding_jobs` when any exist. `message` and `guidance` are those of the error document. | C3, F2, F3 |
+| `operation_interrupted` | Interrupt | `message`, `guidance`, `last_durable`, `continuation`, and `outstanding_jobs` when any exist. `message` and `guidance` are those of the error document. | C3, F3 |
+| `operation_finished` | Search ended, selection applied and every other success or abandonment | `disposition`, `commit` when one resulted, and `outstanding_jobs` when any exist | C3, C2, F3 |
 
 | Build payload key | Presence | Meaning | PRD |
 |---|---|---|---|
@@ -533,6 +587,24 @@ An optimization whose members were all abandoned lists only the starting revisio
 | `kind` | When active | An operation name: `change`, `optimize`, `run`, `apply` or `continue` | O11 |
 | `run_id`, `branch`, `events_file` | When active | As in section 3 and the event file table | O11 |
 | `unfinished` | Always | List of the optimization cards (above) whose `state` is `unfinished`. Empty when none. | O11, F3 |
+| `outstanding_jobs` | Always | List of the outstanding jobs below. Empty when none. | O11, F3 |
+
+### Outstanding jobs
+
+An outstanding job is a job a server may still be running after the operation that started it ended.
+
+| `outstanding_jobs` entry key | Presence | Meaning | PRD |
+|---|---|---|---|
+| `run_id`, `execution_id`, `attempt_id`, `sample_id` | Always | The identities of the operation, execution, attempt and sample that submitted the job | F3, O11 |
+| `server` | Always | The logical server name | F3 |
+| `job` | When known | The server's identity for the job | F3 |
+| `last_state` | When known | The last state the server reported | F3 |
+| `uncertainty` | When the state is not known | Bounded text saying why. At least one of `last_state` and `uncertainty` is present. | F3 |
+
+| Part | Spelling | PRD |
+|---|---|---|
+| Carried in | `payload.outstanding_jobs` of `operation_halted`, `operation_interrupted` and `operation_finished` when any exist. `details.outstanding_jobs` of a halt or interruption error document. `outstanding_jobs` of a `clo status` result, always present. | F3, O11 |
+| Persistence | The list persists across restarts and is read-only. It is independent of `active`, so a status of an inactive project still lists it, with no `run_id` of its own. Only later evidence resolves a job. | O11, F3 |
 
 A dead run reads as `active` false with an `unfinished` entry. Status records no cause for the end of a process, and the caller reconciles with `clo history` (O11, F3).
 
@@ -574,7 +646,7 @@ A reference whose path is absolute or escapes the evidence location refuses the 
 | Part | Spelling | PRD |
 |---|---|---|
 | Listing | `clo show <commit> --view batches` returns `batches`, a list of the batches at that revision, usable after a restart | C4 |
-| Batch entry | `batch_id`, `execution_id`, `at`, `time`, `counts` (`samples_requested` and `samples_actual`), `sampling_limitation` when one was reported, `outputs`, `observations`, `summaries` (computed over that batch only) and `evidence_status`. An observation reused from earlier evidence carries the plugin contract's `reused_from`. | C4, N3 |
+| Batch entry | `batch_id`, `execution_id`, `at`, `time`, `counts` (`samples_requested` and `samples_actual`), `sampling_limitation` when one was reported, `outputs`, `observations`, `summaries` (computed over that batch only, with the counts of section 3), `usage`, `realized_settings`, `verification` (over that batch only) and `evidence_status`. An observation reused from earlier evidence carries the plugin contract's `reused_from`. | C4, N3 |
 | Original evidence | A batch is listed apart from the try's recorded outputs and aggregate, which it never changes | C4 |
 | Combined view | `combined` in a `run` result, or in a `show` result with `view` `batches`, when `combine` is present. `show` computes it read-only and stores nothing, so a caller can read it again after a restart. | C4 |
 
@@ -582,7 +654,8 @@ A reference whose path is absolute or escapes the evidence location refuses the 
 |---|---|---|
 | `at` | The revision | C4 |
 | `sources` | `recorded` for the try's own answers, then each named `batch_id` that contributed | C4 |
-| `summaries` | List per declared summary: `summary_id`, `value`, `total`, `available`, `missing` over all sources, and `by_source`, a list of `source`, `total`, `available` and `missing` | C4, M2 |
+| `summaries` | List per declared summary: `summary_id`, `value`, `total`, `available`, `missing`, `verified`, `incomplete` and `contradicted` over all sources, and `by_source`, a list of `source` and the same counts. Each count equals the sum over `by_source`. | C4, M2 |
+| `excluded_samples` | List of the samples excluded as contradicted, spelled as in section 3, each with its `source` | C4, M2 |
 | `excluded` | List of a named batch left out: `batch_id`, `reason` (`evidence` or `context`) and `outcome` (an evidence outcome other than `ok`) when the reason is `evidence`. A left-out batch is never counted as zero. | C4, N3 |
 
 ### Branches, change and apply
@@ -615,22 +688,31 @@ Each file below is a plain JSON document in `docs/fixtures/caller/`, except `eve
 |---|---|---|
 | `request-change.json` | A `change` request with `instruction`, `context`, `inputs`, a `rubric_edits` entry, `sample_count` and `execution_controls` | O2, C1 |
 | `request-optimize.json` | An `optimize` request with a relative mechanical condition, an interpretive condition, `direction` and `rubric_additions` | O3, S4 |
-| `validate-result.json` | A validate-only result with the effective controls | C1, N1 |
+| `validate-result.json` | A validate-only result with the effective controls, `readiness` and `reexecution_cap` (pending E2) | C1, N1 |
+| `validate-result-unprobed.json` | A valid result whose `readiness` holds `satisfied` and `not_probed` entries | C1 |
+| `validate-result-unsatisfied.json` | An invalid result: unsatisfied `readiness` entries and the matching `errors` | C1 |
+| `error-readiness-failed.json` | The `READINESS_FAILED` error with `details.prerequisites` and no commit or counts | C1, N2 |
+| `error-control-conflict.json` | The `CONTROL_CONFLICT` error with `details.conflicts` | C5 |
+| `result-run-combined.json` | A two-sample `run` result with one contradicted sample, `excluded_samples`, the summary counts and a `combined` view of one earlier batch | M2, C4 |
+| `show-batches.json` | A `clo show` result with `view` `batches`: entries with `usage`, `realized_settings` and `verification` | C4 |
+| `events-interrupted.jsonl` | An event sequence that ends in `operation_interrupted` with `outstanding_jobs` | C3, F3 |
+| `error-interrupted.json` | The `INTERRUPTED` error with `details.outstanding_jobs` | F3 |
+| `status-outstanding-jobs.json` | An inactive `clo status` result that lists `outstanding_jobs` | O11, F3 |
 | `rubric.json` | The rubric document: questions made from row kinds, a question with no kind, and two summary declarations | M1, M2 |
-| `result-change.json` | A `change` success document with `checkout_updated` | C2, G3 |
+| `result-change.json` | A `change` success document with `checkout_updated`, `usage`, `realized_settings`, `verification`, `attempt_log` and the summary counts | C2, G3, M2 |
 | `error-change-abandoned.json` | The `CHANGE_ABANDONED` error with its `lesson` | F2, C2 |
 | `error-target-moved.json` | The `TARGET_MOVED` error with `details` | G3, C2 |
 | `record-project-setup.json` | A `project_setup` record | G1 |
-| `record-change.json` | A `change` record | G1 |
-| `record-optimization-start.json` | An `optimization_start` record with a relative condition's `reference_execution` | G1 |
-| `record-optimization-try.json` | An `optimization_try` record with `condition_results` | G1 |
+| `record-change.json` | A `change` record with the same `usage`, `realized_settings`, `verification` and `attempt_log` as its result | G1 |
+| `record-optimization-start.json` | An `optimization_start` record with a relative condition's `reference_execution`, including its `verification` and `usage` | G1 |
+| `record-optimization-try.json` | An `optimization_try` record with `condition_results`, `usage`, `realized_settings`, `verification`, `attempt_log` and the summary counts | G1 |
 | `record-abandoned-member.json` | An `abandoned_member` record | G1 |
 | `record-optimization-end.json` | An `optimization_end` record | G1 |
 | `record-selection.json` | A `selection` record | G1 |
 | `record-adoption.json` | An `adoption` record | G1 |
 | `history-cards.json` | A `clo history` card list: setup, change with `request`, and adoption with `goal` | O5, G1 |
 | `events.jsonl` | The event sequence of a change, with `sequence`, an in-flight `diff` on a build and a repair event, and a terminal line | C3 |
-| `status-active.json` | A `clo status` result for an active run | O11 |
-| `status-dead-run.json` | A `clo status` result for a dead run: inactive, with an unfinished optimization | O11, F3 |
+| `status-active.json` | A `clo status` result for an active run, with an empty `outstanding_jobs` | O11 |
+| `status-dead-run.json` | A `clo status` result for a dead run: inactive, with an unfinished optimization and an empty `outstanding_jobs` | O11, F3 |
 | `request-evidence.json` | An evidence request naming two provisional references by `run_id` | G2, C3 |
 | `result-evidence.json` | The evidence resolution result, one entry per reference | G2 |

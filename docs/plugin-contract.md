@@ -16,8 +16,8 @@ Required capabilities apply to every plugin. Optional capabilities apply when ad
 | Observe | Required under `hook` | Typed answers to supported questions, or reasons for missing answers, with subject identity and provenance | Preserves observations and computes only rubric-declared summaries | Missing values and zero survive independently. An empty rubric still produces output records. |
 | Advise the evaluator | Required | Meaning and limitations of measurements, diagnostic context for failures | Provides the executed diff and relevant evidence independently of builder rationale and predicted effect | The evaluator can distinguish an intervention that never ran from one that ran and disappointed. |
 | Retain local evidence | Required | Native evidence layout, references and integrity information for retained outputs | Associates references with the originating try or execution. Keeps generated outputs outside Git. | A reader can verify an output or report unavailable evidence without changing a recorded answer. |
-| Declare execution mode | Required | `hook` or `agent` execution in the description (P3) | Commissions no executor or observer under `hook`. Commissions them under `agent`, after Check. | A caller can read the mode and its runtime requirement before work. |
-| Equip agent roles | Optional, `agent` only | Skills, tool connections with pinned references and permitted actions, environment names and instructions for the executor and observer (P2) | Launches nothing without operator approval. Applies the intersection of the declaration, host authority and operator limits. Enforcement is pending E2. | A declaration alone launches no server. |
+| Declare execution mode | Required | `hook` or `agent` execution in the description (P3) | Commissions an executor and observer only under `agent` (O4, R1) | A caller can read the mode and its runtime requirement before work. |
+| Equip agent roles | Optional, `agent` only | Skills, tool connections with pinned references and permitted actions, environment names and instructions for the executor and observer (P2) | Applies a declaration only as P2 and R1 allow. Enforcement is pending E2. | A declaration alone launches no server. |
 | Verify agent execution | Required under `agent` | A deterministic check of the host call record against the assignment and retained evidence (P3, A11) | Writes the host call record. Reports usage by role (N2). | A capture that was altered or is incomplete is not reported as verified. |
 | Discover resources | Optional | Native import, catalogs, runtime discovery, defaults and examples | Exposes declared choices without embedding domain-specific discovery rules | A caller can distinguish supported settings from unavailable resources. |
 | Extend role guidance | Optional | Reversal strategies, typical failure patterns, variation across samples, detailed diagnostics | Routes guidance to the applicable role under the same information limits | Advice cannot change a target, authorize a retry or end the search. |
@@ -166,7 +166,7 @@ A verification state is a property of a `Verification` record only. It is separa
 
 | Field | Presence | Meaning |
 |---|---|---|
-| `execution` | When `agent` | `hook` or `agent`. Absent means `hook`. |
+| `execution` | Always declared | `hook` or `agent`. A description that omits it is read as `hook`. `equipment` is present only when it is `agent`. |
 | `equipment` | When `agent` | A mapping from an equipped responsibility, `executor` or `observer`, to an `Equipment`. The proposer, builder and evaluator are not equipped by this contract. |
 
 | `Equipment` field | Presence | Meaning |
@@ -181,9 +181,9 @@ A verification state is a property of a `Verification` record only. It is separa
 | `server` | Logical server name |
 | `reference` | Pinned reference of the server |
 | `permitted_actions` | Opaque strings. Their values are pending E2. |
-| `settings` | Server-specific restriction settings within operator approval (P2) |
+| `settings` | Server-specific restriction settings within operator approval (P2). Enforcement is pending E2. |
 
-A declaration launches nothing. Optimus applies the intersection of the declaration, host authority and operator limits, and a grant only narrows (P2).
+A declaration launches nothing, and a grant only narrows (P2).
 
 | Pending E2 | Status |
 |---|---|
@@ -206,7 +206,7 @@ A declaration launches nothing. Optimus applies the intersection of the declarat
 | `execution_controls` | When any | Each control: name, type, default, bounds and units. Its limits stay within the N1 deadlines. |
 | `sampling` | When the plugin controls sampling | `seeded` or `single_realization` |
 | `reuse` | When the plugin reuses measurements | `true` |
-| `execution` | Required | `hook` or `agent`, default `hook`. See Execution modes and roles. |
+| `execution` | Always declared | `hook` or `agent`. A description that omits it is read as `hook`. See Execution modes and roles. |
 | `equipment` | When `agent` | `executor` and `observer` equipment. See Equipment. |
 
 ### Row kinds
@@ -319,7 +319,7 @@ An escaping or absolute path is rejected when recorded. A reader reports exactly
 | Analyst endpoint | Plugin | Domain configuration | The PRD is silent. |
 | Frozen files or directories | Optimus | The request's supplied inputs (O2, O3), frozen for each try (M1, G1). The plugin declares which inputs it accepts and where they land in `inputs`. | The PRD is silent. |
 | Frozen regions inside an editable file | Plugin | Domain configuration, enforced by the plugin in `check` against `parent_dir`. Optimus has no knowledge of a file's internal structure. | The PRD is silent. |
-| Per-server restriction settings | Plugin, within operator approval | `settings` of a `ToolConnection` | P2 |
+| Per-server restriction settings | Plugin, within operator approval | `settings` of a `ToolConnection`. Enforcement is pending E2. | P2 |
 | Time limits: deadlines | Optimus | Effective controls | N1 |
 | Time limits: plugin execution controls | Plugin | `execution_controls`, bounded by the N1 deadlines | N1 |
 

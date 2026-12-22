@@ -1,0 +1,25 @@
+{
+  "operation": "status",
+  "disposition": "succeeded",
+  "active": false,
+  "unfinished": [],
+  "outstanding_jobs": [
+    {
+      "run_id": "run-0017",
+      "execution_id": "exec-8",
+      "attempt_id": "attempt-1",
+      "sample_id": "sample-2",
+      "server": "example-runtime",
+      "job": "job-a",
+      "last_state": "running"
+    },
+    {
+      "run_id": "run-0017",
+      "execution_id": "exec-8",
+      "attempt_id": "attempt-1",
+      "sample_id": "sample-3",
+      "server": "example-runtime",
+      "uncertainty": "The stream ended before the server answered the submission."
+    }
+  ]
+}
