@@ -15,7 +15,7 @@ Required capabilities apply to every plugin. Optional capabilities apply when ad
 | Execute | Required | Candidate execution, usable outputs, failure facts, sample and output identities | Assigns each execution a distinct attempt and evidence location. Decides repair, abandonment or halt. | A repair that executes again cannot overwrite earlier evidence. |
 | Observe | Required | Typed answers to supported questions, or reasons for missing answers, with subject identity and provenance | Preserves observations and computes only rubric-declared summaries | Missing values and zero survive independently. An empty rubric still produces output records. |
 | Advise the evaluator | Required | Meaning and limitations of measurements, diagnostic context for failures | Provides the executed diff and relevant evidence independently of builder rationale and predicted effect | The evaluator can distinguish an intervention that never ran from one that ran and disappointed. |
-| Retain local evidence | Required | Native evidence layout, format version, references and integrity information for retained outputs | Associates references with the originating try or execution. Keeps generated outputs outside Git. | A reader can verify an output or report unavailable evidence without changing a recorded answer. |
+| Retain local evidence | Required | Native evidence layout, references and integrity information for retained outputs | Associates references with the originating try or execution. Keeps generated outputs outside Git. | A reader can verify an output or report unavailable evidence without changing a recorded answer. |
 | Discover resources | Optional | Native import, catalogs, runtime discovery, defaults and examples | Exposes declared choices without embedding domain-specific discovery rules | A caller can distinguish supported settings from unavailable resources. |
 | Extend role guidance | Optional | Reversal strategies, typical failure patterns, variation across samples, detailed diagnostics | Routes guidance to the applicable role under the same information limits | Advice cannot change a target, authorize a retry or end the search. |
 | Control sampling | Optional | Seed controls, realized seeds, sampling mode and continuation behavior | Passes requested sample count independently of goal identity | A caller can reconcile requested and actual sample counts, including a single possible realization. |
@@ -35,7 +35,7 @@ Required capabilities apply to every plugin. Optional capabilities apply when ad
 
 | Schema contribution | Plugin supplies | Optimus guarantees | Acceptance |
 |---|---|---|---|
-| Domain configuration | Manifest and policy extensions, required fields, types, descriptions, defaults, bounds, choices and incompatible combinations where applicable | Includes plugin declarations in the versioned JSON Schema available to callers | A form can render domain controls without importing the plugin. Submitted defaults match validated defaults. |
+| Domain configuration | Manifest and policy extensions, required fields, types, descriptions, defaults, bounds, choices and incompatible combinations where applicable | Includes plugin declarations in the JSON Schema available to callers | A form can render domain controls without importing the plugin. Submitted defaults match validated defaults. |
 | Measurement capabilities | Supported question sources, subject scopes, answer types, units and restrictions | Exposes supported combinations and identifies unavailable capabilities | A non-image plugin can offer execution measurements without an image analyst. |
 | Execution capabilities | Supported controls, accepted inputs and sampling limits | Validates the request against the active plugin and operator limits before work | Invalid combinations identify the field, cause and correction. |
 
@@ -69,7 +69,7 @@ Required capabilities apply to every plugin. Optional capabilities apply when ad
 | Availability | Required | `available` or `unavailable`, independent of the answer |
 | Value | Available only | Exactly one value of the declared type satisfying its constraints. Numeric values must be finite. |
 | Reason | Unavailable only | Explain the missing answer, such as unreadable output, absent evidence or failed analysis. |
-| Provenance | Required for interpretation and replay | Identify applicable plugin and measurement versions, settings and evidence references. Shared execution facts may be referenced. |
+| Provenance | Required for interpretation and replay | Identify the applicable plugin and measurement by package name plus source commit or installed revision, never a version number, with settings and evidence references. Shared execution facts may be referenced. |
 
 ### Conformance cases
 
