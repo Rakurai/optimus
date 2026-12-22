@@ -270,7 +270,7 @@ Keys: `question_id`, `text`, `answer_type`, `source`, `subject_scope`, `measurem
 | Sample | Execution ID and sample or replica ID | Preserve grouping and realized sampling inputs when supported. |
 | Output | Execution ID, applicable sample ID and output ID | One result per output, including outputs with zero requested questions. |
 
-Optimus stores one observation for each requested question and subject. A pair the plugin returns no observation for, and an answer whose value the question cannot take (a wrong type, a nonfinite number, a value outside its bounds or allowed set), is stored as unavailable with a reason and no value. An observation that matches no requested pair is not stored. A hook that fails leaves its answers unavailable and keeps the output.
+Optimus stores one observation for each requested question and subject. A pair the plugin returns no observation for, and an answer whose value the question cannot take (a wrong type, a nonfinite number, a value outside its bounds or allowed set), is stored as unavailable with a reason and no value. An observation that matches no requested pair is not stored. A failed `observe` or `analyze` call leaves its answers unavailable and keeps the output.
 
 ### Observation fields
 
