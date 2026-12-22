@@ -11,6 +11,7 @@ This contract spells what a caller sends to `clo` and reads back: commands, requ
 | `--request <path>` or `--request -` | The request document: one JSON object whose keys are the request keys below. `-` reads stdin. | C1 |
 | `--output json`, `-o json` | Selects the machine-readable mode. One success document on stdout, one error document on stderr. | C2 |
 | `--project <dir>` | The project directory. Defaults to the current directory. | G3 |
+| `--events <path>` | The event file of an operation that writes. Defaults as section 6 spells. | C3 |
 | Positional argument or flag shown in the command column | Another spelling of the request key it names. Naming one input both ways is refused with `FIELD_COMBINATION`. | C1 |
 
 ### Commands
@@ -22,11 +23,12 @@ This contract spells what a caller sends to `clo` and reads back: commands, requ
 | O3 | Optimize | `clo optimize --request <path>` | `target`, `goal`, `scope`, `budget`, `target_conditions`, `direction`, `initial_instruction`, `context`, `inputs`, `rubric_additions`, `sample_count`, `execution_controls`, `reference_commit` | `optimization_id`, `branch`, `target`, `pinned_revision`, `commit`, `stop_reason`, `target_status`, `condition_results`, `members`, `candidates`, `counts`, `warnings` |
 | O4 | Run | `clo run [--at <revision>] [--count <n>] [--combine <batch_id>…] --request <path>` | `at`, `count`, `combine`, `execution_controls` | `at`, `pinned_revision`, `execution_id`, `batch_id`, `counts`, `outputs`, `observations`, `summaries`, `combined`, `warnings` |
 | O5 | History | `clo history [<branch>] --request <path>` | `branch` | `branch`, `cards` |
-| O5 | Show | `clo show <ref> --request <path>` | `ref` | `record` |
+| O5 | Show | `clo show <ref> [--view <view>] [--path <path>] --request <path>` | `ref`, `view`, `path` | The key the `view` names in section 5: `record`, `diff`, `rubric`, `artifact` or `batches` |
 | O6 | Integrate | `clo optimize --request <path>` with `integration_source` | The O3 keys, `integration_source`, `rubric_resolutions` | The O3 keys, `integration_source` |
 | O9 | Apply | `clo apply <optimization_id> --select <commit> --request <path>` | `optimization_id`, `select` | `optimization_id`, `target`, `pinned_revision`, `commit`, `selection`, `checkout_updated`, `warnings` |
 | O10 | Continue | `clo continue <optimization_id> --request <path>` | `optimization_id`, `inputs` | The O3 keys |
 | O11 | Status | `clo status --request <path>` | None | `active`, `kind`, `run_id`, `branch`, `events_file`, `unfinished` |
+| G2 | Evidence | `clo evidence --request <path>` | `evidence`, `identity` | `outcome`, `path`, `media_type`, `digest`, `provisional` |
 | C1 | Schema | `clo schema <selector>` | `selector`, `operation` | `selector`, `schema` |
 | C1 | Validate | `clo validate <operation> --request <path>` | `operation` and the request keys of that operation | `operation`, `valid`, `errors`, `effective` |
 
@@ -62,8 +64,12 @@ Every command except `schema` takes `--request` optionally. An absent request is
 | `apply` | `optimization_id` | string | Required | A finished optimization | O9 |
 | `apply` | `select` | string | Required | SHA of a completed member or the starting revision | O9, S2 |
 | `continue` | `optimization_id` | string | Required | An unfinished optimization | O10 |
-| `history` | `branch` | string | Required | Branch whose cards are listed | O5 |
+| `history` | `branch` | string | Optional | Branch whose cards are listed. Absent lists the unmerged optimization cards. | O5 |
 | `show` | `ref` | string | Required | A branch, an optimization ID or a commit | O5 |
+| `show` | `view` | string | Optional | `record` (default), `diff`, `rubric`, `artifact` or `batches` | O5, C4 |
+| `show` | `path` | string | With `view` `artifact`, optional | A file path whose content is returned | O5 |
+| `evidence` | `evidence` | object | Required | An evidence reference, section 7 | G2 |
+| `evidence` | `identity` | object | Required | The record that holds the reference, section 7 | G2 |
 | `schema` | `selector` | string | Required | One selector from the schema table | C1 |
 | `schema` | `operation` | string | With selector `request` | Operation whose request is described | C1 |
 | `validate` | `operation` | string | Required | Any operation above | C1 |
@@ -217,11 +223,13 @@ Every document, success or error, carries the keys that apply to it (C2). A key 
 | `integration_source` | `optimize` | The source as submitted | O6 |
 | `execution_id`, `batch_id` | `run` | Strings | C4 |
 | `at` | `run` | The revision executed | O4 |
-| `combined` | `run`, when `combine` is present | The combined view of C4, spelled with batches | C4 |
+| `combined` | `run`, when `combine` is present | The combined view of C4, spelled in section 7 | C4 |
 | `selection` | `apply` | `selected_commit` and `selection_commit` (present only when one was written) | O9 |
 | `checkout_updated` | `apply` | Boolean | G3 |
-| `cards`, `record` | `history`, `show` | Card and record documents | O5 |
-| `active`, `kind`, `events_file`, `unfinished` | `status` | Spelled with the status result | O11 |
+| `cards` | `history` | List of card documents, section 5 | O5 |
+| `record`, `diff`, `rubric`, `artifact`, `batches` | `show` | The one the `view` names, section 5 | O5 |
+| `outcome`, `path`, `media_type`, `digest`, `provisional` | `evidence` | Section 7 | G2 |
+| `active`, `kind`, `events_file`, `unfinished` | `status` | Section 6 | O11 |
 | `valid`, `errors`, `effective` | `validate` | Section 1 | C1 |
 | `selector`, `schema` | `schema` | A selector and its JSON Schema | C1 |
 
@@ -284,6 +292,10 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | Target status | `met`, `unmet`, `inconclusive`, `none` | S3 |
 | Disposition | `succeeded` (the operation completed), `finished_unapplied` (a search ended and no selection was applied), `merged` (an apply landed), `refused`, `abandoned`, `halted`, `interrupted` | C2 |
 | Measurement status | `measured`, `unscored` (output exists and no requested measurement succeeded) and `no_rubric` (a deliberately empty rubric) | F2, M1 |
+| Optimization state | `unfinished` (no end commit), `finished_unapplied` (an end commit and no merge) and `applied` | G1, G3 |
+| Evidence outcome | `ok`, `missing`, `unreadable`, `unsupported`, `mismatched` | G2 |
+| Continuation | `continuable`, `resubmit`, `none` | F3 |
+| Event kinds | The kinds of the table in section 6 | C3 |
 
 ### Stages
 
@@ -315,6 +327,7 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `RUN_IN_PROGRESS` | `refusal` | 1 | `project_state` | Another operation that writes owns the project, including `clo run` | G3, C2 |
 | `TARGET_RESERVED` | `refusal` | 1 | `project_state` | An unmerged optimization branch reserves the target | G3 |
 | `TARGET_MOVED` | `refusal` | 1 | `project_state` | An external writer moved the target | G3, C2 |
+| `NOT_A_RECORD` | `refusal` | 1 | `input` | `clo show` names a commit Optimus did not write | G1 |
 | `INVALID_FILE` | `refusal` | 1 | `input` | A supplied input path is refused | O7 |
 | `INPUT_MISSING` | `refusal` | 1 | `input` | A required external input is missing on continue | F3 |
 | `RUBRIC_CONFLICT` | `refusal` | 1 | `input` | Conflicting rubric edits need resolution | O6 |
@@ -347,3 +360,237 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `ID_UNKNOWN` | A question, summary, condition, batch or input name that does not exist | C1, M2 |
 | `INPUT_UNDECLARED` | An input name the plugin description does not declare | O2 |
 | `RUBRIC_CONFLICT` | Conflicting rubric edits | O6 |
+
+## 5 · History and show
+
+A caller reads records only through `clo history` and `clo show`. Both make no model call, need no working plugin and have no side effect, so they run while another operation owns the project (O5, G3). Optimus computes every summary on read and a caller never recomputes one (M2).
+
+### Cards
+
+`clo history <branch>` returns `cards`, oldest first, one per top-level record on the first-parent line of the branch. Without a branch it returns the optimization cards that are not merged, one per `optimize/<id>` branch (O5, G3). Each card has these keys.
+
+| Key | Presence | Meaning | PRD |
+|---|---|---|---|
+| `kind` | Always | A record kind of section 4. A card has kind `project_setup`, `change`, `optimization_start`, `optimization_end` or `adoption`. The other kinds appear only inside an optimization record. | G1 |
+| `commit` | Always | The commit of the record the card shows. For an applied optimization it is the merge commit. | G1 |
+| `time` | Always | Commit time, RFC 3339 in UTC | G1 |
+| `branch` | Always | The branch the card was read from | G1 |
+| `project_name`, `platform` | `project_setup` | As in the `start` result | O1 |
+| `try_id` | `change` | Identity of the try | G1 |
+| `optimization_id` | Optimization cards | Identity of the optimization | G1 |
+| `state` | Optimization cards | A value of the optimization state set in section 4 | G1, G3 |
+| `last_durable` | `state` `unfinished` | Tip commit of the optimization branch: the last durable record | F3, O5 |
+| `target` | Optimization cards | The branch the optimization applies to | G3 |
+| `reserves_target` | Optimization cards | Boolean. True while the optimization is unmerged. | G3 |
+| `stop_reason`, `target_status` | `optimization_end` and `adoption` | Values of the sets in section 4 | S1, S3 |
+| `selected_commit` | `adoption` | The caller-selected SHA | G1 |
+| `integration_source` | `adoption`, when one was recorded | The source as submitted | O6, G1 |
+| `counts` | `change` and optimization cards | For a change, the counts of section 3. For an optimization, `completed`, `abandoned` and `budget`. | G1, S1 |
+| `summaries` | `change` | List of `summary_id`, `value`, `total`, `available` and `missing`, as in section 3 | M2 |
+| `measurement_status` | `change` | A value of the measurement status set in section 4 | F2 |
+
+| Rule | Spelling | PRD |
+|---|---|---|
+| Optimization card | One card per optimization: `adoption` once merged, otherwise `optimization_end` when finished and `optimization_start` when not. The members are never listed as cards, so no try is counted twice. | O5, G1 |
+| Card on an optimization branch | `clo history optimize/<id>` returns that one card | G1 |
+| Commit not written by Optimus | Not a card. `history` omits it. `clo show` refuses it with `NOT_A_RECORD`. | G1 |
+| Optimization card summaries | None. A card carries no aggregate, rank or preference. | M2 |
+
+### Show
+
+`clo show <ref>` returns one document. `view` selects its content. The default is `record`.
+
+| `view` | Result key | Content | PRD |
+|---|---|---|---|
+| `record` | `record` | A record document (below) for a commit or branch tip. An optimization record (below) for an optimization ID. | O5, G1 |
+| `diff` | `diff` | `against` (first parent SHA), `paths` and `patch` (unified diff text). Empty `paths` and `patch` when the tree is unchanged. | O5, G1 |
+| `rubric` | `rubric` | The rubric document of section 2 at the commit, additions included | M1, G1 |
+| `artifact` | `artifact` | `files`, a list of `path`, `role` (`artifact` for a file inside the plugin's declared `surface`, `input` for a declared supplied input) and `digest`. With the request key `path`, each entry also holds `content` when the file is UTF-8 text. | G1 |
+| `batches` | `batches` | Section 7 | C4 |
+
+A `ref` names a branch, an optimization ID or a commit. A branch resolves to its tip commit. `optimize/<id>` and `<id>` show the same optimization record (G1).
+
+### Record document
+
+Every record document carries `kind`, `commit`, `parents` (list of SHA), `time` and `branch` when read through one. The keys below are per kind. Output records, observations, evidence references, provenance and failure facts are spelled by the [plugin contract](plugin-contract.md) and are not respelled here.
+
+| Kind | Keys | PRD |
+|---|---|---|
+| `project_setup` | `project_name`, `platform` | G1 |
+| `change`, `optimization_try` | `try_id`, `optimization_id` and `ordinal` (a try only), `request` (the frozen request as submitted, with the keys of section 1), `pinned_revision`, `supplied_inputs` (list of `name`, `path` and `digest`), `hypothesis` when supplied, `intervention`, `criteria`, `execution_id`, `counts`, `effective_controls` (as `effective` in section 1), `provenance`, `outputs`, `observations`, `measurement_failures` (the unavailable observations), `summaries`, `measurement_status`, `lesson` or `lesson_absent_reason`, `reference_commit`, `condition_results` and `evidence_status` | G1, M2 |
+| `optimization_start` | `optimization_id`, `target`, `starting_revision`, `goal`, `target_conditions`, `direction`, `scope`, `budget`, `effective_controls`, `initial_instruction`, `context`, `inputs` (identities), `reference_commit`, `rubric_additions` (pending) and, for a relative condition, `reference_execution` holding `observations`, `settings` and `evidence` | G1, S4 |
+| `abandoned_member` | `optimization_id`, `try_id`, `ordinal`, `request`, `hypothesis`, `criteria`, `rubric_additions`, `failed_stage` (a stage of section 4), `reason`, `diagnostic`, `counts` and `lesson` | G1 |
+| `optimization_end` | `optimization_id`, `stop_reason`, `strategic_explanation`, `counts`, `target_status`, `condition_results`, `assessed` (`try_id` and `commit` of the last assessed member) and `explanation` of insufficient evidence | G1, S3 |
+| `selection` | `optimization_id`, `selected_commit` | G1 |
+| `adoption` | `optimization_id`, `target`, `end_commit`, `selected_commit`, `integration_source` | G1 |
+
+A key with no recorded content is absent. An absent `lesson` always has `lesson_absent_reason` (F2, G1).
+
+| `evidence_status` entry | Meaning | PRD |
+|---|---|---|
+| `output_id`, `sample_id` | The output whose evidence was checked | G2 |
+| `outcome` | A value of the evidence outcome set in section 4. A clone with no local outputs reports `missing` and the recorded observations stay readable. | G2 |
+
+### Optimization record
+
+`clo show <optimization_id>` finds the optimization from its branch or, when the branch is gone, from the second parent of its adoption. It returns this document as `record`.
+
+| Key | Presence | Meaning | PRD |
+|---|---|---|---|
+| `optimization_id`, `state`, `target`, `reserves_target` | Always | As in a card | G1, G3 |
+| `found_via` | Always | `branch` or `second_parent` | G1 |
+| `start` | Always | The `optimization_start` record | G1 |
+| `members` | Always | Records in `ordinal` order, each an `optimization_try` or `abandoned_member` record | G1, O5 |
+| `end` | When finished | The `optimization_end` record | G1 |
+| `selection` | When one was written | The `selection` record | G1 |
+| `adoption` | When applied | The `adoption` record | G1 |
+| `candidates` | When `state` is `finished_unapplied` | The starting revision and each completed member, spelled as in section 3. These are the revisions `clo apply` accepts. | S2 |
+
+An optimization whose members were all abandoned lists only the starting revision in `candidates` (S2).
+
+| Command | Refusals | PRD |
+|---|---|---|
+| `clo history` | `NOT_A_PROJECT`, `BRANCH_NOT_FOUND` | G1 |
+| `clo show` | `NOT_A_PROJECT`, `BRANCH_NOT_FOUND`, `REVISION_NOT_FOUND`, `OPTIMIZATION_NOT_FOUND`, `NOT_A_RECORD` | O5, G1 |
+
+## 6 · Progress, status and continue
+
+### Event file
+
+| Part | Spelling | PRD |
+|---|---|---|
+| Default path | `clo/output/<run_id>/events.jsonl`. Project setup already excludes `clo/output/` from Git. | C3, G2 |
+| Named path | `--events <path>` on any operation that writes. The file is created if absent and is appended to, never rewritten. | C3 |
+| Path in a result | Relative to the project directory with forward slashes when inside it, else as the caller named it | C3 |
+| Line | One JSON object per line. Nothing else is written to the file. | C3 |
+| Stdout and stderr | Never carry an event. The success document and the error document stay alone on their streams. | C2, C3 |
+| Resume | `sequence` lets a caller that restarts re-read the file from any offset | C3 |
+
+### Event line
+
+| Key | Presence | Meaning | PRD |
+|---|---|---|---|
+| `kind` | Always | A kind from the table below | C3 |
+| `run_id` | Always | Identity of the operation, as in section 3 | C3 |
+| `sequence` | Always | Integer. Starts at 1 and rises by 1 on every line of a run. | C3 |
+| `time` | Always | RFC 3339 in UTC | C3 |
+| `operation` | Always | An operation name of section 1 | C2 |
+| `optimization_id`, `try_id`, `execution_id`, `attempt_id`, `sample_id`, `output_id` | When applicable | Identities. Each is the value the final record carries, so a provisional event matches its record. | C3, G2 |
+| `payload` | Always | Object with the keys the kind lists below | C3 |
+
+### Event kinds
+
+| Kind | C3 family | Payload keys | PRD |
+|---|---|---|---|
+| `operation_started` | Operation started | `branch`, `target`, `pinned_revision`, `budget` for an optimization, `events_file` | C3 |
+| `try_started` | Try started | `ordinal`, `remaining_slots` | C3, S1 |
+| `proposal_ready` | Proposal ready | `request`, `hypothesis` when available | C3 |
+| `build_progress` | Build | The build payload below | C3 |
+| `check_objection` | Check objection | The build payload below | C3 |
+| `repair_started` | Repair | The build payload below | C3, F1 |
+| `execution_started` | Execution started | `samples_requested` | C3 |
+| `sample_available` | Sample available | `samples_requested`, `samples_actual` | C3 |
+| `output_available` | Output available | `output` (an output record) and `provisional` (true) | C3 |
+| `observation_available` | Observation available | `observation`, an observation spelled by the plugin contract | C3 |
+| `evaluation_completed` | Evaluation completed | `lesson`, or `gap` with the reason none exists | C3 |
+| `try_committed` | Try committed | `commit`, the durable SHA after publication | C3 |
+| `try_abandoned` | Try abandoned | `failed_stage`, `reason` and `commit` when a marker was written. A change writes none. | C3, F2 |
+| `search_ended` | Search ended | `commit`, `stop_reason`, `target_status`, `condition_results` | C3, S1 |
+| `selection_applied` | Selection applied | `selected_commit`, `merge_commit` | C3, O9 |
+| `operation_halted` | Halt | `code`, `stage`, `last_durable`, `continuation` | C3, F2 |
+| `operation_interrupted` | Interrupt | `last_durable`, `continuation` | C3, F3 |
+| `operation_finished` | Search ended, selection applied and every other success or abandonment | `disposition`, and `commit` when one resulted | C3, C2 |
+
+| Build payload key | Presence | Meaning | PRD |
+|---|---|---|---|
+| `phase` | Always | `build`, `check` or `repair` | C3 |
+| `paths` | When known | The affected paths | C3 |
+| `diff` | When available | `against` (SHA) and `patch` (unified diff text) of the in-flight candidate. It is a transient payload: it appears only in the event file and is never in a record. | C3, G2 |
+| `objections` or `failure_category` | By kind | The Check objections, or the failure category that caused a repair | C3, F1 |
+| `round`, `remaining` | Always | The round number and the remaining allowance of that phase | C3, N1 |
+
+| Rule | Spelling | PRD |
+|---|---|---|
+| Terminal line | The last line of a stream is one of `operation_finished`, `operation_halted` or `operation_interrupted`. It is written after cleanup, when the operation stops being active. | C3, O11 |
+| Provisional to durable | `try_committed` repeats the `try_id` and `execution_id` of the provisional events. A caller matches them by those IDs and by `output_id`. | C3, G2 |
+| Continuation | `continuation` is `continuable` (`clo continue` resumes it), `resubmit` (a change that can be sent again) or `none` | F3, O10 |
+| Provisional evidence | An `output_available` reference resolves through `clo evidence` with the event's `run_id` (section 7) | C3, G2 |
+
+### Status
+
+`clo status` returns these keys. It is read-only and probes no lock (O11).
+
+| Key | Presence | Meaning | PRD |
+|---|---|---|---|
+| `active` | Always | Boolean. True while an operation that writes owns the project, whoever started it, and until its cleanup finishes. | O11, C3 |
+| `kind` | When active | An operation name: `change`, `optimize`, `run`, `apply` or `continue` | O11 |
+| `run_id`, `branch`, `events_file` | When active | As in section 3 and the event file table | O11 |
+| `unfinished` | Always | List of the optimization cards (above) whose `state` is `unfinished`. Empty when none. | O11, F3 |
+
+A dead run reads as `active` false with an `unfinished` entry. Status records no cause for the end of a process, and the caller reconciles with `clo history` (O11, F3).
+### Continue
+
+| Part | Spelling | PRD |
+|---|---|---|
+| Command | `clo continue <optimization_id> --request <path>`. The request keys are those of section 1. | O10 |
+| Result | The O3 result keys of section 1 | O10 |
+| Refusals | `OPTIMIZATION_NOT_FOUND`, `OPTIMIZATION_FINISHED`, `ALREADY_APPLIED`, `TARGET_MOVED`, `INPUT_MISSING` and `RUN_IN_PROGRESS`, each with `last_durable` where one exists | O10, F3 |
+| Progress | A new `run_id` and a new event file. The optimization keeps its `optimization_id`. | F3, C3 |
+
+## 7 · Evidence, batches, branches and apply
+
+### Evidence resolution
+
+`clo evidence --request <path>` takes an evidence reference and the identity of the record that holds it, and makes no model call. It runs while another operation owns the project (G3).
+
+| Request key | Presence | Meaning | PRD |
+|---|---|---|---|
+| `evidence` | Required | An evidence reference, spelled by the plugin contract: `path`, `media_type` and `digest` | G2 |
+| `identity` | Required | The record that holds the reference. `commit` for a recorded one, or `run_id` for a provisional one named by an event. With `try_id`, `execution_id`, `attempt_id`, `sample_id` and `output_id` as applicable, and `batch_id` for a batch. | G2, C3 |
+
+| Result key | Meaning | PRD |
+|---|---|---|
+| `outcome` | A value of the evidence outcome set in section 4. Exactly one. | G2 |
+| `path` | Local path of the file, relative to the project directory when inside it. Absent when `outcome` is `missing`. | G2 |
+| `media_type`, `digest` | The recorded values | G2 |
+| `provisional` | True when the reference was resolved through `run_id` and has no durable record yet | C3 |
+
+A reference whose path is absolute or escapes the evidence location is refused with `FIELD_VALUE` on `evidence.path` (G2). An identity that names no record is refused with `REVISION_NOT_FOUND`.
+
+### Batches
+
+`clo run` is a writer under G3. It counts toward `RUN_IN_PROGRESS` and appears in `clo status` with `kind` `run` (G3, O11). Its result keys are in section 1.
+
+| Part | Spelling | PRD |
+|---|---|---|
+| Listing | `clo show <commit> --view batches` returns `batches`, a list of the batches at that revision, usable after a restart | C4 |
+| Batch entry | `batch_id`, `execution_id`, `at`, `time`, `counts` (`samples_requested` and `samples_actual`), `sampling_limitation` when one was reported, `outputs`, `observations`, `summaries` (computed over that batch only) and `evidence_status`. An observation reused from earlier evidence carries the plugin contract's `reused_from`. | C4, N3 |
+| Original evidence | A batch is listed apart from the try's recorded outputs and aggregate, which it never changes | C4 |
+| Combined view | `combined` in a `run` result when `combine` is present | C4 |
+
+| `combined` key | Meaning | PRD |
+|---|---|---|
+| `at` | The revision | C4 |
+| `sources` | `recorded` for the try's own answers, then each named `batch_id` that contributed | C4 |
+| `summaries` | List per declared summary: `summary_id`, `value`, `total`, `available`, `missing` over all sources, and `by_source`, a list of `source`, `total`, `available` and `missing` | C4, M2 |
+| `excluded` | List of a named batch left out: `batch_id`, `reason` (`evidence` or `context`) and `outcome` (an evidence outcome other than `ok`) when the reason is `evidence`. A left-out batch is never counted as zero. | C4, N3 |
+
+### Branches and apply
+
+| Topic | Spelling | PRD |
+|---|---|---|
+| Optimization branch | `optimize/<id>`, where `<id>` is the `optimization_id`. The name is part of the contract. | G1, G3 |
+| Reservation | A card shows `reserves_target` true until the optimization is merged. A request that would write the target is refused with `TARGET_RESERVED`. | G3 |
+| Discard | The caller deletes the inactive, unmerged `optimize/<id>` branch. There is no discard command and no record. | G3 |
+| Leftover worktree | Left to implementation. The PRD names branch deletion as the only discard act and says nothing of a worktree, and `docs/architecture.md` describes current cleanup, not a requirement. A caller cannot rely on Optimus or on itself to remove one. | G3 |
+| Interrupt | SIGINT to the operation's process group ends it with the `interruption` category | F3, C2 |
+
+| Apply onto | Result | PRD |
+|---|---|---|
+| A target not checked out anywhere | `checkout_updated` false | G3 |
+| A target checked out in the project directory, clean | The checkout is updated and `checkout_updated` is true | G3 |
+| A target checked out in the project directory, with changes | Refused with `DIRTY_CHECKOUT` and `details.paths`. Nothing changes. | G3 |
+| A target checked out in another worktree | Refused with `BRANCH_IN_USE` | G3 |
+| A target that moved | Refused with `TARGET_MOVED` and `details.expected` and `details.actual` | G3 |
+| An optimization that is unfinished, applied, or a selection that is not a member | `OPTIMIZATION_UNFINISHED`, `ALREADY_APPLIED` or `NOT_A_MEMBER` | S2 |
+| An apply that fails after the end commit | `PERSISTENCE_FAILED` with `last_durable` naming the end commit. The same request may be sent again. | F3, F2 |
