@@ -137,3 +137,4 @@ These are the places the code differs from intended behavior. Cleanup that depen
 | N1, N2 | The built-in adapter has a fixed 300 s timeout. The audit record has no tokens, cost or model. |
 | G2 | Evidence availability is a path-exists check with no integrity or format version. |
 | P1 | Adapters supply one `prompt_fragment`. No per-role advice or typed questions. |
+| P2, P3, A11 | No `hook` or `agent` execution mode, equipped executor or observer, host call record or verification. [Plugin contract](plugin-contract.md) spells the intended shapes, and `clo.models.plugin` and `clo.models.caller` hold their types only. |
