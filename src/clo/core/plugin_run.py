@@ -55,7 +55,11 @@ RUBRIC_WARNING = "the project's rubric was not observed: this slice of clo run p
 
 
 def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunResult:
-    """Preflight, hold the project as its writer, then execute and observe once on ``HEAD``."""
+    """Preflight, hold the project as its writer, then execute and observe once.
+
+    The revision is ``HEAD`` of the operator's checkout, or the one the request's ``at`` names; an
+    ``at`` run never reads or requires a clean checkout.
+    """
     try:
         head = resolve_commit("HEAD", cwd=project)
     except GitError:
@@ -68,11 +72,28 @@ def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunR
             "Run clo start.",
             None,
         )
-    if read_blob(head, MANIFEST_PATH, cwd=project) is None:
+    at = request.get("at")
+    revision = head
+    if isinstance(at, str):
+        try:
+            resolved = resolve_commit(at, cwd=project)
+        except GitError:
+            resolved = None
+        if resolved is None:
+            raise OperationError(
+                "REVISION_NOT_FOUND",
+                "project_state",
+                f"The revision {at!r} names no commit in this project.",
+                "Name a commit, tag or branch the project holds.",
+                {"revision": at},
+            )
+        revision = resolved
+    if read_blob(revision, MANIFEST_PATH, cwd=project) is None:
+        where = "HEAD" if revision == head and not isinstance(at, str) else f"revision {revision}"
         raise OperationError(
             "NOT_A_PROJECT",
             "project_state",
-            "The project has no clo/manifest.json at HEAD.",
+            f"The project has no clo/manifest.json at {where}.",
             "Run clo start.",
             None,
         )
@@ -85,8 +106,9 @@ def run_on_current_tree(project: Path, request: Mapping[str, JsonValue]) -> RunR
             branch=current_branch(project),
             events_file=f"clo/output/{run_id}/events.jsonl",
         ):
-            _refuse_changes(project)
-            return _run_held(project, request, head, run_id)
+            if not isinstance(at, str):
+                _refuse_changes(project)
+            return _run_held(project, request, revision, run_id)
     except RunInProgressError as refused:
         active = refused.active
         details: dict[str, JsonValue] | None = None
@@ -221,9 +243,10 @@ def _validate_request(request: Mapping[str, JsonValue], description: DomainDescr
     for key in request:
         if key not in REQUEST_KEYS:
             add(key, "FIELD_UNKNOWN", f"Remove {key}; the request keys are {', '.join(REQUEST_KEYS)}.")
-    for key in ("at", "combine"):
-        if key in request:
-            add(key, "FIELD_VALUE", f"Remove {key}; this slice of clo run cannot run it.")
+    if "combine" in request:
+        add("combine", "FIELD_VALUE", "Remove combine; this slice of clo run cannot run it.")
+    if "at" in request and not isinstance(request["at"], str):
+        add("at", "FIELD_TYPE", "Give at as a revision string.")
     if "count" in request:
         count = request["count"]
         if isinstance(count, bool) or not isinstance(count, int):
