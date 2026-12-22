@@ -2,6 +2,8 @@
 
 `clo` is a CLI that optimizes LLM-based plugins by running a closed evaluation loop: **propose → check → run → evaluate → commit**. History lives in structured git commits on a branch you name — there is no database.
 
+This README describes what the code does today. [`docs/PRD.md`](docs/PRD.md) describes where the product is going, and [`docs/architecture.md`](docs/architecture.md) lists the differences.
+
 ## How it works
 
 `clo optimize --branch NAME` adds commits to an existing local branch. Each commit is one **try**. With `--instruction` the command makes one change. Without it, it runs an experiment: tries chained tip to tip until a stop condition in the policy is met. With `--instruction` and `--experiment`, the experiment's first try follows the instruction and the loop then continues. `clo` never switches a branch; you review the branch and integrate it with `clo integrate` or with Git. Each try is one conversation with a model, which edits a candidate copy of the plugin (an isolated git worktree at the branch tip) with file tools:
@@ -163,7 +165,7 @@ An experiment's history is the unbroken run of tries at the branch tip made unde
 
 ## Writing an adapter
 
-An adapter connects `clo` to a platform: it runs the plugin, scores a run, and can object to a candidate diff. Subclass `BasePlatformAdapter` and name the class in `manifest.platform`. The built-in `CLISubprocessAdapter` serves plugins with a `clo/runner.py` and a `clo/evaluator.py`.
+An adapter connects `clo` to a platform: it runs the plugin, scores a run, and can object to a candidate diff. Subclass `BasePlatformAdapter` and name the class in `manifest.platform`. The built-in `CLISubprocessAdapter` serves plugins with a `clo/runner.py` and a `clo/evaluator.py`. [`docs/adapter-interface.md`](docs/adapter-interface.md) describes the current API, and [`docs/plugin-contract.md`](docs/plugin-contract.md) the contract that will replace it.
 
 ## Development
 

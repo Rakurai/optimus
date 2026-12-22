@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted. Supersedes ADR-0001, ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0008 and ADR-0009.
+Accepted for the implementation at the commit tagged `pre-roles-baseline`. The one-conversation decision is superseded as the target by PRD R1, which requires independent conversations for the proposer, builder and evaluator. It remains the baseline arm of the PRD's E1 comparison. The permission model, the seams, the child kill and the deadline bound are independent of that change and stay in force. They carry into whichever record replaces this one.
+
+This record replaced the earlier workflow-graph design (ADR-0001 to ADR-0011 at commit `3e068cc`). Those records are in Git history.
 
 ## Amendment: named-branch runs
 
@@ -10,7 +12,7 @@ One conversation per try still holds. A change is one try with an instruction, a
 
 ## Context
 
-The earlier design ran an iteration as a workflow graph of single-purpose Roles (planner, proposer, critic, evaluators), each a separate model call with its own prompt, skills, retry state machine and schema. The Roles shared nothing but typed messages, so each had to be told what the others had learned, and the machinery for retries, halts and context hand-off outweighed the decisions it carried.
+The earlier design ran an iteration as a workflow graph of single-purpose Roles (planner, proposer, critic, evaluators), each a separate model call with its own prompt, skills, retry state machine and schema. The Roles shared nothing but typed messages, so each had to be told what the others had learned, and the machinery for retries, halts and context hand-off outweighed the decisions it carried. The simplification also removed the independence between the author of an edit and its judge, which R1 restores on the SDK.
 
 The Claude Agent SDK provides a conversation that edits files with built-in tools and returns structured output. That makes one conversation per iteration practical, with the loop keeping every decision about what is recorded. The choices below are expensive to reverse because adapters, tests, the audit record and committed history are built on them. The exits, the contract and the seams are specified in `docs/architecture.md`; this record holds only the reasons.
 
@@ -18,7 +20,7 @@ The Claude Agent SDK provides a conversation that edits files with built-in tool
 
 **One conversation per iteration.** The opening turn, the `check` and `repair` turns and the `evaluation` turn share one SDK conversation bound to one worktree. The run loop drives it and alone decides to check, run, evaluate, commit, retry, abandon or halt. No Role is added for a job the evidence has not shown to need one.
 
-**The permission model.** The conversation has the five file tools and the structured reply, and no shell or network. It reads anywhere inside the worktree and writes only inside the effective surface. The rules are held by the driver alone: the client loads no settings, hooks, servers or instruction files from the plugin, because the plugin is the thing being optimized and must not be able to widen its own permissions. Rules are the first layer and the diff check is the second; nothing relies on a hook, because a hook fails open.
+**The permission model.** The conversation has the five file tools and the structured reply, and no shell or network. It reads anywhere inside the worktree, which cannot satisfy R1's limits on what the builder may retrieve (see `docs/sdk-permissions.md`), and writes only inside the effective surface. The rules are held by the driver alone: the client loads no settings, hooks, servers or instruction files from the plugin, because the plugin is the thing being optimized and must not be able to widen its own permissions. Rules are the first layer and the diff check is the second; nothing relies on a hook, because a hook fails open.
 
 **The release and audit seams.** Every turn the conversation receives is built by one release function from typed input, and every turn passes one audit hook that records durations and outcomes and no content. A different release rule or audit sink replaces one module, not its callers. This is why `EvaluationResult.details` is not a field of any feedback type.
 

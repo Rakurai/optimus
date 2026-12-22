@@ -1,92 +1,36 @@
 # Future Work
 
-Ideas and planned enhancements beyond the current implementation. Items are not committed to a timeline.
-
-## Multi-branch experiment exploration
-
-An experiment adds commits to one named branch, tip to tip. Future work:
-
-- Each new hypothesis starts a branch from any prior try.
-- Within a hypothesis branch, experiments remain linear.
-- `max_active_branches` and `max_branch_depth` bound exploration.
-- Cherry-pick combines ideas from separate branches. Conflicts abandon the combination (not agent-resolved).
-- Experiment graph visualization showing branch structure, metric trajectories, and best tries per branch.
-
-## Docker container isolation
-
-Candidate isolation uses git worktrees. For untrusted plugins or strict sandboxing:
-
-- Policy declares `isolation: container`.
-- Each experiment candidate runs in a Docker container instead of a worktree.
-- Network access, filesystem mounts, and resource limits configurable per policy.
-
-## Other coding-agent endpoints
-
-Each try is one Claude Agent SDK conversation against the single endpoint the policy's `optimizer` settings name. Future:
-
-- Thin adapter wrappers for Codex, VS Code, Cursor.
-- Agent Skills wrapping CLI subcommands for use inside coding agents.
-
-## In-process runner/evaluator interface
-
-Runner and evaluator scripts are subprocess-only (two-script contract: `runner.py` + `evaluator.py`). Future:
-
-- Python callable interface for faster iteration.
-- Direct function call instead of subprocess invocation for both runner and evaluator.
+Deferred capabilities within Optimus's scope. Items are not committed to a timeline and are input to roadmap planning. [The PRD](PRD.md) owns scope. Cross-project exploration and the broader scientific workflow are outside Optimus and described in [the discussion notes](discussions/VISION.md).
 
 ## History compaction
 
-A finished branch keeps every try until `clo integrate` squashes it into another branch. Future:
-
-- Branch pruning for abandoned exploration paths.
+Optimization branches and merged tries accumulate. Future work: pruning of abandoned exploration paths.
 
 ## Staleness detection
 
-Detect when cached evaluation results may be invalid:
+Detect when recorded measurements may be invalid:
 
-- Track evaluator file hash and dataset hash per experiment.
-- Flag experiments whose evaluator or dataset changed since evaluation.
-- Recommend re-evaluation for stale experiments.
-
-## Multi-provider and hosted endpoints
-
-`clo optimize` reads one API-key environment variable and has no hosted configuration. Future:
-
-- Bedrock, Vertex and token-authenticated credentials.
-- Hosted configuration: a different release rule and audit sink behind the existing release and audit seams.
-- Endpoint selection per conversation role.
+- Track the plugin, rubric and dataset versions behind each measurement.
+- Flag tries whose measurement context changed since they ran.
+- Recommend re-measurement for stale tries.
 
 ## `clo package` command
 
-Packaging a plugin after optimization:
+Packaging an artifact after optimization:
 
-- Bundle optimized plugin files for deployment.
+- Bundle the optimized files for deployment.
 - Include benchmark summary and optimization metadata.
 - Exclude traces and run output by default.
 
-## Richer experiment history queries
-
-Ideas that could enhance the history the opening turn carries:
-
-- Semantic search over experiment history (embedding-based, not just keyword).
-- Context-budgeted composite queries for assembling the opening turn's history projection.
-- Successful patterns tracking (beyond lessons and failed directions).
-- Branch-level summaries with metric trajectories and "still promising" assessment.
-
 ## Evaluator utilities
 
-- A `per_field` breakdown convention in `EvaluationResult.details`, so the evaluation feedback can say which fields fail.
-- A `clo.eval_utils` module shipping `flatten_json` (dot-notation flattening with array index alignment and case-insensitive matching) and `field_level_f1`, lowering the bar for structured-output evaluators.
+- A `per_field` breakdown convention for structured-output measurements, so an evaluator can say which fields fail.
+- A shared module with `flatten_json` (dot-notation flattening with array index alignment and case-insensitive matching) and `field_level_f1`, lowering the bar for structured-output measurements.
+
+## Per-role model selection
+
+Use a different model for each role. The roles share one runtime and one trust domain today, and the same model may serve all three.
 
 ## Lean mode
 
-A policy toggle that stops the conversation reading surface contents and forces it to work from metrics and the evaluation feedback. Trades generality for a smaller token budget.
-
-## Auto-generated skills
-
-The conversation uses only the SDK's built-in file tools. Deriving tool or skill definitions from interview transcripts through a knowledge graph is a longer-term direction, related to the other coding-agent endpoints above.
-
-## Additional platform adapters
-
-- Container-based adapter for arbitrary runtimes.
-- Adapters for specific plugin frameworks (node-graph media generators, agent-pipeline frameworks, etc.).
+A policy toggle that stops the builder reading surface contents and forces it to work from the prescription and failure details. Trades generality for a smaller token budget.
