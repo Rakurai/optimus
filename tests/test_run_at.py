@@ -207,20 +207,14 @@ def test_the_plugin_is_taken_from_the_revisions_manifest_not_the_tips(tmp_path: 
     assert Plugin.calls == ["describe", "execute", "observe"]
 
 
-@pytest.mark.parametrize(
-    ("args", "key"), [(("--at", "HEAD~1"), "at"), (("--count", "2"), "count")]
-)
-def test_a_value_given_by_flag_and_in_the_request_is_refused(
-    tmp_path: Path, args: tuple[str, str], key: str
-) -> None:
+def test_a_revision_given_by_flag_and_in_the_request_is_refused(tmp_path: Path) -> None:
     project, _ = _three_revisions(tmp_path)
-    value: object = "HEAD~1" if key == "at" else 2
 
-    failure = error(clo(project, "run", *args, request={key: value}), 1)
+    failure = error(clo(project, "run", "--at", "HEAD~1", request={"at": "HEAD~1"}), 1)
 
     assert failure["code"] == "INVALID_REQUEST"
     (field_error,) = failure["details"]["errors"]
-    assert (field_error["path"], field_error["code"]) == (key, "FIELD_VALUE")
+    assert (field_error["path"], field_error["code"]) == ("at", "FIELD_VALUE")
     assert "execute" not in Plugin.calls
 
 

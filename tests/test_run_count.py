@@ -131,6 +131,17 @@ def test_a_flag_count_below_one_or_not_an_integer_is_refused_as_a_request_count_
     assert "execute" not in Plugin.calls
 
 
+def test_a_count_given_by_flag_and_in_the_request_is_refused(tmp_path: Path) -> None:
+    project = make_project(tmp_path, ref(Plugin))
+
+    failure = error(clo(project, "run", "--count", "2", request={"count": 2}), 1)
+
+    assert failure["code"] == "INVALID_REQUEST"
+    (field_error,) = failure["details"]["errors"]
+    assert (field_error["path"], field_error["code"]) == ("count", "FIELD_VALUE")
+    assert "execute" not in Plugin.calls
+
+
 def test_completed_counts_samples_that_produced_output_when_a_failure_became_a_warning(
     tmp_path: Path,
 ) -> None:
