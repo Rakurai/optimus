@@ -35,6 +35,7 @@ from clo.core.combined import combine_batches
 from clo.core.events import EventWriter
 from clo.core.git_ops import (
     GitError,
+    branch_exists,
     changed_paths,
     create_worktree,
     current_branch,
@@ -135,6 +136,13 @@ def run_on_current_tree(
         raise
 
 
+def _known_branch(project: Path, at: object) -> str | None:
+    """The branch the run is on: the checkout's with no ``at``, ``at`` only if it names a branch."""
+    if not isinstance(at, str):
+        return current_branch(project)
+    return at if branch_exists(at, cwd=project) else None
+
+
 def _run_identified(
     project: Path,
     request: Mapping[str, JsonValue],
@@ -145,6 +153,7 @@ def _run_identified(
 ) -> RunResult:
     """Hold the project and run once under ``run_id``; the caller stamps its identity on errors."""
     at = request.get("at")
+    branch = _known_branch(project, at)
     events_name, events_path = _events_location(project, run_id, events, head)
     writer = EventWriter(events_path, run_id=run_id, operation="run")
     outcome: RunResult | OperationError
@@ -153,14 +162,18 @@ def _run_identified(
             project,
             kind="run",
             run_id=run_id,
-            branch=current_branch(project),
+            branch=branch,
             events_file=events_name,
+            at=revision,
+            pinned_revision=revision,
         ):
             try:
                 _remove_run_orphans(project)
                 if not isinstance(at, str):
                     _refuse_changes(project)
-                outcome = _run_held(project, request, revision, run_id, writer, events_name)
+                outcome = _run_held(
+                    project, request, revision, run_id, writer, events_name, branch
+                )
             except OperationError as ended:
                 outcome = ended
     except RunInProgressError as refused:
@@ -344,6 +357,7 @@ def _run_held(
     run_id: str,
     events: EventWriter,
     events_name: str,
+    branch: str | None,
 ) -> RunResult:
     """Execute and observe the plugin once on ``head`` while the project is held."""
     blob = read_blob(head, MANIFEST_PATH, cwd=project)
@@ -381,7 +395,8 @@ def _run_held(
     events.write(
         "operation_started",
         {
-            "branch": current_branch(project),
+            **({} if branch is None else {"branch": branch}),
+            "at": head,
             "pinned_revision": head,
             "events_file": events_name,
         },
