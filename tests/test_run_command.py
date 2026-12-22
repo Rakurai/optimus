@@ -7,7 +7,6 @@ the caller contract and its fixtures, not from the implementation.
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 
@@ -32,8 +31,6 @@ from tests.plugin_support import (
     run,
     write_output,
 )
-
-RUBRIC_FIXTURE = Path(__file__).parent.parent / "docs" / "fixtures" / "caller" / "rubric.json"
 
 
 class Plugin(RecordingPlugin):
@@ -161,18 +158,6 @@ def test_a_second_run_never_overwrites_the_first_runs_evidence(tmp_path: Path) -
     assert len({first["batch_id"], second["batch_id"]}) == 2
     assert (first_attempt / OUTPUT_PATH).read_bytes() == b"run-1"
     assert (second_attempt / OUTPUT_PATH).read_bytes() == b"run-2"
-
-
-def test_a_rubric_in_the_project_is_not_observed_and_the_result_says_so(tmp_path: Path) -> None:
-    project = make_project(
-        tmp_path, ref(Plugin), files={"clo/rubric.json": RUBRIC_FIXTURE.read_text()}
-    )
-    assert json.loads(RUBRIC_FIXTURE.read_text())["questions"]
-
-    result = document(run(project))
-
-    assert Plugin.seen["observe"].questions == []
-    assert [w for w in result["warnings"] if "rubric" in w.lower()]
 
 
 def test_a_hook_receives_only_the_variables_declared_for_it(

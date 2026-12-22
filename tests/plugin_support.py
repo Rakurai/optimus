@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
@@ -20,6 +21,9 @@ from typer.testing import CliRunner
 
 from clo.cli.app import app
 from clo.models.plugin import (
+    AnalysisRequest,
+    AnalysisResult,
+    AnswerValue,
     CheckContext,
     DomainDescription,
     EvidenceReference,
@@ -27,12 +31,16 @@ from clo.models.plugin import (
     ExecutionResult,
     GuidanceContext,
     Identity,
+    Measurement,
     Objection,
     Observation,
     ObservationRequest,
     OutputRecord,
+    Provenance,
+    QuestionSource,
     Role,
     SampleRecord,
+    Subject,
 )
 from tests.git_helpers import add_and_commit, init_repo
 
@@ -117,6 +125,141 @@ class SamplingPlugin(RecordingPlugin):
         )
 
 
+@dataclass(frozen=True)
+class Unanswered:
+    """An answer a fake plugin reports as unavailable, with the reason it gives."""
+
+    reason: str
+
+
+Answer = AnswerValue | Unanswered
+
+MEASUREMENTS = ("run_duration", "warning_count", "tick_count", "flag", "note")
+"""The measurement ids ``ObservingPlugin`` declares, so a rubric question may name any of them."""
+
+
+def make_observation(
+    question_id: str,
+    answer: Answer,
+    *,
+    subject: Subject | None = None,
+    source: QuestionSource = "run",
+    measurement: str | None = None,
+    output: OutputRecord | None = None,
+) -> Observation:
+    """A valid observation: available with the value for an ``AnswerValue``, else unavailable."""
+    unavailable = isinstance(answer, Unanswered)
+    return Observation(
+        subject=subject or Subject(execution_id="exec-1"),
+        question_id=question_id,
+        source=source,
+        availability="unavailable" if unavailable else "available",
+        value=None if isinstance(answer, Unanswered) else answer,
+        reason=answer.reason if isinstance(answer, Unanswered) else None,
+        output=output,
+        provenance=Provenance(
+            plugin="fake-plugin",
+            revision="r1",
+            measurement=measurement if source == "run" else None,
+            settings={},
+            evidence=[],
+        ),
+    )
+
+
+class ObservingPlugin(SamplingPlugin):
+    """Answers each requested ``run`` question from ``answers``, one entry per subject in order.
+
+    Subjects follow the question's scope: the execution, each realized sample, or each output, in
+    the order the execution result lists them. ``answers[question_id]`` holds one ``Answer`` per
+    subject, and a list shorter than the subjects leaves the rest unreturned, so the plugin never
+    mentions them. A question with no entry is not answered at all. The description declares
+    ``MEASUREMENTS``.
+    """
+
+    description: ClassVar[DomainDescription] = DomainDescription(
+        identity=Identity(plugin="fake-plugin", revision="r1"),
+        surface=["src"],
+        row_kinds=[],
+        measurements=[Measurement(measurement_id=m, label=m) for m in MEASUREMENTS],
+    )
+    answers: ClassVar[dict[str, Sequence[Answer]]] = {}
+
+    def observe(self, request: ObservationRequest) -> Sequence[Observation]:
+        self.calls.append("observe")
+        self.seen["observe"] = request
+        execution_id = request.request.execution_id
+        observations: list[Observation] = []
+        for question in request.questions:
+            subjects: list[tuple[Subject, OutputRecord | None]]
+            if question.subject_scope == "execution":
+                subjects = [(Subject(execution_id=execution_id), None)]
+            elif question.subject_scope == "sample":
+                subjects = [
+                    (Subject(execution_id=execution_id, sample_id=s.sample_id), None)
+                    for s in request.result.samples
+                ]
+            else:
+                subjects = [
+                    (
+                        Subject(
+                            execution_id=execution_id,
+                            sample_id=o.sample_id,
+                            output_id=o.output_id,
+                        ),
+                        o,
+                    )
+                    for o in request.result.outputs
+                ]
+            for (subject, output), answer in zip(
+                subjects, self.answers.get(question.question_id, ()), strict=False
+            ):
+                observations.append(
+                    make_observation(
+                        question.question_id,
+                        answer,
+                        subject=subject,
+                        measurement=question.measurement,
+                        output=output,
+                    )
+                )
+        return observations
+
+
+class AnalyzingPlugin(ObservingPlugin):
+    """An ``ObservingPlugin`` that also defines ``analyze``.
+
+    ``vlm_answers[question_id][output_id]`` is the answer for that output, and an output or
+    question with no entry gets no observation. Each call appends its request to
+    ``seen["analyze"]`` and the bytes it read from ``request.path`` to ``seen["analyzed"]``, keyed
+    by output id. An output id in ``failing_outputs`` raises after recording. The observations it
+    returns carry a placeholder subject, because ``AnalysisRequest`` holds no execution identity.
+    """
+
+    vlm_answers: ClassVar[dict[str, dict[str, Answer]]] = {}
+    failing_outputs: ClassVar[frozenset[str]] = frozenset()
+
+    def analyze(self, request: AnalysisRequest) -> AnalysisResult:
+        self.calls.append("analyze")
+        self.seen.setdefault("analyze", []).append(request)
+        self.seen.setdefault("analyzed", {})[request.output.output_id] = request.path.read_bytes()
+        if request.output.output_id in self.failing_outputs:
+            raise RuntimeError("do not leak")
+        return AnalysisResult(
+            observations=[
+                make_observation(
+                    question.question_id,
+                    self.vlm_answers[question.question_id][request.output.output_id],
+                    subject=Subject(execution_id="analysis"),
+                    source="vlm",
+                    output=request.output,
+                )
+                for question in request.questions
+                if request.output.output_id in self.vlm_answers.get(question.question_id, {})
+            ]
+        )
+
+
 def write_output(
     request: ExecutionRequest,
     data: bytes,
@@ -192,6 +335,57 @@ def project_history(tmp_path: Path, revisions: Sequence[dict[str, str]]) -> tupl
             (project / rel).write_text(text)
         shas.append(add_and_commit(f"revision {number}", cwd=project))
     return project, shas
+
+
+def rubric_text(
+    questions: Sequence[dict[str, Any]] = (), summaries: Sequence[dict[str, Any]] = ()
+) -> str:
+    """The text of a ``clo/rubric.json`` holding these question and summary declarations."""
+    return json.dumps({"questions": list(questions), "summaries": list(summaries)})
+
+
+def run_question(
+    question_id: str,
+    scope: str = "execution",
+    answer_type: str = "integer",
+    **extra: Any,
+) -> dict[str, Any]:
+    """A ``run``-source question declaration naming a measurement that ``ObservingPlugin`` declares."""
+    return {
+        "question_id": question_id,
+        "text": f"Question {question_id}?",
+        "answer_type": answer_type,
+        "source": "run",
+        "subject_scope": scope,
+        "measurement": "tick_count",
+        **extra,
+    }
+
+
+def vlm_question(question_id: str, answer_type: str = "boolean", **extra: Any) -> dict[str, Any]:
+    """A ``vlm``-source question declaration, which is always output scope."""
+    return {
+        "question_id": question_id,
+        "text": f"Question {question_id}?",
+        "answer_type": answer_type,
+        "source": "vlm",
+        "subject_scope": "output",
+        **extra,
+    }
+
+
+def summary_declaration(
+    summary_id: str, question_id: str, scope: str, operation: str, **extra: Any
+) -> dict[str, Any]:
+    """A summary declaration over every subject of the scope."""
+    return {
+        "summary_id": summary_id,
+        "question_id": question_id,
+        "subject_scope": scope,
+        "grouping": "all",
+        "operation": operation,
+        **extra,
+    }
 
 
 def manifest(plugin: str | None) -> str:

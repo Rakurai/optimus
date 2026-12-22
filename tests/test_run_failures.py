@@ -37,12 +37,6 @@ class ExecuteRaises(RecordingPlugin):
         raise RuntimeError("do not leak")
 
 
-class ObserveRaises(RecordingPlugin):
-    def observe(self, request):  # type: ignore[no-untyped-def]
-        super().observe(request)
-        raise RuntimeError("do not leak")
-
-
 class Partial(RecordingPlugin):
     def execute(self, request: ExecutionRequest) -> ExecutionResult:
         usable = super().execute(request)
@@ -137,13 +131,10 @@ def test_output_that_survives_a_failure_is_returned_with_the_responsible_party_i
     assert result["warnings"] == ["infrastructure: Two of three samples were not produced."]
 
 
-@pytest.mark.parametrize(
-    ("plugin", "stage"), [(ExecuteRaises, "execution"), (ObserveRaises, "observation")]
-)
 def test_a_hook_exception_is_an_infrastructure_failure_that_records_only_its_type(
-    tmp_path: Path, plugin: type[RecordingPlugin], stage: str
+    tmp_path: Path,
 ) -> None:
-    project = make_project(tmp_path, ref(plugin))
+    project = make_project(tmp_path, ref(ExecuteRaises))
 
     done = run(project)
 
@@ -151,7 +142,7 @@ def test_a_hook_exception_is_an_infrastructure_failure_that_records_only_its_typ
     assert (failure["code"], failure["category"], failure["stage"]) == (
         "INFRASTRUCTURE_UNAVAILABLE",
         "halt",
-        stage,
+        "execution",
     )
     assert "RuntimeError" in failure["message"]
     assert "do not leak" not in done.stderr
