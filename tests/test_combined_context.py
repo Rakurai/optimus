@@ -49,7 +49,11 @@ def _record(
     score: int,
     **request: Any,
 ) -> dict[str, Any]:
-    """A run whose one output is answered ``score`` under ``context``."""
+    """A run whose one output is answered ``score`` under ``context``.
+
+    Every output holds its own bytes, so a score is computed, never reused from an earlier batch.
+    """
+    monkeypatch.setattr(Judge, "distinct", True)
     monkeypatch.setattr(Judge, "context", context)
     monkeypatch.setattr(Judge, "computed_answers", {"q-score": score})
     return document(run(project, request))
