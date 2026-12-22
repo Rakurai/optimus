@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
@@ -116,17 +116,17 @@ class InputDeclaration(_Shape):
     name: str
     kind: InputKind
     destination: str
-    media_types: list[str] = []
-    required: bool = False
+    media_types: list[str]
+    required: bool
 
 
 class EnvironmentDeclaration(_Shape):
     """One variable a plugin reads. The contract lists the members without spelling the keys."""
 
     name: str
-    required: bool = False
-    hooks: list[str] = []
-    secret: bool = False
+    required: bool
+    hooks: list[str]
+    secret: bool
 
 
 class DomainDescription(_Shape):
@@ -142,7 +142,7 @@ class DomainDescription(_Shape):
     measurements: list[Measurement] = []
     execution_controls: list[JsonValue] = []
     sampling: Sampling | None = None
-    reuse: bool | None = None
+    reuse: Literal[True] | None = None
 
 
 class OutputRecord(_Shape):
@@ -181,8 +181,8 @@ class Provenance(_Shape):
     plugin: str
     revision: str
     measurement: str | None = None
-    settings: Settings = {}
-    evidence: list[EvidenceReference] = []
+    settings: Settings
+    evidence: list[EvidenceReference]
 
 
 class Observation(_Shape):
@@ -197,10 +197,8 @@ class Observation(_Shape):
     provenance: Provenance
 
 
-class _ExecutionRequestBody(_Shape):
-    """An execution request without its ``environment``. ``ObservationRequest.request`` is this
-    type, because ``observe`` never receives ``execute``'s variables. The contract gives it no
-    name."""
+class _ExecutionRequestFields(_Shape):
+    """The members an execution request shares with the request ``observe`` receives."""
 
     project_dir: Path
     evidence_dir: Path
@@ -215,7 +213,14 @@ class _ExecutionRequestBody(_Shape):
     deadline_seconds: float
 
 
-class ExecutionRequest(_ExecutionRequestBody):
+class ObservedExecutionRequest(_ExecutionRequestFields):
+    """The execution request without its ``environment``, which ``ObservationRequest.request``
+    holds because ``observe`` never receives ``execute``'s variables. A sibling of
+    ``ExecutionRequest``, not a base, so an ``ExecutionRequest`` cannot be passed in its place.
+    The contract gives it no name."""
+
+
+class ExecutionRequest(_ExecutionRequestFields):
     environment: dict[str, str] = {}
 
 
@@ -236,9 +241,9 @@ class ProgressEvent(_Shape):
 
 
 class ObservationRequest(_Shape):
-    request: _ExecutionRequestBody
+    request: ObservedExecutionRequest
     result: ExecutionResult
-    questions: list[Question] = []
+    questions: list[Question]
     environment: dict[str, str] = {}
 
 
@@ -290,6 +295,7 @@ class ResourceCatalog(_Shape):
     unavailable: list[Unavailable] = []
 
 
+@runtime_checkable
 class DomainPlugin(Protocol):
     def describe(self) -> DomainDescription: ...
     def guidance(self, role: Role, context: GuidanceContext) -> str: ...
@@ -298,6 +304,7 @@ class DomainPlugin(Protocol):
     def observe(self, request: ObservationRequest) -> Sequence[Observation]: ...
 
 
+@runtime_checkable
 class OptionalHooks(Protocol):
     def discover(self, topic: str, environment: Mapping[str, str]) -> ResourceCatalog: ...
     def extend_guidance(self, role: Role, context: GuidanceContext) -> str: ...

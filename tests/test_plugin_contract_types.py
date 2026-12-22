@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from clo.models.plugin import (
+    AnalysisRequest,
+    AnalysisResult,
     CheckContext,
     DomainDescription,
     DomainPlugin,
@@ -22,7 +24,10 @@ from clo.models.plugin import (
     Objection,
     Observation,
     ObservationRequest,
+    OptionalHooks,
+    ProgressEvent,
     Question,
+    ResourceCatalog,
     Role,
     RowKind,
 )
@@ -78,12 +83,16 @@ def test_observation_request_carries_no_execution_environment() -> None:
     request = ExecutionRequest.model_validate(_load("execution-request.json"))
     body = request.model_dump(exclude={"environment"})
     observation = ObservationRequest.model_validate(
-        {"request": body, "result": _load("execution-result.json")}
+        {"request": body, "result": _load("execution-result.json"), "questions": []}
     )
     assert not hasattr(observation.request, "environment")
     with pytest.raises(ValidationError):
         ObservationRequest.model_validate(
-            {"request": request.model_dump(), "result": _load("execution-result.json")}
+            {
+                "request": request.model_dump(),
+                "result": _load("execution-result.json"),
+                "questions": [],
+            }
         )
 
 
@@ -100,25 +109,58 @@ def test_types_are_immutable() -> None:
         question.text = "changed"
 
 
+def test_observation_request_refuses_an_execution_request_instance() -> None:
+    request = ExecutionRequest.model_validate(_load("execution-request.json"))
+    result = ExecutionResult.model_validate(_load("execution-result.json"))
+    with pytest.raises(ValidationError):
+        ObservationRequest(request=request, result=result, questions=[])  # type: ignore[arg-type]
+
+
+class _Required:
+    def describe(self) -> DomainDescription:
+        raise NotImplementedError
+
+    def guidance(self, role: Role, context: GuidanceContext) -> str:
+        return ""
+
+    def check(self, diff: str, context: CheckContext) -> Sequence[Objection]:
+        return []
+
+    def execute(self, request: ExecutionRequest) -> ExecutionResult:
+        return ExecutionResult()
+
+    def observe(self, request: ObservationRequest) -> Sequence[Observation]:
+        return []
+
+
+class _Optional:
+    def discover(self, topic: str, environment: Mapping[str, str]) -> ResourceCatalog:
+        return ResourceCatalog()
+
+    def extend_guidance(self, role: Role, context: GuidanceContext) -> str:
+        return ""
+
+    def execute_incrementally(
+        self, request: ExecutionRequest, on_event: Callable[[ProgressEvent], None]
+    ) -> ExecutionResult:
+        return ExecutionResult()
+
+    def analyze(self, request: AnalysisRequest) -> AnalysisResult:
+        return AnalysisResult()
+
+    def cancel(self, execution_id: str, environment: Mapping[str, str]) -> None:
+        return None
+
+
 def test_a_class_with_the_required_methods_is_a_domain_plugin() -> None:
-    class Stub:
-        def describe(self) -> DomainDescription:
-            raise NotImplementedError
+    plugin: DomainPlugin = _Required()
+    assert isinstance(plugin, DomainPlugin)
+    assert not isinstance(_Optional(), DomainPlugin)
 
-        def guidance(self, role: Role, context: GuidanceContext) -> str:
-            return ""
 
-        def check(self, diff: str, context: CheckContext) -> Sequence[Objection]:
-            return []
-
-        def execute(self, request: ExecutionRequest) -> ExecutionResult:
-            return ExecutionResult()
-
-        def observe(self, request: ObservationRequest) -> Sequence[Observation]:
-            return []
-
-    plugin: DomainPlugin = Stub()
-    assert plugin.guidance("builder", GuidanceContext(project_dir=Path("."), operation="change")) == ""
+def test_an_optional_hook_is_declared_by_its_presence() -> None:
+    assert isinstance(_Optional(), OptionalHooks)
+    assert not isinstance(_Required(), OptionalHooks)
 
 
 def _observations() -> list[Observation]:
