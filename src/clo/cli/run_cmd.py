@@ -13,15 +13,35 @@ from clo.core.operation_error import OperationError
 from clo.core.plugin_run import run_on_current_tree
 
 
+def _refuse_request(code: str, correction: str) -> OperationError:
+    return OperationError(
+        "INVALID_REQUEST",
+        "input",
+        "The request document cannot be used.",
+        "Correct the request document and run again.",
+        {"errors": [{"path": "request", "code": code, "correction": correction}]},
+    )
+
+
 def _read_request(source: str | None) -> dict[str, JsonValue]:
-    """The request document: empty when absent, stdin for ``-``."""
+    """The request document: empty when absent, stdin for ``-``; refused when unusable."""
     if source is None:
         return {}
-    text = sys.stdin.read() if source == "-" else Path(source).read_text()
+    try:
+        text = sys.stdin.read() if source == "-" else Path(source).read_text()
+    except (OSError, UnicodeDecodeError) as error:
+        raise _refuse_request(
+            "FIELD_VALUE", f"Give a readable request file or - for stdin ({type(error).__name__})."
+        ) from error
     if not text.strip():
         return {}
-    document = json.loads(text)
-    return document if isinstance(document, dict) else {}
+    try:
+        document = json.loads(text)
+    except ValueError as error:
+        raise _refuse_request("FIELD_VALUE", "Give the request as valid JSON.") from error
+    if not isinstance(document, dict):
+        raise _refuse_request("FIELD_TYPE", "Give the request as a JSON object.")
+    return document
 
 
 @app.command()

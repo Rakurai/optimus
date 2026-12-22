@@ -178,7 +178,7 @@ def _run_held(
         _escaping_evidence(result, evidence_dir)
         warnings.extend(_failure_warnings(result))
         _halt_on_failures(result)
-        observation =ObservationRequest(
+        observation = ObservationRequest(
             request=ObservedExecutionRequest(**fields),
             result=result,
             questions=[],
