@@ -3,6 +3,7 @@ import clo.cli.history_cmd
 import clo.cli.init_cmd
 import clo.cli.integrate_cmd
 import clo.cli.optimize_cmd
+import clo.cli.run_cmd
 import clo.cli.scaffold_check_cmd
 import clo.cli.scaffold_cmd
 import clo.cli.show_cmd
