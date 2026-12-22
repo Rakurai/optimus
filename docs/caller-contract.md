@@ -269,13 +269,14 @@ The error document is written to stderr as one JSON object. Its `disposition` is
 | `last_durable` | When available | `commit`, with `optimization_id` and `try_id` when they apply | C2, F2 |
 | `lesson` | `CHANGE_ABANDONED`, when one exists | The evaluator's lesson. No commit is made. | F2 |
 | `details` | Per code, below | Object whose keys depend on the code | C2 |
+| `run_id`, `pinned_revision` | A `run` error once both are assigned | The run id is assigned after the project and the revision resolve. `NOT_A_PROJECT` and `REVISION_NOT_FOUND` therefore carry neither, and every later error of `clo run` carries both. | C2, O4 |
 
 | Code | `details` keys | PRD |
 |---|---|---|
 | `INVALID_REQUEST` | `errors`, spelled as a validate result | F2, C1 |
 | `TARGET_MOVED` | `expected` and `actual`, each a commit SHA | G3 |
 | `RUBRIC_CONFLICT` | `conflicts`, spelled in section 1 | O6 |
-| `RUN_IN_PROGRESS` | `run_id`, `kind` and `events_file` of the active operation | G3, O11 |
+| `RUN_IN_PROGRESS` | `run_id`, `kind` and `events_file` of the active operation. A refused `clo run` also carries its own `run_id` at the top level. | G3, O11 |
 | `TARGET_RESERVED` | `optimization_id` holding the reservation | G3 |
 | `DIRTY_CHECKOUT` | `paths`, a list of the changed paths | G3 |
 | `EXECUTION_FAILED` | `failures`, the plugin's failure facts as the plugin contract spells them | F1, O4 |
@@ -351,7 +352,7 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `RUN_IN_PROGRESS` | `refusal` | 1 | `project_state` | Another operation that writes owns the project, including `clo run` | G3, C2 |
 | `TARGET_RESERVED` | `refusal` | 1 | `project_state` | An unmerged optimization branch reserves the target | G3 |
 | `TARGET_MOVED` | `refusal` | 1 | `project_state` | An external writer moved the target | G3, C2 |
-| `PLUGIN_UNAVAILABLE` | `refusal` | 1 | `project_state` | The project names no plugin, the plugin cannot be loaded or does not implement the plugin interface, or its `describe` hook raised | O4, C1 |
+| `PLUGIN_UNAVAILABLE` | `refusal` | 1 | `project_state` | The project names no plugin, the plugin cannot be loaded or does not implement the plugin interface, or its `describe` hook raised or returned no description | O4, C1 |
 | `NOT_A_RECORD` | `refusal` | 1 | `input` | `clo show` names a commit Optimus did not write | G1 |
 | `INVALID_FILE` | `refusal` | 1 | `input` | A supplied input path is refused, including a path of a `clo run` input that does not exist | O2, O4 |
 | `INPUT_MISSING` | `refusal` | 1 | `input` | A required external input is missing on continue | F3 |
@@ -365,7 +366,7 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `CHANGE_ABANDONED` | `abandonment` | 1 | `build`, `check` or `execution` | The change could not produce a valid candidate within bounds. It carries `lesson` when one exists. | F2 |
 | `EXECUTION_FAILED` | `abandonment` | 1 | `execution` | A `clo run` execution failed for a candidate reason and left no usable output. No infrastructure failure is present. | F1, F2, O4 |
 | `PROPOSAL_UNAVAILABLE` | `halt` | 2 | `proposal` | No valid proposal after bounded attempts | F2 |
-| `INFRASTRUCTURE_UNAVAILABLE` | `halt` | 2 | Any of `execution`, `observation` or `evaluation` | Unavailable infrastructure | F2 |
+| `INFRASTRUCTURE_UNAVAILABLE` | `halt` | 2 | Any of `execution`, `observation` or `evaluation` | Unavailable infrastructure, or a plugin hook of a `run` that returned a value of the wrong type. `details` names the hook and the returned type, never the content. | F2 |
 | `AUTHENTICATION_FAILED` | `halt` | 2 | Any stage that uses a credential | A required credential was refused | F2 |
 | `STREAM_BROKEN` | `halt` | 2 | Any stage that uses a model | A model stream ended abnormally | F2 |
 | `DEADLINE_EXCEEDED` | `halt` | 2 | Any stage with a deadline | An N1 deadline lapsed before usable output | F2, N1 |
@@ -490,7 +491,7 @@ An optimization whose members were all abandoned lists only the starting revisio
 | Part | Spelling | PRD |
 |---|---|---|
 | Default path | `clo/output/<run_id>/events.jsonl`. Project setup already excludes `clo/output/` from Git. | C3, G2 |
-| Named path | `--events <path>` on any operation that writes. The file is created if absent and is appended to, never rewritten. A path naming a directory, or one `clo` cannot append to, is refused before the operation starts with `INVALID_REQUEST` and `FIELD_VALUE` on `events`. | C3 |
+| Named path | `--events <path>` on any operation that writes. The file is created if absent and is appended to, never rewritten. A path naming a directory, or one `clo` cannot append to, is refused before the operation starts with `INVALID_REQUEST` and `FIELD_VALUE` on `events`. So is an existing file that lies under `clo/output/*/evidence/`, is `clo/output/<run_id>/batch.json`, or is tracked by Git at the project's `HEAD`, compared after symbolic links resolve. An earlier run's `events.jsonl` is still appended to. | C3 |
 | Path in a result | Relative to the project directory with forward slashes when inside it, else as the caller named it | C3 |
 | Line | One JSON object per line. Nothing else is written to the file. | C3 |
 | Stdout and stderr | Never carry an event. The success document and the error document stay alone on their streams. | C2, C3 |
@@ -611,6 +612,8 @@ A reference whose path is absolute or escapes the evidence location refuses the 
 | Evidence status | `evidence_status` is one evidence outcome, read on every listing: `ok` when every output's evidence reference resolves `ok`, and for a batch with no output. Otherwise it is the outcome of the first output in the batch's `outputs` that is not `ok`. | G2, C4 |
 | Batch of a run | A `run` records its batch when it succeeds, including a run whose failures left output. A run that ends in an error records none. | C4 |
 | Batch IDs given to `combine` | Each must name a batch at the revision the command reads. An ID that names none is `ID_UNKNOWN` at `combine[<index>]`, an ID given twice is `FIELD_COMBINATION` at `combine[<index>]` of the second, and a value that is not a list of strings is `FIELD_TYPE` at `combine`. All are `INVALID_REQUEST` and nothing executes. | C4, C1 |
+| Context rule | A batch's context for a question is the set of measurement contexts on the outputs its observations of that question carry, none counting as a context of its own. Two batches agree when those sets are equal for every question both answered at output scope. The reference is the last batch in the order named whose evidence is `ok`, and a batch that disagrees with it is `excluded` with reason `context`. A batch left out for its evidence is not also judged for its context. | C4, N3 |
+| `show` request keys | `ref`, `view` and `combine` are request keys beside the argument and the flags. A value given both ways is `FIELD_VALUE` on that key, and a missing `ref` is `FIELD_REQUIRED`. For `view` `batches`, `path` is `FIELD_COMBINATION` and any other key `FIELD_UNKNOWN`. All are `INVALID_REQUEST`. | O5, C1 |
 | `show` views | `show` answers `view` `batches` for the revision `ref` names, and an unknown `ref` is `REVISION_NOT_FOUND`. A revision that holds no batch returns an empty `batches`. | O5, C4 |
 
 | `combined` key | Meaning | PRD |
@@ -618,7 +621,7 @@ A reference whose path is absolute or escapes the evidence location refuses the 
 | `at` | The revision | C4 |
 | `sources` | `recorded` for the try's own answers when the revision holds any, then each named `batch_id` that contributed, in the order named. A `run` result lists its own `batch_id` last, because the combined view of a run includes the batch the run just recorded. | C4 |
 | `summaries` | List per declared summary: `summary_id`, `value`, `total`, `available`, `missing` over all sources, and `by_source`, a list of `source`, `total`, `available` and `missing` | C4, M2 |
-| `excluded` | Always present. List of a named batch left out: `batch_id`, `reason` (`evidence` or `context`) and `outcome` (an evidence outcome other than `ok`) when the reason is `evidence`. A left-out batch is never counted as zero. | C4, N3 |
+| `excluded` | Always present. List of a named batch left out: `batch_id`, `reason` (`evidence` or `context`) and `outcome` (an evidence outcome other than `ok`) when the reason is `evidence`; a `context` entry holds no `outcome`. A left-out batch is never counted as zero. | C4, N3 |
 
 ### Branches, change and apply
 

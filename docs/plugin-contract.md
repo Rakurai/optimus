@@ -81,7 +81,7 @@ class OptionalHooks(Protocol):
 | No method | Reuse measurements | Optional | Declared by `reuse` in `DomainDescription`. A plugin that declares it sets `content_digest` and `measurement_context` on every `OutputRecord` and reports `reused_from` on an observation. | | |
 | No hook | Native import | | Not part of the interface. A plugin's own import command serves callers. | | |
 
-A hook raises an exception only for a fault it cannot express as a failure fact. Optimus records the exception type, never its text, and treats it as an infrastructure failure.
+A hook raises an exception only for a fault it cannot express as a failure fact. Optimus records the exception type, never its text, and treats it as an infrastructure failure. A hook that returns a value of the wrong type is treated the same way, and Optimus records the returned type, never the value.
 
 ### Per-try call order
 
@@ -311,7 +311,7 @@ Optimus stores one observation for each requested question and subject. A pair t
 | `media_type` | Required | Media type of the retained output, such as `image/png` or `text/plain` |
 | `evidence` | Required | An evidence reference (see Evidence references) to the retained output |
 | `content_digest` | Required when the plugin declares reuse | Digest of the output bytes, spelled as in an evidence reference. Two outputs with equal digests keep separate IDs (N3). |
-| `measurement_context` | Required when the plugin declares reuse | Opaque string covering every setting that changes an answer, such as the analyst endpoint and instruction text. Two contexts are equivalent when the strings are equal (N3). |
+| `measurement_context` | Required when the plugin declares reuse | Opaque string covering every setting that changes an answer, such as the analyst endpoint and instruction text. Two contexts are equivalent when the strings are equal (N3). A batch's context for a question is the set of contexts on the outputs its observations of that question carry, and two batches have equivalent contexts when those sets are equal for every question both answered at output scope. |
 
 ### Conformance cases
 
