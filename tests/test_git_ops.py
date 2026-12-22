@@ -11,11 +11,15 @@ from clo.core.git_ops import (
     branch_tip,
     commit_abandoned,
     commit_experiment,
+    get_diff_stat,
+    get_diff_text,
     get_experiment_log,
     refuse_dirty_checkout,
+    snapshot_surface,
 )
 from clo.core.metrics_envelope import read as read_metrics_envelope
 from tests.git_helpers import (
+    add_and_commit,
     commit_tree_to_branch,
     create_branch,
     create_branch_ref,
@@ -132,3 +136,39 @@ class TestRefuseDirtyCheckout:
         refuse_dirty_checkout("other", cwd=git_repo)
 
 
+
+
+class TestEvaluatedTree:
+    """The recorded tree is the executed surface, and the Check diff sees every addition."""
+
+    def test_the_snapshot_follows_additions_and_deletions_of_declared_paths_only(
+        self, git_repo: Path
+    ) -> None:
+        (git_repo / "surface.txt").write_text("old\n")
+        (git_repo / "gone.txt").write_text("bye\n")
+        add_and_commit("surface", cwd=git_repo)
+        parent = git.Repo(git_repo).head.commit.hexsha
+        (git_repo / "surface.txt").write_text("new\n")
+        (git_repo / "gone.txt").unlink()
+        (git_repo / "added.txt").write_text("hello\n")
+        (git_repo / "unrelated.txt").write_text("not declared\n")
+        (git_repo / "clo" / "output").mkdir(parents=True)
+        (git_repo / "clo" / "output" / "render.bin").write_text("output\n")
+
+        tree = snapshot_surface(
+            git_repo, ["surface.txt", "gone.txt", "added.txt"], parent=parent
+        )
+
+        names = git.Repo(git_repo).git.ls_tree("-r", "--name-only", tree).splitlines()
+        assert sorted(names) == ["README.md", "added.txt", "surface.txt"]
+        assert git.Repo(git_repo).git.show(f"{tree}:surface.txt") == "new"
+
+    def test_the_check_diff_includes_an_untracked_added_file_but_not_run_output(
+        self, git_repo: Path
+    ) -> None:
+        (git_repo / "added.txt").write_text("hello\n")
+        (git_repo / "clo" / "output").mkdir(parents=True)
+        (git_repo / "clo" / "output" / "render.bin").write_text("output\n")
+
+        assert get_diff_stat(cwd=git_repo) == ["added.txt"]
+        assert "+hello" in get_diff_text(cwd=git_repo)
