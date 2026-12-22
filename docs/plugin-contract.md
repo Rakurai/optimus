@@ -189,8 +189,9 @@ A declaration launches nothing, and a grant only narrows (P2).
 |---|---|
 | Grant vocabulary, the values of `permitted_actions` | Pending E2. Not spelled. |
 | Capability-refusal spelling | Pending E2. Not spelled. |
-| Cap rules, including the F1 re-execution cap and N1 submission caps | Pending E2. Not spelled. |
+| N1 submission caps | Pending E2. Not spelled. The F1 re-execution cap is settled in the caller contract. |
 | Enforcement of a grant before dispatch, including parallel calls | Pending E2 and Q3. A plugin cannot rely on it. |
+| Size bounds on `HostCall` arguments and responses, and handling of a secret that a tool argument carries | Pending E2. Not spelled. |
 
 ### Domain description
 
@@ -268,7 +269,7 @@ A declaration launches nothing, and a grant only narrows (P2).
 |---|---|
 | Shape | Plain text per role. No persona or role framing (R1). |
 | Cadence | Once per role per operation. Optimus may cache it. |
-| Roles | The R1 responsibilities that take domain guidance. The observer is not a role here, because `analyze` receives only an image and its questions. Under `agent` the executor and observer take `Equipment.instructions` and no guidance. |
+| Roles | The R1 responsibilities that take domain guidance. Under `hook`, `analyze` receives only an image and its questions. Under `agent` the executor and observer take `Equipment.instructions` and no guidance (R1). |
 | Limits | Guidance is advisory and cannot change a target, authorize a retry or end a search (P2). |
 
 ### Failure facts
@@ -437,7 +438,7 @@ Keys: `question_id`, `text`, `answer_type`, `source`, `subject_scope`, `measurem
 | R1 | Equipment, observer and executor rows, guidance roles | Information limits belong to Optimus's role isolation |
 | O4 | Per-run order | Run records belong to the caller contract |
 | M2 | Verification states and exclusion | Reductions are computed by Optimus from stored answers and carry no plugin shape |
-| F1 | `contradicted` state, bounded message | The re-execution cap is pending E2 and the attempt identity belongs to the caller contract |
+| F1 | `contradicted` state, bounded message | The re-execution cap and the attempt identity belong to the caller contract |
 | F3 | `cancel` row | Outstanding-job reporting belongs to the caller contract |
 | N1 | Deadlines in the hook table | Hard caps are pending E2 |
 | N2 | `RoleUsage` | Reporting belongs to the caller contract |

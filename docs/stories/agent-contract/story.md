@@ -22,7 +22,6 @@ The feature amends the two contract documents, their fixtures and the importable
 - The documents and fixtures contain no version fields and name no consumer.
 - The fixtures load into the amended types.
 - The contract states nothing that the enforcement spike would contradict: every enforcement-bound row is marked pending.
-- The consuming repositories' agents review each slice PR, and their objections are resolved or recorded. Findings arrive through the cross-repository coordinator.
 - The amended contract conflicts with no PRD requirement.
 
 ## Scope boundaries
@@ -34,4 +33,4 @@ The feature amends the two contract documents, their fixtures and the importable
 
 ## Open questions
 
-None blocking. How `clo.models.plugin` names its new types, and where the verification states sit in each record, are settled in slice design with consumer review.
+None blocking. How `clo.models.plugin` names its new types, and where the verification states sit in each record, are settled in slice design.

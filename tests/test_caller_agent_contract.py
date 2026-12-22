@@ -231,9 +231,35 @@ def test_status_without_outstanding_jobs_lists_none(name: str) -> None:
     assert _load(name)["outstanding_jobs"] == []
 
 
-def test_the_effective_controls_show_the_re_execution_cap() -> None:
+def test_the_effective_controls_show_the_default_re_execution_cap_of_zero() -> None:
     cap = _load("validate-result.json")["effective"]["reexecution_cap"]
+    assert isinstance(cap, int) and not isinstance(cap, bool) and cap == 0
+
+
+@pytest.mark.parametrize(
+    "name", ["validate-result-unprobed.json", "validate-result-unsatisfied.json"]
+)
+def test_a_configured_re_execution_cap_is_a_non_negative_integer(name: str) -> None:
+    cap = _load(name)["effective"]["reexecution_cap"]
     assert isinstance(cap, int) and not isinstance(cap, bool) and cap >= 0
+
+
+@pytest.mark.parametrize("name", ["result-change.json", "record-change.json"])
+def test_an_attempt_log_stays_within_the_default_cap_of_zero(name: str) -> None:
+    attempts = _validated(list[AttemptEntry], _load(name)["attempt_log"])
+    assert sum(entry.origin == "reexecution" for entry in attempts) <= 0
+
+
+def test_an_unreachable_readiness_probe_is_a_halt_at_the_readiness_stage() -> None:
+    document = _load("error-readiness-unreachable.json")
+    assert document["code"] == "INFRASTRUCTURE_UNAVAILABLE"
+    assert document["category"] == "halt"
+    assert document["stage"] == "readiness"
+    assert document["disposition"] == "halted"
+    for absent in ("last_durable", "commit", "try_id", "optimization_id", "counts"):
+        assert absent not in document
+    failed = _validated(list[Readiness], document["details"]["prerequisites"])
+    assert failed and all(entry.status == "unsatisfied" for entry in failed)
 
 
 NEW_NAMES = [
@@ -262,9 +288,9 @@ def test_the_caller_contract_spells_each_new_name(name: str) -> None:
     assert f"`{name}`" in CONTRACT.read_text()
 
 
-def test_the_re_execution_cap_row_is_marked_pending_the_enforcement_spike() -> None:
+def test_the_re_execution_cap_is_settled_and_not_pending_the_enforcement_spike() -> None:
     rows = [line for line in CONTRACT.read_text().splitlines() if "`reexecution_cap`" in line]
-    assert rows and all("pending E2" in row for row in rows if row.startswith("|"))
+    assert rows and not any("pending E2" in row for row in rows if row.startswith("|"))
 
 
 def test_the_contract_indexes_every_new_fixture() -> None:
@@ -273,6 +299,7 @@ def test_the_contract_indexes_every_new_fixture() -> None:
         "validate-result-unprobed.json",
         "validate-result-unsatisfied.json",
         "error-readiness-failed.json",
+        "error-readiness-unreachable.json",
         "error-control-conflict.json",
         "result-run-combined.json",
         "show-batches.json",

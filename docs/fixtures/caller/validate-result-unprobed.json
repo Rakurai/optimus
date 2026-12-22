@@ -17,7 +17,7 @@
       "steps": 30
     },
     "budget": 6,
-    "reexecution_cap": 2,
+    "reexecution_cap": 1,
     "readiness": [
       {
         "kind": "model",

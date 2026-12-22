@@ -134,7 +134,7 @@ The execution mode and equipment are published by `clo schema plugin`, and the d
 |---|---|---|
 | Validation | An `unsatisfied` entry adds one `errors` entry with the same `code` and `path` `readiness[<index>]`, and `valid` is false. A `not_probed` entry is valid and a caller shows it as not checked. | C1 |
 | Submission | A request with an `unsatisfied` prerequisite is refused with that code, category `refusal`, exit 1 and stage `input` | C1, O4 |
-| Live readiness | Before any execution Optimus probes the prerequisites validation could not. A failure is `READINESS_FAILED`, category `refusal`, exit 1, stage `readiness`, with `guidance` and `details.prerequisites`, a list of the failed `readiness` entries. The document carries no `last_durable`, `commit`, `try_id`, `optimization_id` or `counts`, because the stage runs before any execution, try slot, commit or card. | C1, N2 |
+| Live readiness | Before any execution Optimus probes the prerequisites validation could not. A probe that reaches the service and finds a prerequisite unsatisfied is `READINESS_FAILED`, category `refusal`, exit 1, stage `readiness`, with `guidance` and `details.prerequisites`, a list of the failed `readiness` entries. A probe that cannot reach the service is `INFRASTRUCTURE_UNAVAILABLE`, category `halt`, exit 2, stage `readiness`, with the same `details.prerequisites` (F2). Neither error document carries `last_durable`, `commit`, `try_id`, `optimization_id` or `counts`, because the stage runs before any execution, try slot, commit or card. | C1, N2 |
 | Control conflict | A request whose control or input collides with a frozen input or a fixed control is refused with `CONTROL_CONFLICT`, category `refusal`, exit 1 and stage `input`. `clo validate` reports the same entries in `errors` with code `CONTROL_CONFLICT`. | C5 |
 
 | `details.conflicts` key | Meaning | PRD |
@@ -211,7 +211,7 @@ A form that divides by an s of zero is undefined, and the request is refused wit
 | Repairs | `repairs` | Optimus policy document | No | Non-negative integer, published by `controls` | F1, N1 |
 | Model turns | `model_turns` | Optimus policy document | No | Positive integer, published by `controls` | N1 |
 | Deadlines | `deadlines` | Optimus policy document. An object with `agent_seconds`, `execution_seconds` and `observation_seconds`. | No | Positive numbers, published by `controls` | N1 |
-| Re-execution cap | `reexecution_cap` | Optimus policy document. The rule that sets it is pending E2 and is not spelled. | No | Non-negative integer. Pending E2. | F1, N1 |
+| Re-execution cap | `reexecution_cap` | Optimus policy document | No | Non-negative integer, default 0 (no re-execution is authorized), published by `controls` | F1, N1 |
 | Plugin execution controls | `execution_controls` | The plugin description's `execution_controls` | Yes, with `execution_controls`, within the declared bounds | As declared. Within the N1 deadlines. | N1, P1 |
 
 The project default sample count has no operation that sets it. It is the value in the policy document at the branch tip, so it can differ between branches, and a caller reads it from `effective` in a `clo validate` result. The operator changes it by editing the policy document on a branch. A request overrides only the rows marked "Yes" (O7).
@@ -293,6 +293,7 @@ The error document is written to stderr as one JSON object. Its `disposition` is
 | `TARGET_RESERVED` | `optimization_id` holding the reservation | G3 |
 | `DIRTY_CHECKOUT` | `paths`, a list of the changed paths | G3 |
 | `READINESS_FAILED` | `prerequisites`, a list of the failed `readiness` entries, spelled in section 1 | C1 |
+| `INFRASTRUCTURE_UNAVAILABLE` at stage `readiness` | `prerequisites`, as for `READINESS_FAILED` | C1, F2 |
 | `CONTROL_CONFLICT` | `conflicts`, spelled in section 1 | C5 |
 | A halt or an interruption with a job still outstanding | `outstanding_jobs`, spelled in section 6 | F3, O11 |
 
@@ -302,9 +303,8 @@ The PRD fixes the behavior of these and the contract spells no shape for them, s
 
 | Part | Reason | PRD |
 |---|---|---|
-| The rule that sets `reexecution_cap` and the enforcement of the cap | Left to the enforcement spike, which owns the rule (pending E2) | F1 |
 | The `reason` wording of an abandonment caused by the cap | The PRD fixes that the try is abandoned, not the words | F1, F2 |
-| The capability-refusal code and the submission-cap controls | Pending E2 and not spelled, so a caller depends on neither the code nor a control until E2 spells them (A11, N1) | A11, N1 |
+| The capability-refusal code and the N1 submission-cap controls | Pending E2 and not spelled, so a caller depends on neither the code nor a control until E2 spells them (A11, N1) | A11, N1 |
 | `message` and `explanation` text | A caller reads codes and never parses text | C2 |
 
 ### Exit codes
@@ -387,7 +387,7 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `MODEL_NOT_CONFIGURED` | `refusal` | 1 | `input` | A role that needs a model has none configured | C1, O4 |
 | `ENVIRONMENT_MISSING` | `refusal` | 1 | `input` | A required environment variable is absent | C1, O4 |
 | `SERVER_UNAPPROVED` | `refusal` | 1 | `input` | A declared server has no operator approval | C1, O4 |
-| `READINESS_FAILED` | `refusal` | 1 | `readiness` | A live probe before execution failed. No execution, try slot or commit exists. | C1, N2 |
+| `READINESS_FAILED` | `refusal` | 1 | `readiness` | A live probe reached the service and found a prerequisite unsatisfied. No execution, try slot or commit exists. | C1, N2 |
 | `CONTROL_CONFLICT` | `refusal` | 1 | `input` | A control or input collides with a frozen input or a fixed control | C5 |
 | `OPTIMIZATION_UNFINISHED` | `refusal` | 1 | `apply` | Apply was requested before an end commit | S2 |
 | `OPTIMIZATION_FINISHED` | `refusal` | 1 | `project_state` | Continue was requested on a finished optimization | O10 |
@@ -395,7 +395,7 @@ Every set is closed and every code is upper snake case, except the lower snake w
 | `NOT_A_MEMBER` | `refusal` | 1 | `apply` | The selection is an abandoned try or an unrelated revision | S2 |
 | `CHANGE_ABANDONED` | `abandonment` | 1 | `build`, `check` or `execution` | The change could not produce a valid candidate within bounds. It carries `lesson` when one exists. | F2 |
 | `PROPOSAL_UNAVAILABLE` | `halt` | 2 | `proposal` | No valid proposal after bounded attempts | F2 |
-| `INFRASTRUCTURE_UNAVAILABLE` | `halt` | 2 | Any of `execution`, `observation` or `evaluation` | Unavailable infrastructure | F2 |
+| `INFRASTRUCTURE_UNAVAILABLE` | `halt` | 2 | Any of `readiness`, `execution`, `observation` or `evaluation` | Unavailable infrastructure, including a live readiness probe that cannot reach the service | F2 |
 | `AUTHENTICATION_FAILED` | `halt` | 2 | Any stage that uses a credential | A required credential was refused | F2 |
 | `STREAM_BROKEN` | `halt` | 2 | Any stage that uses a model | A model stream ended abnormally | F2 |
 | `DEADLINE_EXCEEDED` | `halt` | 2 | Any stage with a deadline | An N1 deadline lapsed before usable output | F2, N1 |
@@ -689,10 +689,11 @@ Each file below is a plain JSON document in `docs/fixtures/caller/`, except `eve
 |---|---|---|
 | `request-change.json` | A `change` request with `instruction`, `context`, `inputs`, a `rubric_edits` entry, `sample_count` and `execution_controls` | O2, C1 |
 | `request-optimize.json` | An `optimize` request with a relative mechanical condition, an interpretive condition, `direction` and `rubric_additions` | O3, S4 |
-| `validate-result.json` | A validate-only result with the effective controls, `readiness` and `reexecution_cap` (pending E2) | C1, N1 |
+| `validate-result.json` | A validate-only result with the effective controls, `readiness` and `reexecution_cap` | C1, N1 |
 | `validate-result-unprobed.json` | A valid result whose `readiness` holds `satisfied` and `not_probed` entries | C1 |
 | `validate-result-unsatisfied.json` | An invalid result: unsatisfied `readiness` entries and the matching `errors` | C1 |
 | `error-readiness-failed.json` | The `READINESS_FAILED` error with `details.prerequisites` and no commit or counts | C1, N2 |
+| `error-readiness-unreachable.json` | The `INFRASTRUCTURE_UNAVAILABLE` halt at stage `readiness` with `details.prerequisites` and no commit or counts | C1, F2 |
 | `error-control-conflict.json` | The `CONTROL_CONFLICT` error with `details.conflicts` | C5 |
 | `result-run-combined.json` | A two-sample `run` result with one contradicted sample, `excluded_samples`, the summary counts and a `combined` view of one earlier batch | M2, C4 |
 | `show-batches.json` | A `clo show` result with `view` `batches`: entries with `usage`, `realized_settings` and `verification` | C4 |
