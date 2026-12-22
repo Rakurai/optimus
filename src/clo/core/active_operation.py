@@ -27,6 +27,8 @@ class ActiveOperation:
     run_id: str
     branch: str | None
     events_file: str
+    at: str | None = None
+    pinned_revision: str | None = None
 
 
 def _record_path(root: Path) -> Path:
@@ -52,8 +54,12 @@ def read_active(root: Path) -> ActiveOperation | None:
         return ActiveOperation(
             kind=str(data["kind"]),
             run_id=str(data["run_id"]),
-            branch=None if data["branch"] is None else str(data["branch"]),
+            branch=None if data.get("branch") is None else str(data["branch"]),
             events_file=str(data["events_file"]),
+            at=None if data.get("at") is None else str(data["at"]),
+            pinned_revision=(
+                None if data.get("pinned_revision") is None else str(data["pinned_revision"])
+            ),
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -61,23 +67,31 @@ def read_active(root: Path) -> ActiveOperation | None:
 
 @contextmanager
 def hold_project(
-    root: Path, *, kind: str, run_id: str, branch: str | None, events_file: str
+    root: Path,
+    *,
+    kind: str,
+    run_id: str,
+    branch: str | None,
+    events_file: str,
+    at: str | None = None,
+    pinned_revision: str | None = None,
 ) -> Iterator[None]:
     """Hold the project's lock and record the holder until exit, removing the record last."""
     try:
         with project_lock(root):
             record = _record_path(root)
             pending = record.with_suffix(".tmp")
+            fields = {
+                "kind": kind,
+                "run_id": run_id,
+                "branch": branch,
+                "at": at,
+                "pinned_revision": pinned_revision,
+                "events_file": events_file,
+                "pid": os.getpid(),
+            }
             pending.write_text(
-                json.dumps(
-                    {
-                        "kind": kind,
-                        "run_id": run_id,
-                        "branch": branch,
-                        "events_file": events_file,
-                        "pid": os.getpid(),
-                    }
-                )
+                json.dumps({key: value for key, value in fields.items() if value is not None})
             )
             pending.replace(record)
             try:
