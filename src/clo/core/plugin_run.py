@@ -404,7 +404,7 @@ def _validate_request(
         if key not in REQUEST_KEYS:
             add(key, "FIELD_UNKNOWN", f"Remove {key}; the request keys are {', '.join(REQUEST_KEYS)}.")
     if "combine" in request:
-        _validate_combine(request["combine"], batch_ids, add)
+        validate_combine(request["combine"], batch_ids, add)
     if "at" in request and not isinstance(request["at"], str):
         add("at", "FIELD_TYPE", "Give at as a revision string.")
     if "count" in request:
@@ -443,7 +443,7 @@ def _validate_request(
         )
 
 
-def _validate_combine(
+def validate_combine(
     combine: JsonValue, batch_ids: set[str], add: Callable[[str, str, str], None]
 ) -> None:
     """Add a field error for a ``combine`` that is not a list of distinct batch ids at the revision."""

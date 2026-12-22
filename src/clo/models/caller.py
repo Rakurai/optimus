@@ -254,6 +254,15 @@ class RunResult(_Document):
     warnings: list[str]
 
 
+class BatchesResult(_Document):
+    """The result of ``clo show --view batches``. ``combined`` is present only when asked for."""
+
+    operation: Literal["show"] = "show"
+    disposition: Literal["succeeded"] = "succeeded"
+    batches: list[BatchEntry]
+    combined: Combined | None = None
+
+
 class StatusResult(_Document):
     """The result of ``clo status``. ``unfinished`` holds optimization cards, kept opaque until
     history spells them as a type."""

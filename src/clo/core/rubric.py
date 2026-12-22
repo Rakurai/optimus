@@ -23,10 +23,10 @@ _UNION_TAGS = frozenset({"bool", "int", "float", "str"})
 _NUMERIC = frozenset({"integer", "float"})
 
 
-def load_rubric(project: Path, revision: str, description: DomainDescription) -> Rubric:
-    """The rubric ``revision`` holds, or an empty one when it holds none.
+def read_rubric(project: Path, revision: str) -> Rubric:
+    """The rubric ``revision`` holds, checked for shape only, or an empty one when it holds none.
 
-    Raises ``INVALID_REQUEST`` at stage ``input`` with every problem in ``details.errors``.
+    Raises ``INVALID_REQUEST`` at stage ``input`` with every shape problem in ``details.errors``.
     """
     blob = read_blob(revision, RUBRIC_PATH, cwd=project)
     if blob is None:
@@ -36,9 +36,17 @@ def load_rubric(project: Path, revision: str, description: DomainDescription) ->
     except ValueError:
         _raise([_error("rubric", "FIELD_VALUE", "Write clo/rubric.json as a JSON document.")])
     try:
-        rubric = Rubric.model_validate(data)
+        return Rubric.model_validate(data)
     except ValidationError as exc:
         _raise(_shape_errors(exc))
+
+
+def load_rubric(project: Path, revision: str, description: DomainDescription) -> Rubric:
+    """The rubric ``revision`` holds, or an empty one when it holds none.
+
+    Raises ``INVALID_REQUEST`` at stage ``input`` with every problem in ``details.errors``.
+    """
+    rubric = read_rubric(project, revision)
     if errors := _meaning_errors(rubric, description):
         _raise(errors)
     return rubric
