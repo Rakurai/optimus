@@ -1,11 +1,11 @@
 {
   "operation": "run",
-  "run_id": "run-0015",
+  "run_id": "run-0017",
   "disposition": "succeeded",
   "pinned_revision": "3a1f5c7e9b0d2f4a6c8e0b1d3f5a7c9e1b3d5f70",
   "at": "3a1f5c7e9b0d2f4a6c8e0b1d3f5a7c9e1b3d5f70",
-  "execution_id": "exec-9",
-  "batch_id": "batch-2",
+  "execution_id": "exec-11",
+  "batch_id": "batch-4",
   "counts": {
     "samples_requested": 3,
     "samples_actual": 1,
@@ -28,5 +28,6 @@
   ],
   "observations": [],
   "summaries": [],
+  "failures": [],
   "warnings": []
 }

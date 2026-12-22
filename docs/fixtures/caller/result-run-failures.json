@@ -1,0 +1,66 @@
+{
+  "operation": "run",
+  "run_id": "run-0020",
+  "disposition": "succeeded",
+  "pinned_revision": "7b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d5f7092",
+  "at": "7b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d5f7092",
+  "execution_id": "exec-14",
+  "batch_id": "batch-6",
+  "counts": {
+    "samples_requested": 3,
+    "samples_actual": 3,
+    "attempts": 1,
+    "completed": 2,
+    "abandoned": 0
+  },
+  "outputs": [
+    {
+      "output_id": "output-1",
+      "sample_id": "sample-1",
+      "media_type": "text/plain",
+      "evidence": {
+        "path": "outputs/sample-1/output-1.txt",
+        "media_type": "text/plain",
+        "digest": "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+      }
+    },
+    {
+      "output_id": "output-3",
+      "sample_id": "sample-3",
+      "media_type": "text/plain",
+      "evidence": {
+        "path": "outputs/sample-3/output-3.txt",
+        "media_type": "text/plain",
+        "digest": "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+      }
+    }
+  ],
+  "observations": [],
+  "summaries": [],
+  "failures": [
+    {
+      "responsibility": "candidate",
+      "kind": "execution_error",
+      "message": "The workflow stopped at node 14: input shapes do not match.",
+      "diagnostic": "Node 14 expected a 1024x1024 latent and received 512x512.",
+      "subject": {
+        "execution_id": "exec-14",
+        "sample_id": "sample-2"
+      },
+      "evidence": {
+        "path": "logs/execution.log",
+        "media_type": "text/plain",
+        "digest": "sha256:4c1e7a9b0d2f5836e1a4c7b9d0f2e5a8c1b4d7e9f0a2c5b8d1e4f7a9c0b2d5e8"
+      }
+    },
+    {
+      "responsibility": "infrastructure",
+      "kind": "partial_output",
+      "message": "Two of three samples were not produced."
+    }
+  ],
+  "warnings": [
+    "candidate: The workflow stopped at node 14: input shapes do not match.",
+    "infrastructure: Two of three samples were not produced."
+  ]
+}

@@ -111,7 +111,7 @@ def _batches_view(
             read_rubric(project, revision).summaries,
             [by_id[str(name)] for name in named],
         )
-    return BatchesResult(batches=entries, combined=combined)
+    return BatchesResult(batches=entries, combined=combined, warnings=[])
 
 
 @app.command()

@@ -481,8 +481,13 @@ def _run_held(
         execution_id=execution_id,
         at=head,
         time=batch_time(),
-        counts=BatchCounts(samples_requested=requested, samples_actual=len(result.samples)),
+        counts=BatchCounts(
+            samples_requested=requested,
+            samples_actual=len(result.samples),
+            completed=len({output.sample_id for output in result.outputs}),
+        ),
         sampling_limitation=result.sampling_limitation,
+        failures=list(result.failures),
         samples=list(result.samples),
         outputs=list(result.outputs),
         observations=observations,
@@ -517,6 +522,7 @@ def _run_held(
         observations=observations,
         summaries=summaries,
         combined=combined,
+        failures=list(result.failures),
         warnings=warnings,
     )
 

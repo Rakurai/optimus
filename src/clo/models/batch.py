@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, PrivateAttr
 
 from clo.models.caller import BatchCounts, Summary
-from clo.models.plugin import Observation, OutputRecord, SampleRecord
+from clo.models.plugin import FailureFact, Observation, OutputRecord, SampleRecord
 
 
 class StoredBatch(BaseModel):
@@ -26,6 +26,7 @@ class StoredBatch(BaseModel):
     time: str
     counts: BatchCounts
     sampling_limitation: Literal["single_realization"] | None = None
+    failures: list[FailureFact]
     samples: list[SampleRecord]
     outputs: list[OutputRecord]
     observations: list[Observation]

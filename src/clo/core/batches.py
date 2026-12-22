@@ -120,6 +120,7 @@ def entry_of(project: Path, batch: StoredBatch) -> BatchEntry:
         time=batch.time,
         counts=batch.counts,
         sampling_limitation=batch.sampling_limitation,
+        failures=batch.failures,
         outputs=batch.outputs,
         observations=batch.observations,
         summaries=batch.summaries,
