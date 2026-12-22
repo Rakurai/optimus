@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import shutil
+import stat
 import tempfile
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -634,7 +636,25 @@ def create_worktree(repo_path: Path, start: str, worktree_name: str) -> Path:
     return worktree_dir
 
 
+def _restore_owner_write(tree: Path) -> None:
+    """Give the owner write permission across ``tree``, leaving symbolic links alone.
+
+    A killed ``clo run`` leaves its worktree read-only, directories included, and Git cannot
+    force-remove such a tree.
+    """
+    paths = [tree]
+    for directory, directories, files in os.walk(tree):
+        paths.extend(Path(directory, entry) for entry in (*directories, *files))
+    for path in paths:
+        if path.is_symlink() or not path.exists():
+            continue
+        with contextlib.suppress(OSError):
+            path.chmod(path.stat().st_mode | stat.S_IWUSR)
+
+
 def remove_worktree(repo_path: Path, worktree_path: Path) -> None:
+    if worktree_path.is_dir():
+        _restore_owner_write(worktree_path)
     try:
         repo = _repo(repo_path)
         repo.git.worktree("remove", "--force", str(worktree_path))

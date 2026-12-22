@@ -37,6 +37,7 @@ from clo.core.git_ops import (
     create_worktree,
     current_branch,
     read_blob,
+    registered_worktrees,
     remove_worktree,
     resolve_commit,
 )
@@ -154,6 +155,7 @@ def _run_identified(
             events_file=events_name,
         ):
             try:
+                _remove_run_orphans(project)
                 if not isinstance(at, str):
                     _refuse_changes(project)
                 outcome = _run_held(project, request, revision, run_id, writer, events_name)
@@ -266,6 +268,13 @@ def _write_terminal(writer: EventWriter, outcome: RunResult | OperationError) ->
                 "continuation": "none",
             },
         )
+
+
+def _remove_run_orphans(project: Path) -> None:
+    """Remove the registered worktrees a killed ``clo run`` left; other kinds are not its own."""
+    for tree in registered_worktrees(project):
+        if tree.name.startswith("wt-run-"):
+            remove_worktree(project, tree)
 
 
 def _refuse_changes(project: Path) -> None:
