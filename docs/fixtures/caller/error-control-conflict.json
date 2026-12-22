@@ -1,0 +1,19 @@
+{
+  "operation": "optimize",
+  "disposition": "refused",
+  "code": "CONTROL_CONFLICT",
+  "category": "refusal",
+  "stage": "input",
+  "message": "A requested control conflicts with a constraint that prevails.",
+  "guidance": "Remove the seed control from the request, or ask for a different input.",
+  "details": {
+    "conflicts": [
+      {
+        "code": "FROZEN_INPUT_PREVAILS",
+        "input": "seed",
+        "prevailing": "frozen input seed",
+        "explanation": "The frozen seed overrides the requested seed."
+      }
+    ]
+  }
+}

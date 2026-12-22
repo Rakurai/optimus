@@ -1,0 +1,19 @@
+{
+  "operation": "optimize",
+  "disposition": "refused",
+  "code": "READINESS_FAILED",
+  "category": "refusal",
+  "stage": "readiness",
+  "message": "A prerequisite failed its live check before any work began.",
+  "guidance": "Start the server example-runtime or ask the operator to approve it, then submit again.",
+  "details": {
+    "prerequisites": [
+      {
+        "kind": "server",
+        "name": "example-runtime",
+        "status": "unsatisfied",
+        "code": "SERVER_UNAPPROVED"
+      }
+    ]
+  }
+}
