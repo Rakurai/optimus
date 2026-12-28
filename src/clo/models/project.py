@@ -35,9 +35,12 @@ def _require_plain_name(name: str | None) -> str | None:
 
 
 class BranchRecord(_Shape):
+    """A branch; `inherited` lists the IDs of the source cards it carries, oldest first."""
+
     name: str
     from_: Origin | None = Field(alias="from")
     current: str | None
+    inherited: list[str] = Field(default_factory=list)
 
 
 class ProjectRecord(_Shape):

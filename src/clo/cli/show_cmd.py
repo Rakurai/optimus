@@ -6,7 +6,7 @@ from typing import Annotated
 import typer
 
 from clo.cli.app import OutputFormat, OutputOption, app, fail, load_request, output_result
-from clo.core.iteration_store import MalformedIdError, UnknownIterationError, read_iteration
+from clo.core.iteration_store import MalformedIdError, UnknownIterationError, read_item
 from clo.core.project_store import ArtifactCopyError, NotAProjectError, ProjectRecordError
 from clo.models.caller import ShowRequest
 
@@ -21,10 +21,10 @@ def show(
     ] = None,
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Show one recorded iteration with every fact as stored."""
+    """Show one recorded iteration or exploration with every fact as stored."""
     req = load_request(request, ShowRequest)
     try:
-        result = read_iteration(Path(project) if project else Path.cwd(), req.id)
+        result = read_item(Path(project) if project else Path.cwd(), req.id)
     except NotAProjectError as e:
         fail("NOT_A_PROJECT", str(e))
     except UnknownIterationError as e:

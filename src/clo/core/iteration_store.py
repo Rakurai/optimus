@@ -12,6 +12,7 @@ import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from clo.core import activity
 from clo.core.project_store import (
@@ -31,9 +32,9 @@ from clo.core.project_store import (
     touch_watch,
     write_atomic,
 )
-from clo.models.caller import Assignment, History, Iteration, Running
+from clo.models.caller import Assignment, Exploration, History, Iteration, Origin, Running
 from clo.models.plugin import Identity
-from clo.models.project import IterationCard, IterationUpdate, is_plain_name
+from clo.models.project import BranchRecord, IterationCard, IterationUpdate, is_plain_name
 
 ITERATIONS_DIR = "iterations"
 PAGE_SIZE = 20
@@ -72,6 +73,14 @@ class MalformedIdError(Exception):
     def __init__(self, value: str) -> None:
         super().__init__(f"'{value}' is not an iteration or exploration ID.")
         self.field = "id"
+
+
+class InvalidBranchError(Exception):
+    """A branch request names an unusable branch name or source iteration."""
+
+    def __init__(self, field: str, message: str) -> None:
+        super().__init__(message)
+        self.field = field
 
 
 class PageOutOfRangeError(Exception):
@@ -126,9 +135,15 @@ def _store_card(root: Path, card: IterationCard) -> None:
 def stop_lost_work(root: Path) -> None:
     """Mark every card and run still running as stopped; the caller holds the project lock.
 
-    A finished card whose additional run was lost keeps its outcome.
+    A finished card whose additional run was lost keeps its outcome. A running exploration is
+    marked stopped from its stored search alone, so no read here can recover again.
     """
+    from clo.core.explorations import save, searches
+
     now = datetime.now(UTC)
+    for search in searches(root):
+        if search.state == "running":
+            save(root, search.model_copy(update={"state": "stopped", "ended_at": now}))
     for iteration in _accepted_ids(root):
         card = _read_card(root, iteration)
         runs = [
@@ -260,6 +275,47 @@ def set_current(folder: Path, branch: str, iteration: str) -> None:
     store_record(root, record.model_copy(update={"branches": branches}))
 
 
+def _usable(card: IterationCard) -> bool:
+    """A recorded artifact that produced samples can be branched from and run again."""
+    return card.artifact is not None and any(run.file_count for run in card.runs)
+
+
+def create_branch(folder: Path, iteration: str, name: str) -> None:
+    """Record a branch whose current is `iteration` and whose history is its source's through it.
+
+    The source is the branch that owns the card. Its own cards up to the chosen one, failed
+    edits included, follow whatever the source inherited; the caller holds `activity.writer`.
+    """
+    root = folder.resolve()
+    record = load_record(root)
+    card = _read_card(root, iteration)
+    if not is_plain_name(name):
+        raise InvalidBranchError("name", f"The name '{name}' is not a single path component.")
+    if name in {b.name for b in record.branches}:
+        raise InvalidBranchError("name", f"Branch '{name}' already exists.")
+    if not _usable(card):
+        raise InvalidBranchError(
+            "iteration", f"Iteration '{iteration}' has no usable recorded artifact."
+        )
+    owner = next((b for b in record.branches if b.name == card.branch), None)
+    limit = int(iteration[1:])
+    own = [
+        i
+        for i in reversed(_accepted_ids(root))
+        if int(i[1:]) <= limit and _read_card(root, i).branch == card.branch
+    ]
+    inherited = (owner.inherited if owner else []) + own
+    branch = BranchRecord.model_validate(
+        {
+            "name": name,
+            "from": Origin(branch=card.branch, iteration=iteration),
+            "current": iteration,
+            "inherited": inherited,
+        }
+    )
+    store_record(root, record.model_copy(update={"branches": [*record.branches, branch]}))
+
+
 _EXPLORATION_ID = re.compile(r"e[1-9][0-9]*")
 
 
@@ -276,7 +332,23 @@ def _as_iteration(root: Path, card: IterationCard, running: Running | None) -> I
         str(restore_export(root, card.id, card.artifact)) if card.artifact is not None else None
     )
     stoppable = running is not None and running.on == card.id and running.can_stop
-    return Iteration(**fields, actions=["stop"] if stoppable else [])
+    actions: list[Literal["branch", "integrate", "run", "stop"]] = []
+    if stoppable:
+        actions = ["stop"]
+    elif running is None and _usable(card):
+        actions = ["branch", "run"]
+    return Iteration(**fields, actions=actions)
+
+
+def read_item(folder: Path, item: str) -> Iteration | Exploration:
+    """Read an iteration or, for an exploration ID, the exploration with its tries."""
+    from clo.core.explorations import read_exploration
+
+    root = folder.resolve()
+    if _EXPLORATION_ID.fullmatch(item):
+        load_record(root)
+        return read_exploration(root, item)
+    return read_iteration(root, item)
 
 
 def read_iteration(folder: Path, iteration: str) -> Iteration:
@@ -309,19 +381,52 @@ def _accepted_ids(root: Path) -> list[str]:
 
 
 def read_history(folder: Path, branch: str, page: int = 1) -> History:
-    """Read one page of a branch's cards, newest first, in pages of `PAGE_SIZE`."""
+    """Read one page of a branch's history, newest first, in pages of `PAGE_SIZE`.
+
+    The history is the branch's own cards and the cards it inherited, with each exploration
+    standing for its tries; an inherited exploration shows only the tries that were inherited.
+    """
+    from clo.core.explorations import read_exploration, searches
+
     root = folder.resolve()
     record = load_record(root)
-    if branch not in {b.name for b in record.branches}:
+    entry = next((b for b in record.branches if b.name == branch), None)
+    if entry is None:
         raise UnknownBranchError(branch)
     running = activity.current(root)
-    cards = [_read_card(root, i) for i in _accepted_ids(root)]
-    mine = [card for card in cards if card.branch == branch]
-    last = max(1, math.ceil(len(mine) / PAGE_SIZE))
+    inherited = set(entry.inherited)
+    found = searches(root)
+    grouped = {t for s in found for t in s.tries}
+    entries: list[tuple[datetime, int, IterationCard | str]] = [
+        (card.started_at, int(card.id[1:]), card)
+        for card in (_read_card(root, i) for i in _accepted_ids(root) if i not in grouped)
+        if card.branch == branch or card.id in inherited
+    ]
+    entries += [
+        (s.started_at, int(s.id[1:]), s.id)
+        for s in found
+        if s.branch == branch or inherited.intersection(s.tries)
+    ]
+    entries.sort(key=lambda e: (e[0], e[1]), reverse=True)
+    last = max(1, math.ceil(len(entries) / PAGE_SIZE))
     if page > last:
         raise PageOutOfRangeError(page, last)
     start = (page - 1) * PAGE_SIZE
-    items = [_as_iteration(root, card, running) for card in mine[start : start + PAGE_SIZE]]
+    items: list[Iteration | Exploration] = []
+    for _, _, item in entries[start : start + PAGE_SIZE]:
+        if isinstance(item, IterationCard):
+            items.append(_as_iteration(root, item, running))
+            continue
+        exploration = read_exploration(root, item)
+        if exploration.branch != branch:
+            exploration = exploration.model_copy(
+                update={
+                    "tries": [t for t in exploration.tries if t.id in inherited],
+                    "choices": [],
+                    "actions": [],
+                }
+            )
+        items.append(exploration)
     return History(
         branch=branch, page=page, next_page=page + 1 if page < last else None, items=items
     )
