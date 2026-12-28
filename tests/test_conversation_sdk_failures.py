@@ -148,7 +148,7 @@ async def _converse(
     ) as conversation:
         if body is not None:
             raise body
-        await conversation.send(_turn())  # type: ignore[arg-type]
+        await conversation.send(_turn())
 
 
 def _converse_with(

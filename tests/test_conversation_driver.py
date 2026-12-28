@@ -55,7 +55,7 @@ async def _converse(
         experiment_id="exp-001",
     ) as talk:
         for turn in turns:
-            replies.append(await talk.send(turn))  # type: ignore[arg-type]
+            replies.append(await talk.send(turn))
     return replies
 
 
