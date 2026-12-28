@@ -41,7 +41,7 @@ def init(
         "name": base.name,
         "runtime": {"type": runtime, "entrypoint": "python plugin/run.py"},
         "surface": [],
-        "secrets": {"required": [], "optional": []},
+        "secrets": {"required": []},
     }
 
     manifest_path = clo_dir / "manifest.json"

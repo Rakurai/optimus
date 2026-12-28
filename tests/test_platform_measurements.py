@@ -47,11 +47,7 @@ def _standalone(
 ) -> tuple[Result, Executions]:
     """``clo evaluate`` on a plugin with no policy file, with a developer's usual credentials in
     the shell or none at all."""
-    plugin, executions = seed_recording_plugin(tmp_path, secrets=())
-    manifest_path = plugin.repo / "clo" / "manifest.json"
-    manifest = json.loads(manifest_path.read_text())
-    manifest["secrets"] = {"required": [], "optional": [DECLARED_SECRET]}
-    manifest_path.write_text(json.dumps(manifest))
+    plugin, executions = seed_recording_plugin(tmp_path)
     (plugin.repo / "clo" / "policy.yaml").unlink()
     steps(sampler_steps)(plugin.repo)
     for name in FORBIDDEN_IN_CHILDREN:

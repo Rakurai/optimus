@@ -17,6 +17,7 @@ from tests.git_record_support import (
 )
 
 PLATFORM = "tests.test_project_start:BootstrapAdapter"
+NEEDS_A_KEY = "tests.test_project_start:NeedsAKeyAdapter"
 PLAIN = "clo.adapters.cli_subprocess:CLISubprocessAdapter"
 runner = CliRunner(mix_stderr=False)
 
@@ -25,6 +26,19 @@ class BootstrapAdapter(CLISubprocessAdapter):
     def bootstrap(self, project_name: str) -> Manifest:
         return Manifest.model_validate(
             {**MANIFEST, "id": project_name, "name": project_name, "platform": PLATFORM}
+        )
+
+
+class NeedsAKeyAdapter(CLISubprocessAdapter):
+    def bootstrap(self, project_name: str) -> Manifest:
+        return Manifest.model_validate(
+            {
+                **MANIFEST,
+                "id": project_name,
+                "name": project_name,
+                "platform": NEEDS_A_KEY,
+                "secrets": {"required": ["POSTER_PLATFORM_KEY"]},
+            }
         )
 
 
@@ -80,3 +94,19 @@ def test_a_start_that_git_rejects_leaves_nothing_behind(
     assert start(tmp_path).exit_code == 0  # type: ignore[attr-defined]
 
 
+
+
+def test_start_refuses_a_manifest_whose_required_name_the_environment_lacks_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("POSTER_PLATFORM_KEY", raising=False)
+
+    done = start(tmp_path, NEEDS_A_KEY)
+
+    assert done.exit_code == 1  # type: ignore[attr-defined]
+    message = json.loads(done.stderr)["message"]  # type: ignore[attr-defined]
+    assert message.count("POSTER_PLATFORM_KEY") == 1
+    assert list(tmp_path.iterdir()) == []
+
+    monkeypatch.setenv("POSTER_PLATFORM_KEY", "value-not-a-secret")
+    assert start(tmp_path, NEEDS_A_KEY).exit_code == 0  # type: ignore[attr-defined]

@@ -61,8 +61,6 @@ class IterationInput:
     instruction: str | None = None
     supplied_paths: list[str] = field(default_factory=list)
     """Repository paths the command supplied; they are in the worktree and in the commit tree."""
-    runner_env: dict[str, str] = field(default_factory=dict)
-    evaluator_env: dict[str, str] = field(default_factory=dict)
     history: list[ExperimentRecord] = field(default_factory=list)
     """The recorded cards the experimenter is shown."""
 
@@ -331,7 +329,6 @@ async def _drive(
                 attempt_id=attempt_id,
                 experiment_dir=inp.experiment_dir,
                 output_dir=inp.experiment_dir / attempt_id,
-                env=inp.runner_env,
             )
             output = platform_call(
                 PlatformFailure, "runner", secret, adapter.run, inp.worktree_path, inp.manifest, config
@@ -360,10 +357,9 @@ async def _drive(
         check_retries=tally.check_retries,
         repairs=tally.repairs,
     )
-    evaluator_config = config.model_copy(update={"env": inp.evaluator_env})
     try:
         result = evaluate_checked(
-            adapter, output, inp.worktree_path, inp.manifest, evaluator_config, secret
+            adapter, output, inp.worktree_path, inp.manifest, config, secret
         )
     except EvaluatorFailure as exc:
         done.failure = exc

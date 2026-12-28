@@ -21,7 +21,6 @@ from clo.adapters.base import BootstrapPlatform, PlatformAdapter
 from clo.adapters.base_adapter import BootstrapFailure, platform_call
 from clo.core.git_ops import GitError
 from clo.core.plugin_context import PluginError
-from clo.core.secrets import check_declarations
 from clo.models.manifest import Manifest
 
 AdapterLoader = Callable[[Manifest], PlatformAdapter]
@@ -54,7 +53,8 @@ def _manifest_for(project: str, platform: str, loader: AdapterLoader) -> Manifes
     except ValidationError as e:
         raise _refuse(f"The platform's manifest is invalid: {e}") from e
     loader(manifest)
-    check_declarations(manifest)
+    if missing := manifest.secrets.missing():
+        raise _refuse(f"Missing required environment variables: {', '.join(missing)}")
     return manifest
 
 

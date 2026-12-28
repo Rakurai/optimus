@@ -213,7 +213,7 @@ def seed_recording_plugin(
     )
     manifest_path = clo / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    manifest["secrets"] = {"required": list(secrets), "optional": []}
+    manifest["secrets"] = {"required": list(secrets)}
     manifest_path.write_text(json.dumps(manifest, indent=2))
     add_and_commit("recording runner and evaluator", cwd=plugin.repo)
     return plugin, Executions(log)

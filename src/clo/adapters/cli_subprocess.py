@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from collections.abc import Mapping
 from pathlib import Path
 
 from clo.adapters.base_adapter import (
@@ -57,14 +56,15 @@ def _run_script(
     args: list[str],
     *,
     plugin_dir: Path,
-    env: Mapping[str, str],
+    manifest: Manifest,
     stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str] | None:
     """Run ``python <script> <args>`` in ``plugin_dir``; ``None`` when it times out.
 
-    The child gets the ordinary runtime variables and ``env``, nothing else of this process's
-    environment.
+    The child gets the ordinary runtime variables and the manifest's required names that are
+    set, nothing else of this process's environment.
     """
+    declared = {n: os.environ[n] for n in manifest.secrets.required if n in os.environ}
     try:
         return subprocess.run(
             ["python", str(script), *args],
@@ -73,7 +73,7 @@ def _run_script(
             text=True,
             timeout=_TIMEOUT_SECONDS,
             cwd=plugin_dir,
-            env={**_runtime_environment(), **env},
+            env={**_runtime_environment(), **declared},
             check=False,
         )
     except subprocess.TimeoutExpired:
@@ -95,12 +95,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
             f"  stderr: {format_runner_stream(output.stderr)}"
         )
 
-    def scaffold_check(
-        self,
-        plugin_dir: Path,
-        manifest: Manifest,
-        env: Mapping[str, str],  # noqa: ARG002 -- this platform probes nothing
-    ) -> list[ValidationError]:
+    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
         errors = [
             ValidationError(
                 path=str(plugin_dir / rel),
@@ -127,7 +122,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
 
         return errors
 
-    def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:  # noqa: ARG002 -- PlatformAdapter signature
+    def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         runner_path = plugin_dir / "clo" / "runner.py"
         if not runner_path.exists():
             return RunnerOutput(exit_code=1, stderr="runner.py not found")
@@ -147,7 +142,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
         if leaf is not None:
             args += ["--output-dir", str(leaf)]
 
-        result = _run_script(runner_path, args, plugin_dir=plugin_dir, env=config.env)
+        result = _run_script(runner_path, args, plugin_dir=plugin_dir, manifest=manifest)
         if result is None:
             return RunnerOutput(
                 exit_code=1, stderr=f"runner.py timed out after {_TIMEOUT_SECONDS}s"
@@ -160,8 +155,8 @@ class CLISubprocessAdapter(BasePlatformAdapter):
         self,
         output: RunnerOutput,
         plugin_dir: Path,
-        manifest: Manifest,  # noqa: ARG002 -- required by PlatformAdapter Protocol
-        config: ExecutionConfig,
+        manifest: Manifest,
+        config: ExecutionConfig,  # noqa: ARG002 -- required by PlatformAdapter Protocol
     ) -> EvaluationResult:
         """Score ``output`` with ``clo/evaluator.py``, which reads the runner's stdout.
 
@@ -177,7 +172,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
             evaluator_path,
             ["--plugin-dir", str(plugin_dir), "--manifest", str(plugin_dir / "clo" / "manifest.json")],
             plugin_dir=plugin_dir,
-            env=config.env,
+            manifest=manifest,
             stdin=output.stdout,
         )
         if result is None:

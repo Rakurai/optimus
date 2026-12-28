@@ -22,7 +22,7 @@ from clo.models.evaluation import ValidationError
 
 
 class InstalledPlatform(CLISubprocessAdapter):
-    def scaffold_check(self, plugin_dir, manifest, env):
+    def scaffold_check(self, plugin_dir, manifest):
         return [ValidationError(message="the installed platform's own scaffold check ran")]
 '''
 
@@ -64,16 +64,18 @@ def test_a_platform_installed_under_clo_platforms_is_the_one_that_checks_the_sca
     assert "the installed platform's own scaffold check ran" in done.stdout
 
 
-def test_a_declared_secret_the_environment_lacks_does_not_fail_the_scaffold_check(
+def test_a_required_name_the_environment_lacks_fails_the_scaffold_check_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plugin = seed_plugin(tmp_path / "p")
     manifest_path = plugin.repo / "clo" / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    manifest["secrets"] = {"required": ["PLUGIN_DECLARED_KEY"], "optional": []}
+    manifest["secrets"] = {"required": ["PLUGIN_DECLARED_KEY"]}
     manifest_path.write_text(json.dumps(manifest))
     monkeypatch.delenv("PLUGIN_DECLARED_KEY", raising=False)
 
     done = _scaffold_check(plugin.repo)
 
-    assert json.loads(done.stdout) == {"valid": True, "errors": []}
+    result = json.loads(done.stdout)
+    assert result["valid"] is False
+    assert [e.count("PLUGIN_DECLARED_KEY") for e in result["errors"]] == [1]
