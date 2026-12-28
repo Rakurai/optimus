@@ -1,10 +1,10 @@
-"""Find installed plugins by entry point and read their description."""
+"""Find installed plugins by entry point, load them and read their description."""
 
 from __future__ import annotations
 
 from importlib.metadata import entry_points
 
-from clo.models.plugin import DomainDescription
+from clo.models.plugin import DomainDescription, DomainPlugin
 
 PLUGIN_GROUP = "clo.plugins"
 
@@ -25,6 +25,28 @@ class PluginLoadError(Exception):
         self.name = name
 
 
+def installed_plugins() -> list[str]:
+    """The IDs of the installed plugins, sorted; none is imported."""
+    return sorted({e.name for e in entry_points(group=PLUGIN_GROUP)})
+
+
+def load_plugin(name: str) -> DomainPlugin:
+    """Import and construct the named plugin.
+
+    Raises :class:`UnknownPluginError` when none is installed under ``name`` and
+    :class:`PluginLoadError`, carrying the cause, when its entry point fails to import or its
+    constructor raises.
+    """
+    ep = next((e for e in entry_points(group=PLUGIN_GROUP) if e.name == name), None)
+    if ep is None:
+        raise UnknownPluginError(name)
+    try:
+        plugin: DomainPlugin = ep.load()()
+    except Exception as exc:
+        raise PluginLoadError(name, exc) from exc
+    return plugin
+
+
 def describe_plugin(name: str) -> DomainDescription:
     """Instantiate the named plugin and call `describe()` only.
 
@@ -32,11 +54,8 @@ def describe_plugin(name: str) -> DomainDescription:
     :class:`PluginLoadError`, carrying the cause, when its entry point fails to import, its
     constructor raises, or ``describe()`` does not return a valid description.
     """
-    ep = next((e for e in entry_points(group=PLUGIN_GROUP) if e.name == name), None)
-    if ep is None:
-        raise UnknownPluginError(name)
+    plugin = load_plugin(name)
     try:
-        plugin = ep.load()()
         return DomainDescription.model_validate(plugin.describe())
     except Exception as exc:
         raise PluginLoadError(name, exc) from exc
