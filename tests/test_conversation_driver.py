@@ -14,8 +14,6 @@ from clo.core.audit import AuditLog
 from clo.core.conversation import TurnFailed, open_conversation
 from clo.core.endpoint import choose_endpoint
 from clo.core.git_ops import create_worktree
-from clo.core.release import CheckFeedback, OpeningFeedback, release
-from clo.models.conversation import CheckObjection
 from clo.models.policy import OptimizerConfig
 from tests.git_record_support import Plugin, seed_plugin, steps
 from tests.scripted_run import scripted_run
@@ -24,14 +22,12 @@ SRC = Path(__file__).parent.parent / "src" / "clo"
 REQUEST_BOUND = 4
 
 
-def _opening() -> object:
-    return release(OpeningFeedback(primary_metric="score", direction="maximize"))
+def _opening() -> str:
+    return "CLO-TURN: opening\n\nPropose one change."
 
 
-def _check() -> object:
-    return release(
-        CheckFeedback(objections=[CheckObjection(severity="high", message="fix it")])
-    )
+def _check() -> str:
+    return "CLO-TURN: check\n\nThese objections were raised:\n- [high] fix it"
 
 
 def _worktree(plugin: Plugin) -> Path:
@@ -46,7 +42,7 @@ def _children() -> list[str]:
 
 
 async def _converse(
-    plugin: Plugin, optimizer: OptimizerConfig, turns: list[object]
+    plugin: Plugin, optimizer: OptimizerConfig, turns: list[str]
 ) -> list[object]:
     endpoint = choose_endpoint(optimizer)
     audit = AuditLog(plugin.repo, "run-driver")
@@ -59,7 +55,7 @@ async def _converse(
         experiment_id="exp-001",
     ) as talk:
         for turn in turns:
-            replies.append(await talk.send(turn))  # type: ignore[arg-type]
+            replies.append(await talk.send(turn))
     return replies
 
 

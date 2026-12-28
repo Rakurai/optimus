@@ -155,7 +155,7 @@ The `optimizer` section of `clo/policy.yaml` selects the endpoint and bounds eac
 - **`max_response_tokens`.** A positive integer, 8000 by default. A model response that reaches it is cut off and the try is abandoned with the reason `response_too_long`, so a model that cannot finish does not run until the deadline. Raise it when one response must hold a larger file.
 - **`config_dir`.** The parent for each conversation's scratch configuration directory, which is fresh for each conversation and removed when it closes, so nothing from your own Claude configuration leaks in. `null` uses the system temp dir.
 
-The model reads and searches files only inside the candidate worktree, and writes only inside the declared surface, narrowed by `surface_constraints` when the policy sets it. It has no shell or network tool, and it loads no settings, hooks, skills or MCP servers from the plugin or the environment. Each invocation appends one line per model call to `clo/output/<run-id>/audit.jsonl`: identifiers, outcome and timing, never prompt, response or file content. `clo/output/` is never committed.
+The model reads and searches files only inside the candidate worktree, and writes only inside the declared surface, narrowed by `surface_constraints` when the policy sets it. It has no shell or network tool, and it loads no settings, hooks, skills or MCP servers from the plugin or the environment. Each invocation appends one line per model call to `clo/output/<run-id>/audit.jsonl`: identifiers, outcome and timing. `clo/output/` is never committed.
 
 ## Running again
 

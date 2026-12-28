@@ -94,6 +94,37 @@ class TestCommitExperiment:
         assert record.hypothesis == hypothesis
         assert record.lesson == lesson
 
+    def test_a_cause_section_like_line_in_narrative_round_trips_exactly(
+        self, git_repo: Path
+    ) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        hypothesis = "a\nCause:\nb\n\\Cause:\nc"
+        _try(git_repo, hypothesis=hypothesis, metrics_after={"f1": 0.6})
+        (record,) = get_experiment_log(BRANCH, cwd=git_repo)
+        assert record.hypothesis == hypothesis
+
+    def test_a_long_multi_line_request_is_kept_whole(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        request = "Lower CFG to 5\nResult:\n" + "keep the sampler as it is\n" * 300 + "END-OF-REQUEST"
+        assert len(request) > 4000
+        _try(git_repo, instruction=request)
+        (record,) = get_experiment_log(BRANCH, cwd=git_repo)
+        assert record.request == request
+
+    def test_evaluator_feedback_round_trips_with_section_like_lines(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        feedback = "Result:\nscore fell\n\n\\Lesson:\nHypothesis:  \n" + "z" * 9000 + "\nEND"
+        _try(git_repo, hypothesis="h", lesson="L", evaluator_feedback=feedback)
+        (record,) = get_experiment_log(BRANCH, cwd=git_repo)
+        assert record.evaluator_feedback == feedback
+        assert (record.hypothesis, record.lesson) == ("h", "L")
+
+    def test_a_try_without_feedback_records_none(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        _try(git_repo)
+        (record,) = get_experiment_log(BRANCH, cwd=git_repo)
+        assert record.evaluator_feedback == ""
+
 
 class TestCommitAbandoned:
     def test_an_abandoned_marker_carries_no_format_version(self, git_repo: Path) -> None:
@@ -105,6 +136,33 @@ class TestCommitAbandoned:
         message = str(git.Repo(git_repo).commit(sha).message)
         assert "CLO-Abandoned: repair_burnout" in message
         assert "CLO-Schema" not in message
+
+    def test_the_request_and_the_cause_round_trip_with_the_reason_and_counts(
+        self, git_repo: Path
+    ) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        request = "Lower CFG to 5\n" + "and keep going\n" * 300 + "END-OF-REQUEST"
+        cause = "surfaces/a.yaml: Invalid YAML\nResult:\n\\Lesson:\nsecond line"
+        sha = commit_abandoned(
+            run_id="r", experiment_id="exp-001", reason="check_burnout", stage="check",
+            hypothesis="h", attempts=3, instruction=request, cause=cause,
+            branch=BRANCH, tip=_tip(git_repo), cwd=git_repo,
+        )
+        record = parse_commit_message(str(git.Repo(git_repo).commit(sha).message), sha=sha)
+        assert record is not None and record.outcome == "abandoned"
+        assert (record.request, record.abandon_cause) == (request, cause)
+        assert (record.abandon_reason, record.abandon_attempts, record.hypothesis) == (
+            "check_burnout", 3, "h"
+        )
+
+    def test_a_marker_without_a_cause_records_none(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        sha = commit_abandoned(
+            run_id="r", experiment_id="exp-001", reason="repair_burnout",
+            branch=BRANCH, tip=_tip(git_repo), cwd=git_repo,
+        )
+        record = parse_commit_message(str(git.Repo(git_repo).commit(sha).message), sha=sha)
+        assert record is not None and (record.abandon_cause, record.request) == ("", "")
 
 
 class TestBranchMoves:

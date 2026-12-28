@@ -24,6 +24,10 @@ FRAGMENT = "FRAGMENT-SENTINEL-7F3A"
 OBJECTION = "OBJECTION-SENTINEL: remove TODO from the candidate"
 RUNNER_FAILURE = "RUNNER-FAILURE-SENTINEL"
 DETAILS = "DETAILS-SENTINEL"
+FEEDBACK_HEAD = "FEEDBACK-SENTINEL: the sampler step count was the main cost"
+FEEDBACK_TAIL = "FEEDBACK-END-SENTINEL"
+FEEDBACK = FEEDBACK_HEAD + "\nResult:\n" + "per-case note\n" * 700 + FEEDBACK_TAIL
+"""Long, multi-line evaluator feedback with a section-header-like line and a marker at each end."""
 
 
 class ConversationAdapter(CLISubprocessAdapter):
@@ -47,6 +51,20 @@ class ConversationAdapter(CLISubprocessAdapter):
     ) -> EvaluationResult:
         result = super().evaluate(output, plugin_dir, manifest, config)
         return result.model_copy(update={"details": {"private": DETAILS}})
+
+
+class FeedbackAdapter(ConversationAdapter):
+    """The conversation adapter whose evaluation result carries :data:`FEEDBACK`."""
+
+    def evaluate(
+        self,
+        output: RunnerOutput,
+        plugin_dir: Path,
+        manifest: Manifest,
+        config: ExecutionConfig,
+    ) -> EvaluationResult:
+        result = super().evaluate(output, plugin_dir, manifest, config)
+        return result.model_copy(update={"feedback": FEEDBACK})
 
 
 class ContractOnlyAdapter:

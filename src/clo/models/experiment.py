@@ -54,6 +54,8 @@ class ExperimentRecord(BaseModel):
     commit_sha: str = ""
     abandon_reason: str = ""
     abandon_attempts: int = 0
+    abandon_cause: str = ""
+    """The failure text behind an abandonment, as committed; empty for a card or when none."""
     check_retries: int | None = None
     repairs: int | None = None
     output_subpath: str = ""
@@ -61,8 +63,8 @@ class ExperimentRecord(BaseModel):
     evidence_ref: str | None = None
     goal: str = ""
     """``CLO-Goal`` of an experiment try; empty for a change."""
-    evaluator_feedback: str = Field(default="", exclude=True)
-    """The evaluator's feedback for a try made in this process. Never written to a commit."""
+    evaluator_feedback: str = ""
+    """The evaluator's feedback for the try, as committed; empty when there was none."""
 
     @computed_field  # type: ignore[prop-decorator]
     @property

@@ -1,7 +1,7 @@
 """The audit seam: one append-only record per model call (one conversation turn).
 
-A record holds identifiers, the endpoint name, the outcome and the duration, and never prompt,
-response or file content. The file is a run output and is never committed.
+A record holds identifiers, the endpoint name, the outcome and the duration. The file is a run
+output and is never committed.
 """
 
 from __future__ import annotations
