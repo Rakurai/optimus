@@ -7,6 +7,7 @@ import os
 import shutil
 import uuid
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 from clo.models.caller import Branch, Project
 from clo.models.plugin import DomainDescription
@@ -89,9 +90,15 @@ def load_record(root: Path) -> ProjectRecord:
         raise ProjectRecordError(path, str(e)) from e
 
 
+def touch_watch(root: Path) -> None:
+    """Notify watchers that something visible changed."""
+    (root / WATCH_FILE).touch()
+
+
 def store_record(root: Path, record: ProjectRecord) -> None:
     """Replace the root record of the project at `root`."""
     write_atomic(root / RECORD_FILE, record.model_dump_json(by_alias=True, indent=2) + "\n")
+    touch_watch(root)
 
 
 def artifact_copy_path(root: Path, artifact_id: str, name: str) -> Path:
@@ -391,8 +398,14 @@ def restore_export(root: Path, artifact_id: str, name: str) -> Path:
 
 def read_project(folder: Path) -> Project:
     """Return the caller `Project` with paths resolved against the folder's present location."""
+    from clo.core.activity import current
+
     root = folder.resolve()
     record = load_record(root)
+    running = current(root)
+    actions: list[Literal["change", "explore", "integrate", "discard"]] = (
+        [] if running is not None else ["change", "explore"]
+    )
     initial_artifact = (
         str(restore_export(root, INITIAL_ID, record.initial_artifact))
         if record.initial_artifact is not None
@@ -400,7 +413,7 @@ def read_project(folder: Path) -> Project:
     )
     branches = [
         Branch.model_validate(
-            {"name": b.name, "from": b.from_, "current": b.current, "actions": []}
+            {"name": b.name, "from": b.from_, "current": b.current, "actions": actions}
         )
         for b in record.branches
     ]
@@ -410,6 +423,6 @@ def read_project(folder: Path) -> Project:
         initial_artifact=initial_artifact,
         watch=str(root / record.watch),
         default_branch=record.default_branch,
-        running=None,
+        running=running,
         branches=branches,
     )

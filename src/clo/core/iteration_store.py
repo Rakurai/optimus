@@ -2,7 +2,7 @@
 
 One card per iteration at `iterations/<id>.json`; the recorded copy of an artifact at
 `artifacts/<id>/<name>` and its editable export at `exports/<id>/<name>`. The writer validates
-before it writes, so a refused call changes nothing, and it takes no lock.
+before it writes, so a refused call changes nothing. It takes no lock: the caller holds `activity.writer`.
 """
 
 from __future__ import annotations
@@ -10,9 +10,10 @@ from __future__ import annotations
 import math
 import os
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
+from clo.core import activity
 from clo.core.project_store import (
     INITIAL_ID,
     ArtifactCopyError,
@@ -27,9 +28,10 @@ from clo.core.project_store import (
     overlaps_folder,
     restore_export,
     store_record,
+    touch_watch,
     write_atomic,
 )
-from clo.models.caller import Assignment, History, Iteration
+from clo.models.caller import Assignment, History, Iteration, Running
 from clo.models.plugin import Identity
 from clo.models.project import IterationCard, IterationUpdate, is_plain_name
 
@@ -118,6 +120,27 @@ def _store_card(root: Path, card: IterationCard) -> None:
     path = card_path(root, card.id)
     path.parent.mkdir(exist_ok=True)
     write_atomic(path, card.model_dump_json(indent=2) + "\n")
+    touch_watch(root)
+
+
+def stop_lost_work(root: Path) -> None:
+    """Mark every card and run still running as stopped; the caller holds the project lock.
+
+    A finished card whose additional run was lost keeps its outcome.
+    """
+    now = datetime.now(UTC)
+    for iteration in _accepted_ids(root):
+        card = _read_card(root, iteration)
+        runs = [
+            run.model_copy(update={"state": "stopped"}) if run.state == "running" else run
+            for run in card.runs
+        ]
+        if card.state == "running":
+            _store_card(
+                root, card.model_copy(update={"state": "stopped", "ended_at": now, "runs": runs})
+            )
+        elif runs != card.runs:
+            _store_card(root, card.model_copy(update={"runs": runs}))
 
 
 def accept_iteration(
@@ -240,13 +263,20 @@ def set_current(folder: Path, branch: str, iteration: str) -> None:
 _EXPLORATION_ID = re.compile(r"e[1-9][0-9]*")
 
 
-def _as_iteration(root: Path, card: IterationCard) -> Iteration:
-    """The caller `Iteration` of a card; a deleted export is restored so its path is present."""
+def _as_iteration(root: Path, card: IterationCard, running: Running | None) -> Iteration:
+    """The caller `Iteration` of a card; a deleted export is restored so its path is present.
+
+    Run output directories are stored relative to the project folder and read as absolute.
+    """
     fields = {name: getattr(card, name) for name in IterationCard.model_fields}
+    fields["runs"] = [
+        run.model_copy(update={"output_dir": str(root / run.output_dir)}) for run in card.runs
+    ]
     fields["artifact"] = (
         str(restore_export(root, card.id, card.artifact)) if card.artifact is not None else None
     )
-    return Iteration(**fields, actions=[])
+    stoppable = running is not None and running.on == card.id and running.can_stop
+    return Iteration(**fields, actions=["stop"] if stoppable else [])
 
 
 def read_iteration(folder: Path, iteration: str) -> Iteration:
@@ -262,7 +292,8 @@ def read_iteration(folder: Path, iteration: str) -> Iteration:
     if _ITERATION_ID.fullmatch(iteration) is None:
         raise MalformedIdError(iteration)
     load_record(root)
-    return _as_iteration(root, _read_card(root, iteration))
+    running = activity.current(root)
+    return _as_iteration(root, _read_card(root, iteration), running)
 
 
 def _accepted_ids(root: Path) -> list[str]:
@@ -283,13 +314,14 @@ def read_history(folder: Path, branch: str, page: int = 1) -> History:
     record = load_record(root)
     if branch not in {b.name for b in record.branches}:
         raise UnknownBranchError(branch)
+    running = activity.current(root)
     cards = [_read_card(root, i) for i in _accepted_ids(root)]
     mine = [card for card in cards if card.branch == branch]
     last = max(1, math.ceil(len(mine) / PAGE_SIZE))
     if page > last:
         raise PageOutOfRangeError(page, last)
     start = (page - 1) * PAGE_SIZE
-    items = [_as_iteration(root, card) for card in mine[start : start + PAGE_SIZE]]
+    items = [_as_iteration(root, card, running) for card in mine[start : start + PAGE_SIZE]]
     return History(
         branch=branch, page=page, next_page=page + 1 if page < last else None, items=items
     )
