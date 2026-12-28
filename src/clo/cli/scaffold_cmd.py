@@ -62,7 +62,7 @@ def scaffold(
                 "description": "Runtime config",
             },
         ],
-        "secrets": {"required": [], "optional": []},
+        "secrets": {"required": []},
     }
     files = {
         "plugin/run.py": (
