@@ -336,3 +336,18 @@ def test_a_damaged_root_record_is_failed_naming_project_json_for_history_and_sho
         error = error_of(result)
         assert error["code"] == "FAILED"
         assert "project.json" in str(error["message"])
+
+
+def test_leftovers_of_an_interrupted_write_do_not_make_the_project_unreadable(
+    folder: Path, tmp_path: Path
+) -> None:
+    first = accept(folder, 0)
+    record_candidate(folder, first, make_candidate(tmp_path / "candidate"))
+    (folder / "iterations" / "i2.json.tmp").write_text('{"id": "i2", "sta')
+    (folder / "project.json.tmp").write_text('{"project": "pos')
+    (folder / "artifacts" / ".i2.staging").mkdir()
+
+    assert status(folder).exit_code == 0
+    assert _ids(history(folder)) == ["i1"]
+    assert json.loads(show(folder, first).stdout)["started_at"] == "2026-12-28T14:00:00Z"
+    assert error_of(show(folder, "i2"))["code"] == "NOT_FOUND"

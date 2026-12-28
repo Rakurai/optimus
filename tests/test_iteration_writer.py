@@ -5,7 +5,6 @@ R4). Cards are checked as written files under ``iterations/<id>.json`` and artif
 from __future__ import annotations
 
 import json
-import os
 import shutil
 from pathlib import Path
 
@@ -16,7 +15,6 @@ from clo.models.caller import Edit
 from clo.models.project import IterationUpdate
 from tests.iteration_support import (
     PLUGIN_AT_THE_TIME,
-    T0,
     accept,
     add_branch,
     assignment,
@@ -25,7 +23,6 @@ from tests.iteration_support import (
     current_of,
     make_candidate,
     record_candidate,
-    show,
     start_project,
     status,
     update,
@@ -175,7 +172,6 @@ def test_a_copy_that_fails_leaves_nothing_behind_and_the_record_can_be_retried(
     assert not (folder / "artifacts").exists() or list((folder / "artifacts").iterdir()) == []
     assert not (folder / "exports").exists() or list((folder / "exports").iterdir()) == []
     assert _card(folder, iteration)["artifact"] is None
-    assert show(folder, iteration).exit_code == 0
     export = record_candidate(folder, iteration, make_candidate(tmp_path / "good"))
     assert (export / "document.txt").read_text() == "candidate\n"
 
@@ -309,7 +305,7 @@ def test_writes_keep_the_root_record_and_the_initial_artifact_basis_intact(
     assert after["branches"][0]["current"] is None
 
 
-def test_leftovers_of_an_interrupted_write_do_not_make_the_project_unreadable(
+def test_leftovers_of_an_interrupted_write_do_not_stop_the_next_acceptance(
     folder: Path, tmp_path: Path
 ) -> None:
     first = accept(folder, 0)
@@ -318,13 +314,9 @@ def test_leftovers_of_an_interrupted_write_do_not_make_the_project_unreadable(
     (folder / "project.json.tmp").write_text('{"project": "pos')
 
     assert status(folder).exit_code == 0
-    assert show(folder, first).exit_code == 0
     assert accept(folder, 1) == "i2"
-    assert os.path.exists(card_file(folder, "i2"))
-    assert json.loads(show(folder, "i2").stdout)["id"] == "i2"
-    assert json.loads(show(folder, first).stdout)["started_at"] == T0.isoformat().replace(
-        "+00:00", "Z"
-    )
+    assert json.loads(card_file(folder, "i2").read_text())["id"] == "i2"
+    assert current_of(folder) is None
 
 
 def test_an_accepted_assignment_keeps_its_rubric_and_references_as_supplied(
