@@ -18,9 +18,10 @@ class RawCommit:
 
 
 _TRAILER_RE = re.compile(r"^(CLO-[\w-]+):\s*(.+)$")
-_SECTION_RE = re.compile(r"^(Request|Hypothesis|Result|Lesson|Feedback|Cause):\s*$")
-_ESCAPED_RE = re.compile(r"^(\\+)((?:Request|Hypothesis|Result|Lesson|Feedback):\s*)$")
 _SECTION_ORDER = ("Request", "Hypothesis", "Result", "Lesson", "Feedback", "Cause")
+_SECTION_NAMES = "|".join(_SECTION_ORDER)
+_SECTION_RE = re.compile(rf"^({_SECTION_NAMES}):\s*$")
+_ESCAPED_RE = re.compile(rf"^(\\+)((?:{_SECTION_NAMES}):\s*)$")
 
 _CONSTRAINT_STATUSES: frozenset[str] = frozenset({"passed", "failed", "unverified"})
 _CONSTRAINT_PREFIX = "CLO-Constraint:"

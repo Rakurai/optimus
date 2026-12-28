@@ -522,9 +522,9 @@ def commit_abandoned(
     """Empty marker commit for a failed experiment try; it keeps the parent's tree.
 
     The ``Request:`` section holds the applied instruction, the ``Hypothesis:`` section the idea
-    and the ``Cause:`` section the failure text, each only when present. The trailers carry the outcome, the ``reason``,
-    the ``stage``, the ``attempts`` that ran out and the Check retries and repairs that actually
-    ran.
+    and the ``Cause:`` section the failure text, each only when present. The trailers carry the
+    outcome, the ``reason``, the ``stage``, the ``attempts`` that ran out and the Check retries and
+    repairs that actually ran.
     """
     trailer_lines = [
         f"CLO-Run: {run_id}",

@@ -94,6 +94,15 @@ class TestCommitExperiment:
         assert record.hypothesis == hypothesis
         assert record.lesson == lesson
 
+    def test_a_cause_section_like_line_in_narrative_round_trips_exactly(
+        self, git_repo: Path
+    ) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        hypothesis = "a\nCause:\nb\n\\Cause:\nc"
+        _try(git_repo, hypothesis=hypothesis, metrics_after={"f1": 0.6})
+        (record,) = get_experiment_log(BRANCH, cwd=git_repo)
+        assert record.hypothesis == hypothesis
+
     def test_a_long_multi_line_request_is_kept_whole(self, git_repo: Path) -> None:
         create_branch(BRANCH, cwd=git_repo)
         request = "Lower CFG to 5\nResult:\n" + "keep the sampler as it is\n" * 300 + "END-OF-REQUEST"
