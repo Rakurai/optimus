@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 from pathlib import Path, PurePosixPath
@@ -16,6 +17,14 @@ class DestinationNotEmptyError(Exception):
 
     def __init__(self, folder: Path) -> None:
         super().__init__(f"Destination '{folder}' is not empty.")
+        self.field = "folder"
+
+
+class DestinationError(Exception):
+    """The destination cannot be used because of an OS failure; the `folder` field is at fault."""
+
+    def __init__(self, folder: Path, cause: OSError) -> None:
+        super().__init__(f"Cannot use destination '{folder}': {cause}")
         self.field = "folder"
 
 
@@ -164,6 +173,60 @@ def copy_source(source: Path, destination: Path, entries: list[str] | None) -> N
             shutil.copy2(origin, target)
 
 
+def _missing_ancestors(folder: Path) -> list[Path]:
+    """The directories from `folder` upward that do not exist yet, outermost first."""
+    missing: list[Path] = []
+    path = folder.absolute()
+    while not os.path.lexists(path):
+        missing.append(path)
+        path = path.parent
+    missing.reverse()
+    return missing
+
+
+def _make_directories(missing: list[Path], created: list[Path]) -> None:
+    """Create each missing directory exclusively, recording the ones this call made."""
+    for directory in missing:
+        try:
+            directory.mkdir()
+        except FileExistsError:
+            if not directory.is_dir():
+                raise DestinationNotEmptyError(directory) from None
+        else:
+            created.append(directory)
+
+
+def _remove_created(created: list[Path]) -> None:
+    """Remove the directories this call made, innermost first, when they are still empty."""
+    for directory in reversed(created):
+        with contextlib.suppress(OSError):
+            directory.rmdir()
+
+
+def _empty_back(folder: Path) -> None:
+    for child in folder.iterdir():
+        with contextlib.suppress(OSError):
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                child.unlink()
+
+
+def _claim(folder: Path, created: list[Path]) -> None:
+    """Take the destination by creating its `watch` file exclusively; refuse a taken one.
+
+    A lost claim removes nothing: the winner's files are in the folder. Any other failure
+    removes the directories this call made.
+    """
+    try:
+        os.close(os.open(folder / WATCH_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+    except FileExistsError:
+        raise DestinationNotEmptyError(folder) from None
+    except BaseException:
+        _remove_created(created)
+        raise
+
+
 def create_project(
     folder: Path,
     name: str,
@@ -173,7 +236,21 @@ def create_project(
     """Create a project in a missing or empty folder; leave nothing behind on failure.
 
     An initial artifact becomes the recorded copy and an editable export made from that copy.
+    The exclusive creation of the `watch` file is the claim on the destination: a start that
+    does not win it removes nothing.
     """
+    try:
+        _create_project(folder, name, description, initial_artifact)
+    except OSError as e:
+        raise DestinationError(folder, e) from e
+
+
+def _create_project(
+    folder: Path,
+    name: str,
+    description: DomainDescription,
+    initial_artifact: Path | None,
+) -> None:
     if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
         raise DestinationNotEmptyError(folder)
     source: Path | None = None
@@ -181,12 +258,19 @@ def create_project(
     if initial_artifact is not None:
         source = initial_artifact.resolve()
         entries = _validate_initial_artifact(source, folder, description.import_paths)
-    made_folder = not folder.exists()
     record = new_record(name, description, source.name if source is not None else None)
+    created: list[Path] = []
     try:
-        folder.mkdir(parents=True, exist_ok=True)
+        _make_directories(_missing_ancestors(folder), created)
+    except BaseException:
+        _remove_created(created)
+        raise
+    _claim(folder, created)
+    try:
+        if {child.name for child in folder.iterdir()} != {WATCH_FILE}:
+            (folder / WATCH_FILE).unlink(missing_ok=True)
+            raise DestinationNotEmptyError(folder)
         root = folder.resolve()
-        (folder / WATCH_FILE).touch()
         if source is not None:
             copy = artifact_copy_path(root, INITIAL_ID, source.name)
             export = artifact_export_path(root, INITIAL_ID, source.name)
@@ -198,15 +282,14 @@ def create_project(
                     f"Cannot copy initial artifact '{source}': {e}"
                 ) from e
         store_record(root, record)
+    except DestinationNotEmptyError:
+        raise
     except BaseException:
-        if made_folder:
+        if created and created[-1] == folder.absolute():
             shutil.rmtree(folder, ignore_errors=True)
         else:
-            for child in folder.iterdir():
-                if child.is_dir() and not child.is_symlink():
-                    shutil.rmtree(child, ignore_errors=True)
-                else:
-                    child.unlink()
+            _empty_back(folder)
+        _remove_created(created)
         raise
 
 

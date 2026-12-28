@@ -89,5 +89,5 @@ def load_request[T: BaseModel](source: str, model: type[T]) -> T:
     except ValidationError as e:
         fields = {".".join(str(p) for p in err["loc"]) or "request": err["msg"] for err in e.errors()}
         fail("INVALID_REQUEST", "The request is not valid.", fields)
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         fail("INVALID_REQUEST", f"Cannot read the request: {e}", {"request": str(e)})

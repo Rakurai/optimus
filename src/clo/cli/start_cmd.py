@@ -8,6 +8,7 @@ import typer
 from clo.cli.app import OutputFormat, OutputOption, app, fail, load_request, output_result
 from clo.core.plugin_discovery import PluginLoadError, UnknownPluginError, describe_plugin
 from clo.core.project_store import (
+    DestinationError,
     DestinationNotEmptyError,
     InitialArtifactError,
     create_project,
@@ -37,6 +38,6 @@ def start(
             description,
             Path(req.initial_artifact) if req.initial_artifact is not None else None,
         )
-    except (DestinationNotEmptyError, InitialArtifactError) as e:
+    except (DestinationNotEmptyError, DestinationError, InitialArtifactError) as e:
         fail("INVALID_REQUEST", str(e), {e.field: str(e)})
     output_result(read_project(folder), output)
