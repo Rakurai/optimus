@@ -15,7 +15,7 @@
   <h1>Optimus</h1>
   <dl>
     <div><dt>Planned</dt><dd><time datetime="2026-12-28">28 Dec 2026</time> against <a href="../docs/PRD.md">the PRD</a>, <a href="../docs/plugin-contract.md">plugin contract</a> and <a href="../docs/caller-contract.md">caller contract</a>, all approved as they stand.</dd></div>
-    <div><dt>Code state</dt><dd>main @ <code>d708cbc</code>. The documents and the contract types (<code>clo.models.caller</code>, <code>clo.models.plugin</code>) describe the target. Command code is still the single-conversation baseline with its adapter layer, tagged <code>pre-roles-baseline</code>. <a href="../docs/architecture.md#gaps-against-the-prd">The architecture's gap table</a> lists the differences.</dd></div>
+    <div><dt>Code state</dt><dd>main @ <code>e21d2a2</code>. The documents and the contract types (<code>clo.models.caller</code>, <code>clo.models.plugin</code>) describe the target. The trust-machinery cleanup is delivered. Command code is still the single-conversation baseline on Git history with its adapter layer, tagged <code>pre-roles-baseline</code>. <a href="../docs/architecture.md#gaps-against-the-prd">The architecture's gap table</a> lists the differences.</dd></div>
   </dl>
 </header>
 
@@ -29,50 +29,27 @@
 <section class="route" id="route">
   <h2>Route toward the outcome</h2>
   <ol>
-    <li class="slice" id="s-strip" data-state="proposed" data-next>
-      <h3 id="f-strip">Remove obsolete trust machinery</h3>
-      <p>The operator gets a simpler existing system that reports the real cause of a failure. Delivered against the current implementation, before anything replaces it. Candidates, each to be checked against the code when the feature is planned:</p>
-      <ul>
-        <li>Pass exception messages and stderr through, bounded for length, instead of the exception type or exit status alone (<code>OPT-1</code>).</li>
-        <li>Replace the release seam with a plain function that renders the turn, and keep evaluator feedback in the try's record (<code>OPT-2</code>).</li>
-        <li>Delete per-recipient secret management in favor of one list of required names (<code>OPT-3</code>).</li>
-        <li>Lift the content restriction on the audit log (<code>OPT-4</code>).</li>
-        <li>Drop the read and symbolic-link rules and keep the edit-surface rules (<code>OPT-5</code>).</li>
-        <li>Delete the record format version (<code>OPT-6</code>, <code>OPT-30</code>).</li>
-        <li>Record the full request and the actual reason an attempt was abandoned (<code>OPT-7</code>).</li>
-        <li>Delete the leak tests and keep the behavioral cases in the same files (<code>OPT-8</code>).</li>
-      </ul>
-      <p class="why">Stays: the endpoint logic that clears inherited provider switches, credentials kept out of logs and recorded project content, handling of malformed model output, operator input checked once, the try, repair, turn and time bounds, and size limits on prompt content. Documents that describe the removed machinery change with the code. Every later feature starts from the smaller implementation.</p>
-    </li>
-
-    <li class="slice" id="k-storage" data-kind="spike" data-state="proposed">
-      <h3>How are projects, iterations and artifacts stored?</h3>
-      <p class="why">A short design investigation from the PRD, the contracts and the code. The domain model is small: a project holds branches, a branch names its current iteration, an iteration has a predecessor, an artifact, a request and results, an exploration groups iterations, and additional runs belong to an iteration. Compare flat files, Git with worktrees, and any hybrid on equal terms, with no presumption that Git survives. Git has to show what it buys, such as artifact storage, change tracking or workspace preparation. A hybrid needs the engineer's approval and an account of what it buys. The recommendation prefers the simplest design that meets the operator's requirements. It reads the code, <code>git_ops.py</code> and <code>experiment_history.py</code> among them, and makes no model calls.</p>
+    <li class="slice" id="s-state" data-state="proposed" data-next>
+      <h3 id="f-state">Project folder and iteration history</h3>
+      <p>The operator can create, open and inspect a project and its recorded work. Included: <code>start</code> with an optional starting artifact (O15), <code>status</code>, <code>history</code> and <code>show</code> on ordinary project records, stable iteration identity from acceptance, the predecessor, the <code>current</code> pointer, an independent copy of each recorded artifact and the editable export of it, and project-relative paths for offline inspection (N3). Diff generation waits for the first feature that produces an edit needing one. Old commands that can no longer work on the new project model are retired as they break.</p>
+      <p class="why">Storage is decided (<a href="#d-storage">below</a>). Store layout, identifier scheme and how a started project is recognized belong to this feature's planning. Nothing here builds a version-control system or a pluggable backend.</p>
       <aside>
-        <p class="informs"><a href="#s-state">Project state and iteration history</a>, <a href="#d-storage">Storage</a></p>
-      </aside>
-    </li>
-
-    <li class="slice" id="s-state" data-state="proposed" data-tentative>
-      <h3 id="f-state">Project state and iteration history</h3>
-      <p>The operator can create, open and inspect a project and its recorded work. <code>start</code>, <code>status</code>, <code>history</code> and <code>show</code> work on the new records: iterations with stable identity from acceptance, the predecessor, and the <code>current</code> pointer that a directed change builds on. Branch inheritance, notifications and stopping wait for the features that need them. Shape depends on the storage recommendation.</p>
-      <aside>
-        <p class="requires"><a href="#k-storage">Storage investigation</a></p>
+        <p class="requires"><a href="#d-storage">Storage decision</a></p>
       </aside>
     </li>
 
     <li class="slice" id="s-change" data-state="proposed" data-tentative>
       <h3 id="f-change">Directed change on the new plugin interface</h3>
-      <p>The operator makes a real change, executes it and inspects the result. The first useful Trellis integration needs it. Included: the builder, the check and repair stage, the independent evaluator, schema forms for the operations implemented so far, progress notifications on the project's watch path, and stopping work with the single-writer rule, built beside the runtime they act on. Both modes use a builder for a directed change. In hook mode plugin code executes the artifact. Only agent mode commissions an executor. <code>observe</code> measures the reported run in both modes. It retires <code>optimize --instruction</code>.</p>
+      <p>The operator makes a real change, executes it and inspects the result. The first useful Trellis integration needs it. Included: the builder, the check and repair stage, the independent evaluator, schema forms for the operations implemented so far, progress notifications on the project's watch path, and stopping work with the single-writer rule (stop signalling is decided here), built beside the runtime they act on. Supplied inputs are part of preparing the execution: input references recorded under O7, staging at a declared destination, a disposable working copy of the artifact, a separate output directory per attempt and <code>parent_dir</code> taken from the actual basis. Slices sequence them. The first diff generation lands here, in whichever slice first produces an edit that needs one. Both modes use a builder for a directed change. In hook mode plugin code executes the artifact. Only agent mode commissions an executor. <code>observe</code> measures the reported run in both modes. It retires <code>optimize --instruction</code>.</p>
       <p class="why">The hook-mode path runs against a simple non-ComfyUI artifact during development, so the optimizer never meets only one domain. The existing invoice extractor may suffice, and feature planning confirms that. It need not keep its present implementation, and no compatibility machinery is added for it.</p>
       <aside>
-        <p class="requires"><a href="#s-state">Project state and iteration history</a>, <a href="#s-strip">Remove obsolete trust machinery</a></p>
+        <p class="requires"><a href="#s-state">Project folder and iteration history</a></p>
       </aside>
     </li>
 
     <li class="slice" id="s-branch" data-state="proposed" data-tentative>
       <h3 id="f-branch">Branching and additional runs</h3>
-      <p>The operator develops alternatives and generates more samples. Included: <code>branch</code> from a card with inherited history, ordinary branch discard, <code>run</code> addressed to an iteration with combined summaries, and the retirement of <code>clo evaluate</code> once <code>run</code> works. Exploration discard belongs to the exploration feature.</p>
+      <p>The operator develops alternatives and generates more samples. Included: <code>branch</code> from a card with inherited history, ordinary branch discard (discard mechanics are decided here), failed cards kept in inherited history (A9), <code>run</code> addressed to an iteration that re-resolves its input references with combined summaries, and the retirement of <code>clo evaluate</code> once <code>run</code> works. Exploration discard belongs to the exploration feature.</p>
       <p class="why">The retired plugin-run branch (<code>feature/plugin-run/main</code> at <code>a413451</code>, never on <code>main</code>) holds useful implementation knowledge: the project lock and status, progress events, rubric and summaries, and request-document handling. It was built for a different external contract. Its <code>--at</code> and batch abstractions do not carry over, because a run now belongs to an iteration and the operator names the iteration. Its hook error handling, answer re-checking, evidence path policing and read-only protections stay behind. The cleanup may archive the branch, so read it first.</p>
       <aside>
         <p class="requires"><a href="#s-change">Directed change</a></p>
@@ -81,7 +58,7 @@
 
     <li class="slice" id="s-explore" data-state="proposed" data-tentative>
       <h3 id="f-explore">Exploration and adoption</h3>
-      <p>The operator delegates a bounded optimization, integrates a finding across branches, selects a result and applies it. Included: <code>optimize</code> with the proposer and the stopping and target rules (S1 to S4), the reference run for relative targets, the target-branch reservation, <code>apply</code>, exploration <code>discard</code>, and integration as an exploration with a source iteration. It retires <code>clo integrate</code>.</p>
+      <p>The operator delegates a bounded optimization, integrates a finding across branches, selects a result and applies it. Included: <code>optimize</code> with the proposer and the stopping and target rules (S1 to S4), the reference run for relative targets on the same supplied input references, the target-branch reservation, <code>apply</code>, exploration <code>discard</code>, and integration as an exploration with a source iteration. It retires <code>clo integrate</code>.</p>
       <aside>
         <p class="requires"><a href="#s-branch">Branching and additional runs</a></p>
       </aside>
@@ -89,16 +66,16 @@
 
     <li class="slice" id="s-accept" data-state="proposed" data-tentative>
       <h3 id="f-accept">Complete migration and acceptance</h3>
-      <p>The operator can repeat the product scenarios A1 to A11 on a non-image domain. Included: removing what earlier features left behind, such as the adapter layer, <code>scaffold</code>, <code>scaffold-check</code> and <code>init</code> (the approved contract has no <code>init</code>), and running the acceptance sweep. A small reference program plugin joins only if the invoice extractor does not already cover N4.</p>
+      <p>The operator can repeat the product scenarios A1 to A11 on a non-image domain. Included: verifying that earlier features retired the Git history, worktree, adapter-layer and command code as their consumers disappeared, removing any leftovers (<code>scaffold</code>, <code>scaffold-check</code>, <code>init</code>, GitPython), and running the acceptance sweep. It is not a holding area: each earlier feature removes what it replaces. A small reference program plugin joins only if the invoice extractor does not already cover N4.</p>
       <aside>
         <p class="requires"><a href="#s-explore">Exploration and adoption</a></p>
       </aside>
     </li>
 
-    <li class="decision" id="d-storage">
+    <li class="decision" id="d-storage" data-state="delivered">
       <h3>How does Optimus store its records?</h3>
-      <p>Open. The investigation reports a recommendation, and the engineer decides. Until then no feature assumes Git, worktrees or flat files. The PRD describes the behavior a caller sees and leaves storage to the architecture.</p>
-      <aside><p class="affects"><a href="#s-state">Project state and iteration history</a></p><p class="links">Reopens when <a href="#k-storage">the investigation</a> reports.</p></aside>
+      <p>Decided (engineer, 28 Dec 2026). A project is one folder of ordinary records with an independent copy of each recorded artifact, and no Git repository. Git stays available as a comparison utility through <code>git diff --no-index</code>. A copy-on-write filesystem clone may later speed the copy as an implementation detail. Input and output sizes do not enter artifact storage. The reasons: application state is mutable and flat under every alternative, so Git history added a second index. Git-native history conflicts with the independent <code>current</code> pointer, <code>apply</code> and cards that gain runs after acceptance. A private Git store saved little custom code and required Optimus to manage a repository. No requirement needs Git-format diffs.</p>
+      <aside><p class="affects"><a href="#s-state">Project folder and iteration history</a></p><p class="links">Reopens only if evidence from real executable artifacts warrants it.</p></aside>
     </li>
 
   </ol>

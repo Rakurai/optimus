@@ -16,7 +16,7 @@ Tests cross the same seam callers do. Drive the loop through `optimize` or the C
 
 Tests never make LLM calls. Script the model with `tests/scripted_run.py`, which answers the real Claude CLI over a loopback stub gateway. Do not mock internal functions or assert on private state.
 
-Use fixtures for deliberate scenario data and manifest/policy construction. `examples/invoice-extractor/` is the real plugin for end-to-end tests. Use a real git repository in a temporary directory for history, commit-trailer and worktree behavior. Do not mock git for those claims.
+Use fixtures for deliberate scenario data and manifest/policy construction. `examples/invoice-extractor/` is the real plugin for end-to-end tests. Use a real project folder in a temporary directory for history, record and artifact-copy behavior. Do not mock the filesystem for those claims.
 
 Test pure policy through the cheapest interface that establishes the claim. Reserve the full workflow for claims about routing, message passing and persistence.
 
