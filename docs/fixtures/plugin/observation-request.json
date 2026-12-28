@@ -1,6 +1,6 @@
 {
   "request": {
-    "project_dir": "/projects/portrait/artifacts/i2",
+    "project_dir": "/projects/portrait/work/r1/a1",
     "output_dir": "/projects/portrait/outputs/i2/r1",
     "execution_id": "r1",
     "attempt_id": "a1",
@@ -27,6 +27,12 @@
         "subject_scope": "output"
       }
     ],
+    "inputs": {
+      "images": [
+        "/projects/portrait/attachments/portrait.png",
+        "/projects/portrait/attachments/lighthouse.png"
+      ]
+    },
     "first_sample_index": 1,
     "count": 2,
     "deadline_seconds": 120

@@ -31,7 +31,12 @@
     }
   ],
   "sample_count": 2,
-  "inputs": {},
+  "inputs": {
+    "images": [
+      "/projects/portrait/attachments/portrait.png",
+      "/projects/portrait/attachments/lighthouse.png"
+    ]
+  },
   "controls": {},
   "context": "",
   "id": "i2",
@@ -47,7 +52,7 @@
     "diff": "- cool\n+ warm"
   },
   "repairs": [],
-  "artifact": "/projects/portrait/artifacts/i2/workflow.json",
+  "artifact": "/projects/portrait/exports/i2/workflow.json",
   "plugin": {
     "plugin": "example-image",
     "revision": "3f9a1c2"

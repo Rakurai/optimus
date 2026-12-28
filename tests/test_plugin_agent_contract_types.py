@@ -42,6 +42,9 @@ def test_observe_receives_the_report_and_measurable_questions() -> None:
     card = caller.Iteration.model_validate_json(
         (FIXTURES / "caller/iteration-more.json").read_bytes()
     )
+    images = card.inputs["images"]
+    assert isinstance(images, list) and len(images) == 2
+    assert observation.request.inputs["images"] == [Path(image) for image in images]
     run = card.runs[0]
     assert run.id == observation.request.execution_id
     assert run.requested == observation.request.count == 2
