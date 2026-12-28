@@ -506,6 +506,8 @@ def commit_abandoned(
     reason: str,
     stage: str | None = None,
     hypothesis: str = "",
+    instruction: str | None = None,
+    cause: str = "",
     attempts: int = 0,
     check_retries: int | None = None,
     repairs: int | None = None,
@@ -519,9 +521,10 @@ def commit_abandoned(
 ) -> str:
     """Empty marker commit for a failed experiment try; it keeps the parent's tree.
 
-    The ``Hypothesis:`` section holds the idea. The trailers carry the outcome, the ``reason``,
+    The ``Request:`` section holds the applied instruction, the ``Hypothesis:`` section the idea
+    and the ``Cause:`` section the failure text, each only when present. The trailers carry the outcome, the ``reason``,
     the ``stage``, the ``attempts`` that ran out and the Check retries and repairs that actually
-    ran. No logs and no model output beyond the hypothesis are committed.
+    ran.
     """
     trailer_lines = [
         f"CLO-Run: {run_id}",
@@ -537,7 +540,14 @@ def commit_abandoned(
     trailer_lines.extend(_constraint_trailers(None, evidence_ref))
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
-    body = f"Hypothesis:\n{escape_narrative(hypothesis)}\n\n" if hypothesis.strip() else ""
+    sections = {
+        "Request": (instruction or "").strip(),
+        "Hypothesis": hypothesis,
+        "Cause": cause,
+    }
+    body = "".join(
+        f"{name}:\n{escape_narrative(text)}\n\n" for name, text in sections.items() if text.strip()
+    )
     message = f"clo-abandoned: {experiment_id} ({reason})\n\n{body}" + "\n".join(trailer_lines)
     return _commit_on_branch(message=message, tree=tree, tip=tip, branch=branch, cwd=cwd)
 

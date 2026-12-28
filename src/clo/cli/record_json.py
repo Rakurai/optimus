@@ -6,7 +6,7 @@ from typing import Any
 
 from clo.models.experiment import ExperimentRecord
 
-_NARRATIVE = ("hypothesis", "lesson", "evaluator_feedback")
+_NARRATIVE = ("hypothesis", "lesson", "evaluator_feedback", "abandon_cause")
 
 
 def record_json(record: ExperimentRecord, evidence_is_available: bool) -> dict[str, Any]:

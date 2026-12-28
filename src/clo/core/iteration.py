@@ -16,6 +16,7 @@ from clo.adapters.base import PlatformAdapter
 from clo.adapters.base_adapter import (
     EvaluatorFailure,
     PlatformFailure,
+    bounded_cause,
     evaluate_checked,
     platform_call,
 )
@@ -98,6 +99,8 @@ class AbandonSignal:
     """
 
     reason: AbandonReason
+    cause: str
+    """The failure text the loop used to drop, bounded and with the credential masked."""
     hypothesis: str = ""
     attempts: int = 0
     attempt_id: str | None = None
@@ -141,6 +144,7 @@ class _Malformed(Exception):  # noqa: N818 - internal control flow
     def __init__(self, reason: AbandonReason, detail: str) -> None:
         super().__init__(detail)
         self.reason: AbandonReason = reason
+        self.detail = detail
 
 
 async def _send(
@@ -221,9 +225,12 @@ def _check_stage(
     return list(adapter.check(diff, context))
 
 
-def _abandon(reason: AbandonReason, tally: _Tally, *, attempts: int = 0) -> AbandonSignal:
+def _abandon(
+    reason: AbandonReason, tally: _Tally, cause: str, secret: str | None, *, attempts: int = 0
+) -> AbandonSignal:
     return AbandonSignal(
         reason,
+        cause=bounded_cause(cause, secret),
         hypothesis=tally.hypothesis,
         attempts=attempts,
         attempt_id=tally.last,
@@ -260,7 +267,7 @@ async def run_conversation_iteration(
                     endpoint.api_key,
                 )
             except _Malformed as exc:
-                result = _abandon(exc.reason, tally)
+                result = _abandon(exc.reason, tally, exc.detail, endpoint.api_key)
     except TurnFailed as exc:
         # A conversation that fails to close after output exists does not discard the output.
         if not isinstance(result, SuccessEvalOutput):
@@ -299,7 +306,8 @@ async def _drive(
             if not objections:
                 break
             if checks >= check_cap:
-                return _abandon("check_burnout", tally, attempts=checks + 1)
+                cause = "\n".join(o.message for o in objections)
+                return _abandon("check_burnout", tally, cause, secret, attempts=checks + 1)
             checks += 1
             tally.check_retries += 1
             reply = await _send(conversation, turns.check(objections))
@@ -332,13 +340,13 @@ async def _drive(
             ):
                 break
             failed_tree, failure = measured_tree, None
-        if tally.repairs >= repair_cap:
-            return _abandon("repair_burnout", tally, attempts=tally.repairs)
-        tally.repairs += 1
         if failure is None:
             failure = platform_call(
                 PlatformFailure, "runner", secret, adapter.describe_runner_output, output
             )
+        if tally.repairs >= repair_cap:
+            return _abandon("repair_burnout", tally, failure, secret, attempts=tally.repairs)
+        tally.repairs += 1
         reply = await _send(conversation, turns.repair(failure))
 
     done = SuccessEvalOutput(

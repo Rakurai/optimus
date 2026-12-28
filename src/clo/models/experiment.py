@@ -54,6 +54,8 @@ class ExperimentRecord(BaseModel):
     commit_sha: str = ""
     abandon_reason: str = ""
     abandon_attempts: int = 0
+    abandon_cause: str = ""
+    """The failure text behind an abandonment, as committed; empty for a card or when none."""
     check_retries: int | None = None
     repairs: int | None = None
     output_subpath: str = ""

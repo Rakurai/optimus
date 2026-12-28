@@ -96,6 +96,7 @@ def build_record(
             outcome="abandoned",
             hypothesis=terminal.hypothesis,
             abandon_reason=terminal.reason,
+            abandon_cause=terminal.cause,
             abandon_attempts=terminal.attempts,
             check_retries=terminal.check_retries,
             repairs=terminal.repairs,
@@ -329,6 +330,8 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                     reason=terminal.reason,
                     stage=record.abandon_stage,
                     hypothesis=terminal.hypothesis,
+                    instruction=applied,
+                    cause=terminal.cause,
                     attempts=terminal.attempts,
                     check_retries=record.check_retries,
                     repairs=record.repairs,
@@ -340,6 +343,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                 )
                 committed = True
                 record.output_subpath = output_subpath
+                record.request = applied or ""
                 history.append(record)
                 progress.emit(
                     ProgressEvent(
