@@ -33,7 +33,7 @@ def _setup_plugin_repo(tmp_path: Path) -> Path:
 
     manifest_path = repo / "clo" / "manifest.json"
     manifest_data = json.loads(manifest_path.read_text())
-    manifest_data["secrets"] = {"required": [], "optional": []}
+    manifest_data["secrets"] = {"required": []}
     manifest_path.write_text(json.dumps(manifest_data, indent=2))
 
     init_repo(repo)
