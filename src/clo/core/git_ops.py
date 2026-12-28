@@ -425,10 +425,6 @@ def _count_trailers(check_retries: int | None, repairs: int | None) -> list[str]
     return [f"{name}: {count}" for name, count in counts.items() if count is not None]
 
 
-REQUEST_LIMIT = 2000
-"""The most characters of an instruction a commit keeps in its ``Request:`` section."""
-
-
 def commit_experiment(
     *,
     run_id: str,
@@ -442,6 +438,7 @@ def commit_experiment(
     constraints: Mapping[str, str] | None = None,
     evidence_ref: str | None = None,
     lesson: str = "",
+    evaluator_feedback: str = "",
     output_subpath: str = "",
     instruction: str | None = None,
     goal: str | None = None,
@@ -470,8 +467,6 @@ def commit_experiment(
 
     body_parts = []
     if instruction is not None and (request := instruction.strip()):
-        if len(request) > REQUEST_LIMIT:
-            request = request[:REQUEST_LIMIT] + "\n(cut)"
         body_parts.append(f"Request:\n{escape_narrative(request)}")
     if hypothesis.strip():
         body_parts.append(f"Hypothesis:\n{escape_narrative(hypothesis)}")
@@ -479,6 +474,8 @@ def commit_experiment(
         body_parts.append("Result:\n" + "\n".join(result_lines))
     if lesson:
         body_parts.append(f"Lesson:\n{escape_narrative(lesson)}")
+    if evaluator_feedback:
+        body_parts.append(f"Feedback:\n{escape_narrative(evaluator_feedback)}")
 
     trailer_lines = [
         f"CLO-Run: {run_id}",

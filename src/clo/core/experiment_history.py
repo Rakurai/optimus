@@ -18,9 +18,9 @@ class RawCommit:
 
 
 _TRAILER_RE = re.compile(r"^(CLO-[\w-]+):\s*(.+)$")
-_SECTION_RE = re.compile(r"^(Request|Hypothesis|Result|Lesson):\s*$")
-_ESCAPED_RE = re.compile(r"^(\\+)((?:Request|Hypothesis|Result|Lesson):\s*)$")
-_SECTION_ORDER = ("Request", "Hypothesis", "Result", "Lesson")
+_SECTION_RE = re.compile(r"^(Request|Hypothesis|Result|Lesson|Feedback):\s*$")
+_ESCAPED_RE = re.compile(r"^(\\+)((?:Request|Hypothesis|Result|Lesson|Feedback):\s*)$")
+_SECTION_ORDER = ("Request", "Hypothesis", "Result", "Lesson", "Feedback")
 
 _CONSTRAINT_STATUSES: frozenset[str] = frozenset({"passed", "failed", "unverified"})
 _CONSTRAINT_PREFIX = "CLO-Constraint:"
@@ -128,6 +128,7 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         hypothesis=sections.get("Hypothesis", ""),
         metrics_after=metrics_after,
         lesson=sections.get("Lesson", ""),
+        evaluator_feedback=sections.get("Feedback", ""),
         primary_metric=trailers.get("CLO-Primary-Metric", ""),
         primary_after=_parse_float(trailers.get("CLO-Primary-After", "N/A")),
         commit_sha=sha,

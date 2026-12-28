@@ -237,7 +237,6 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
     goal = goal_hash(policy_bytes, supplied)
     history = get_goal_history(branch, goal, cwd=repo_path) if experiment else []
     best_experiment = derive_best_experiment(history, policy) if history else None
-    feedback_by_sha: dict[str, str] = {}
     snapshot_paths = list(supplied)
     output_base = repo_path / "clo" / "output"
     tries = len(history)
@@ -274,8 +273,6 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
         try:
             tip = branch_tip(branch, cwd=repo_path)
             cards = get_recent_cards(branch, CARD_COUNT, cwd=repo_path)
-            for card in cards:
-                card.evaluator_feedback = feedback_by_sha.get(card.commit_sha, "")
             with worktree_context(repo_path, tip, f"wt-{run_id}-{exp_id}") as worktree:
                 for dest, data in supplied.items():
                     target = worktree / dest
@@ -367,6 +364,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                 constraints=record.constraints,
                 evidence_ref=record.evidence_ref,
                 lesson=record.lesson,
+                evaluator_feedback=record.evaluator_feedback,
                 output_subpath=record.output_subpath,
                 instruction=applied,
                 goal=goal if experiment else None,
@@ -388,7 +386,6 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                 shutil.rmtree(experiment_dir, ignore_errors=True)
 
         history.append(record)
-        feedback_by_sha[record.commit_sha] = record.evaluator_feedback
         if experiment:
             best_experiment = derive_best_experiment(history, policy)
         failure = terminal.failure

@@ -82,6 +82,8 @@ def show(
         lines.append(f"Repairs: {record.repairs}")
     if record.lesson:
         lines.append(f"Lesson: {record.lesson}")
+    if record.evaluator_feedback:
+        lines.append(f"Feedback: {record.evaluator_feedback}")
     if diff:
         lines += ["", f"Diff:\n{diff}"]
     typer.echo("\n".join(lines))
