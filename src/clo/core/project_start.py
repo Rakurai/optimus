@@ -53,8 +53,6 @@ def _manifest_for(project: str, platform: str, loader: AdapterLoader) -> Manifes
     except ValidationError as e:
         raise _refuse(f"The platform's manifest is invalid: {e}") from e
     loader(manifest)
-    if missing := manifest.secrets.missing():
-        raise _refuse(f"Missing required environment variables: {', '.join(missing)}")
     return manifest
 
 
