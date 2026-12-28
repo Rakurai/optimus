@@ -196,12 +196,15 @@ class TestTheEvaluatorSubprocessReportsItsCause:
         plugin = _evaluator_plugin(
             tmp_path,
             "import json\n"
-            f"print(json.dumps({{'aggregate_metrics': {{'k' * {LIMIT * 4}: 'x'}}}}))\n",
+            "print(json.dumps({'aggregate_metrics': {}, "
+            f"'unusable_metrics': {{'k' * {LIMIT * 4}: 'bogus'}}}}))\n",
         )
 
         with pytest.raises(EvaluatorFailure) as caught:
             _evaluate(plugin)
 
+        assert "printed no valid evaluation result" in str(caught.value)
+        assert "unusable_metrics" in str(caught.value)
         assert "k" * (LIMIT + 1) not in str(caught.value)
 
 
