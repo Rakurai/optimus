@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
-from clo.adapters.base_adapter import PlatformFailure, evaluate_checked, platform_call
+from clo.adapters.base_adapter import (
+    PlatformFailure,
+    evaluate_checked,
+    masked_output,
+    platform_call,
+)
 from clo.adapters.registry import AdapterLoadError, load_adapter
 from clo.cli.app import (
     OutputFormat,
@@ -14,14 +20,21 @@ from clo.cli.app import (
     output_result,
 )
 from clo.core.plugin_context import PluginContext, PluginError
-from clo.core.secrets import (
-    DeclarationError,
-    SecretsError,
-    check_declarations,
-    policy_optimizer,
-    resolve_environments,
-)
 from clo.models.evaluation import ExecutionConfig
+
+
+def _named_credential(base: Path) -> str | None:
+    """The value of the variable the policy names as the optimizer credential, if any.
+
+    An absent or invalid policy, or an unset or empty variable, masks nothing.
+    """
+    try:
+        policy = PluginContext.load(base).policy
+    except PluginError:
+        return None
+    if policy is None:
+        return None
+    return os.environ.get(policy.optimizer.api_key_env) or None
 
 
 @app.command()
@@ -52,36 +65,42 @@ def evaluate(
     except AdapterLoadError as e:
         output_error("ADAPTER_LOAD_FAILED", str(e), output)
         return
-    try:
-        check_declarations(ctx.manifest, policy_optimizer(ctx.paths.policy))
-        environments = resolve_environments(ctx.manifest, standalone=True)
-    except DeclarationError as e:
-        output_error(e.code, e.message, output, {"problems": e.problems})
-        return
-    except SecretsError as e:
-        output_error("SECRETS_MISSING", str(e), output)
+    if missing := ctx.manifest.secrets.missing():
+        output_error(
+            "SECRETS_MISSING", f"Missing required environment variables: {', '.join(missing)}", output
+        )
         return
     config = ExecutionConfig(
         policy_path=ctx.paths.policy,
         trace_dir=ctx.paths.trace_dir,
         project_dir=base,
-        env=environments.runner,
     )
+    secret = _named_credential(base)
     try:
         runner_output = platform_call(
-            PlatformFailure, "runner", adapter.run, base, ctx.manifest, config
+            PlatformFailure, "runner", secret, adapter.run, base, ctx.manifest, config
         )
         comparable = platform_call(
-            PlatformFailure, "runner", adapter.has_comparable_output, runner_output
+            PlatformFailure, "runner", secret, adapter.has_comparable_output, runner_output
         )
         if not comparable:
-            output_error("RUN_FAILED", "The runner produced no comparable output", output)
+            cause = platform_call(
+                PlatformFailure,
+                "runner",
+                secret,
+                adapter.describe_runner_output,
+                masked_output(runner_output, secret),
+            )
+            output_error(
+                "RUN_FAILED", f"The runner produced no comparable output\n{cause}", output
+            )
         result = evaluate_checked(
             adapter,
             runner_output,
             base,
             ctx.manifest,
-            config.model_copy(update={"env": environments.evaluator}),
+            config,
+            secret,
         )
     except PlatformFailure as e:
         output_error(e.code, e.message, output)

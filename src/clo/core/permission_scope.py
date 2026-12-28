@@ -1,4 +1,8 @@
-"""Permission rules that keep a conversation's file tools on the worktree and the surface.
+"""Permission rules that confine a conversation's writes to the surface.
+
+Reads, searches and listings are unscoped: the allow list carries the bare tool names, which
+``dontAsk`` mode needs because it denies what is not allowed. The deny list carries only ``Edit``
+rules, for a symlink whose target leaves the surface.
 
 Pure derivation plus one filesystem scan. Nothing here imports the Claude Agent SDK; the
 conversation driver passes the resulting rule strings to the CLI.
@@ -58,7 +62,7 @@ def scope_rules(
 ) -> ScopeRules:
     root = PurePosixPath(worktree.as_posix())
 
-    allow = [_rule(tool, root, below=True) for tool in ("Read", "Glob", "Grep")]
+    allow = ["Read", "Glob", "Grep"]
     for entry in surface:
         entry_path = root / entry.path.rstrip("/")
         allow.append(_rule("Edit", entry_path, below=entry.directory))
@@ -67,9 +71,6 @@ def scope_rules(
     for link in links:
         link_path = PurePosixPath(link.path.as_posix())
         target = PurePosixPath(link.target.as_posix())
-        if not _is_within(target, root):
-            deny.append(_rule("Read", link_path))
-            deny.append(_rule("Read", link_path, below=True))
         if not _in_surface(target, root, surface):
             deny.append(_rule("Edit", link_path))
             deny.append(_rule("Edit", link_path, below=True))

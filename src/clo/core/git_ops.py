@@ -21,10 +21,6 @@ from clo.core.experiment_history import (
 from clo.core.metrics_envelope import write as write_metrics_envelope
 from clo.models.experiment import ExperimentRecord
 
-# Commit schema version stamped on every CLO commit. Readers branch on it
-# when fields are added; absence means a pre-versioning commit.
-CLO_SCHEMA_VERSION = 2
-
 __all__ = [
     "BranchInUseError",
     "BranchMovedError",
@@ -429,10 +425,6 @@ def _count_trailers(check_retries: int | None, repairs: int | None) -> list[str]
     return [f"{name}: {count}" for name, count in counts.items() if count is not None]
 
 
-REQUEST_LIMIT = 2000
-"""The most characters of an instruction a commit keeps in its ``Request:`` section."""
-
-
 def commit_experiment(
     *,
     run_id: str,
@@ -446,6 +438,7 @@ def commit_experiment(
     constraints: Mapping[str, str] | None = None,
     evidence_ref: str | None = None,
     lesson: str = "",
+    evaluator_feedback: str = "",
     output_subpath: str = "",
     instruction: str | None = None,
     goal: str | None = None,
@@ -474,8 +467,6 @@ def commit_experiment(
 
     body_parts = []
     if instruction is not None and (request := instruction.strip()):
-        if len(request) > REQUEST_LIMIT:
-            request = request[:REQUEST_LIMIT] + "\n(cut)"
         body_parts.append(f"Request:\n{escape_narrative(request)}")
     if hypothesis.strip():
         body_parts.append(f"Hypothesis:\n{escape_narrative(hypothesis)}")
@@ -483,6 +474,8 @@ def commit_experiment(
         body_parts.append("Result:\n" + "\n".join(result_lines))
     if lesson:
         body_parts.append(f"Lesson:\n{escape_narrative(lesson)}")
+    if evaluator_feedback:
+        body_parts.append(f"Feedback:\n{escape_narrative(evaluator_feedback)}")
 
     trailer_lines = [
         f"CLO-Run: {run_id}",
@@ -493,7 +486,6 @@ def commit_experiment(
         *_count_trailers(check_retries, repairs),
         *_constraint_trailers(constraints, evidence_ref),
         *([f"CLO-Goal: {goal}"] if goal else []),
-        f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
@@ -514,6 +506,8 @@ def commit_abandoned(
     reason: str,
     stage: str | None = None,
     hypothesis: str = "",
+    instruction: str | None = None,
+    cause: str = "",
     attempts: int = 0,
     check_retries: int | None = None,
     repairs: int | None = None,
@@ -527,9 +521,10 @@ def commit_abandoned(
 ) -> str:
     """Empty marker commit for a failed experiment try; it keeps the parent's tree.
 
-    The ``Hypothesis:`` section holds the idea. The trailers carry the outcome, the ``reason``,
-    the ``stage``, the ``attempts`` that ran out and the Check retries and repairs that actually
-    ran. No logs and no model output beyond the hypothesis are committed.
+    The ``Request:`` section holds the applied instruction, the ``Hypothesis:`` section the idea
+    and the ``Cause:`` section the failure text, each only when present. The trailers carry the
+    outcome, the ``reason``, the ``stage``, the ``attempts`` that ran out and the Check retries and
+    repairs that actually ran.
     """
     trailer_lines = [
         f"CLO-Run: {run_id}",
@@ -538,7 +533,6 @@ def commit_abandoned(
         f"CLO-Abandoned: {reason}",
         *([f"CLO-Stage: {stage}"] if stage else []),
         *([f"CLO-Goal: {goal}"] if goal else []),
-        f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
     if attempts:
         trailer_lines.append(f"CLO-Attempts: {attempts}")
@@ -546,7 +540,14 @@ def commit_abandoned(
     trailer_lines.extend(_constraint_trailers(None, evidence_ref))
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
-    body = f"Hypothesis:\n{escape_narrative(hypothesis)}\n\n" if hypothesis.strip() else ""
+    sections = {
+        "Request": (instruction or "").strip(),
+        "Hypothesis": hypothesis,
+        "Cause": cause,
+    }
+    body = "".join(
+        f"{name}:\n{escape_narrative(text)}\n\n" for name, text in sections.items() if text.strip()
+    )
     message = f"clo-abandoned: {experiment_id} ({reason})\n\n{body}" + "\n".join(trailer_lines)
     return _commit_on_branch(message=message, tree=tree, tip=tip, branch=branch, cwd=cwd)
 

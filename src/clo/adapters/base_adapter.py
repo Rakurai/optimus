@@ -19,7 +19,7 @@ is one concrete subclass; an external adapter targeting another platform
 from __future__ import annotations
 
 import abc
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -43,8 +43,11 @@ class OutputClaimError(FileExistsError):
 
 
 class PlatformFailure(Exception):  # noqa: N818 -- named for the infrastructure it reports
-    """The platform's runner or evaluator is broken, not the candidate. Raise it with a fixed
-    message that holds no process output or credential.
+    """The platform's runner or evaluator is broken, not the candidate. Raise it with a message
+    that names the cause.
+
+    The message passes through to the diagnostic, bounded, with the optimizer credential masked
+    by ``clo``. Keep raw process streams out of it.
 
     A result with an unusable metric or a non-comparable run is not this failure.
     """
@@ -68,21 +71,55 @@ class BootstrapFailure(PlatformFailure):
     code = "BOOTSTRAP_FAILED"
 
 
+def bounded_cause(text: str, secret: str | None) -> str:
+    """Mask the exact value ``secret`` with ``***``, then cut to the trace limit.
+
+    A ``None`` or empty ``secret`` masks nothing, and nothing else is masked. It cannot mask a
+    credential an earlier cut already split, so a caller masks before any cut of its own.
+    """
+    if secret:
+        text = text.replace(secret, "***")
+    return text[:RUNNER_STREAM_TRACE_LIMIT]
+
+
+def masked_output(output: RunnerOutput, secret: str | None) -> RunnerOutput:
+    """``output`` with ``secret`` masked in stdout and stderr; ``None`` streams stay ``None``."""
+    if not secret:
+        return output
+    return output.model_copy(
+        update={
+            "stdout": None if output.stdout is None else output.stdout.replace(secret, "***"),
+            "stderr": None if output.stderr is None else output.stderr.replace(secret, "***"),
+        }
+    )
+
+
 def platform_call[**P, R](
-    failure: type[PlatformFailure], what: str, call: Callable[P, R], *args: P.args, **kwargs: P.kwargs
+    failure: type[PlatformFailure],
+    what: str,
+    secret: str | None,
+    call: Callable[P, R],
+    *args: P.args,
+    **kwargs: P.kwargs,
 ) -> R:
     """Call an adapter method, reporting any exception as ``failure``.
 
-    An exception other than a :class:`PlatformFailure` or :class:`OutputClaimError` is reduced to
-    its type name: its text may carry process output or a credential and must not reach a log or
-    a diagnostic. An interrupt or cancellation is not an ``Exception`` and passes through.
+    An exception other than a :class:`PlatformFailure` or :class:`OutputClaimError` becomes
+    ``failure("the <what> raised <Type>: <message>")``, the message bounded to the trace limit.
+    A :class:`PlatformFailure` the adapter raised is re-raised as the same class with its message
+    masked, then bounded. ``secret`` is the known optimizer credential, or ``None``; its value is
+    replaced by ``***`` before the cut, and nothing else is masked. An interrupt or cancellation is not an
+    ``Exception`` and passes through.
     """
     try:
         return call(*args, **kwargs)
-    except (PlatformFailure, OutputClaimError):
+    except OutputClaimError:
         raise
+    except PlatformFailure as exc:
+        raise type(exc)(bounded_cause(str(exc), secret)) from None
     except Exception as exc:
-        raise failure(f"the {what} raised {type(exc).__name__}") from None
+        cause = bounded_cause(str(exc), secret)
+        raise failure(f"the {what} raised {type(exc).__name__}: {cause}") from None
 
 
 def evaluate_checked(
@@ -91,9 +128,17 @@ def evaluate_checked(
     plugin_dir: Path,
     manifest: Manifest,
     config: ExecutionConfig,
+    secret: str | None,
 ) -> EvaluationResult:
     return platform_call(
-        EvaluatorFailure, "evaluator", adapter.evaluate, output, plugin_dir, manifest, config
+        EvaluatorFailure,
+        "evaluator",
+        secret,
+        adapter.evaluate,
+        output,
+        plugin_dir,
+        manifest,
+        config,
     )
 
 
@@ -173,10 +218,8 @@ class BasePlatformAdapter(abc.ABC):
     # --- execution contract: must be overridden ----------------------------
 
     @abc.abstractmethod
-    def scaffold_check(
-        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
-    ) -> list[ValidationError]:
-        """Static plugin-scaffold check (file existence, basic shape); ``env`` as in the Protocol."""
+    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
+        """Static plugin-scaffold check (file existence, basic shape)."""
         ...
 
     @abc.abstractmethod

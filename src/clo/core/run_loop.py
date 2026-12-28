@@ -43,7 +43,6 @@ from clo.core.iteration import (
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.project_lock import project_lock
-from clo.core.secrets import SecretsError, check_declarations, resolve_environments
 from clo.core.stop_check import check_stop, target_reached
 from clo.models.experiment import (
     CompletionReason,
@@ -73,8 +72,8 @@ class ConversationHalt(BaseModel):
 class InfrastructureHalt(BaseModel):
     """Typed signal that the runner or evaluator is broken.
 
-    A halt does not consume an abandoned-iteration slot. The message is fixed text; it holds no
-    process output and no exception text.
+    A halt does not consume an abandoned-iteration slot. The message carries the real cause,
+    bounded for length, with the optimizer credential value masked.
     """
 
     kind: Literal["infrastructure"] = "infrastructure"
@@ -96,6 +95,7 @@ def build_record(
             outcome="abandoned",
             hypothesis=terminal.hypothesis,
             abandon_reason=terminal.reason,
+            abandon_cause=terminal.cause,
             abandon_attempts=terminal.attempts,
             check_retries=terminal.check_retries,
             repairs=terminal.repairs,
@@ -216,19 +216,16 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
     experiment = instruction is None or config.experiment
     supplied = config.supplied
 
-    check_declarations(manifest, policy.optimizer)
     endpoint: Endpoint = choose_endpoint(policy.optimizer)
     audit = AuditLog(repo_path, run_id)
     progress = ProgressEmitter(json_mode=config.json_output)
 
-    try:
-        environments = resolve_environments(manifest, standalone=False)
-    except SecretsError as e:
+    if missing := manifest.secrets.missing():
         return RunResult(
             run_id=run_id,
             branch=branch,
             status=RunStatus.aborted,
-            stop_reason=str(e),
+            stop_reason=f"Missing required environment variables: {', '.join(missing)}",
             completion_reason=CompletionReason.missing_inputs,
         )
 
@@ -237,7 +234,6 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
     goal = goal_hash(policy_bytes, supplied)
     history = get_goal_history(branch, goal, cwd=repo_path) if experiment else []
     best_experiment = derive_best_experiment(history, policy) if history else None
-    feedback_by_sha: dict[str, str] = {}
     snapshot_paths = list(supplied)
     output_base = repo_path / "clo" / "output"
     tries = len(history)
@@ -274,8 +270,6 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
         try:
             tip = branch_tip(branch, cwd=repo_path)
             cards = get_recent_cards(branch, CARD_COUNT, cwd=repo_path)
-            for card in cards:
-                card.evaluator_feedback = feedback_by_sha.get(card.commit_sha, "")
             with worktree_context(repo_path, tip, f"wt-{run_id}-{exp_id}") as worktree:
                 for dest, data in supplied.items():
                     target = worktree / dest
@@ -295,8 +289,6 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                         experiment_dir=experiment_dir,
                         instruction=applied,
                         supplied_paths=snapshot_paths,
-                        runner_env=environments.runner,
-                        evaluator_env=environments.evaluator,
                     ),
                     endpoint=endpoint,
                     audit=audit,
@@ -332,6 +324,8 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                     reason=terminal.reason,
                     stage=record.abandon_stage,
                     hypothesis=terminal.hypothesis,
+                    instruction=applied,
+                    cause=terminal.cause,
                     attempts=terminal.attempts,
                     check_retries=record.check_retries,
                     repairs=record.repairs,
@@ -343,6 +337,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                 )
                 committed = True
                 record.output_subpath = output_subpath
+                record.request = applied or ""
                 history.append(record)
                 progress.emit(
                     ProgressEvent(
@@ -367,6 +362,7 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                 constraints=record.constraints,
                 evidence_ref=record.evidence_ref,
                 lesson=record.lesson,
+                evaluator_feedback=record.evaluator_feedback,
                 output_subpath=record.output_subpath,
                 instruction=applied,
                 goal=goal if experiment else None,
@@ -388,7 +384,6 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                 shutil.rmtree(experiment_dir, ignore_errors=True)
 
         history.append(record)
-        feedback_by_sha[record.commit_sha] = record.evaluator_feedback
         if experiment:
             best_experiment = derive_best_experiment(history, policy)
         failure = terminal.failure

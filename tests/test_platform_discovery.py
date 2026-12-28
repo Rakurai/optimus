@@ -22,7 +22,7 @@ from clo.models.evaluation import ValidationError
 
 
 class InstalledPlatform(CLISubprocessAdapter):
-    def scaffold_check(self, plugin_dir, manifest, env):
+    def scaffold_check(self, plugin_dir, manifest):
         return [ValidationError(message="the installed platform's own scaffold check ran")]
 '''
 
@@ -70,7 +70,7 @@ def test_a_declared_secret_the_environment_lacks_does_not_fail_the_scaffold_chec
     plugin = seed_plugin(tmp_path / "p")
     manifest_path = plugin.repo / "clo" / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    manifest["secrets"] = {"required": ["PLUGIN_DECLARED_KEY"], "optional": []}
+    manifest["secrets"] = {"required": ["PLUGIN_DECLARED_KEY"]}
     manifest_path.write_text(json.dumps(manifest))
     monkeypatch.delenv("PLUGIN_DECLARED_KEY", raising=False)
 

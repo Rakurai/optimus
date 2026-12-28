@@ -12,7 +12,6 @@ other hook fails.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
@@ -24,6 +23,10 @@ FRAGMENT = "FRAGMENT-SENTINEL-7F3A"
 OBJECTION = "OBJECTION-SENTINEL: remove TODO from the candidate"
 RUNNER_FAILURE = "RUNNER-FAILURE-SENTINEL"
 DETAILS = "DETAILS-SENTINEL"
+FEEDBACK_HEAD = "FEEDBACK-SENTINEL: the sampler step count was the main cost"
+FEEDBACK_TAIL = "FEEDBACK-END-SENTINEL"
+FEEDBACK = FEEDBACK_HEAD + "\nResult:\n" + "per-case note\n" * 700 + FEEDBACK_TAIL
+"""Long, multi-line evaluator feedback with a section-header-like line and a marker at each end."""
 
 
 class ConversationAdapter(CLISubprocessAdapter):
@@ -49,6 +52,20 @@ class ConversationAdapter(CLISubprocessAdapter):
         return result.model_copy(update={"details": {"private": DETAILS}})
 
 
+class FeedbackAdapter(ConversationAdapter):
+    """The conversation adapter whose evaluation result carries :data:`FEEDBACK`."""
+
+    def evaluate(
+        self,
+        output: RunnerOutput,
+        plugin_dir: Path,
+        manifest: Manifest,
+        config: ExecutionConfig,
+    ) -> EvaluationResult:
+        result = super().evaluate(output, plugin_dir, manifest, config)
+        return result.model_copy(update={"feedback": FEEDBACK})
+
+
 class ContractOnlyAdapter:
     platform_config_schema = None
     platform_policy_schema = None
@@ -56,10 +73,8 @@ class ContractOnlyAdapter:
     def __init__(self) -> None:
         self._inner = CLISubprocessAdapter()
 
-    def scaffold_check(
-        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
-    ) -> list[ValidationError]:
-        return self._inner.scaffold_check(plugin_dir, manifest, env)
+    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
+        return self._inner.scaffold_check(plugin_dir, manifest)
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         return self._inner.run(plugin_dir, manifest, config)

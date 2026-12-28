@@ -1,6 +1,6 @@
-"""Who receives which input, and which output leaf an execution owns (#113; #108 revision 2 R2, R3).
+"""What children inherit, and which output leaf an execution owns (#113; #108 revision 2 R2, R3).
 
-Real children report the declared names they could see and the output directory they were given.
+Real children report the sampled names they could see and the output directory they were given.
 The platform fixture of ``tests/fixtures/scoped_adapter.py`` reports the context it was handed.
 Every value is synthetic.
 """
@@ -45,11 +45,13 @@ VALUES = {
     EMPTY: "",
     ZERO: "0",
 }
-DECLARATIONS = {
+DECLARATIONS = {"required": [RUNNER_KEY]}
+TWO_REQUIRED = {"required": [RUNNER_KEY, DEMO_KEY]}
+OLD_SHAPE = {
     "required": [RUNNER_KEY],
     "optional": [ENDPOINT],
     "scaffold": [ENDPOINT],
-    "evaluator": {"optional": [ANALYST]},
+    "evaluator": {"required": [DEMO_KEY], "optional": [ANALYST]},
     "standalone_run_id": STANDALONE_RUN,
 }
 
@@ -126,8 +128,8 @@ def ambient(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("ambient")
-class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
-    def test_a_standalone_runner_gets_its_inputs_and_the_run_id_and_the_evaluator_only_the_key(
+class TestEveryChildInheritsTheEnvironment:
+    def test_a_standalone_runner_and_evaluator_both_inherit_every_variable_declared_or_not(
         self, tmp_path: Path
     ) -> None:
         plugin, log = _plugin(tmp_path)
@@ -136,57 +138,10 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
         done = _evaluate(plugin)
 
         assert done.exit_code == 0, done.stderr
-        assert _seen(log, "runner") == [
-            {k: VALUES[k] for k in (RUNNER_KEY, ENDPOINT, STANDALONE_RUN)}
-        ]
-        assert _seen(log, "evaluator") == [{ANALYST: VALUES[ANALYST]}]
+        assert _seen(log, "runner") == [VALUES]
+        assert _seen(log, "evaluator") == [VALUES]
 
-
-    def test_optimize_with_a_required_input_unset_is_refused_for_missing_inputs_and_starts_nothing(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        plugin, log = _plugin(tmp_path)
-        monkeypatch.delenv(RUNNER_KEY)
-
-        with scripted_run(plugin, {}):
-            done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
-
-        error = stderr_error(done)
-        assert done.exit_code == 1, done.stdout
-        assert error["code"] == "missing_inputs"
-        assert RUNNER_KEY in str(error["message"])
-        assert VALUES[ANALYST] not in done.stdout + done.stderr
-        assert _children(log, "runner") == []
-        assert get_experiment_log(experiment_branch("run-scope"), cwd=plugin.repo) == []
-
-
-    def test_the_policys_credential_name_cannot_be_declared_even_in_a_bare_optimizer_section(
-        self, tmp_path: Path
-    ) -> None:
-        plugin, log = _plugin(tmp_path, {"required": [DEMO_KEY]})
-        (plugin.repo / "clo" / "policy.yaml").write_text(f"optimizer:\n  api_key_env: {DEMO_KEY}\n")
-        steps(7)(plugin.repo)
-
-        done = _evaluate(plugin)
-
-        assert done.exit_code == 1
-        assert stderr_error(done)["code"] == "DECLARATION_CONFLICT"
-        assert VALUES[DEMO_KEY] not in done.stdout + done.stderr
-        assert not log.exists()
-
-    def test_the_scaffold_probe_never_receives_the_policys_credential(self, tmp_path: Path) -> None:
-        plugin, _ = _plugin(tmp_path, {"scaffold": [DEMO_KEY]})
-        configure_optimizer(plugin, f"api_key_env: {DEMO_KEY}")
-
-        done = cli.invoke(
-            app, ["scaffold-check", "--plugin-dir", str(plugin.repo), "--output", "json"]
-        )
-
-        assert json.loads(done.stdout)["valid"] is False
-        assert ContextRecordingAdapter.scaffolds == []
-        assert VALUES[DEMO_KEY] not in done.stdout + done.stderr
-
-    def test_an_optimization_runner_gets_its_inputs_only_and_the_evaluator_only_the_key(
+    def test_an_optimization_runner_and_evaluator_both_inherit_every_variable_declared_or_not(
         self, tmp_path: Path
     ) -> None:
         plugin, log = _plugin(tmp_path)
@@ -195,8 +150,127 @@ class TestEachRecipientReceivesOnlyItsOwnDeclaredInputs:
             done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
 
         assert done.exit_code == 0, done.stderr
-        assert _seen(log, "runner") == [{k: VALUES[k] for k in (RUNNER_KEY, ENDPOINT)}]
-        assert _seen(log, "evaluator") == [{ANALYST: VALUES[ANALYST]}]
+        assert _seen(log, "runner") == [VALUES]
+        assert _seen(log, "evaluator") == [VALUES]
+
+    def test_the_keys_of_the_old_shape_are_not_read_and_the_environment_is_inherited_whole(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        plugin, log = _plugin(tmp_path, OLD_SHAPE)
+        monkeypatch.delenv(DEMO_KEY)
+        steps(7)(plugin.repo)
+
+        done = _evaluate(plugin)
+
+        without_demo = {n: v for n, v in VALUES.items() if n != DEMO_KEY}
+        assert done.exit_code == 0, done.stderr
+        assert _seen(log, "runner") == [without_demo]
+        assert _seen(log, "evaluator") == [without_demo]
+
+
+@pytest.mark.usefixtures("ambient")
+class TestAMissingRequiredNameIsRefusedOnceAndNothingStarts:
+    def test_optimize_names_the_missing_name_not_its_value_and_starts_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        plugin, log = _plugin(tmp_path, TWO_REQUIRED)
+        monkeypatch.delenv(RUNNER_KEY)
+
+        with scripted_run(plugin, {}):
+            done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
+
+        error = stderr_error(done)
+        assert done.exit_code == 1, done.stdout
+        assert error["code"] == "missing_inputs"
+        assert str(error["message"]).count(RUNNER_KEY) == 1
+        assert DEMO_KEY not in str(error["message"])
+        assert VALUES[DEMO_KEY] not in done.stdout + done.stderr
+        assert _children(log, "runner") == []
+        assert get_experiment_log(experiment_branch("run-scope"), cwd=plugin.repo) == []
+
+    def test_evaluate_names_the_missing_name_not_its_value_and_starts_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        plugin, log = _plugin(tmp_path, TWO_REQUIRED)
+        monkeypatch.delenv(RUNNER_KEY)
+        steps(7)(plugin.repo)
+
+        done = _evaluate(plugin)
+
+        error = stderr_error(done)
+        assert done.exit_code == 1, done.stdout
+        assert error["code"] == "SECRETS_MISSING"
+        assert str(error["message"]).count(RUNNER_KEY) == 1
+        assert VALUES[DEMO_KEY] not in done.stdout + done.stderr
+        assert not log.exists()
+
+    def test_an_empty_value_counts_as_missing_and_zero_counts_as_present(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, log = _plugin(tmp_path, {"required": [EMPTY, ZERO]})
+        steps(7)(plugin.repo)
+
+        done = _evaluate(plugin)
+
+        assert done.exit_code == 1, done.stdout
+        message = str(stderr_error(done)["message"])
+        assert message.count(EMPTY) == 1
+        assert ZERO not in message
+        assert not log.exists()
+
+
+@pytest.mark.usefixtures("ambient")
+class TestAnInvalidNameIsRefusedAtLoadOnce:
+    def test_evaluate_refuses_a_name_that_is_not_an_environment_name_and_starts_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, log = _plugin(tmp_path, {"required": ["NOT-A-NAME", RUNNER_KEY]})
+        steps(7)(plugin.repo)
+
+        done = _evaluate(plugin)
+
+        error = stderr_error(done)
+        assert done.exit_code == 1, done.stdout
+        assert error["code"] == "MANIFEST_INVALID"
+        assert str(error["message"]).count("is not a valid environment variable name") == 1
+        assert RUNNER_KEY not in str(error["message"])
+        assert not log.exists()
+
+
+@pytest.mark.usefixtures("ambient")
+class TestTheOptimizersCredentialNameMayBeDeclared:
+    def test_a_bare_optimizer_section_naming_a_declared_variable_is_accepted(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, log = _plugin(tmp_path, {"required": [DEMO_KEY]})
+        (plugin.repo / "clo" / "policy.yaml").write_text(f"optimizer:\n  api_key_env: {DEMO_KEY}\n")
+        steps(7)(plugin.repo)
+
+        done = _evaluate(plugin)
+
+        assert done.exit_code == 0, done.stderr
+        assert _seen(log, "runner") == [VALUES]
+
+    def test_an_optimization_whose_credential_name_is_declared_runs_and_prints_no_value(
+        self, tmp_path: Path
+    ) -> None:
+        plugin, log = _plugin(tmp_path, {"required": ["MY_OPTIMIZER_KEY"]})
+        configure_optimizer(plugin, "api_key_env: MY_OPTIMIZER_KEY")
+
+        with scripted_run(plugin, {"exp-001": [steps(7)]}, env={"MY_OPTIMIZER_KEY": "secret-x"}):
+            done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
+        assert "secret-x" not in done.stdout + done.stderr
+        assert len(_children(log, "runner")) == 1
+
+    def test_the_sdks_own_key_may_be_declared_too(self, tmp_path: Path) -> None:
+        plugin, _ = _plugin(tmp_path, {"required": ["ANTHROPIC_API_KEY"]})
+
+        with scripted_run(plugin, {"exp-001": [steps(7)]}):
+            done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
+
+        assert done.exit_code == 0, done.stderr
 
 
 @pytest.mark.usefixtures("ambient")
@@ -276,43 +350,3 @@ class TestOutputThatIsNotThisRunsIsNeverRemoved:
 
         assert done.exit_code == 0, done.stderr
         assert kept.read_bytes() == b"keep"
-
-
-class TestConflictingDeclarationsAreRefusedBeforeAnythingLaunches:
-    CONFLICTS = {
-        "required and optional": {"required": [ENDPOINT], "optional": [ENDPOINT]},
-        "runner and evaluator": {"optional": [ENDPOINT], "evaluator": {"required": [ENDPOINT]}},
-        "the SDK key": {"optional": ["ANTHROPIC_API_KEY"]},
-    }
-
-    @pytest.mark.parametrize("name", list(CONFLICTS))
-    def test_optimize_refuses_with_a_corrective_error_and_no_run(
-        self, tmp_path: Path, name: str
-    ) -> None:
-        plugin, log = _plugin(tmp_path, self.CONFLICTS[name])
-
-        with scripted_run(plugin, {"exp-001": [steps(7)]}) as run:
-            done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
-
-        assert done.exit_code == 1, done.stdout
-        assert stderr_error(done)["code"] == "DECLARATION_CONFLICT"
-        assert run.conversations == 0
-        assert get_experiment_log(experiment_branch("run-scope"), cwd=plugin.repo) == []
-        assert not log.exists()
-
-    def test_a_custom_named_optimizer_credential_cannot_be_declared_and_no_value_is_printed(
-        self, tmp_path: Path
-    ) -> None:
-        plugin, log = _plugin(tmp_path, {"required": ["MY_OPTIMIZER_KEY"]})
-        configure_optimizer(plugin, "api_key_env: MY_OPTIMIZER_KEY")
-
-        with scripted_run(plugin, {"exp-001": [steps(7)]}, env={"MY_OPTIMIZER_KEY": "secret-x"}):
-            done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
-
-        assert done.exit_code == 1, done.stdout
-        assert stderr_error(done)["code"] == "DECLARATION_CONFLICT"
-        assert "MY_OPTIMIZER_KEY" in done.stderr
-        assert "secret-x" not in done.stdout + done.stderr
-        assert not log.exists()
-
-

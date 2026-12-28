@@ -62,9 +62,10 @@ class EvaluationResult(BaseModel):
     evidence_ref: EvidenceRef | None = None
     evaluator_version: str | None = None
     feedback: str | None = None
-    """The evaluator's written feedback. It goes to the experimenter only, bounded.
+    """The evaluator's written feedback. The experiment commit holds it whole, and the prompt
+    carries it bounded.
 
-    ``details`` never does.
+    ``details`` never reaches a prompt.
     """
     details: dict[str, object] | None = None
 
@@ -147,10 +148,9 @@ class ExecutionConfig(BaseModel):
     - ``trace_dir`` is **worktree-scoped and intentionally ephemeral** (lives inside
       ``.clo-worktrees/<iter-id>/``). It is torn down with the worktree at iteration end.
 
-    ``env`` is what the recipient of this context receives: the values it declared, nothing another
-    recipient declared. The runner's context and the evaluator's are separate copies.
-
-    Commits carry insights, not logs: raw stdout/stderr and trace content never reach a commit.
+    Commits carry insights, not logs. A committed ``Cause:`` may hold the bounded,
+    credential-masked failure text of a check or runner, including its bounded runner stdout and
+    stderr; trace files and full streams stay out.
     """
 
     policy_path: Path
@@ -161,4 +161,3 @@ class ExecutionConfig(BaseModel):
     attempt_id: str | None = None
     experiment_dir: Path | None = None
     output_dir: Path | None = None
-    env: dict[str, str] = Field(default_factory=dict)

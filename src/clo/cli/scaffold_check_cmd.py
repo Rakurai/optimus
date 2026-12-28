@@ -15,12 +15,6 @@ from clo.cli.app import (
     output_result,
 )
 from clo.core.plugin_context import PluginContext, PluginError
-from clo.core.secrets import (
-    DeclarationError,
-    check_declarations,
-    policy_optimizer,
-    scaffold_environment,
-)
 
 
 @app.command(name="scaffold-check")
@@ -28,7 +22,7 @@ def scaffold_check(
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Check the plugin's layout: manifest, surface, runner, evaluator, policy and secrets.
+    """Check the plugin's layout: manifest, surface, runner, evaluator and policy.
 
     Loads the manifest's adapter and calls its scaffold check.
 
@@ -60,13 +54,7 @@ def scaffold_check(
     except AdapterLoadError as e:
         output_error("ADAPTER_LOAD_FAILED", str(e), output)
         return
-    try:
-        check_declarations(ctx.manifest, policy_optimizer(ctx.paths.policy))
-    except DeclarationError as e:
-        errors.extend(e.problems)
-    else:
-        adapter_errors = adapter.scaffold_check(base, ctx.manifest, scaffold_environment(ctx.manifest))
-        errors.extend(e.message for e in adapter_errors)
+    errors.extend(e.message for e in adapter.scaffold_check(base, ctx.manifest))
 
     for entry in ctx.manifest.surface:
         path = base / entry.path

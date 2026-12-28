@@ -18,9 +18,10 @@ class RawCommit:
 
 
 _TRAILER_RE = re.compile(r"^(CLO-[\w-]+):\s*(.+)$")
-_SECTION_RE = re.compile(r"^(Request|Hypothesis|Result|Lesson):\s*$")
-_ESCAPED_RE = re.compile(r"^(\\+)((?:Request|Hypothesis|Result|Lesson):\s*)$")
-_SECTION_ORDER = ("Request", "Hypothesis", "Result", "Lesson")
+_SECTION_ORDER = ("Request", "Hypothesis", "Result", "Lesson", "Feedback", "Cause")
+_SECTION_NAMES = "|".join(_SECTION_ORDER)
+_SECTION_RE = re.compile(rf"^({_SECTION_NAMES}):\s*$")
+_ESCAPED_RE = re.compile(rf"^(\\+)((?:{_SECTION_NAMES}):\s*)$")
 
 _CONSTRAINT_STATUSES: frozenset[str] = frozenset({"passed", "failed", "unverified"})
 _CONSTRAINT_PREFIX = "CLO-Constraint:"
@@ -128,6 +129,8 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         hypothesis=sections.get("Hypothesis", ""),
         metrics_after=metrics_after,
         lesson=sections.get("Lesson", ""),
+        evaluator_feedback=sections.get("Feedback", ""),
+        abandon_cause=sections.get("Cause", ""),
         primary_metric=trailers.get("CLO-Primary-Metric", ""),
         primary_after=_parse_float(trailers.get("CLO-Primary-After", "N/A")),
         commit_sha=sha,
@@ -136,7 +139,6 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         check_retries=_parse_int(trailers.get("CLO-Check-Retries")),
         repairs=_parse_int(trailers.get("CLO-Repairs")),
         output_subpath=trailers.get("CLO-Output-Dir", ""),
-        schema_version=_parse_int(trailers.get("CLO-Schema")),
         constraints=_constraints(parts.trailers),
         evidence_ref=trailers.get("CLO-Evidence"),
         goal=trailers.get("CLO-Goal", ""),

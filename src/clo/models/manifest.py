@@ -1,8 +1,21 @@
 from __future__ import annotations
 
-from typing import Any
+import os
+import re
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
+
+_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _environment_name(name: str) -> str:
+    if not _NAME.match(name):
+        raise ValueError(f"'{name}' is not a valid environment variable name")
+    return name
+
+
+EnvironmentName = Annotated[str, AfterValidator(_environment_name)]
 
 
 class RuntimeConfig(BaseModel):
@@ -10,25 +23,18 @@ class RuntimeConfig(BaseModel):
     entrypoint: str
 
 
-class DeclaredNames(BaseModel):
-    """Environment variable names one recipient needs. Names only, never values."""
+class SecretsConfig(BaseModel):
+    """Environment variable names the plugin requires. Names only, never values.
 
-    required: list[str] = Field(default_factory=list)
-    optional: list[str] = Field(default_factory=list)
-
-
-class SecretsConfig(DeclaredNames):
-    """Environment variable names the plugin declares, by who receives them.
-
-    ``required`` and ``optional`` are the runner's. ``evaluator`` is the evaluator's own set.
-    ``scaffold`` names what the scaffold probe receives; it may repeat a runner name, such as an
-    endpoint. ``standalone_run_id`` names the variable that carries an operator-chosen run ID to a
-    standalone runner; an optimization run never sets it. Any other name has one recipient.
+    The names are prerequisites, checked once when an operation needs them. They do not limit
+    what a child process sees: children inherit the whole environment.
     """
 
-    evaluator: DeclaredNames = Field(default_factory=DeclaredNames)
-    scaffold: list[str] = Field(default_factory=list)
-    standalone_run_id: str | None = None
+    required: list[EnvironmentName] = Field(default_factory=list)
+
+    def missing(self) -> list[str]:
+        """The required names whose process value is unset or empty; "0" is a value."""
+        return [n for n in self.required if not os.environ.get(n)]
 
 
 class SurfaceEntry(BaseModel):

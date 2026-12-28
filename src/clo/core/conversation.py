@@ -4,10 +4,10 @@ This is the only module that imports ``claude_agent_sdk``. :func:`open_conversat
 client with the endpoint environment and a fresh scratch configuration directory, and closes it on
 every exit (success, failure, cancellation): the SDK child process ends and the scratch directory
 is removed. The client exposes only the file tools, loads no settings, and runs in ``dontAsk``
-mode with permission rules from :mod:`clo.core.permission_scope`: reads are limited to the
-worktree and writes to the surface, so any other tool call is denied inside the turn.
-:meth:`Conversation.send` is the only way to send a turn; it accepts only
-:class:`~clo.core.release.Released` and passes the audit hook around every turn.
+mode with permission rules from :mod:`clo.core.permission_scope`: reads and searches are
+unscoped and writes are limited to the surface, so any other tool call is denied inside the turn.
+:meth:`Conversation.send` is the only way to send a turn; it takes
+the turn text and passes the audit hook around every turn.
 """
 
 from __future__ import annotations
@@ -40,10 +40,10 @@ from claude_agent_sdk import (
 )
 from pydantic import ValidationError
 
+from clo.adapters.base_adapter import bounded_cause
 from clo.core.audit import AuditLog, Outcome
 from clo.core.endpoint import Endpoint
 from clo.core.permission_scope import find_links, scope_rules
-from clo.core.release import Released
 from clo.models.conversation import TurnReply
 from clo.models.manifest import SurfaceEntry
 from clo.models.policy import OptimizerConfig
@@ -115,15 +115,17 @@ def _cut_at_limit(message: sdk_types.StreamEvent) -> bool:
     return isinstance(delta, dict) and delta.get("stop_reason") == "max_tokens"
 
 
-def _sdk_failure(stage: str, exc: ClaudeSDKError) -> TurnFailed:
+def _sdk_failure(stage: str, exc: ClaudeSDKError, secret: str | None) -> TurnFailed:
     """The turn ending for an SDK failure that produced no result.
 
-    Only the stage and the exception class are logged. The exception text (an exit code's stderr,
-    a decode error's line) is raw SDK output and appears in no message, subtype or log, and the
+    The message and the log line carry the stage, the exception class and the exception text,
+    with the endpoint credential ``secret`` masked and the text cut to the trace limit. The
     cause is not chained.
     """
-    log.warning("the SDK failed at %s with no result (%s)", stage, type(exc).__name__)
-    return TurnFailed(f"sdk_{stage}_failed", True, "unclassified")
+    text = bounded_cause(str(exc), secret)
+    message = f"the SDK failed at {stage} with no result ({type(exc).__name__}): {text}"
+    log.warning("%s", message)
+    return TurnFailed(f"sdk_{stage}_failed", True, "unclassified", message)
 
 
 def _end_child(client: object) -> None:
@@ -150,15 +152,17 @@ class Conversation:
         experiment_id: str,
         endpoint_name: str,
         deadline_seconds: int,
+        secret: str | None = None,
     ) -> None:
+        self._secret = secret
         self._client = client
         self._audit = audit
         self._experiment_id = experiment_id
         self._endpoint_name = endpoint_name
         self.deadline_seconds = deadline_seconds
 
-    async def send(self, turn: Released) -> TurnReply:
-        """Send one released turn and return its validated structured reply."""
+    async def send(self, turn: str) -> TurnReply:
+        """Send one turn and return its validated structured reply."""
         started = time.monotonic()
         outcome: Outcome = "cancelled"
         try:
@@ -196,15 +200,15 @@ class Conversation:
                 raise
             log.exception("the audit log could not record a %s turn", outcome)
 
-    async def _exchange(self, turn: Released) -> TurnReply:
+    async def _exchange(self, turn: str) -> TurnReply:
         try:
-            await self._client.query(turn.text)
+            await self._client.query(turn)
         except ClaudeSDKError as exc:
-            raise _sdk_failure("query", exc) from None
+            raise _sdk_failure("query", exc, self._secret) from None
         try:
             return await self._receive()
         except ClaudeSDKError as exc:
-            raise _sdk_failure("receive", exc) from None
+            raise _sdk_failure("receive", exc, self._secret) from None
 
     async def _receive(self) -> TurnReply:
         assistant_error: str | None = None
@@ -243,7 +247,7 @@ async def open_conversation(
 ) -> AsyncIterator[Conversation]:
     """Open one conversation for the candidate ``worktree``; close it on every exit.
 
-    ``surface`` is the set of entries the conversation may write. Reads stay inside the worktree.
+    ``surface`` is the set of entries the conversation may write. Reads and searches are not scoped.
     An empty surface leaves nothing writable.
     """
     real_worktree = worktree.resolve()
@@ -275,13 +279,14 @@ async def open_conversation(
         try:
             await client.connect()
         except ClaudeSDKError as exc:
-            raise _sdk_failure("connect", exc) from None
+            raise _sdk_failure("connect", exc, endpoint.api_key) from None
         yield Conversation(
             client,
             audit=audit,
             experiment_id=experiment_id,
             endpoint_name=endpoint.name,
             deadline_seconds=optimizer.turn_deadline_seconds,
+            secret=endpoint.api_key,
         )
     finally:
         in_flight = sys.exc_info()[1] is not None

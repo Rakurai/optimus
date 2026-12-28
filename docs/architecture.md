@@ -37,11 +37,11 @@ A run refuses to start when the branch is missing (`BRANCH_NOT_FOUND`), checked 
 
 ## The try
 
-1. **Open.** The loop sends the opening turn: the task (the instruction, or the objective with its metric and direction), the effective surface, a released projection of the latest ten recorded tries (idea, outcome, score, constraints, lesson, a bounded diff, and this process's evaluator feedback) and the adapter's `prompt_fragment`. The conversation has no history tool.
+1. **Open.** The loop sends the opening turn: the task (the instruction, or the objective with its metric and direction), the effective surface, a card for each of the latest ten recorded tries (idea, outcome, score, constraints, lesson, evaluator feedback, a bounded diff, and for an abandoned try its reason and stage) and the adapter's `prompt_fragment`. The conversation has no history tool.
 2. **Propose.** The conversation edits the worktree and replies with a structured `TurnReply`: a `hypothesis`, or `stop: true`. A stop ends the try before any evaluation and ends the run.
 3. **Check.** The loop diffs the worktree against the tip, minus supplied files, and runs the framework floor (surface compliance, then syntax of each changed file) followed by `adapter.check`. The floor cannot be suppressed. Objections return as a `check` turn and count against `check_retry_cap`, and a cap of `N` allows `N + 1` attempts. Exhaustion abandons with `check_burnout`. An empty diff is an objection in an experiment. With an instruction it passes, because the instruction may ask for no edit.
 4. **Execute.** The loop snapshots the declared surface plus the supplied files (the surface tree) and calls `adapter.run`. Output the adapter calls non-comparable returns as a `repair` turn counted against `repair_attempts_cap`, and the repaired candidate passes the Check stage again with a fresh allowance. A repair that leaves the surface tree unchanged spends a repair turn without another execution. Exhaustion abandons with `repair_burnout`.
-5. **Evaluate.** The loop calls `adapter.evaluate`, sends the released result as the `evaluation` turn, and the conversation replies with a lesson. The loop commits the surface tree snapshotted before the execution, then closes the conversation. The transcript is not kept.
+5. **Evaluate.** The loop calls `adapter.evaluate`, sends the measurement as the `evaluation` turn, and the conversation replies with a lesson. The loop commits the surface tree snapshotted before the execution, then closes the conversation. The transcript is not kept.
 
 Output is never discarded because scoring or the lesson failed afterwards. A try with output but no usable primary score commits as `unscored`. A failed evaluation turn commits with no lesson. Only an interrupt, or a failure before usable output, leaves no commit.
 
@@ -49,9 +49,9 @@ Output is never discarded because scoring or the lesson failed afterwards. A try
 
 ## Tools and permissions
 
-The conversation has five file tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`) and the structured reply. It has no shell and no network tools. The client loads no settings, hooks, servers or instruction files from the artifact being optimized. The mode denies any call a rule does not allow. Rules allow reads, search and listing anywhere inside the worktree and writes only inside the effective surface. A symlink whose target leaves the worktree is unreadable and one whose target leaves the surface is unwritable. A denial is returned inside the turn as a tool error. It does not count against the Check cap and is bounded only by the turn limit.
+The conversation has five file tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`) and the structured reply. It has no shell and no network tools. The client loads no settings, hooks, servers or instruction files from the artifact being optimized. The mode denies any call a rule does not allow. Rules allow reads, search and listing without path limits and writes only inside the effective surface. A symlink whose target leaves the surface is unwritable. A denial is returned inside the turn as a tool error. It does not count against the Check cap and is bounded only by the turn limit.
 
-Surface enforcement has two layers. The permission rules deny an out-of-surface write when it is made, and the Check floor validates the diff before execution. Rules do not rely on a hook, because a hook fails open. `Glob` checks its `path` and not its `pattern`, so an absolute pattern can list the names, never the contents, of files outside the worktree.
+Surface enforcement has two layers. The permission rules deny an out-of-surface write when it is made, and the Check floor validates the diff before execution. Rules do not rely on a hook, because a hook fails open.
 
 [SDK permission findings](sdk-permissions.md) record the observed behavior of the file tools and permission hooks.
 
@@ -83,11 +83,11 @@ An abandoned experiment try is a recorded marker. An abandoned change leaves no 
 
 ## Seams
 
-Three functions are the only path for their data.
+Each of these owns one kind of data and keeps it out of the other places.
 
 - **Endpoint** (`core/endpoint.py`) chooses the base URL, model and credential from the policy's `optimizer` settings and decides the child's environment. It clears inherited switches that would redirect the child (cloud-provider modes, other credentials, model overrides), and gives each conversation a fresh scratch configuration directory. A missing credential is refused before anything runs. It cannot verify where requests go. Destination and volume are enforced outside `clo`.
-- **Release** (`core/release.py`) builds turns from typed feedback. It passes evaluator `feedback` to the conversation and omits `EvaluationResult.details`. The current commit record omits feedback.
-- **Audit** (`core/audit.py`) appends one record per turn (run, experiment, role, endpoint label, outcome, duration, never content) to `clo/output/<run-id>/audit.jsonl`. It is a run output and is never committed.
+- **Turns** (`core/turns.py`) are plain functions that render each turn's text from ordinary values. Evaluator `feedback` goes into the `evaluation` turn and into the card of a recorded try, each bounded for the prompt, and the commit record holds it whole. `EvaluationResult.details` is passed to no turn function, so it never reaches a prompt.
+- **Audit** (`core/audit.py`) appends one record per turn (run, experiment, role, endpoint label, outcome, duration) to `clo/output/<run-id>/audit.jsonl`. It is a run output and is never committed.
 
 ## Git-backed history
 
@@ -97,9 +97,9 @@ Parsing and deriving history are pure functions over commit data (`core/experime
 
 **Advancing the branch.** A try's commit is a child of the branch tip, built by plumbing from an explicit tree (`git commit-tree`), and the ref advances by compare-and-swap `update-ref`, so a try is recorded whole or not at all. When the branch is checked out here, `git merge --ff-only` follows so HEAD and the files match the tip. Otherwise only the ref moves.
 
-**What a try commit holds.** The tip's tree with the declared surface and supplied files replaced by the surface tree, additions and deletions included. Nothing else is staged, so run output, traces and unrelated files cannot enter. The commit message holds a subject, `Request:`, `Hypothesis:`, `Result:` and `Lesson:` sections, `CLO-*` trailers and a fenced `clo-metrics` block. `CLO-Schema: 2` marks the layout. The shapes are owned by `models/experiment.py`, `core/git_ops.py` and `core/metrics_envelope.py`.
+**What a try commit holds.** The tip's tree with the declared surface and supplied files replaced by the surface tree, additions and deletions included. Nothing else is staged, so run output, traces and unrelated files cannot enter. The commit message holds a subject, `Request:` (the whole instruction of a change), `Hypothesis:`, `Result:`, `Lesson:` and `Feedback:` sections, `CLO-*` trailers and a fenced `clo-metrics` block. The shapes are owned by `models/experiment.py`, `core/git_ops.py` and `core/metrics_envelope.py`.
 
-**Abandoned try (experiment only).** An empty commit with its parent's tree, the hypothesis, reason, stage and attempt count. It holds no rejected edit, objection text, model output or diagnosis.
+**Abandoned try (experiment only).** An empty commit with its parent's tree, the request and hypothesis when present, the reason, stage and attempt count, and a `Cause:` section with the failure text, credential-masked and cut to a bound. It holds no rejected edit.
 
 **An experiment's history** is the unbroken run of try commits at the branch tip whose `CLO-Goal` equals the current goal, a hash over the policy bytes and every supplied file. A changed goal or any other commit at the tip starts a new experiment. Stop conditions, best, stall and target read only that history, so a restart continues with the tries already committed. The goal hash is the only thing that recognizes an experiment across restarts today.
 

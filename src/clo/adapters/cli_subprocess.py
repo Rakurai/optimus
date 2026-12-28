@@ -10,9 +10,7 @@ The registry resolves to this adapter when ``manifest.platform`` is unset.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
-from collections.abc import Mapping
 from pathlib import Path
 
 from clo.adapters.base_adapter import (
@@ -26,43 +24,18 @@ from clo.models.manifest import Manifest
 
 _TIMEOUT_SECONDS = 300
 
-_RUNTIME_NAMES = (
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TZ",
-    "TMPDIR",
-    "TEMP",
-    "TMP",
-    "VIRTUAL_ENV",
-    "SYSTEMROOT",
-    "COMSPEC",
-    "PATHEXT",
-)
-"""What a child needs to start and find its interpreter. Never a credential."""
-
-
-def _runtime_environment() -> dict[str, str]:
-    """The ordinary runtime variables of this process that a child needs to start."""
-    return {n: os.environ[n] for n in _RUNTIME_NAMES if n in os.environ}
-
 
 def _run_script(
     script: Path,
     args: list[str],
     *,
     plugin_dir: Path,
-    env: Mapping[str, str],
     stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str] | None:
     """Run ``python <script> <args>`` in ``plugin_dir``; ``None`` when it times out.
 
-    The child gets the ordinary runtime variables and ``env``, nothing else of this process's
-    environment.
+    The child inherits this process's environment, so a variable the operator set, declared in
+    the manifest or not, is available to the plugin.
     """
     try:
         return subprocess.run(
@@ -72,7 +45,6 @@ def _run_script(
             text=True,
             timeout=_TIMEOUT_SECONDS,
             cwd=plugin_dir,
-            env={**_runtime_environment(), **env},
             check=False,
         )
     except subprocess.TimeoutExpired:
@@ -94,12 +66,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
             f"  stderr: {format_runner_stream(output.stderr)}"
         )
 
-    def scaffold_check(
-        self,
-        plugin_dir: Path,
-        manifest: Manifest,
-        env: Mapping[str, str],  # noqa: ARG002 -- this platform probes nothing
-    ) -> list[ValidationError]:
+    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
         errors = [
             ValidationError(
                 path=str(plugin_dir / rel),
@@ -126,7 +93,12 @@ class CLISubprocessAdapter(BasePlatformAdapter):
 
         return errors
 
-    def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:  # noqa: ARG002 -- PlatformAdapter signature
+    def run(
+        self,
+        plugin_dir: Path,
+        manifest: Manifest,  # noqa: ARG002 -- required by PlatformAdapter Protocol
+        config: ExecutionConfig,
+    ) -> RunnerOutput:
         runner_path = plugin_dir / "clo" / "runner.py"
         if not runner_path.exists():
             return RunnerOutput(exit_code=1, stderr="runner.py not found")
@@ -146,7 +118,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
         if leaf is not None:
             args += ["--output-dir", str(leaf)]
 
-        result = _run_script(runner_path, args, plugin_dir=plugin_dir, env=config.env)
+        result = _run_script(runner_path, args, plugin_dir=plugin_dir)
         if result is None:
             return RunnerOutput(
                 exit_code=1, stderr=f"runner.py timed out after {_TIMEOUT_SECONDS}s"
@@ -160,12 +132,13 @@ class CLISubprocessAdapter(BasePlatformAdapter):
         output: RunnerOutput,
         plugin_dir: Path,
         manifest: Manifest,  # noqa: ARG002 -- required by PlatformAdapter Protocol
-        config: ExecutionConfig,
+        config: ExecutionConfig,  # noqa: ARG002 -- required by PlatformAdapter Protocol
     ) -> EvaluationResult:
         """Score ``output`` with ``clo/evaluator.py``, which reads the runner's stdout.
 
         A missing evaluator, a timeout, a nonzero exit or a reply that is not an
-        :class:`EvaluationResult` raises :class:`EvaluatorFailure`. A valid reply is returned as
+        :class:`EvaluationResult` raises :class:`EvaluatorFailure` with the full text; the caller
+        masks the credential and cuts it (:func:`platform_call`). A valid reply is returned as
         it is, an unusable metric included.
         """
         evaluator_path = plugin_dir / "clo" / "evaluator.py"
@@ -176,14 +149,17 @@ class CLISubprocessAdapter(BasePlatformAdapter):
             evaluator_path,
             ["--plugin-dir", str(plugin_dir), "--manifest", str(plugin_dir / "clo" / "manifest.json")],
             plugin_dir=plugin_dir,
-            env=config.env,
             stdin=output.stdout,
         )
         if result is None:
             raise EvaluatorFailure(f"the evaluator timed out after {_TIMEOUT_SECONDS}s")
         if result.returncode != 0:
-            raise EvaluatorFailure(f"the evaluator exited with status {result.returncode}")
+            raise EvaluatorFailure(
+                f"the evaluator exited with status {result.returncode}: {result.stderr}"
+            )
         try:
             return EvaluationResult.model_validate(json.loads(result.stdout))
-        except ValueError:
-            raise EvaluatorFailure("the evaluator printed no valid evaluation result") from None
+        except ValueError as exc:
+            raise EvaluatorFailure(
+                f"the evaluator printed no valid evaluation result: {exc}"
+            ) from None

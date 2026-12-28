@@ -21,7 +21,6 @@ from tests.platform_support import (
     CRASH,
     DECLARED_SECRET,
     DECLARED_VALUE,
-    FORBIDDEN_IN_CHILDREN,
     MALFORMED,
     MISSING_PRIMARY,
     NOT_A_RESULT,
@@ -43,22 +42,13 @@ def _evaluate(repo: Path) -> Result:
 
 
 def _standalone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sampler_steps: int, *, credentials: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sampler_steps: int
 ) -> tuple[Result, Executions]:
-    """``clo evaluate`` on a plugin with no policy file, with a developer's usual credentials in
-    the shell or none at all."""
-    plugin, executions = seed_recording_plugin(tmp_path, secrets=())
-    manifest_path = plugin.repo / "clo" / "manifest.json"
-    manifest = json.loads(manifest_path.read_text())
-    manifest["secrets"] = {"required": [], "optional": [DECLARED_SECRET]}
-    manifest_path.write_text(json.dumps(manifest))
+    """``clo evaluate`` on a plugin with no policy file and no optimizer credential in the shell."""
+    plugin, executions = seed_recording_plugin(tmp_path)
     (plugin.repo / "clo" / "policy.yaml").unlink()
     steps(sampler_steps)(plugin.repo)
-    for name in FORBIDDEN_IN_CHILDREN:
-        if credentials:
-            monkeypatch.setenv(name, "ambient-credential")
-        else:
-            monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv(DECLARED_SECRET, DECLARED_VALUE)
     return _evaluate(plugin.repo), executions
 
@@ -70,7 +60,7 @@ class TestStandaloneEvaluation:
     def test_unjudged_media_succeeds_without_any_optimizer_settings(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        done, _ = _standalone(tmp_path, monkeypatch, UNJUDGED, credentials=False)
+        done, _ = _standalone(tmp_path, monkeypatch, UNJUDGED)
 
         assert done.exit_code == 0, done.stderr
         result = json.loads(done.stdout)
@@ -88,8 +78,7 @@ class TestStandaloneEvaluation:
             ("evaluator prints no result", NOT_A_RESULT),
             ("empty metrics with no unjudged signal", UNSIGNALLED),
         ):
-            done, _ = _standalone(tmp_path / name.replace(" ", "-"), monkeypatch, sampler_steps,
-                                  credentials=False)
+            done, _ = _standalone(tmp_path / name.replace(" ", "-"), monkeypatch, sampler_steps)
 
             assert done.exit_code != 0, name
             assert "aggregate_metrics" not in done.stdout, name

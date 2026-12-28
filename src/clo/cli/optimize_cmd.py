@@ -26,7 +26,6 @@ from clo.core.git_ops import (
 from clo.core.plugin_context import PluginContext, PluginError
 from clo.core.project_lock import RunInProgressError
 from clo.core.run_loop import InfrastructureHalt, RunConfig, optimize
-from clo.core.secrets import DeclarationError
 from clo.models.experiment import CompletionReason
 
 _POLICY_DEST = "clo/policy.yaml"
@@ -128,9 +127,6 @@ def optimize_cmd(
 
     try:
         result = optimize(config)
-    except DeclarationError as e:
-        output_error(e.code, e.message, output, {"problems": e.problems})
-        return
     except (
         EndpointError,
         OutputClaimError,

@@ -80,8 +80,12 @@ def show(
         lines.append(f"Check retries: {record.check_retries}")
     if record.repairs is not None:
         lines.append(f"Repairs: {record.repairs}")
+    if record.abandon_cause:
+        lines.append(f"Cause: {record.abandon_cause}")
     if record.lesson:
         lines.append(f"Lesson: {record.lesson}")
+    if record.evaluator_feedback:
+        lines.append(f"Feedback: {record.evaluator_feedback}")
     if diff:
         lines += ["", f"Diff:\n{diff}"]
     typer.echo("\n".join(lines))
