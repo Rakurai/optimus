@@ -12,7 +12,6 @@ other hook fails.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
@@ -74,10 +73,8 @@ class ContractOnlyAdapter:
     def __init__(self) -> None:
         self._inner = CLISubprocessAdapter()
 
-    def scaffold_check(
-        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
-    ) -> list[ValidationError]:
-        return self._inner.scaffold_check(plugin_dir, manifest, env)
+    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
+        return self._inner.scaffold_check(plugin_dir, manifest)
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         return self._inner.run(plugin_dir, manifest, config)

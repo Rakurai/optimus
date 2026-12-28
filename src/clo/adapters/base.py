@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -50,14 +49,8 @@ class PlatformAdapter(Protocol):
         """
         ...
 
-    def scaffold_check(
-        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
-    ) -> list[ValidationError]:
+    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
         """Static plugin-scaffold check (file existence, basic shape).
-
-        ``env`` holds the names the manifest lists under ``secrets.scaffold`` that are set, for a
-        platform that probes its endpoint. Nothing else of the caller's environment is passed; an
-        unset name is absent, never a failure.
 
         Run by the ``clo scaffold-check`` CLI subcommand on a plugin directory
         before any optimization run, and at run start. Distinct from the
@@ -70,8 +63,7 @@ class PlatformAdapter(Protocol):
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         """Execute the plugin and return its output, including a captured trace.
 
-        ``config`` is the context of this execution (identity, project, policy, output leaf,
-        runner ``env``); see :class:`~clo.models.evaluation.ExecutionConfig`. Claim
+        ``config`` is the context of this execution (identity, project, policy, output leaf); see :class:`~clo.models.evaluation.ExecutionConfig`. Claim
         ``config.output_dir`` with :func:`~clo.adapters.base_adapter.claim_output_leaf`.
 
         The runner owns trace capture for the execution window: it is the
@@ -113,6 +105,5 @@ class PlatformAdapter(Protocol):
     def evaluate(
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
     ) -> EvaluationResult:
-        """Score ``output``. ``config`` is the context of the execution that produced it, with
-        ``env`` holding what the evaluator declared."""
+        """Score ``output``. ``config`` is the context of the execution that produced it."""
         ...

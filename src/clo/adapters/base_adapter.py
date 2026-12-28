@@ -19,7 +19,7 @@ is one concrete subclass; an external adapter targeting another platform
 from __future__ import annotations
 
 import abc
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -208,10 +208,8 @@ class BasePlatformAdapter(abc.ABC):
     # --- execution contract: must be overridden ----------------------------
 
     @abc.abstractmethod
-    def scaffold_check(
-        self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
-    ) -> list[ValidationError]:
-        """Static plugin-scaffold check (file existence, basic shape); ``env`` as in the Protocol."""
+    def scaffold_check(self, plugin_dir: Path, manifest: Manifest) -> list[ValidationError]:
+        """Static plugin-scaffold check (file existence, basic shape)."""
         ...
 
     @abc.abstractmethod

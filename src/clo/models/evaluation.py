@@ -148,9 +148,6 @@ class ExecutionConfig(BaseModel):
     - ``trace_dir`` is **worktree-scoped and intentionally ephemeral** (lives inside
       ``.clo-worktrees/<iter-id>/``). It is torn down with the worktree at iteration end.
 
-    ``env`` is what the recipient of this context receives: the values it declared, nothing another
-    recipient declared. The runner's context and the evaluator's are separate copies.
-
     Commits carry insights, not logs: raw stdout/stderr and trace content never reach a commit.
     """
 
@@ -162,4 +159,3 @@ class ExecutionConfig(BaseModel):
     attempt_id: str | None = None
     experiment_dir: Path | None = None
     output_dir: Path | None = None
-    env: dict[str, str] = Field(default_factory=dict)

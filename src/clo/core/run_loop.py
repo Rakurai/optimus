@@ -43,7 +43,6 @@ from clo.core.iteration import (
 from clo.core.plugin_context import PluginContext
 from clo.core.progress import ProgressEmitter, ProgressEvent
 from clo.core.project_lock import project_lock
-from clo.core.secrets import SecretsError, check_declarations, resolve_environments
 from clo.core.stop_check import check_stop, target_reached
 from clo.models.experiment import (
     CompletionReason,
@@ -217,19 +216,16 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
     experiment = instruction is None or config.experiment
     supplied = config.supplied
 
-    check_declarations(manifest, policy.optimizer)
     endpoint: Endpoint = choose_endpoint(policy.optimizer)
     audit = AuditLog(repo_path, run_id)
     progress = ProgressEmitter(json_mode=config.json_output)
 
-    try:
-        environments = resolve_environments(manifest, standalone=False)
-    except SecretsError as e:
+    if missing := manifest.secrets.missing():
         return RunResult(
             run_id=run_id,
             branch=branch,
             status=RunStatus.aborted,
-            stop_reason=str(e),
+            stop_reason=f"Missing required environment variables: {', '.join(missing)}",
             completion_reason=CompletionReason.missing_inputs,
         )
 
@@ -293,8 +289,6 @@ async def _optimize_async(config: RunConfig, run_id: str) -> RunResult:
                         experiment_dir=experiment_dir,
                         instruction=applied,
                         supplied_paths=snapshot_paths,
-                        runner_env=environments.runner,
-                        evaluator_env=environments.evaluator,
                     ),
                     endpoint=endpoint,
                     audit=audit,
