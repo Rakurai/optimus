@@ -1,5 +1,5 @@
 {
-  "branch": "warmer-light",
+  "branch": "sunrise",
   "page": 1,
   "next_page": null,
   "items": [
@@ -171,6 +171,99 @@
         }
       ],
       "lesson": "The light changed. The lighthouse is absent.",
+      "error": null,
+      "actions": [
+        "branch",
+        "integrate",
+        "run"
+      ]
+    },
+    {
+      "branch": "main",
+      "questions": [],
+      "summaries": [],
+      "sample_count": 1,
+      "inputs": {},
+      "controls": {},
+      "context": "",
+      "id": "i1",
+      "kind": "iteration",
+      "previous": null,
+      "state": "finished",
+      "phase": "recording",
+      "request": "Create a portrait in cool light",
+      "change": {
+        "summary": "Created the portrait workflow",
+        "diff": "+ cool"
+      },
+      "repairs": [],
+      "artifact": "/projects/portrait/artifacts/i1/workflow.json",
+      "plugin": {
+        "plugin": "example-image",
+        "revision": "3f9a1c2"
+      },
+      "runs": [
+        {
+          "id": "r0",
+          "state": "finished",
+          "phase": "recording",
+          "output_dir": "/projects/portrait/outputs/i1/r0",
+          "requested": 1,
+          "realized": 1,
+          "file_count": 1,
+          "samples": [
+            {
+              "number": 1,
+              "files": [
+                "portrait.png"
+              ],
+              "settings": {
+                "seed": 810
+              }
+            }
+          ],
+          "answers": [],
+          "summaries": [],
+          "usage": [
+            {
+              "role": "executor",
+              "model": "local",
+              "elapsed_seconds": 15,
+              "input_tokens": 300,
+              "output_tokens": 70,
+              "cost": null
+            }
+          ],
+          "error": null
+        }
+      ],
+      "usage": [
+        {
+          "role": "builder",
+          "model": "local",
+          "elapsed_seconds": 2,
+          "input_tokens": 130,
+          "output_tokens": 27,
+          "cost": null
+        },
+        {
+          "role": "executor",
+          "model": "local",
+          "elapsed_seconds": 15,
+          "input_tokens": 300,
+          "output_tokens": 70,
+          "cost": null
+        },
+        {
+          "role": "evaluator",
+          "model": "local",
+          "elapsed_seconds": 2,
+          "input_tokens": 130,
+          "output_tokens": 27,
+          "cost": null
+        }
+      ],
+      "lesson": "The portrait rendered in cool light.",
       "error": null,
       "actions": [
         "branch",

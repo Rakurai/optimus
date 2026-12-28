@@ -21,7 +21,7 @@ Python 3.12+, Ruff lint with line length 100 (no `ruff format`), `mypy --strict`
 - `docs/plugin-contract.md` owns what a domain plugin supplies and exchanges with Optimus. Role limits and failure semantics stay with the PRD. It keeps the plugin side of the exchange.
 - `docs/caller-contract.md` owns the shape and spelling of what a caller sends and reads.
 - `docs/fixtures/` shows worked examples of both contracts.
-- `docs/architecture.md` owns the actual implementation's structure and constraints: layers, the SDK conversation, permissions, bounds, commit mechanics and known gaps against the PRD. It does not define intended behavior. `docs/sdk-permissions.md` holds the SDK permission and visibility evidence that R1's role isolation builds on.
+- `docs/architecture.md` owns the actual implementation's structure and constraints: layers, the SDK conversation, permissions, bounds, commit mechanics and known gaps against the PRD. It does not define intended behavior. `docs/sdk-permissions.md` records observed tool permissions and visibility in the SDK builds studied.
 - `docs/adapter-interface.md` describes the adapter API as implemented until the plugin contract replaces it.
 - `docs/adr/` records consequential decisions and their reasons. Operative rules live in their owning documents; superseded decisions are history in Git.
 - `docs/stories/<slug>/story.md` owns an active feature's outcome, behavior and acceptance criteria. This project keeps stories in the repository.

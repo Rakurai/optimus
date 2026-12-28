@@ -1,3 +1,5 @@
+> **Superseded.** The [PRD](../../PRD.md), [plugin contract](../../plugin-contract.md) and [caller contract](../../caller-contract.md) replace this story.
+
 # Agent-driven plugin and caller contract, step 1
 
 ## Outcome

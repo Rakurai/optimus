@@ -94,6 +94,8 @@ Freeze the rubric per iteration. Between tries the proposer may add questions an
 
 **G1 · Essential · Readable history.** Assign a stable identity on acceptance. An exploration can end before a proposal produces a try. The same card shows progress and the eventual outcome, including a failed or stopped attempt. Keep the request, basis, phase, Check objections, repairs, available edit and diff, rubric, inputs, settings, runs, results, lesson and errors. For exploration tries also record the prescription and why it might help. Keep the ordered sequence, stop reason and choice together. Reopening the project recovers this history independently of the caller.
 
+A branch created from a card inherits the source history up to and including that card. Earlier cards remain in the new branch’s history after the source branch is discarded. Later work on the source branch belongs to its own history.
+
 **G2 · Contract · Direct files.** Give the caller local paths to editable artifacts and run outputs. Opening or editing an exported artifact leaves recorded work and current unchanged. For a workflow the operator can open it in ComfyUI even while working on another iteration. Keep realized substitutions such as seeds and uploaded names with the sample. Keep credentials out of recorded project content.
 
 **G3 · Contract · Branches.** Current is the iteration the next change builds on. A directed change becomes current as soon as running it produces any output, even before scoring. Without output the previous current remains, possibly empty. The operator can still inspect the edit. Additional runs leave branch selection alone. Allow one active writer per project, including additional runs, while keeping inspection and stop available. An unapplied exploration reserves its target until apply or discard. Optimus supplies the operations available on each branch and card. The default branch accepts integration and omits exploration and discard.
@@ -140,6 +142,6 @@ Freeze the rubric per iteration. Between tries the proposer may add questions an
 | A6 · Stop | Stop during repair from a second caller. Reopen and choose a completed try. |
 | A7 · Integration | Review differing questions, bring one finding onto the default branch, apply and inspect both histories. |
 | A8 · Portability | Repeat directed and delegated work with the program plugin under N4. |
-| A9 · Discard | Branch from a card, discard the original branch and open the same card, artifact and outputs from the derived branch. |
+| A9 · Discard | Branch from the second of three cards and discard the original branch. The new branch still shows the first two cards with their artifacts and outputs. The third card stays outside its history. |
 | A10 · Failure | Stop before output or exhaust repairs. Inspect the edit and cause while current stays unchanged. Repeat with one output and failed scoring. Current advances. |
 | A11 · Equipped execution | The builder uses a domain tool. A run produces two files for one sample. An observer failure leaves the files and deterministic measurements available. |

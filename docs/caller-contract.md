@@ -29,6 +29,10 @@ Use `clo <command> --project <directory> --request <path> --output json`. The pr
 
 [History](fixtures/caller/history.json) returns `branch`, `page`, nullable `next_page` and `items` in display order, newest first. Each entry is a whole iteration or exploration. A group contains its own tries in chronological order. A caller displays the supplied entries once, including running, failed and stopped work.
 
+For a branch made from a card, `history` includes the source cards through the chosen card, followed in time by the new branch’s own work. Inherited cards keep their IDs and original `branch` values. Discarding the source branch leaves this history intact.
+
+For example, [create sunrise](fixtures/caller/request-branch.json) from `i2` on `warmer-light`. The [history response](fixtures/caller/history.json) for `sunrise` lists `i2` and its predecessor `i1`, newest first, even after discarding `warmer-light`. A later `i3` on `warmer-light` never appears on `sunrise`.
+
 ### Forms and actions
 
 Read `actions` on the object in question. These arrays name currently available operations. A branch can offer `change`, `explore`, `integrate` (receive a finding) and `discard`. An iteration can offer `branch`, `integrate` (supply a finding), `run` and `stop`. An exploration can offer `apply`, `discard` and `stop`. Use `running.can_stop` for the active operation. A caller can inspect items and edit drafts independently.

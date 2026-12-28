@@ -20,7 +20,7 @@ Every value that crosses a seam is a typed Pydantic v2 model, a `Protocol`, or a
 
 Declare each schema once and derive dependent representations. Give each closed vocabulary one declaration (`Literal` or enum) that consumers import. Use discriminated unions for results that take distinct shapes (`IterationTerminal`, `RunResult.halt`) and handle them exhaustively. Optional fields that encode a hidden state machine become a discriminated state. Do not use sentinel values such as an empty string or `-1` for absence.
 
-Constrain at the seam and trust downstream. Validate foreign input (manifest, policy, plugin output, model output) where it enters, then do not re-validate behind the seam. Validators normalize and enforce interface invariants. They contain no business rules or I/O. Model values crossing a seam as `frozen=True` and derive changes with `model_copy(update=...)`. Timestamps are timezone-aware (`datetime.now(timezone.utc)` with `default_factory`).
+Constrain at the seam and trust downstream. Validate foreign input (manifest, policy, model output) once where it enters. Trust plugin results under the plugin contract. Validators normalize and enforce interface invariants. They contain no business rules or I/O. Model values crossing a seam as `frozen=True` and derive changes with `model_copy(update=...)`. Timestamps are timezone-aware (`datetime.now(timezone.utc)` with `default_factory`).
 
 `mypy --strict` with the pydantic plugin is the checker posture. Avoid `Any`. Where an untyped third-party object or an open callable signature forces it, keep it at that boundary, add `# noqa: ANN401` with the reason, and do not let it spread into signatures that product code calls. For intentionally open payloads prefer `dict[str, object]` with a field description over `dict[str, Any]`. Scope a type or lint suppression to the line and justify it. Do not loosen the checker or suppress a module to pass validation.
 
@@ -48,7 +48,7 @@ Every task has an owner that observes completion, failure and cancellation. Prop
 
 ## Logging and output
 
-`print` is banned in `src/` by ruff (`T20`); stdout and stderr carry the CLI contract, so a stray print corrupts it. The application configures no logger. Add logging only through an explicit decision, and then log an operation's start, failure and completion once, at the seam that owns it. Keep prompts, model answers and plugin content out of operational logs. Durable experiment content lives in commit envelopes by design.
+`print` is banned in `src/` by ruff (`T20`); stdout and stderr carry the CLI contract, so a stray print corrupts it. The application configures no logger. Add logging only through an explicit decision, and then log an operation's start, failure and completion once, at the seam that owns it. Local logs may include prompts, model answers and plugin content. Pass the actual error message to the operator, builder or caller who can act on it. Keep credentials out of logs, diagnostics and project records.
 
 ## Comments and layout
 
