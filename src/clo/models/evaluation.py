@@ -148,7 +148,9 @@ class ExecutionConfig(BaseModel):
     - ``trace_dir`` is **worktree-scoped and intentionally ephemeral** (lives inside
       ``.clo-worktrees/<iter-id>/``). It is torn down with the worktree at iteration end.
 
-    Commits carry insights, not logs: raw stdout/stderr and trace content never reach a commit.
+    Commits carry insights, not logs. A committed ``Cause:`` may hold the bounded,
+    credential-masked failure text of a check or runner, including its bounded runner stdout and
+    stderr; trace files and full streams stay out.
     """
 
     policy_path: Path

@@ -19,6 +19,7 @@ from clo.adapters.base_adapter import (
     EvaluatorFailure,
     OutputClaimError,
     PlatformFailure,
+    evaluate_checked,
     platform_call,
 )
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
@@ -138,8 +139,13 @@ def _evaluator_plugin(tmp_path: Path, script: str) -> Path:
 
 def _evaluate(plugin_dir: Path) -> object:
     config = ExecutionConfig(policy_path=plugin_dir / "policy.yaml", trace_dir=plugin_dir / "t")
-    return CLISubprocessAdapter().evaluate(
-        RunnerOutput(exit_code=0, stdout="{}"), plugin_dir, Manifest.model_construct(), config
+    return evaluate_checked(
+        CLISubprocessAdapter(),
+        RunnerOutput(exit_code=0, stdout="{}"),
+        plugin_dir,
+        Manifest.model_construct(),
+        config,
+        None,
     )
 
 

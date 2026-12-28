@@ -83,7 +83,7 @@ An abandoned experiment try is a recorded marker. An abandoned change leaves no 
 
 ## Seams
 
-Three functions are the only path for their data.
+Each of these owns one kind of data and keeps it out of the other places.
 
 - **Endpoint** (`core/endpoint.py`) chooses the base URL, model and credential from the policy's `optimizer` settings and decides the child's environment. It clears inherited switches that would redirect the child (cloud-provider modes, other credentials, model overrides), and gives each conversation a fresh scratch configuration directory. A missing credential is refused before anything runs. It cannot verify where requests go. Destination and volume are enforced outside `clo`.
 - **Turns** (`core/turns.py`) are plain functions that render each turn's text from ordinary values. Evaluator `feedback` goes into the `evaluation` turn and into the card of a recorded try, each bounded for the prompt, and the commit record holds it whole. `EvaluationResult.details` is passed to no turn function, so it never reaches a prompt.

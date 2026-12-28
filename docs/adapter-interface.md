@@ -26,7 +26,6 @@ A complete synthetic adapter, loaded as `"platform": "render_platform:RenderAdap
 
 ```python
 import hashlib
-import os
 import tempfile
 from pathlib import Path
 
@@ -71,12 +70,10 @@ class RenderAdapter(BasePlatformAdapter):
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig
     ) -> EvaluationResult:
         evidence = output.artifacts["render"]  # relative to the project root, never absolute
-        if not os.environ.get("ANALYST_KEY"):
-            return EvaluationResult(aggregate_metrics={}, judgment="unjudged", evidence_ref=evidence)
         return EvaluationResult(aggregate_metrics={"quality": 0.0}, evidence_ref=evidence)
 ```
 
-Its manifest declares `"secrets": {"required": ["RENDER_URL", "ANALYST_KEY"]}`. The example makes no claim about file names: the platform picks its own, and `clo` only records the `evidence_ref` it is given.
+Its manifest declares `"secrets": {"required": ["RENDER_URL", "ANALYST_KEY"]}`; `clo` checks both names present before the run, so `evaluate` does not test for them. The example makes no claim about file names: the platform picks its own, and `clo` only records the `evidence_ref` it is given.
 
 ## Environment
 

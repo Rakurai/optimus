@@ -17,7 +17,6 @@ from pathlib import Path
 from clo.adapters.base_adapter import (
     BasePlatformAdapter,
     EvaluatorFailure,
-    bounded_cause,
     claim_output_leaf,
     format_runner_stream,
 )
@@ -161,7 +160,8 @@ class CLISubprocessAdapter(BasePlatformAdapter):
         """Score ``output`` with ``clo/evaluator.py``, which reads the runner's stdout.
 
         A missing evaluator, a timeout, a nonzero exit or a reply that is not an
-        :class:`EvaluationResult` raises :class:`EvaluatorFailure`. A valid reply is returned as
+        :class:`EvaluationResult` raises :class:`EvaluatorFailure` with the full text; the caller
+        masks the credential and cuts it (:func:`platform_call`). A valid reply is returned as
         it is, an unusable metric included.
         """
         evaluator_path = plugin_dir / "clo" / "evaluator.py"
@@ -178,14 +178,12 @@ class CLISubprocessAdapter(BasePlatformAdapter):
         if result is None:
             raise EvaluatorFailure(f"the evaluator timed out after {_TIMEOUT_SECONDS}s")
         if result.returncode != 0:
-            stderr = bounded_cause(result.stderr, None)
             raise EvaluatorFailure(
-                f"the evaluator exited with status {result.returncode}: {stderr}"
+                f"the evaluator exited with status {result.returncode}: {result.stderr}"
             )
         try:
             return EvaluationResult.model_validate(json.loads(result.stdout))
         except ValueError as exc:
-            cause = bounded_cause(str(exc), None)
             raise EvaluatorFailure(
-                f"the evaluator printed no valid evaluation result: {cause}"
+                f"the evaluator printed no valid evaluation result: {exc}"
             ) from None
