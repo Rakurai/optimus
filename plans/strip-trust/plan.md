@@ -8,8 +8,8 @@ Only the next slice is committed. Later entries are tentative and authorize no i
 | --- | --- | --- | --- |
 | 1 | Remove the record format version (OPT-6, OPT-30) | Merged (#354, PR #356) | Records are written and read with no version trailer or field. Show and history output carry no `schema_version`. |
 | 2 | Report real causes (OPT-1, with its leak assertions) | Merged (#357, PR #359) | A failing runner, evaluator or SDK call shows its bounded message and stderr, the optimizer credential masked before truncation. |
-| 3 | Complete records (OPT-7, OPT-2, OPT-4) | Next | The committed record holds the full request, evaluator feedback and the real abandon cause. The release seam is a plain function. The audit prohibition is gone. |
-| 4 | One required-names list (OPT-3) | Tentative | A missing required name is refused once. The per-recipient machinery is gone. The `comfy-opt` break is reported to the coordinator first. |
+| 3 | Complete records (OPT-7, OPT-2, OPT-4) | Merged (#360, PR #365) | The committed record holds the full request, evaluator feedback and the real abandon cause. The release seam is a plain function. The audit prohibition is gone. |
+| 4 | One required-names list (OPT-3) | Next | A missing required name is refused once. The per-recipient machinery is gone. The `comfy-opt` break is reported to the coordinator first. |
 | 5 | Edit-only path rules (OPT-5) | Tentative | Reads are unscoped. Edits through a link out of the surface are refused. |
 
 Slices 1 to 3 touch the record and error paths and can proceed in order. Slice 4 waits on the coordinator handoff. Slice 5 is independent of the others.
