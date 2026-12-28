@@ -5,6 +5,7 @@ from typing import Literal
 
 import git
 
+from clo.cli.record_json import record_json
 from clo.core.experiment_history import (
     RawCommit,
     derive_best_experiment,
@@ -85,12 +86,33 @@ class TestParseCommitMessage:
         assert (record.primary_after, record.metrics_after) == (0.6, {"f1": 0.6})
 
 
+class TestNoFormatVersion:
+    def test_a_parsed_record_has_no_schema_version_field(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        record = parse_commit_message(_message(git_repo, _commit(git_repo)))
+
+        assert record is not None
+        assert "schema_version" not in record.model_dump()
+        assert "schema_version" not in record_json(record, evidence_is_available=False)
+
+    def test_a_commit_with_the_old_trailer_parses_to_the_same_record(
+        self, git_repo: Path
+    ) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        message = _message(git_repo, _commit(git_repo, metrics_after={"f1": 0.6}))
+        bare = "\n".join(line for line in message.split("\n") if "CLO-Schema" not in line)
+        legacy = bare.replace("CLO-Run: run-1\n", "CLO-Run: run-1\nCLO-Schema: 2\n", 1)
+        assert "CLO-Schema: 2" in legacy
+
+        assert parse_commit_message(legacy) == parse_commit_message(bare)
+
+
 def _raw(sha: str, goal: str | None, outcome: str = "measured") -> RawCommit:
     goal_line = f"CLO-Goal: {goal}\n" if goal else ""
     return RawCommit(
         sha=sha,
         message=f"clo-exp: t\n\nCLO-Run: r\nCLO-Experiment: {sha}\nCLO-Outcome: {outcome}\n"
-        f"{goal_line}CLO-Schema: 2",
+        f"{goal_line}".rstrip(),
     )
 
 

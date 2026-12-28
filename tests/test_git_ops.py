@@ -76,9 +76,9 @@ class TestCommitExperiment:
             "CLO-Constraint: c=passed",
             "CLO-Evidence: out/e",
             "CLO-Output-Dir: run-1/exp-001/attempt-001",
-            "CLO-Schema: 2",
         ):
             assert line in message
+        assert "CLO-Schema" not in message
         assert "CLO-Goal" not in message and "CLO-Baseline" not in message
         assert "Result:\nf1: 0.6\ng: 2.0" in message
         before, after = read_metrics_envelope(message) or ({}, {})
@@ -93,6 +93,18 @@ class TestCommitExperiment:
         (record,) = get_experiment_log(BRANCH, cwd=git_repo)
         assert record.hypothesis == hypothesis
         assert record.lesson == lesson
+
+
+class TestCommitAbandoned:
+    def test_an_abandoned_marker_carries_no_format_version(self, git_repo: Path) -> None:
+        create_branch(BRANCH, cwd=git_repo)
+        sha = commit_abandoned(
+            run_id="r", experiment_id="exp-001", reason="repair_burnout",
+            branch=BRANCH, tip=_tip(git_repo), cwd=git_repo,
+        )
+        message = str(git.Repo(git_repo).commit(sha).message)
+        assert "CLO-Abandoned: repair_burnout" in message
+        assert "CLO-Schema" not in message
 
 
 class TestBranchMoves:
