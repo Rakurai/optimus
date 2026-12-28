@@ -6,8 +6,6 @@ import os
 import shutil
 from pathlib import Path, PurePosixPath
 
-from pydantic import ValidationError
-
 from clo.models.caller import Branch, Project
 from clo.models.plugin import DomainDescription
 from clo.models.project import RECORD_FILE, WATCH_FILE, ProjectRecord, new_record
@@ -46,6 +44,46 @@ class ProjectRecordError(Exception):
 INITIAL_ID = "initial"
 
 
+class RecordWriteError(OSError):
+    """A record file could not be written; nothing replaced the previous record."""
+
+    def __init__(self, path: Path, reason: str) -> None:
+        super().__init__(f"Cannot write '{path}': {reason}")
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write `text` to `<path>.tmp`, flush it to disk and rename it over `path`.
+
+    The file is whole or absent; a failure removes the temporary file.
+    """
+    temp = path.with_name(f"{path.name}.tmp")
+    try:
+        with temp.open("w") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    except OSError as e:
+        temp.unlink(missing_ok=True)
+        raise RecordWriteError(path, str(e)) from e
+
+
+def load_record(root: Path) -> ProjectRecord:
+    """Read and validate the root record of the project at `root`."""
+    path = root / RECORD_FILE
+    if not path.is_file():
+        raise NotAProjectError(root)
+    try:
+        return ProjectRecord.model_validate_json(path.read_text())
+    except (OSError, ValueError) as e:
+        raise ProjectRecordError(path, str(e)) from e
+
+
+def store_record(root: Path, record: ProjectRecord) -> None:
+    """Replace the root record of the project at `root`."""
+    write_atomic(root / RECORD_FILE, record.model_dump_json(by_alias=True, indent=2) + "\n")
+
+
 def artifact_copy_path(root: Path, artifact_id: str, name: str) -> Path:
     """The recorded copy of an artifact: `artifacts/<id>/<name>`."""
     return root / "artifacts" / artifact_id / name
@@ -54,6 +92,15 @@ def artifact_copy_path(root: Path, artifact_id: str, name: str) -> Path:
 def artifact_export_path(root: Path, artifact_id: str, name: str) -> Path:
     """The editable export of an artifact: `exports/<id>/<name>`."""
     return root / "exports" / artifact_id / name
+
+
+def overlaps_folder(source: Path, folder: Path) -> bool:
+    """True when `source` is, contains or lies inside the project `folder`."""
+    resolved_source = source.resolve()
+    resolved_folder = folder.resolve()
+    return resolved_folder.is_relative_to(resolved_source) or resolved_source.is_relative_to(
+        resolved_folder
+    )
 
 
 def _selected_entries(source: Path, import_paths: list[str] | None) -> list[str] | None:
@@ -86,9 +133,9 @@ def _validate_initial_artifact(
     if not source.exists():
         raise InitialArtifactError(f"Initial artifact '{source}' does not exist.")
     if source.is_dir():
-        if folder.resolve().is_relative_to(source.resolve()):
+        if overlaps_folder(source, folder):
             raise InitialArtifactError(
-                f"Project folder '{folder}' is inside the directory '{source}' being copied."
+                f"Project folder '{folder}' overlaps the directory '{source}' being copied."
             )
         return _selected_entries(source, import_paths)
     if not source.is_file():
@@ -98,7 +145,7 @@ def _validate_initial_artifact(
     return None
 
 
-def _copy_source(source: Path, destination: Path, entries: list[str] | None) -> None:
+def copy_source(source: Path, destination: Path, entries: list[str] | None) -> None:
     if source.is_file():
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
@@ -144,15 +191,13 @@ def create_project(
             copy = artifact_copy_path(root, INITIAL_ID, source.name)
             export = artifact_export_path(root, INITIAL_ID, source.name)
             try:
-                _copy_source(source, copy, entries)
-                _copy_source(copy, export, None)
+                copy_source(source, copy, entries)
+                copy_source(copy, export, None)
             except (OSError, shutil.Error) as e:
                 raise InitialArtifactError(
                     f"Cannot copy initial artifact '{source}': {e}"
                 ) from e
-        temp = folder / f"{RECORD_FILE}.tmp"
-        temp.write_text(record.model_dump_json(by_alias=True, indent=2) + "\n")
-        os.replace(temp, folder / RECORD_FILE)
+        store_record(root, record)
     except BaseException:
         if made_folder:
             shutil.rmtree(folder, ignore_errors=True)
@@ -168,13 +213,7 @@ def create_project(
 def read_project(folder: Path) -> Project:
     """Return the caller `Project` with paths resolved against the folder's present location."""
     root = folder.resolve()
-    path = root / RECORD_FILE
-    if not path.is_file():
-        raise NotAProjectError(root)
-    try:
-        record = ProjectRecord.model_validate_json(path.read_text())
-    except (OSError, ValidationError) as e:
-        raise ProjectRecordError(path, str(e)) from e
+    record = load_record(root)
     initial_artifact = (
         str(artifact_export_path(root, INITIAL_ID, record.initial_artifact))
         if record.initial_artifact is not None

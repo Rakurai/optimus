@@ -2,10 +2,21 @@
 
 from __future__ import annotations
 
-from pydantic import Field
+from typing import Literal
 
-from clo.models.caller import Origin
-from clo.models.plugin import DomainDescription, Identity, _Shape
+from pydantic import AwareDatetime, Field
+
+from clo.models.caller import (
+    Assessment,
+    Assignment,
+    Edit,
+    Origin,
+    Phase,
+    Reduction,
+    Run,
+    State,
+)
+from clo.models.plugin import DomainDescription, Identity, RoleUsage, _Shape
 
 DEFAULT_BRANCH = "main"
 RECORD_FILE = "project.json"
@@ -53,3 +64,50 @@ def new_record(
         initial_artifact=initial_artifact,
         branches=[main],
     )
+
+
+class IterationCard(Assignment):
+    """One recorded iteration: the caller `Iteration` without `actions`.
+
+    `artifact` is the base name of the recorded artifact, or null; the copy is
+    `artifacts/<id>/<name>` and the export `exports/<id>/<name>` in the project folder.
+    Nothing in a card is an absolute path.
+    """
+
+    id: str
+    kind: Literal["iteration"] = "iteration"
+    previous: str | None
+    state: State
+    started_at: AwareDatetime
+    ended_at: AwareDatetime | None
+    phase: Phase
+    request: str | None = None
+    reason: str | None = None
+    change: Edit | None = None
+    repairs: list[str] = Field(default_factory=list)
+    artifact: str | None = None
+    plugin: Identity
+    runs: list[Run] = Field(default_factory=list)
+    combined: list[Reduction] = Field(default_factory=list)
+    assessments: list[Assessment] = Field(default_factory=list)
+    usage: list[RoleUsage] = Field(default_factory=list)
+    lesson: str | None = None
+    error: str | None = None
+
+
+class IterationUpdate(_Shape):
+    """Changes to a card: only the fields set on it change, so an explicit null clears one."""
+
+    state: State = "running"
+    phase: Phase = "proposing"
+    ended_at: AwareDatetime | None = None
+    request: str | None = None
+    reason: str | None = None
+    change: Edit | None = None
+    repairs: list[str] = Field(default_factory=list)
+    runs: list[Run] = Field(default_factory=list)
+    combined: list[Reduction] = Field(default_factory=list)
+    assessments: list[Assessment] = Field(default_factory=list)
+    usage: list[RoleUsage] = Field(default_factory=list)
+    lesson: str | None = None
+    error: str | None = None

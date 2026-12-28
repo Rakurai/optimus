@@ -26,6 +26,6 @@ The story owns outcome, behavior and acceptance. PRD O1, O11, O15, G1 to G3 and 
 
 ## Deferred and unresolved
 
-- Whether the folder layout needs an index file for fast paging is decided at design when a measured need exists.
+- Decided: the folder layout has no index file; `history` reads the cards.
 - Copy cost for large artifacts is measured on a real program before any optimization (storage proposal).
 - How Trellis learns a project-specific ComfyUI session is not this feature's decision.

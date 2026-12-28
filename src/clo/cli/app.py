@@ -63,7 +63,7 @@ def output_error(
 
 
 def fail(
-    code: Literal["INVALID_REQUEST", "NOT_A_PROJECT", "FAILED"],
+    code: Literal["INVALID_REQUEST", "NOT_FOUND", "NOT_A_PROJECT", "FAILED"],
     message: str,
     fields: dict[str, str] | None = None,
 ) -> NoReturn:

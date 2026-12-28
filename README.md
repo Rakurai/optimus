@@ -104,7 +104,9 @@ echo '{"folder": "./poster-project", "name": "poster", "plugin": "my-plugin", "i
 
 A file is copied unchanged. A directory is copied whole, unless the plugin declares `import_paths`, in which case only those files and subdirectories are copied and anything else, such as a sibling virtual environment, is left out. The project keeps its own independent copy, so changing or deleting the original afterwards does not affect it. `status` reports `initial_artifact` as the absolute path to a separate editable export of that copy. Editing or deleting the export does not change the recorded copy. The path is null for an empty start. The initial artifact creates no iteration, so `current` stays null. `clo start` refuses a path that does not exist, a path that is neither a file nor a directory, and an `import_paths` entry that is missing from the directory or escapes it. It reports `INVALID_REQUEST` naming `initial_artifact` and writes nothing.
 
-History, `show`, optimization and the other commands in the contract are not implemented yet.
+`clo history --request FILE` takes a `branch` and an optional `page` and lists the branch's recorded iterations, newest first, 20 to a page, with `next_page` null on the last page. `clo show --request FILE` takes an `id` and prints that iteration with every recorded fact, including the absolute path of its editable export. Both read only the project folder, so they work with the plugin uninstalled and after the folder has moved. An unknown branch, an unknown iteration and any exploration ID fail with `NOT_FOUND`, a page past the end and a malformed ID fail with `INVALID_REQUEST` naming `page` or `id`, and a damaged record fails with `FAILED` naming the file. No command records an iteration yet, so a project's history is empty until optimization returns.
+
+Optimization and the other commands in the contract are not implemented yet.
 
 ## Writing an adapter
 
