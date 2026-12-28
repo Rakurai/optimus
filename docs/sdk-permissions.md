@@ -2,7 +2,7 @@
 
 These findings describe the Claude Agent SDK and bundled CLI in the experiment below. [Architecture](architecture.md) describes the current runtime.
 
-**Versions and limits.** claude-agent-sdk 0.1.48 with CLI 2.1.71, on one macOS machine, driven through `ClaudeSDKClient`. The model was a scripted stub on a loopback Messages gateway with an egress trap that refused and recorded `CONNECT`. The runs show tool, permission and environment behavior. They show nothing about model quality or whether a real model would choose these calls. Each case ran once. The harness (`run_permissions.py`, `run_spike.py`) is in the history of merge commit `51e29d8`, under `plans/conversation/spike-results/`. The scripted gateway and the scope tests that used it are in Git history at tag `pre-roles-baseline`.
+**Versions and limits.** claude-agent-sdk 0.1.48 with CLI 2.1.71, on one macOS machine, driven through `ClaudeSDKClient`. The model was a scripted stub on a loopback Messages gateway with an egress trap that refused and recorded `CONNECT`. The runs show tool, permission and environment behavior. They show nothing about model quality or whether a real model would choose these calls. Each case ran once. The harness (`run_permissions.py`, `run_spike.py`) is in the history of merge commit `51e29d8`, under `plans/conversation/spike-results/`. The scripted gateway and the scope tests that used it are in Git history at commit `b89afe8`. The tag `pre-roles-baseline` predates the trust cleanup, so `b89afe8` is the reference for useful implementation knowledge.
 
 ## Findings
 
