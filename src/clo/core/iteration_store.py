@@ -7,6 +7,8 @@ before it writes, so a refused call changes nothing, and it takes no lock.
 
 from __future__ import annotations
 
+import math
+import os
 import re
 import shutil
 import uuid
@@ -25,11 +27,12 @@ from clo.core.project_store import (
     store_record,
     write_atomic,
 )
-from clo.models.caller import Assignment
+from clo.models.caller import Assignment, History, Iteration
 from clo.models.plugin import Identity
 from clo.models.project import IterationCard, IterationUpdate
 
 ITERATIONS_DIR = "iterations"
+PAGE_SIZE = 20
 _ITERATION_ID = re.compile(r"i[1-9][0-9]*")
 
 
@@ -87,7 +90,7 @@ def card_path(root: Path, iteration: str) -> Path:
 def _read_card(root: Path, iteration: str) -> IterationCard:
     """Read an accepted iteration's card; anything else is `UnknownIterationError`."""
     path = card_path(root, iteration)
-    if _ITERATION_ID.fullmatch(iteration) is None or not path.is_file():
+    if _ITERATION_ID.fullmatch(iteration) is None or not os.path.lexists(path):
         raise UnknownIterationError(iteration)
     try:
         card = IterationCard.model_validate_json(path.read_text())
@@ -256,3 +259,60 @@ def set_current(folder: Path, branch: str, iteration: str) -> None:
         for b in record.branches
     ]
     store_record(root, record.model_copy(update={"branches": branches}))
+
+
+_EXPLORATION_ID = re.compile(r"e[1-9][0-9]*")
+
+
+def _as_iteration(root: Path, card: IterationCard) -> Iteration:
+    """The caller `Iteration` of a card, its artifact resolved to the present export path."""
+    fields = {name: getattr(card, name) for name in IterationCard.model_fields}
+    fields["artifact"] = (
+        str(artifact_export_path(root, card.id, card.artifact))
+        if card.artifact is not None
+        else None
+    )
+    return Iteration(**fields, actions=[])
+
+
+def read_iteration(folder: Path, iteration: str) -> Iteration:
+    """Read one card as the caller `Iteration`; reads never write.
+
+    A malformed ID is `MalformedIdError`; an unaccepted iteration ID and every exploration ID are
+    `UnknownIterationError`.
+    """
+    root = folder.resolve()
+    if _EXPLORATION_ID.fullmatch(iteration):
+        load_record(root)
+        raise UnknownIterationError(iteration)
+    if _ITERATION_ID.fullmatch(iteration) is None:
+        raise MalformedIdError(iteration)
+    load_record(root)
+    return _as_iteration(root, _read_card(root, iteration))
+
+
+def _accepted_ids(root: Path) -> list[str]:
+    """The IDs of the card files present, newest first; temporary files do not match."""
+    directory = root / ITERATIONS_DIR
+    if not directory.is_dir():
+        return []
+    found = (p.stem for p in directory.iterdir() if p.suffix == ".json")
+    return sorted((i for i in found if _ITERATION_ID.fullmatch(i)), key=lambda i: -int(i[1:]))
+
+
+def read_history(folder: Path, branch: str, page: int = 1) -> History:
+    """Read one page of a branch's cards, newest first, in pages of `PAGE_SIZE`."""
+    root = folder.resolve()
+    record = load_record(root)
+    if branch not in {b.name for b in record.branches}:
+        raise UnknownBranchError(branch)
+    cards = [_read_card(root, i) for i in _accepted_ids(root)]
+    mine = [card for card in cards if card.branch == branch]
+    last = max(1, math.ceil(len(mine) / PAGE_SIZE))
+    if page > last:
+        raise PageOutOfRangeError(page, last)
+    start = (page - 1) * PAGE_SIZE
+    items = [_as_iteration(root, card) for card in mine[start : start + PAGE_SIZE]]
+    return History(
+        branch=branch, page=page, next_page=page + 1 if page < last else None, items=items
+    )
