@@ -280,6 +280,7 @@ async def run_conversation_iteration(
                     stop.check_retry_cap,
                     stop.repair_attempts_cap,
                     tally,
+                    endpoint.api_key,
                 )
             except _Malformed as exc:
                 result = _abandon(exc.reason, tally)
@@ -299,6 +300,7 @@ async def _drive(
     check_cap: int,
     repair_cap: int,
     tally: _Tally,
+    secret: str | None,
 ) -> IterationTerminal | AgentStop:
     base = snapshot_surface(
         inp.worktree_path, inp.supplied_paths, parent=inp.tip, supplied=inp.supplied_paths
@@ -346,9 +348,11 @@ async def _drive(
                 env=inp.runner_env,
             )
             output = platform_call(
-                PlatformFailure, "runner", adapter.run, inp.worktree_path, inp.manifest, config
+                PlatformFailure, "runner", secret, adapter.run, inp.worktree_path, inp.manifest, config
             )
-            if platform_call(PlatformFailure, "runner", adapter.has_comparable_output, output):
+            if platform_call(
+                PlatformFailure, "runner", secret, adapter.has_comparable_output, output
+            ):
                 break
             failed_tree, failure = measured_tree, None
         if tally.repairs >= repair_cap:
@@ -356,7 +360,7 @@ async def _drive(
         tally.repairs += 1
         if failure is None:
             failure = platform_call(
-                PlatformFailure, "runner", adapter.describe_runner_output, output
+                PlatformFailure, "runner", secret, adapter.describe_runner_output, output
             )
         reply = await _send(conversation, release(RepairFeedback(runner_failure=failure)))
 
@@ -372,7 +376,9 @@ async def _drive(
     )
     evaluator_config = config.model_copy(update={"env": inp.evaluator_env})
     try:
-        result = evaluate_checked(adapter, output, inp.worktree_path, inp.manifest, evaluator_config)
+        result = evaluate_checked(
+            adapter, output, inp.worktree_path, inp.manifest, evaluator_config, secret
+        )
     except EvaluatorFailure as exc:
         done.failure = exc
         return done

@@ -43,8 +43,11 @@ class OutputClaimError(FileExistsError):
 
 
 class PlatformFailure(Exception):  # noqa: N818 -- named for the infrastructure it reports
-    """The platform's runner or evaluator is broken, not the candidate. Raise it with a fixed
-    message that holds no process output or credential.
+    """The platform's runner or evaluator is broken, not the candidate. Raise it with a message
+    that names the cause.
+
+    The message passes through to the diagnostic, bounded, with the optimizer credential masked
+    by ``clo``. Keep raw process streams out of it.
 
     A result with an unusable metric or a non-comparable run is not this failure.
     """
@@ -68,21 +71,45 @@ class BootstrapFailure(PlatformFailure):
     code = "BOOTSTRAP_FAILED"
 
 
+def bounded_cause(text: str, secret: str | None) -> str:
+    """Mask the known credential ``secret`` with ``***``, then cut to the trace limit.
+
+    A ``None`` or empty ``secret`` masks nothing. Nothing else is masked. The mask comes first
+    so a credential straddling the cut cannot leave a readable prefix.
+    """
+    if secret:
+        text = text.replace(secret, "***")
+    return text[:RUNNER_STREAM_TRACE_LIMIT]
+
+
 def platform_call[**P, R](
-    failure: type[PlatformFailure], what: str, call: Callable[P, R], *args: P.args, **kwargs: P.kwargs
+    failure: type[PlatformFailure],
+    what: str,
+    secret: str | None,
+    call: Callable[P, R],
+    *args: P.args,
+    **kwargs: P.kwargs,
 ) -> R:
     """Call an adapter method, reporting any exception as ``failure``.
 
-    An exception other than a :class:`PlatformFailure` or :class:`OutputClaimError` is reduced to
-    its type name: its text may carry process output or a credential and must not reach a log or
-    a diagnostic. An interrupt or cancellation is not an ``Exception`` and passes through.
+    An exception other than a :class:`PlatformFailure` or :class:`OutputClaimError` becomes
+    ``failure("the <what> raised <Type>: <message>")``, the message bounded to the trace limit.
+    A :class:`PlatformFailure` the adapter raised is re-raised as the same class with its message
+    masked. ``secret`` is the known optimizer credential, or ``None``; its value is replaced by
+    ``***`` before the cut, and nothing else is masked. An interrupt or cancellation is not an
+    ``Exception`` and passes through.
     """
     try:
         return call(*args, **kwargs)
-    except (PlatformFailure, OutputClaimError):
+    except OutputClaimError:
         raise
+    except PlatformFailure as exc:
+        if not secret or secret not in str(exc):
+            raise
+        raise type(exc)(str(exc).replace(secret, "***")) from None
     except Exception as exc:
-        raise failure(f"the {what} raised {type(exc).__name__}") from None
+        cause = bounded_cause(str(exc), secret)
+        raise failure(f"the {what} raised {type(exc).__name__}: {cause}") from None
 
 
 def evaluate_checked(
@@ -91,9 +118,17 @@ def evaluate_checked(
     plugin_dir: Path,
     manifest: Manifest,
     config: ExecutionConfig,
+    secret: str | None,
 ) -> EvaluationResult:
     return platform_call(
-        EvaluatorFailure, "evaluator", adapter.evaluate, output, plugin_dir, manifest, config
+        EvaluatorFailure,
+        "evaluator",
+        secret,
+        adapter.evaluate,
+        output,
+        plugin_dir,
+        manifest,
+        config,
     )
 
 

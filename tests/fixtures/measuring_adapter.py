@@ -8,6 +8,7 @@ produce without a subprocess evaluator.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from clo.adapters.base_adapter import EvaluatorFailure
@@ -15,10 +16,13 @@ from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
 
-LEAK = "adapter-secret-never-released"
-"""Text of the exception the adapter raises; it must reach no log or diagnostic."""
+RAISED_TEXT = "adapter-failure-text-reported"
+"""Text of the exception the adapter raises; the operator needs it, so it is reported."""
 
-BOOL_PRIMARY, RAISES, FAILS, RUN_RAISES = 21, 22, 24, 25
+PAD = "p" * 480
+"""Puts the credential across the 500-character bound, so a cut before masking leaves a prefix."""
+
+BOOL_PRIMARY, RAISES, KEY_RAISES, FAILS, RUN_RAISES, RUN_KEY_RAISES = 21, 22, 23, 24, 25, 26
 
 
 def _steps(plugin_dir: Path) -> int:
@@ -30,8 +34,11 @@ def _steps(plugin_dir: Path) -> int:
 
 class MeasuringAdapter(CLISubprocessAdapter):
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
-        if _steps(plugin_dir) == RUN_RAISES:
-            raise RuntimeError(LEAK)
+        steps = _steps(plugin_dir)
+        if steps == RUN_RAISES:
+            raise RuntimeError(RAISED_TEXT)
+        if steps == RUN_KEY_RAISES:
+            raise RuntimeError(f"{PAD} key={os.environ['ANTHROPIC_API_KEY']}")
         return super().run(plugin_dir, manifest, config)
 
     def evaluate(
@@ -45,7 +52,9 @@ class MeasuringAdapter(CLISubprocessAdapter):
         if steps == BOOL_PRIMARY:
             return EvaluationResult(aggregate_metrics={"score": True, "other": 0.0})  # type: ignore[dict-item]
         if steps == RAISES:
-            raise RuntimeError(LEAK)
+            raise RuntimeError(RAISED_TEXT)
+        if steps == KEY_RAISES:
+            raise RuntimeError(f"{PAD} key={os.environ['ANTHROPIC_API_KEY']}")
         if steps == FAILS:
             raise EvaluatorFailure("the evaluator service is unreachable")
         return super().evaluate(output, plugin_dir, manifest, config)

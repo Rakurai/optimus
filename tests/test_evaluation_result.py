@@ -8,10 +8,10 @@ the same classification reach the run's dispositions and that broken infrastruct
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
-
 from typer.testing import CliRunner
 
 from clo.cli.app import app
@@ -21,16 +21,19 @@ from clo.models.experiment import primary_problem
 from tests.fixtures.measuring_adapter import (
     BOOL_PRIMARY,
     FAILS,
-    LEAK,
+    KEY_RAISES,
+    RAISED_TEXT,
     RAISES,
+    RUN_KEY_RAISES,
     RUN_RAISES,
 )
 from tests.git_helpers import add_and_commit
 from tests.git_record_support import experiment_branch, steps
 from tests.platform_support import DECLARED_SECRET, DECLARED_VALUE, seed_recording_plugin
-from tests.scripted_run import optimize_cli, scripted_run, stderr_error
+from tests.scripted_run import SYNTHETIC_KEY, optimize_cli, scripted_run, stderr_error
 
 ADAPTER = "tests.fixtures.measuring_adapter:MeasuringAdapter"
+HALTED = 2
 
 
 class TestAMetricIsOnlyUsableAsAFiniteNumber:
@@ -92,28 +95,45 @@ class TestATypedAdapterIsHeldToTheSameDispositions:
         assert not record.eligible
         assert run.kinds("exp-001") == ["opening", "evaluation"]
 
-    def test_an_evaluator_that_raises_commits_the_try_unscored_and_halts_without_leaking_it(
+    def test_an_evaluator_that_raises_commits_the_try_unscored_and_halts_with_its_message(
         self, tmp_path: Path
     ) -> None:
         plugin, _, done = _run(tmp_path, {"exp-001": [steps(RAISES)]})
 
-        assert done.exit_code == 2
-        assert stderr_error(done)["code"] == "infrastructure_halt"
-        assert LEAK not in done.stderr + done.stdout
-        assert DECLARED_VALUE not in done.stderr + done.stdout
+        assert done.exit_code == HALTED
+        error = stderr_error(done)
+        assert error["code"] == "infrastructure_halt"
+        assert f"the evaluator raised RuntimeError: {RAISED_TEXT}" in str(error["message"])
         (record,) = get_experiment_log(experiment_branch("run-m"), cwd=plugin.repo)
         assert (record.outcome, record.lesson) == ("unscored", "")
 
-    def test_a_runner_that_raises_halts_without_a_commit_and_without_leaking_it(
+    def test_a_runner_that_raises_halts_without_a_commit_and_with_its_message(
         self, tmp_path: Path
     ) -> None:
         plugin, _, done = _run(tmp_path, {"exp-001": [steps(RUN_RAISES)]})
 
-        assert done.exit_code == 2
-        assert stderr_error(done)["code"] == "infrastructure_halt"
-        assert LEAK not in done.stderr + done.stdout
-        assert DECLARED_VALUE not in done.stderr + done.stdout
+        assert done.exit_code == HALTED
+        error = stderr_error(done)
+        assert error["code"] == "infrastructure_halt"
+        assert f"the runner raised RuntimeError: {RAISED_TEXT}" in str(error["message"])
         assert get_experiment_log(experiment_branch("run-m"), cwd=plugin.repo) == []
+
+    @pytest.mark.parametrize("fault", [KEY_RAISES, RUN_KEY_RAISES])
+    def test_the_optimizer_credential_in_a_raised_message_is_masked_before_the_cut(
+        self, tmp_path: Path, fault: int
+    ) -> None:
+        plugin, _, done = _run(tmp_path, {"exp-001": [steps(fault)]})
+
+        shown = done.stderr + done.stdout
+        assert done.exit_code == HALTED
+        assert SYNTHETIC_KEY not in shown
+        assert SYNTHETIC_KEY[:8] not in shown
+        assert "***" in str(stderr_error(done)["message"])
+        branch_text = subprocess.run(
+            ["git", "log", "--all", "--format=%B"],
+            cwd=plugin.repo, capture_output=True, text=True, check=True,
+        ).stdout
+        assert SYNTHETIC_KEY[:8] not in branch_text
 
     def test_a_change_with_a_broken_evaluator_commits_and_reports_the_scoring_error(
         self, tmp_path: Path
@@ -141,9 +161,12 @@ class TestATypedAdapterIsHeldToTheSameDispositions:
 
 
 class TestAStandaloneRunnerOrEvaluatorFailure:
-    @pytest.mark.parametrize("fault", [RAISES, FAILS, RUN_RAISES])
-    def test_a_broken_adapter_is_a_clear_failure_that_never_leaks_the_exception(
-        self, tmp_path: Path, fault: int
+    @pytest.mark.parametrize(
+        ("fault", "text"),
+        [(RAISES, RAISED_TEXT), (FAILS, "unreachable"), (RUN_RAISES, RAISED_TEXT)],
+    )
+    def test_a_broken_adapter_is_a_clear_failure_that_reports_the_exception_text(
+        self, tmp_path: Path, fault: int, text: str
     ) -> None:
         plugin, _ = seed_recording_plugin(tmp_path, secrets=())
         manifest_path = plugin.repo / "clo" / "manifest.json"
@@ -157,6 +180,5 @@ class TestAStandaloneRunnerOrEvaluatorFailure:
         )
 
         assert done.exit_code == 1
-        assert stderr_error(done)["message"]
-        assert LEAK not in done.stderr + done.stdout
+        assert text in str(stderr_error(done)["message"])
         assert done.exception is None or isinstance(done.exception, SystemExit)

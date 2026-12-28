@@ -73,8 +73,8 @@ class ConversationHalt(BaseModel):
 class InfrastructureHalt(BaseModel):
     """Typed signal that the runner or evaluator is broken.
 
-    A halt does not consume an abandoned-iteration slot. The message is fixed text; it holds no
-    process output and no exception text.
+    A halt does not consume an abandoned-iteration slot. The message carries the real cause,
+    bounded for length, with the optimizer credential value masked.
     """
 
     kind: Literal["infrastructure"] = "infrastructure"
