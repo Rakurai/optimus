@@ -22,7 +22,7 @@ def scaffold_check(
     plugin_dir: PluginDirOption = "",
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Check the plugin's layout: manifest, surface, runner, evaluator, policy and secrets.
+    """Check the plugin's layout: manifest, surface, runner, evaluator and policy.
 
     Loads the manifest's adapter and calls its scaffold check.
 

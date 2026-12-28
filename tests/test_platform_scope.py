@@ -218,21 +218,6 @@ class TestAMissingRequiredNameIsRefusedOnceAndNothingStarts:
         assert ZERO not in message
         assert not log.exists()
 
-    def test_scaffold_check_reports_the_missing_name_once(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        plugin, _ = _plugin(tmp_path)
-        monkeypatch.delenv(RUNNER_KEY)
-
-        done = cli.invoke(
-            app, ["scaffold-check", "--plugin-dir", str(plugin.repo), "--output", "json"]
-        )
-
-        assert done.exit_code == 1
-        assert done.stdout.count(RUNNER_KEY) == 1
-        assert json.loads(done.stdout)["valid"] is False
-        assert VALUES[RUNNER_KEY] not in done.stdout + done.stderr
-
 
 @pytest.mark.usefixtures("ambient")
 class TestAnInvalidNameIsRefusedAtLoadOnce:
