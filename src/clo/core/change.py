@@ -13,6 +13,7 @@ from uuid import uuid4
 from clo.core import activity
 from clo.core import iteration_store as store
 from clo.core.forms import LIMITS, LOCAL_ATTEMPTS
+from clo.core.iteration_store import _read_card
 from clo.core.plugin_discovery import load_plugin
 from clo.core.project_store import load_record
 from clo.core.reports import Report, answers, summarize
@@ -20,11 +21,13 @@ from clo.core.roles import RoleError, commission
 from clo.core.workspace import Workspace
 from clo.models.caller import (
     Answer,
+    Assignment,
     ChangeRequest,
     Edit,
     Iteration,
     Run,
     Running,
+    RunRequest,
     UnavailableAnswer,
 )
 from clo.models.plugin import (
@@ -32,6 +35,7 @@ from clo.models.plugin import (
     ExecutionRequest,
     GuidanceContext,
     ObservationRequest,
+    Operation,
     Role,
     RoleUsage,
 )
@@ -50,7 +54,13 @@ class Change:
         plugin: DomainPlugin,
         iteration: str,
         deadline: float,
+        *,
+        operation: Operation = "change",
     ) -> None:
+        self.operation = operation
+        self.earlier: list[Run] = []
+        self.first_sample = 1
+        self.mark = 0
         self.root = root
         self.request = request
         self.plugin = plugin
@@ -64,13 +74,15 @@ class Change:
         self.integration = os.environ.get("CLO_INTEGRATION_FALLBACK") == "1"
 
     def update(self, **fields: object) -> None:
+        if self.operation == "run":
+            fields = {k: v for k, v in fields.items() if k == "combined"}
         store.update_iteration(
             self.root,
             self.iteration,
             IterationUpdate(
                 usage=self.usage,
                 repairs=self.repairs,
-                runs=[self.run] if self.run else [],
+                runs=[*self.earlier, *([self.run] if self.run else [])],
                 **fields,
             ),
         )
@@ -85,7 +97,7 @@ class Change:
     def ask(self, role: Role, directory: Path, prompt: str, *, attempt: int = 0) -> str:
         self.remaining()
         context = GuidanceContext(
-            project_dir=directory, settings=self.request.controls, operation="change"
+            project_dir=directory, settings=self.request.controls, operation=self.operation
         )
         while True:
             fallback = self.integration and attempt >= LOCAL_ATTEMPTS
@@ -127,7 +139,7 @@ class Change:
         self.report.add(args)
         self.run = self.report.run(self.root)
         self.update()
-        if self.run.file_count and not self.promoted:
+        if self.operation == "change" and self.run.file_count and not self.promoted:
             store.set_current(self.root, self.request.branch, self.iteration)
             self.promoted = True
 
@@ -178,7 +190,7 @@ class Change:
             attempt_id=rid,
             rubric=self.request.questions,
             inputs=inputs,
-            first_sample_index=1,
+            first_sample_index=self.first_sample,
             count=self.request.sample_count,
             settings=self.request.controls,
             deadline_seconds=self.remaining(),
@@ -186,7 +198,7 @@ class Change:
         self.report = Report(request)
         self.run = self.report.run(self.root)
         self.update(phase="executing")
-        start = len(self.usage)
+        self.mark = len(self.usage)
         prompt = (
             f"Execute {self.plugin.describe().artifact} in {cwd}. "
             f"Put the output files in {out}. Report each sample immediately with "
@@ -200,13 +212,13 @@ class Change:
         if not result.outputs:
             message = errors or text or "Executor reported no output"
             self.run = self.run.model_copy(
-                update={"state": "failed", "error": message, "usage": self.usage[start:]}
+                update={"state": "failed", "error": message, "usage": self.usage[self.mark :]}
             )
             self.update()
             if result.failures and all(f.responsibility == "candidate" for f in result.failures):
                 return message
             raise RuntimeError(message)
-        self.run = self.run.model_copy(update={"phase": "scoring", "usage": self.usage[start:]})
+        self.run = self.run.model_copy(update={"phase": "scoring", "usage": self.usage[self.mark :]})
         self.update(phase="scoring")
         measured = [q for q in request.rubric if q.source == "run"]
         values: list[Answer | UnavailableAnswer] = []
@@ -255,16 +267,19 @@ class Change:
                     else:
                         values.append(Answer(question=q.question_id, file=output.path, value=value))
         combined = summarize(self.request.summaries, values)
+        pooled = summarize(
+            self.request.summaries, [*(a for r in self.earlier for a in r.answers), *values]
+        )
         self.run = self.run.model_copy(
             update={
                 "answers": values,
                 "summaries": combined,
-                "usage": self.usage[start:],
+                "usage": self.usage[self.mark :],
                 "state": "finished",
                 "phase": "recording",
             }
         )
-        self.update(combined=combined)
+        self.update(combined=pooled)
         return ""
 
     def perform(self, work: Workspace) -> None:
@@ -308,6 +323,14 @@ class Change:
     def interrupt(self, exc: BaseException) -> None:
         state = "stopped" if isinstance(exc, (activity.Stopped, KeyboardInterrupt)) else "failed"
         message = str(exc) or type(exc).__name__
+        if self.operation == "run":
+            if self.run and self.run.state == "running":
+                usage = self.usage[self.mark :]
+                self.run = self.run.model_copy(
+                    update={"state": state, "error": message, "usage": usage}
+                )
+                self.update()
+            return
         if self.run and self.run.state == "running":
             self.run = self.run.model_copy(update={"state": state, "error": message})
         self.update(state=state, ended_at=now(), error=message)
@@ -329,3 +352,38 @@ def change(root: Path, request: ChangeRequest) -> Iteration:
     except (KeyboardInterrupt, Exception) as exc:
         job.interrupt(exc)
     return store.read_iteration(root, iteration)
+
+
+def additional(root: Path, request: RunRequest) -> tuple[Iteration, Run | None]:
+    """Add one run to a recorded iteration; the iteration keeps its outcome and timestamps.
+
+    The run is None when a failure came before any run began, and that failure is raised.
+    """
+    record = load_record(root)
+    plugin = load_plugin(record.plugin.plugin)
+    card = _read_card(root, request.iteration)
+    fields = {name: getattr(card, name) for name in Assignment.model_fields}
+    fields["sample_count"] = request.count
+    assigned = ChangeRequest(**fields, instruction=card.request or "")
+    job = Change(
+        root,
+        assigned,
+        plugin,
+        card.id,
+        time.monotonic() + LIMITS["deadline_seconds"],
+        operation="run",
+    )
+    job.earlier = list(card.runs)
+    job.usage = list(card.usage)
+    job.repairs = list(card.repairs)
+    job.first_sample = 1 + max((s.number for r in card.runs for s in r.samples), default=0)
+    try:
+        activity.publish(root, Running(operation="run", on=card.id, can_stop=True))
+        with Workspace(root, card.id, assigned, plugin) as work:
+            job.execute(work)
+    except (KeyboardInterrupt, Exception) as exc:
+        job.interrupt(exc)
+        if job.run is None:
+            raise
+    result = store.read_iteration(root, card.id)
+    return result, next((r for r in result.runs if job.run and r.id == job.run.id), None)
