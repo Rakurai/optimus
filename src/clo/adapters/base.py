@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Protocol
 
 from pydantic import BaseModel
 
@@ -10,25 +10,10 @@ from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutpu
 from clo.models.manifest import Manifest
 
 __all__ = [
-    "BootstrapPlatform",
     "CheckContext",
     "CheckObjection",
     "PlatformAdapter",
 ]
-
-
-@runtime_checkable
-class BootstrapPlatform(Protocol):
-    """Optional capability to supply the manifest of an empty project. An adapter without it stays
-    a valid :class:`PlatformAdapter`; starting a project on its platform is refused."""
-
-    def bootstrap(self, project_name: str) -> Manifest:
-        """Return the initial manifest for ``project_name``, in memory.
-
-        Write nothing: no file, no platform state. The manifest must declare this platform in
-        ``platform`` and pass the ordinary manifest declaration checks.
-        """
-        ...
 
 
 class PlatformAdapter(Protocol):
@@ -36,16 +21,15 @@ class PlatformAdapter(Protocol):
     platform_policy_schema: type[BaseModel] | None
 
     def prompt_fragment(self) -> str:
-        """Platform guidance for the conversation's opening turn."""
+        """Platform guidance for the opening turn."""
         ...
 
     def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
-        """Adapter-owned Check on the candidate diff; every objection goes back to the conversation.
+        """Adapter-owned Check on the candidate diff; every objection is reported.
 
         Runs after the framework floor (surface, syntax) passes. ``diff`` is the unified diff of
         the candidate against the measured parent, additions and deletions included. Return
-        ``[]`` when the candidate passes. Each returned objection is sent back to the conversation
-        as feedback and counts against ``check_retry_cap``.
+        ``[]`` when the candidate passes. Each returned objection is reported as feedback.
         """
         ...
 

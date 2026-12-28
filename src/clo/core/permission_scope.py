@@ -1,14 +1,14 @@
-"""Permission rules that confine a conversation's writes to the surface.
+"""Permission rules that confine writes to the surface.
 
 Reads, searches and listings are unscoped: the allow list carries the bare tool names, which
 ``dontAsk`` mode needs because it denies what is not allowed. The deny list carries only ``Edit``
 rules, for a symlink whose target leaves the surface.
 
 Pure derivation plus one filesystem scan. Nothing here imports the Claude Agent SDK; the
-conversation driver passes the resulting rule strings to the CLI.
+caller passes the resulting rule strings to the CLI.
 
 Rule strings use the CLI's absolute form: ``Tool(//absolute/path/**)``. The caller passes
-the worktree's real path (``Path.resolve()``) and the effective surface.
+the root directory's real path (``Path.resolve()``) and the effective surface.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from clo.models.manifest import SurfaceEntry
 
 @dataclass(frozen=True)
 class Link:
-    """A symlink in the worktree: where it sits and the real path it resolves to."""
+    """A symlink under the root directory: where it sits and the real path it resolves to."""
 
     path: Path
     target: Path
@@ -45,10 +45,10 @@ def _is_within(path: PurePosixPath, root: PurePosixPath) -> bool:
 
 
 def _in_surface(
-    target: PurePosixPath, worktree: PurePosixPath, surface: Sequence[SurfaceEntry]
+    target: PurePosixPath, root: PurePosixPath, surface: Sequence[SurfaceEntry]
 ) -> bool:
     for entry in surface:
-        entry_path = worktree / entry.path.rstrip("/")
+        entry_path = root / entry.path.rstrip("/")
         if entry.directory:
             if _is_within(target, entry_path):
                 return True
@@ -58,9 +58,9 @@ def _in_surface(
 
 
 def scope_rules(
-    worktree: Path, surface: Sequence[SurfaceEntry], links: Sequence[Link]
+    root_dir: Path, surface: Sequence[SurfaceEntry], links: Sequence[Link]
 ) -> ScopeRules:
-    root = PurePosixPath(worktree.as_posix())
+    root = PurePosixPath(root_dir.as_posix())
 
     allow = ["Read", "Glob", "Grep"]
     for entry in surface:
@@ -77,12 +77,12 @@ def scope_rules(
     return ScopeRules(allow=allow, deny=deny)
 
 
-def find_links(worktree: Path) -> list[Link]:
-    """List the symlinks under the worktree with their resolved targets.
+def find_links(root_dir: Path) -> list[Link]:
+    """List the symlinks under the root directory with their resolved targets.
 
     Does not descend into or list ``.git``. Symlinked directories are listed, not followed.
     """
-    root = worktree.resolve()
+    root = root_dir.resolve()
     found: list[Link] = []
     for current, dirnames, filenames in os.walk(root, followlinks=False):
         base = Path(current)

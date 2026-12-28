@@ -1,12 +1,10 @@
 # Architecture
 
-This document describes the running CLI. The [PRD](PRD.md) owns intended behavior. See `clo --help` for flags, `models/` for record and policy shapes and `tests/test_layer_boundaries.py` for layering.
+This document describes the running CLI. The [PRD](PRD.md) owns intended behavior. See `clo --help` for flags, `models/` for record and caller shapes and `tests/test_layer_boundaries.py` for layering.
 
 ## Overview
 
-`clo optimize` adds commits to a named, existing local branch. Each commit is one **try**: build, check, execute, repair, evaluate and commit. With an instruction the command makes one try, a **change**. Without one it loops over tries, an **experiment** (called an exploration in the PRD), until a stop condition in the policy is met. With `--experiment` an instruction instead directs the first try. Each try opens one conversation on the Claude Agent SDK, bound to a worktree at the branch tip. The conversation proposes, edits files and writes the lesson. The loop owns everything else: the Check stage, the execution, the evaluation, the commit, and the decision to retry, abandon or halt. An adapter supplies the platform-specific parts.
-
-Optimus never switches a branch. It creates one only in `clo start` and deletes one only in `clo integrate`.
+A project is one folder with a root record and no Git repository. `clo start` creates it from an installed plugin and can copy an initial artifact into it. `clo status` reads it back. Nothing optimizes yet: the Git-backed commands that ran tries and recorded them were removed, and their replacement belongs to the Directed change feature. Until then the CLI starts and inspects projects and scaffolds the built-in plugin layout.
 
 ## Layers
 
@@ -14,115 +12,105 @@ Optimus never switches a branch. It creates one only in `clo start` and deletes 
 |---|---|---|
 | `models/` | `models/`, stdlib, third-party | Pydantic v2 data shared by every layer. No behavior |
 | `adapters/` | `adapters/`, `models/` | The adapter contract, its base class, the built-in subprocess adapter and the registry |
-| `core/` | `core/`, `adapters/`, `models/`, `prompts/` | Deterministic orchestration and the conversation driver |
-| `cli/` | anything | Thin Typer commands: load the manifest and policy, delegate, print the declared output |
-| `prompts/` | | The system prompt and one template per turn kind, as package data |
+| `core/` | `core/`, `adapters/`, `models/` | Project folder storage, plugin discovery, plugin-file loading and the kept seams |
+| `cli/` | anything | Thin Typer commands: parse, delegate, print the declared output |
 
-`core/conversation.py` is the only module that imports `claude_agent_sdk`. Adapters cannot import `core/`, so the types an adapter needs (`CheckContext`, `CheckObjection`) live in `models/`. The core knows no platform file names.
+No module imports `claude_agent_sdk`, because the conversation driver was removed with the loop.
 
 ## Commands
 
-| Command | Behavior today | PRD |
+| Command | Behavior | PRD |
 |---|---|---|
-| `clo start` | Creates a repository with one setup commit on `main` holding the platform’s bootstrap manifest. Refuses an existing `.git` or `clo` path. | O1 |
-| `clo optimize --branch B [--instruction T [--experiment]] [--file DEST=SOURCE]` | A change with an instruction, otherwise the experiment loop, committing on `B` | O2 and O3 |
-| `clo evaluate` | Runs and scores the working tree once. Creates no commit. | O4 (`clo run` replaces it) |
-| `clo history`, `clo show` | Read recorded tries from commit trailers. No manifest, policy or model. | O5 |
-| `clo integrate` | Squashes a branch into a target as one commit and deletes the branch. | O6 and O9 replace it |
-| `clo scaffold`, `clo init`, `clo scaffold-check` | Create and validate the built-in two-script plugin layout. | Adapter setup only |
+| `clo start --request FILE` | Reads a caller `StartRequest`, loads the named plugin's description, creates the project in the destination folder, copies the initial artifact if one is supplied and prints the resulting `Project`. | O1 |
+| `clo status [--project DIR]` | Prints the caller `Project` of the folder (default: the current directory). | O1 |
+| `clo history --request FILE [--project DIR]` | Reads a caller `HistoryRequest` and prints the caller `History`: one page of the branch's recorded iterations, newest first. | G1, O1 |
+| `clo show --request FILE [--project DIR]` | Reads a caller `ShowRequest` and prints the caller `Iteration` recorded under the ID. | G1, O1 |
+| `clo scaffold`, `clo init`, `clo scaffold-check` | Create and validate the built-in two-script plugin layout. They need only the manifest and policy files and no project folder. | Adapter setup only |
 
-Every command supports `--output json`. Success prints the typed result on stdout. A failure prints a `CLIError` (`code`, `message`, optional `details`) on stderr. Exit 0 is success, 1 a refusal or an abandoned change, 2 a halt and 130 an interrupt.
+`--output json` prints the typed result on stdout. A failure is the caller-contract `Error` (`code`, `message`, `fields`) on stderr with exit 1. The codes the project commands return are:
 
-A run refuses to start when the branch is missing (`BRANCH_NOT_FOUND`), checked out here with changes (`DIRTY_CHECKOUT`), checked out in another worktree (`BRANCH_IN_USE`), or when another run holds the project lock (`RUN_IN_PROGRESS`, `flock` on `.clo-worktrees/run.lock`, dropped by the operating system when the process dies). The manifest and policy are read from the branch tip. A `--file` source is written into each try's worktree and committed with the try. The built-in `--file` rules refuse destinations outside the repository, in `.git`, `clo/output` or `.clo-worktrees` (`INVALID_FILE`).
+- `INVALID_REQUEST` for a request file or stdin that cannot be read or is not valid UTF-8 (field `request`, with the cause in the message) and for a request that does not match its shape (the offending field paths), and from `start` for an unknown plugin (field `plugin`), a non-empty or busy destination (field `folder`) and an unusable `initial_artifact` (a path that does not exist or is neither a file nor a directory, an `import_paths` entry absent from the supplied directory or escaping it, or a source that contains or lies inside the project folder), the last on field `initial_artifact` with the cause in the message.
+- `INVALID_REQUEST` on field `folder` from `start` for an OS failure at the destination, with the OS cause in the message and no traceback: a parent that is a regular file, a read-only parent, an unreadable or read-only destination, or a failing root-record write.
+- `NOT_A_PROJECT` for any folder without a root record, from `status`, `history` and `show`.
+- `NOT_FOUND` from `history` for a branch that is not in the root record, and from `show` for an iteration ID that has no card and for every exploration ID, because no exploration is recorded yet.
+- `INVALID_REQUEST` from `history` for a page past the last one (field `page`), and from `show` for an ID that is neither an iteration ID nor an exploration ID (field `id`).
+- `FAILED` for a root record or card that is present but unreadable (including binary or not UTF-8) or invalid, for a card that names a different ID or an artifact name that is not a single path component, for a root record whose `watch` or `initial_artifact` is not a single path component, and for an unreadable `iterations/` directory. The message names the file or directory, so a tampered root record names `project.json`.
 
-## The try
+## Project folder
 
-1. **Open.** The loop sends the opening turn: the task (the instruction, or the objective with its metric and direction), the effective surface, a card for each of the latest ten recorded tries (idea, outcome, score, constraints, lesson, evaluator feedback, a bounded diff, and for an abandoned try its reason and stage) and the adapter's `prompt_fragment`. The conversation has no history tool.
-2. **Propose.** The conversation edits the worktree and replies with a structured `TurnReply`: a `hypothesis`, or `stop: true`. A stop ends the try before any evaluation and ends the run.
-3. **Check.** The loop diffs the worktree against the tip, minus supplied files, and runs the framework floor (surface compliance, then syntax of each changed file) followed by `adapter.check`. The floor cannot be suppressed. Objections return as a `check` turn and count against `check_retry_cap`, and a cap of `N` allows `N + 1` attempts. Exhaustion abandons with `check_burnout`. An empty diff is an objection in an experiment. With an instruction it passes, because the instruction may ask for no edit.
-4. **Execute.** The loop snapshots the declared surface plus the supplied files (the surface tree) and calls `adapter.run`. Output the adapter calls non-comparable returns as a `repair` turn counted against `repair_attempts_cap`, and the repaired candidate passes the Check stage again with a fresh allowance. A repair that leaves the surface tree unchanged spends a repair turn without another execution. Exhaustion abandons with `repair_burnout`.
-5. **Evaluate.** The loop calls `adapter.evaluate`, sends the measurement as the `evaluation` turn, and the conversation replies with a lesson. The loop commits the surface tree snapshotted before the execution, then closes the conversation. The transcript is not kept.
+```
+<project>/
+  project.json                   root record
+  watch                          empty file; the caller's watch path
+  iterations/<id>.json           one card per accepted iteration
+  artifacts/<id>/<name>          recorded artifact copy, never edited
+  exports/<id>/<name>            separate editable export of that copy
+```
 
-Output is never discarded because scoring or the lesson failed afterwards. A try with output but no usable primary score commits as `unscored`. A failed evaluation turn commits with no lesson. Only an interrupt, or a failure before usable output, leaves no commit.
+`<id>` names what was recorded: `initial` for the project's initial artifact, and an iteration ID for an iteration's artifact. `<name>` is the base name of the file or directory that was supplied, so `artifacts/` and `exports/` hold the same shape for every recorded artifact and an export is always made from the recorded copy, never from the original. The root record keeps `<name>` for the initial artifact, and `Project.initial_artifact` is `exports/initial/<name>` resolved against the folder's present location, or null for an empty start.
 
-**The diff is the record of what changed.** The commit holds the executed tree, and the change description is its diff against the parent. A check or evaluator may not depend on a self-reported file list or change description. Narrative such as hypothesis and lesson is supplementary. The record is built from the try's typed outcome by deterministic code. No model call or conversation state takes part in building it.
+Starting from an initial artifact writes the recorded copy first and then makes the export from that copy. A file is copied unchanged. A directory is copied whole, or, when the plugin's recorded `import_paths` exist, only the declared files and subdirectories with their relative paths preserved. Content, modes and the executable bit are kept. Nothing is linked: every symlink (the supplied path, an `import_paths` entry or a nested entry) is copied as a regular file or directory with its target's content, even when the target lies outside the source. A supplied symlink is recorded under its given name. An `import_paths` entry of `.` or an empty string names the directory itself, so the whole directory is copied. The copy creates no iteration, so `current` stays null.
 
-## Tools and permissions
+`core/project_store.py` creates the layout and reads the root record, `core/iteration_store.py` holds the iteration writer and readers, and `models/project.py` owns the record shapes.
 
-The conversation has five file tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`) and the structured reply. It has no shell and no network tools. The client loads no settings, hooks, servers or instruction files from the artifact being optimized. The mode denies any call a rule does not allow. Rules allow reads, search and listing without path limits and writes only inside the effective surface. A symlink whose target leaves the surface is unwritable. A denial is returned inside the turn as a tool error. It does not count against the Check cap and is bounded only by the turn limit.
+- **Root record.** `project.json` holds the project name, the plugin's identity (id and revision), its artifact path, `import_paths` and surface as `describe()` reported them at start, the default branch, the `watch` path, the branch list and the next iteration and exploration counters. It also holds the base name of the initial artifact, or null. `watch` and `initial_artifact` are validated on read by the same plain-name rule as a card's artifact name (`is_plain_name` in `clo.models.project`): one path component, not empty, `.` or `..`, with no separator and not absolute. A tampered name is refused as an invalid record, so no path outside the folder is built from it. A new project has one branch, `main`, with `from` null and `current` null, so no iteration exists, with or without an initial artifact.
+- **Atomic creation.** The artifact copy and export are written first. The record is then written to a temporary file and renamed into place, so a project folder with a root record is complete. A failure removes exactly the files and directories that call created, including the copies and every parent directory `start` made, and registers a copy or export location for removal only after it has created that location exclusively (a location that already exists is someone else's and is left in place, and the start fails), and leaves any other file in the destination, a pre-existing empty destination and pre-existing parents untouched. A copy that fails after validation (an unreadable file, for example) is reported as `INVALID_REQUEST` on `initial_artifact` with the cause in the message.
+- **Validation before write.** The initial artifact is checked before the destination is touched: it exists, is a file or directory, and each `import_paths` entry is present in the directory and stays inside it by lexical form. Every symlink is copied as a regular file or directory, external targets included, so an entry is not refused for what a symlink resolves to. A symlink cycle or a dangling symlink in the initial artifact is `INVALID_REQUEST` on `initial_artifact`. A refusal writes nothing.
+- **Empty destination.** A missing folder is created, one directory level at a time so `start` knows which directories it made. An existing folder must be empty, and anything else is refused before any write.
+- **Exclusive claim.** The exclusive creation (`O_CREAT | O_EXCL`) of the `watch` file is the claim on the destination, taken before any other write; the file is part of the finished project. A start that loses the claim, or that finds anything else in the folder once it holds it, is refused as a non-empty destination (field `folder`) and removes nothing it did not create, so it cannot touch the winner's files. Only the claim holder cleans up, and its cleanup removes exactly the files it wrote and the directories it made, leaving any other file in the destination, innermost first and only while empty. Two concurrent starts into one folder therefore leave exactly one complete project. This guards `start` against another `start` only: the iteration writer takes no lock, and concurrent writers to a started project remain unsupported.
+- **Relative storage.** Project-owned paths in the record (today `watch`) are stored relative to the project folder. `status` resolves them against the folder's present location, so a moved or renamed project still reports correct absolute paths. Paths that name the plugin's own artifact (`artifact`, `import_paths`) are recorded as the plugin described them and are not project-owned.
+- **No Git.** The folder is not a repository and `start` does not run Git. Comparing recorded artifacts is meant to use `git diff --no-index` as an external utility.
+- **No format version.** The record carries none yet.
 
-Surface enforcement has two layers. The permission rules deny an out-of-surface write when it is made, and the Check floor validates the diff before execution. Rules do not rely on a hook, because a hook fails open.
+## Iteration records
 
-[SDK permission findings](sdk-permissions.md) record the observed behavior of the file tools and permission hooks.
+An iteration's `<id>` is `i<N>`, with `N` counting from 1 and never zero-padded. Exploration IDs are `e<N>` and are reserved: no exploration is recorded yet, so every one is unknown. IDs order by `N`. No index file exists, because `history` reads the cards and no measured need for an index has appeared.
 
-## Bounds and failures
+- **Card.** `iterations/<id>.json` holds the caller `Iteration` fields except `actions`, with `artifact` stored as the base name of the recorded artifact or null. The card also holds the assignment fields the iteration was accepted with, and the plugin identity and revision it ran under, so a read never consults an installed plugin. Nothing in a card is an absolute path: `show` resolves `artifact` to the export `exports/<id>/<name>` against the folder's present location.
+- **Writer.** `core/iteration_store.py` provides operations that take the project folder and decide no lifecycle. The caller decides when an iteration is accepted and when it becomes current. The writer takes no lock, so one writer at a time is the caller's responsibility.
+  - `accept_iteration` assigns the next ID and writes a card that is `running`, in phase `proposing`, with `ended_at` null and every other fact empty. The supplied `previous` (an existing card or null) and `started_at` are fixed from then on.
+  - `record_artifact` records an independent copy of the whole candidate file or directory and its export, and names the artifact on the card. A second artifact for the same card is refused, and a recorded copy is never replaced.
+  - `update_iteration` applies an `IterationUpdate` and changes only the fields set on it, so an explicit null clears a field. The ID, `previous`, start time, plugin identity and assignment cannot change. An update that would leave a `running` card with an `ended_at`, or a card in any other state without one, is refused and changes nothing.
+  - `set_current` moves a branch's `current` to a named existing iteration. Until a request names one, `current` is null and the initial artifact remains the basis.
+  - `export_artifact` makes the export of `initial` or of an iteration's artifact only when none exists, so it restores a deleted export and leaves an edited one alone.
+- **Refusals.** The writer validates before it writes, so a refused call changes nothing. It raises `UnknownBranchError`, `UnknownIterationError`, `ArtifactCopyError` (the message names the path), `ArtifactAlreadyRecordedError` and `InvalidUpdateError`, and `NotAProjectError` and `ProjectRecordError` from the project store.
+- **Crash safety.** Every record is written to a temporary file beside it, flushed to disk and renamed into place, so it is whole or absent. `accept_iteration` advances the root record's iteration counter before it writes the card, so a crash between the two leaves a gap and an ID is never reused. `record_artifact` copies into a staging directory, makes the export from that copy, renames both into place and names the artifact on the card last. A failed copy removes the staging directory and leaves the card without an artifact, so recording can be retried. Readers ignore temporary files and staging directories.
+- **Independent copies.** The recorded copy is the whole candidate with every symlink copied as a regular file or directory, external targets included, and content and modes kept, as for the initial artifact, and the export is made from the recorded copy. Editing or deleting an export leaves the record and `current` unchanged, and no writable link into the record exists.
+- **Readers.** `history` pages of 20 cards, newest first, filtered to the cards whose `branch` is the requested one. A card whose basis was skipped keeps its recorded `previous`, and a failed card appears. An empty branch has one empty first page, `next_page` is null on the last page and a page past it is an error. `show` returns every recorded fact as stored, with `artifact` the absolute path of the export or null. A read re-creates a missing export from the recorded copy through `restore_export`, never replaces an existing one, and reports a missing recorded copy as `FAILED`. `actions` is empty, since no action's operation is implemented. `status`, `history` and `show` read only the folder, so they answer with the plugin uninstalled and after the folder has moved.
+- **Runs not recorded.** A run's `output_dir` is an absolute path the caller reads. Recording run outputs inside the project folder, with relative storage, belongs to the feature that produces runs. The store keeps `runs` as supplied.
 
-Every turn has a wall-clock deadline (`optimizer.turn_deadline_seconds`), an SDK turn limit (`turn_max_turns`) and a per-response token limit (`max_response_tokens`), all from policy. The loop owns the SDK client and ends it at any await point. On every exit the CLI child is ended directly, because the SDK's close has no timeout, and the scratch configuration directory and the worktree are removed. Optimus adds no retry on top of the CLI's own. A try that leaves no commit also has its output removed.
+## Known limits
 
-| Ending | Outcome | Abandoned slot |
-|---|---|---|
-| API error after the CLI's own retries, authentication failure, deadline exceeded, interrupted stream, or an unclassifiable ending | Halt, exit 2, `halt_kind` names it. After output exists, an experiment commits the try and then halts and a change commits and reports the error. | No |
-| Missing or malformed structured reply, including the CLI's structured-output retry limit | Abandon `proposal_malformed` | Yes |
-| Response cut at `max_response_tokens` | Abandon `response_too_long` | Yes |
-| Check retry or repair cap exhausted | Abandon `check_burnout` or `repair_burnout` | Yes |
-| No usable primary score | Commit `unscored` | No. It counts as an iteration and a stall. |
-| Missing or failed lesson | Commit with no lesson | n/a |
-| The adapter cannot run, or an experiment's evaluator raises | Halt `infrastructure_halt`, exit 2. An evaluator failure commits the try as `unscored` first. | No |
-| The conversation's stop decision | Experiment ends at exit 0 (`agent_stop`). A change ends `change_abandoned`, exit 1. | n/a |
-| Ctrl-C | Interrupt, exit 130, nothing committed | No |
+- A deleted editable export is re-created on read. `status`, `show` and `history` restore a missing export from the recorded copy through `restore_export`, never replace an existing one, and report a missing recorded copy as `FAILED`.
+- `Run.output_dir` and sample paths are stored as supplied, as absolute paths, until the feature that produces runs resolves relocation. Project-local input references (supplied input paths that live inside the project folder) are likewise stored as supplied and are not relocated when the project moves. Directed change must distinguish project-owned paths (stored relative to the project and resolved on read) from external input references (kept as supplied) under PRD O7 and G2. Both limits belong to Directed change.
 
-An abandoned experiment try is a recorded marker. An abandoned change leaves no commit. A halt never consumes an abandoned slot: retrying a stage whose input does not change cannot succeed and spends budget, so it is a halt with no candidate to blame, while a quality failure is recoverable because the next try gets a different proposal and context. `max_abandoned_iterations` therefore measures reply quality only.
+## Plugin discovery
 
-**How a turn is classified.** From the result's `subtype`, `is_error`, the assistant message's error and whether the application cancelled, never from `subtype` alone. The structured-output retry limit is a malformed reply even though its result sets `is_error`. Any other error result is `authentication_failed` when the assistant error says so and `api_error` otherwise. `error_during_execution` is `interrupted_stream`. A disconnect that raises after a good reply is an `unclassified` halt.
+Installed plugins are Python entry points in the `clo.plugins` group, named by plugin id (`core/plugin_discovery.py`). Discovery loads the entry point, instantiates the plugin and calls `describe()` only; it calls no other plugin operation. `start` copies the identity, artifact path, `import_paths` and surface into the root record. An unregistered id raises `UnknownPluginError`, which the CLI reports as `INVALID_REQUEST` on the `plugin` field.
 
-**Known SDK limits** (SDK 0.1.48, CLI 2.1.71):
+`status`, `history` and `show` never import a plugin, because everything they return is in the root record and the cards. A project therefore stays inspectable after its plugin is uninstalled. The retiring `clo/manifest.json` is neither read nor extended by project commands.
 
-- With a structured-output schema the CLI re-prompts after a failed call and after text-only answers. A stalled endpoint therefore ends only at the deadline, as a `deadline_exceeded` halt. A turn limit of 2 ended the omission case in a scripted run and 5 did not.
-- No setting caps request count.
-- Closing concurrent clients out of reverse order raised an anyio cancel-scope error. SDK close has no timeout, so the driver ends the CLI child directly and removes the conversation’s scratch configuration.
+## Seams kept
 
-## Seams
+Two domain-independent modules survived the removal of the loop. They have no caller in a command today and serve the Directed change feature.
 
-Each of these owns one kind of data and keeps it out of the other places.
-
-- **Endpoint** (`core/endpoint.py`) chooses the base URL, model and credential from the policy's `optimizer` settings and decides the child's environment. It clears inherited switches that would redirect the child (cloud-provider modes, other credentials, model overrides), and gives each conversation a fresh scratch configuration directory. A missing credential is refused before anything runs. It cannot verify where requests go. Destination and volume are enforced outside `clo`.
-- **Turns** (`core/turns.py`) are plain functions that render each turn's text from ordinary values. Evaluator `feedback` goes into the `evaluation` turn and into the card of a recorded try, each bounded for the prompt, and the commit record holds it whole. `EvaluationResult.details` is passed to no turn function, so it never reaches a prompt.
-- **Audit** (`core/audit.py`) appends one record per turn (run, experiment, role, endpoint label, outcome, duration) to `clo/output/<run-id>/audit.jsonl`. It is a run output and is never committed.
-
-## Git-backed history
-
-Every try is a commit on the named branch. There is no database, state file or run branch.
-
-Parsing and deriving history are pure functions over commit data (`core/experiment_history.py`), so their tests need no repository. Subprocess Git lives in `core/git_ops.py`.
-
-**Advancing the branch.** A try's commit is a child of the branch tip, built by plumbing from an explicit tree (`git commit-tree`), and the ref advances by compare-and-swap `update-ref`, so a try is recorded whole or not at all. When the branch is checked out here, `git merge --ff-only` follows so HEAD and the files match the tip. Otherwise only the ref moves.
-
-**What a try commit holds.** The tip's tree with the declared surface and supplied files replaced by the surface tree, additions and deletions included. Nothing else is staged, so run output, traces and unrelated files cannot enter. The commit message holds a subject, `Request:` (the whole instruction of a change), `Hypothesis:`, `Result:`, `Lesson:` and `Feedback:` sections, `CLO-*` trailers and a fenced `clo-metrics` block. The shapes are owned by `models/experiment.py`, `core/git_ops.py` and `core/metrics_envelope.py`.
-
-**Abandoned try (experiment only).** An empty commit with its parent's tree, the request and hypothesis when present, the reason, stage and attempt count, and a `Cause:` section with the failure text, credential-masked and cut to a bound. It holds no rejected edit.
-
-**An experiment's history** is the unbroken run of try commits at the branch tip whose `CLO-Goal` equals the current goal, a hash over the policy bytes and every supplied file. A changed goal or any other commit at the tip starts a new experiment. Stop conditions, best, stall and target read only that history, so a restart continues with the tries already committed. The goal hash is the only thing that recognizes an experiment across restarts today.
-
-**What the next try starts from.** The branch tip, whatever its outcome. "Best" is derived at query time from eligible measured tries, where eligible means every constraint passed.
-
-**Isolation.** Each try runs in a git worktree at the tip under `.clo-worktrees/wt-<run-id>-exp-<n>/`. Output leaves are unique per invocation (`clo/output/<run>/<experiment>/<attempt>`) and kept only when the try commits. After a kill the next start, under the lock, removes every registered worktree and its output, and touches nothing else. A restart begins a fresh conversation from the committed branch and recovers no partial attempt.
+- **Endpoint** (`core/endpoint.py`) chooses the base URL, model and credential for a model conversation from the policy's `optimizer` settings and decides the child's environment. It clears inherited switches that would redirect the child (cloud-provider modes, other credentials, model overrides) and gives each conversation a fresh scratch configuration directory. A missing credential is refused before anything runs. It cannot verify where requests go. Destination and volume are enforced outside `clo`.
+- **Permission scope** (`core/permission_scope.py`) derives the permission rule strings that confine a conversation's writes to the declared surface, including the denial of a symlink whose target leaves it. It is a pure derivation plus one filesystem scan and does not import the SDK. [SDK permission findings](sdk-permissions.md) record the observed behavior of the file tools and permission rules that these rules depend on.
 
 ## Plugin files
 
-`clo/manifest.json` and `clo/policy.yaml` are the only files the framework reads directly. The adapter named by `manifest.platform` defines every other file. [The adapter interface](adapter-interface.md) describes the adapter API as implemented.
+`clo/manifest.json` and `clo/policy.yaml` are read only by `scaffold-check` and the built-in adapter path. [The adapter interface](adapter-interface.md) describes the adapter API as implemented until the plugin contract replaces it.
 
 ## Gaps against the PRD
 
-The [caller contract](caller-contract.md) and [plugin contract](plugin-contract.md) describe the target interfaces. The Python models and [schema export](caller-contract.md#schemas) support development against those interfaces. The running CLI still uses the adapter and command paths described above.
+The [caller contract](caller-contract.md) and [plugin contract](plugin-contract.md) describe the target interfaces. The Python models and [schema export](caller-contract.md#schemas) support development against those interfaces.
 
 | PRD | Current behavior |
 |---|---|
-| R1–R3, P1–P3 | One conversation proposes, edits and writes the lesson. An adapter supplies a prompt fragment, runs the artifact and scores it. Role equipment and the common execution report are defined in the contract types only. |
-| O2–O6, O9 | A directed change uses `optimize --instruction`. Standalone evaluation reads the working tree. Integration squashes a branch and deletes it. The CLI cannot add runs to a recorded iteration or apply a choice from an exploration. |
-| G1–G3, O11–O14 | History reads committed tries on the named branch. There is no independent current artifact pointer, readable in-progress card or caller operation for branching from a card, stopping active work or discarding an exploration. |
-| M1–M2, S3–S4 | The loop uses a primary metric, constraints, eligibility, stall and target score. It does not yet evaluate rubric summaries or relative conditions. |
-| S1–S2 | An experiment writes on its target and has separate limits for completed and abandoned tries. Its results are already on the branch when it ends. |
-| F2–F3 | Abandoned directed changes and interrupted tries leave no card. A subsequent experiment identifies earlier work by goal hash. |
-| C1–C5 | The CLI returns command-specific results and errors. Contextual forms, a project watch path, branch actions and combined run summaries are pending. |
-| G2, N3, O15 | Project history lives in a Git repository with worktrees. The approved direction is one project folder with ordinary records and an independent copy of each recorded artifact, and no Git repository. Git remains available as a comparison utility through `git diff --no-index`. The layout is documented here when it is implemented. |
-| N1–N2 | The built-in adapter has a fixed 300 s timeout. The turn audit records duration and outcome without token counts, cost or model. |
+| G1, G2, G3, N3, O15 | Implemented as far as recording and reading go: a project is one folder with a root record, no Git repository, relative project-owned paths resolved on read, and offline `status`, `history` and `show`. The initial artifact and every recorded iteration artifact are independent copies with separate editable exports. The store writer exists, and its operations are exercised only by tests. Remaining: no command accepts a card, so no iteration exists in a real project, and `current` moves only by a store request. |
+| O1 | `start`, `status`, `history` and `show` exist. `start` accepts an initial artifact and creates no iteration. The store writer and iteration copies exist, and only tests exercise them. The `Project` returned has `running` null and empty branch `actions`, and `Iteration.actions` is empty, because no operation that appears there is implemented. Remaining: `running` and the actions wait on the runs and operations that produce them. |
+| O2–O6, O9, O11–O14 | Nothing optimizes. Directed change, runs, choosing, branching from a card, stopping and discarding are not implemented, and no iteration, card or in-progress record exists. |
+| R1–R3, P1–P3 | An adapter supplies a prompt fragment, runs the artifact and scores it, and no command invokes it. Role equipment and the common execution report are defined in the contract types only. |
+| M1–M2, S1–S4, F2–F3 | No search loop, stop condition or card recording exists. The policy models for metrics, constraints and bounds are read only by scaffolding and validation. |
+| C1–C5 | `start`, `status`, `history` and `show` return caller-contract results and errors. Contextual forms, branch actions, combined run summaries and notifications are pending. |
+| N1–N2 | The built-in adapter has a fixed 300 s timeout. No run records duration, token counts, cost or model. |

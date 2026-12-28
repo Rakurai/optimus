@@ -11,11 +11,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
 
 from clo.adapters.base_adapter import (
     RUNNER_STREAM_TRACE_LIMIT,
-    BootstrapFailure,
     EvaluatorFailure,
     OutputClaimError,
     PlatformFailure,
@@ -23,12 +21,8 @@ from clo.adapters.base_adapter import (
     platform_call,
 )
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
-from clo.cli.app import app
 from clo.models.evaluation import ExecutionConfig, RunnerOutput
 from clo.models.manifest import Manifest
-from tests.git_record_support import steps
-from tests.platform_support import seed_recording_plugin
-from tests.scripted_run import stderr_error
 
 KEY = "sk-test-Qz9wK3mXv7"
 MASK = "***"
@@ -48,7 +42,6 @@ class TestAPlatformCallReportsTheRealMessage:
         [
             (PlatformFailure, "runner"),
             (EvaluatorFailure, "evaluator"),
-            (BootstrapFailure, "bootstrap"),
         ],
     )
     def test_an_exception_is_reported_with_its_type_and_message(
@@ -213,20 +206,3 @@ class TestTheEvaluatorSubprocessReportsItsCause:
         assert "unusable_metrics" in str(caught.value)
         assert "k" * (LIMIT + 1) not in str(caught.value)
 
-
-class TestAStandaloneRunnerFailureNamesItsCause:
-    """The ``RUN_FAILED`` error carries the runner's bounded exit status and stderr."""
-
-    def test_the_run_failed_message_has_the_exit_code_and_stderr(self, tmp_path: Path) -> None:
-        plugin, _ = seed_recording_plugin(tmp_path, secrets=())
-        steps(0)(plugin.repo)
-
-        done = CliRunner(mix_stderr=False).invoke(
-            app, ["evaluate", "--plugin-dir", str(plugin.repo), "--output", "json"]
-        )
-
-        error = stderr_error(done)
-        assert done.exit_code == 1
-        assert error["code"] == "RUN_FAILED"
-        assert "sampler steps must be positive" in str(error["message"])
-        assert "exit_code: 1" in str(error["message"])

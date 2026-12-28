@@ -5,54 +5,32 @@ from typing import Annotated
 
 import typer
 
-from clo.cli.abandon_render import format_detail
-from clo.cli.app import (
-    OutputFormat,
-    OutputOption,
-    PluginDirOption,
-    app,
-    get_plugin_dir,
-    output_error,
-    output_result,
-)
-from clo.cli.constraint_render import constraints_suffix
-from clo.cli.evidence import evidence_available
-from clo.cli.record_json import record_json
-from clo.core.git_ops import get_experiment_log, resolve_commit
+from clo.cli.app import OutputFormat, OutputOption, app, fail, load_request, output_result
+from clo.core.iteration_store import PageOutOfRangeError, UnknownBranchError, read_history
+from clo.core.project_store import ArtifactCopyError, NotAProjectError, ProjectRecordError
+from clo.models.caller import HistoryRequest
 
 
 @app.command()
 def history(
-    branch: Annotated[str, typer.Option(help="Branch whose cards to list")],
-    plugin_dir: PluginDirOption = "",
+    request: Annotated[
+        str, typer.Option("--request", help="Path to a HistoryRequest JSON file, or - for stdin")
+    ],
+    project: Annotated[
+        str | None, typer.Option("--project", help="Project folder (default: current directory)")
+    ] = None,
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """List the cards recorded on a branch, oldest first."""
-    base = Path(get_plugin_dir(plugin_dir))
-    if resolve_commit(branch, cwd=base) is None:
-        output_error("BRANCH_NOT_FOUND", f"Branch not found: {branch}", output)
-        return
-
-    records = get_experiment_log(branch, cwd=base)
-
-    if output == OutputFormat.json:
-        output_result(
-            [record_json(r, evidence_available(r.evidence_ref, base)) for r in records], output
-        )
-        return
-    if not records:
-        typer.echo("No cards found.")
-        return
-    for r in records:
-        if r.outcome == "abandoned":
-            at = f" at {r.abandon_stage}" if r.abandon_stage else ""
-            typer.echo(
-                f"[!] {r.commit_sha[:7]} {r.experiment_id}: abandoned{at} ({r.abandon_reason}) "
-                f"— {format_detail(r)}"
-            )
-            continue
-        score = "unscored" if r.primary_after is None else f"{r.primary_metric}: {r.primary_after:g}"
-        typer.echo(
-            f"[+] {r.commit_sha[:7]} {r.experiment_id}: {r.hypothesis} ({score})"
-            f"{constraints_suffix(r.constraints)}"
-        )
+    """List a branch's iterations, newest first, one page at a time."""
+    req = load_request(request, HistoryRequest)
+    try:
+        result = read_history(Path(project) if project else Path.cwd(), req.branch, req.page)
+    except NotAProjectError as e:
+        fail("NOT_A_PROJECT", str(e))
+    except UnknownBranchError as e:
+        fail("NOT_FOUND", str(e))
+    except PageOutOfRangeError as e:
+        fail("INVALID_REQUEST", str(e), {e.field: str(e)})
+    except (ProjectRecordError, ArtifactCopyError) as e:
+        fail("FAILED", str(e))
+    output_result(result, output)

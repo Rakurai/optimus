@@ -65,12 +65,6 @@ class EvaluatorFailure(PlatformFailure):
     code = "EVALUATOR_FAILED"
 
 
-class BootstrapFailure(PlatformFailure):
-    """The platform's ``bootstrap`` raised instead of returning a manifest."""
-
-    code = "BOOTSTRAP_FAILED"
-
-
 def bounded_cause(text: str, secret: str | None) -> str:
     """Mask the exact value ``secret`` with ``***``, then cut to the trace limit.
 

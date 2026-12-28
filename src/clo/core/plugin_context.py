@@ -12,7 +12,6 @@ from pathlib import Path
 
 import yaml
 
-from clo.core.git_ops import read_blob
 from clo.models.manifest import Manifest
 from clo.models.policy import Policy
 
@@ -71,26 +70,14 @@ class PluginContext:
     """The exact bytes ``policy`` was parsed from, read once at load time."""
 
     @classmethod
-    def load(
-        cls, base: Path, *, rev: str | None = None, policy_path: Path | None = None
-    ) -> PluginContext:
+    def load(cls, base: Path, *, policy_path: Path | None = None) -> PluginContext:
         """Load and validate both manifest and policy. Raises PluginError on failure.
 
-        With ``rev`` the manifest and policy are read from that revision instead of the working
-        tree. ``policy_path`` names a policy file that wins over both.
+        ``policy_path`` names a policy file that wins over the plugin's own.
         """
         paths = PluginPaths.from_root(base)
-        manifest_blob = _blob(base, rev, "clo/manifest.json")
-        if rev is not None and manifest_blob is None:
-            raise ManifestNotFoundError(Path(f"{rev}:clo/manifest.json"))
-        manifest = _load_manifest(paths.manifest, manifest_blob)
-        if policy_path is not None:
-            policy, policy_bytes = _load_policy(policy_path)
-        else:
-            policy_blob = _blob(base, rev, "clo/policy.yaml")
-            if rev is not None and policy_blob is None:
-                raise PolicyNotFoundError(Path(f"{rev}:clo/policy.yaml"))
-            policy, policy_bytes = _load_policy(paths.policy, policy_blob)
+        manifest = _load_manifest(paths.manifest)
+        policy, policy_bytes = _load_policy(policy_path or paths.policy)
         return cls(paths=paths, manifest=manifest, policy=policy, policy_bytes=policy_bytes)
 
     @classmethod
@@ -101,25 +88,20 @@ class PluginContext:
         return cls(paths=paths, manifest=manifest, policy=None)
 
 
-def _blob(base: Path, rev: str | None, path: str) -> bytes | None:
-    """The file at ``rev``, or ``None`` when no revision is given or it lacks the file."""
-    return None if rev is None else read_blob(rev, path, cwd=base)
-
-
-def _load_manifest(path: Path, blob: bytes | None = None) -> Manifest:
-    if blob is None and not path.exists():
+def _load_manifest(path: Path) -> Manifest:
+    if not path.exists():
         raise ManifestNotFoundError(path)
     try:
-        return Manifest.model_validate_json(path.read_text() if blob is None else blob)
+        return Manifest.model_validate_json(path.read_text())
     except (json.JSONDecodeError, ValueError) as e:
         raise InvalidManifestError(path, str(e)) from e
 
 
-def _load_policy(path: Path, blob: bytes | None = None) -> tuple[Policy, bytes]:
-    """Read ``path`` (or ``blob``) once; return the parsed policy and the bytes it came from."""
-    if blob is None and not path.exists():
+def _load_policy(path: Path) -> tuple[Policy, bytes]:
+    """Read ``path`` once; return the parsed policy and the bytes it came from."""
+    if not path.exists():
         raise PolicyNotFoundError(path)
-    raw = path.read_bytes() if blob is None else blob
+    raw = path.read_bytes()
     try:
         return Policy.model_validate(yaml.safe_load(raw.decode())), raw
     except (yaml.YAMLError, ValueError) as e:

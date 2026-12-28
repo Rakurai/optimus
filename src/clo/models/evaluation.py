@@ -62,8 +62,7 @@ class EvaluationResult(BaseModel):
     evidence_ref: EvidenceRef | None = None
     evaluator_version: str | None = None
     feedback: str | None = None
-    """The evaluator's written feedback. The experiment commit holds it whole, and the prompt
-    carries it bounded.
+    """The evaluator's written feedback. The prompt carries it bounded.
 
     ``details`` never reaches a prompt.
     """
@@ -145,8 +144,7 @@ class ExecutionConfig(BaseModel):
     - ``output_dir`` is the fresh leaf of this attempt inside ``experiment_dir``. The platform
       claims it (see :func:`~clo.adapters.base_adapter.claim_output_leaf`); a second claim is
       refused. ``None`` standalone, where the runner chooses where its media goes.
-    - ``trace_dir`` is **worktree-scoped and intentionally ephemeral** (lives inside
-      ``.clo-worktrees/<iter-id>/``). It is torn down with the worktree at iteration end.
+    - ``trace_dir`` is intentionally ephemeral: where the platform writes the execution's trace.
 
     Commits carry insights, not logs. A committed ``Cause:`` may hold the bounded,
     credential-masked failure text of a check or runner, including its bounded runner stdout and
