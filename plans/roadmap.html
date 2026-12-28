@@ -14,172 +14,99 @@
   <p class="project">Project roadmap</p>
   <h1>Optimus</h1>
   <dl>
-    <div><dt>Planned</dt><dd><time datetime="2026-12-22">22 Dec 2026</time> against <a href="../docs/PRD.md">the PRD</a>, <a href="../docs/plugin-contract.md">plugin contract</a> and <a href="../docs/caller-contract.md">caller contract</a>. The PRD amendments are merged. Contract step 1 is open as a pull request.</dd></div>
-    <div><dt>Code state</dt><dd>main @ <a href="https://github.com/Rakurai/optimus/commit/073c60e">073c60e</a>. Both contracts are published as documents and fixtures, with the plugin interface types (<code>clo.models.plugin</code>). The contracts and types still spell the deterministic-hook model, which the amendments below replace. Command code is unchanged from the single-conversation baseline tagged <code>pre-roles-baseline</code>.</dd></div>
+    <div><dt>Planned</dt><dd><time datetime="2026-12-28">28 Dec 2026</time> against <a href="../docs/PRD.md">the PRD</a>, <a href="../docs/plugin-contract.md">plugin contract</a> and <a href="../docs/caller-contract.md">caller contract</a>, all approved as they stand.</dd></div>
+    <div><dt>Code state</dt><dd>main @ <code>d708cbc</code>. The documents and the contract types (<code>clo.models.caller</code>, <code>clo.models.plugin</code>) describe the target. Command code is still the single-conversation baseline with its adapter layer, tagged <code>pre-roles-baseline</code>. <a href="../docs/architecture.md#gaps-against-the-prd">The architecture's gap table</a> lists the differences.</dd></div>
   </dl>
 </header>
 
 <section class="outcome" id="outcome">
   <h2>Project outcome</h2>
-  <p class="goal">An operator, or a caller acting for one, can direct a change, run a bounded optimization and adopt a chosen result on any domain plugin, with independent roles, Git-recorded history and published contracts.</p>
-  <p>The code implements the baseline and little of the PRD. <a href="../docs/architecture.md#gaps-against-the-prd">The architecture's gap table</a> lists what differs. This route replaces the earlier one in full: <code>change</code>, <code>run</code>, <code>optimize</code> on <code>optimize/&lt;id&gt;</code> branches, apply and integrate replace the current commands. One cutover, no dual support, and no older format is read. Every item below is proposed. None is authorized until its story and slices are approved.</p>
-  <p><strong>Direction (approved by the engineer, 22 Dec 2026).</strong> A domain plugin equips the agents Optimus commissions and governs, instead of executing and measuring through its own hooks. The plugin supplies skills, tool connections, permitted capabilities and domain evidence rules (<a href="../docs/PRD.md">PRD P1 to P3</a>). Optimus owns the agent runtime, models, credentials, limits and records, enforces every grant before dispatch, keeps its own record of every tool call, and verifies results against that record. Deterministic execution survives as the <code>hook</code> mode. The earlier plugin-run design, where <code>clo run</code> calls no model, is retired.</p>
-  <p>Route decisions behind the order: the contracts were published first because both consumers were blocked on them. They now need amending for the agent direction, and the part that does not depend on enforcement can publish while a spike tests whether enforcement holds. Equipped roles come before <code>run</code>, because an agent-mode run commissions an equipped executor, and before <code>change</code>, so no operation is built around guidance that can only be text. No render-cap overrun is authorized. The role comparison (E1) gates only the full domain guidance and the product limits.</p>
+  <p class="goal">An operator, or a caller acting for one, can direct a change, delegate a bounded exploration, generate more samples and adopt a chosen result on any domain plugin, with independent roles and a readable history.</p>
+  <p>Each feature below is named for what the operator gains. Infrastructure arrives in the feature that first needs it, and the code's actual needs decide its size. Nothing is built in anticipation. The existing implementation is evidence, not an obligation: a feature keeps what the requirements need and removes the rest. No older format is read and no compatibility support is kept. Every item is proposed until its story and slices are approved.</p>
+  <p><strong>Direction (engineer, 28 Dec 2026).</strong> The three pieces trust their contracts. Optimus owns the role conversations and the plugin equips the roles. Context selection is best effort and creates no confidentiality or verification requirement. Failures carry their real cause to whoever must act. The cleanup direction comes from the coordinator's trust review (<code>OPT-1</code> to <code>OPT-8</code> for code).</p>
 </section>
 
 <section class="route" id="route">
   <h2>Route toward the outcome</h2>
   <ol>
-    <li class="slice" id="s-agent-contract" data-state="in-progress" data-next>
-      <h3 id="f-agent-contract">Agent-driven plugin and caller contract, step 1</h3>
-      <p>Amend the plugin and caller contracts, their fixtures and the importable types for what does not depend on enforcement: the <code>hook</code> or <code>agent</code> mode, equipment declarations, the executor and observer commissions and their call order, typed verification, typed controls, readiness errors by cause, per-role usage, realized sample settings, selection and re-execution, outstanding jobs and interrupts. The re-execution cap is settled here as a policy row with default 0, meaning no re-execution is authorized. A readiness probe that finds a prerequisite unsatisfied is a refusal; an unreachable service is the existing infrastructure halt. The grant vocabulary, the capability-refusal spelling, the submission caps (PRD N1) and the size and secret handling of host call records are marked pending <a href="#k-e2">E2</a>.</p>
-      <p class="why">Both consumers can build against most of the interface now. Nothing enforcement-bound reaches <code>main</code> unproven. Replaces the hook-only wording of the plugin contract and <code>DomainPlugin</code>.</p>
+    <li class="slice" id="s-strip" data-state="proposed" data-next>
+      <h3 id="f-strip">Remove obsolete trust machinery</h3>
+      <p>The operator gets a simpler existing system that reports the real cause of a failure. Delivered against the current implementation, before anything replaces it. Candidates, each to be checked against the code when the feature is planned:</p>
+      <ul>
+        <li>Pass exception messages and stderr through, bounded for length, instead of the exception type or exit status alone (<code>OPT-1</code>).</li>
+        <li>Replace the release seam with a plain function that renders the turn, and keep evaluator feedback in the try's record (<code>OPT-2</code>).</li>
+        <li>Delete per-recipient secret management in favor of one list of required names (<code>OPT-3</code>).</li>
+        <li>Lift the content restriction on the audit log (<code>OPT-4</code>).</li>
+        <li>Drop the read and symbolic-link rules and keep the edit-surface rules (<code>OPT-5</code>).</li>
+        <li>Delete the record format version (<code>OPT-6</code>, <code>OPT-30</code>).</li>
+        <li>Record the full request and the actual reason an attempt was abandoned (<code>OPT-7</code>).</li>
+        <li>Delete the leak tests and keep the behavioral cases in the same files (<code>OPT-8</code>).</li>
+      </ul>
+      <p class="why">Stays: the endpoint logic that clears inherited provider switches, credentials kept out of logs and recorded project content, handling of malformed model output, operator input checked once, the try, repair, turn and time bounds, and size limits on prompt content. Documents that describe the removed machinery change with the code. Every later feature starts from the smaller implementation.</p>
+    </li>
+
+    <li class="slice" id="k-storage" data-kind="spike" data-state="proposed">
+      <h3>How are projects, iterations and artifacts stored?</h3>
+      <p class="why">A short design investigation from the PRD, the contracts and the code. The domain model is small: a project holds branches, a branch names its current iteration, an iteration has a predecessor, an artifact, a request and results, an exploration groups iterations, and additional runs belong to an iteration. Compare flat files, Git with worktrees, and any hybrid on equal terms, with no presumption that Git survives. Git has to show what it buys, such as artifact storage, change tracking or workspace preparation. A hybrid needs the engineer's approval and an account of what it buys. The recommendation prefers the simplest design that meets the operator's requirements. It reads the code, <code>git_ops.py</code> and <code>experiment_history.py</code> among them, and makes no model calls.</p>
       <aside>
-        <p class="links">Delivered on <code>feature/agent-contract/main</code> as <a href="https://github.com/Rakurai/optimus/pull/350">PR 350</a>, awaiting the engineer's merge because it changes the plugin contract. The PRD amendments are merged. Unblocks the first slice of <a href="#s-equip">equipped roles</a>.</p>
+        <p class="informs"><a href="#s-state">Project state and iteration history</a>, <a href="#d-storage">Storage</a></p>
       </aside>
     </li>
 
-    <li class="slice" id="k-e2" data-kind="spike" data-state="proposed" data-next>
-      <h3>Feasibility of equipping and enforcing agent roles (E2)</h3>
-      <p class="why">Settles whether Optimus can enforce a plugin's grants and hard caps for tools attached through MCP, an open question the SDK evidence does not cover (PRD Q3). Optimus owns the harness and runs the real pinned MCP server process, whose own allow-list enforcement acts before the domain service, so no renders are needed. Scripted agents and a fake domain service stand in for models and ComfyUI. Cases: denied operations and compact dispatch; conversion and evidence writes staying inside the assigned directory; the SDK permission callback and pre-tool hooks tested independently; two concurrent requests with one submission left start at most one job, and an exception, timeout or invalid decision admits none; verification from host-captured calls and retained digests, with altered and incomplete fixtures; deadline, interrupt, restart and late-result handling. Records the SDK and server builds, configuration, per-case results, unresolved gaps, turns, latency and cost.</p>
-      <p class="why">One live render, to show a result verified from host records, follows under the engineer's separate authorization. Model work is authorized separately.</p>
+    <li class="slice" id="s-state" data-state="proposed" data-tentative>
+      <h3 id="f-state">Project state and iteration history</h3>
+      <p>The operator can create, open and inspect a project and its recorded work. <code>start</code>, <code>status</code>, <code>history</code> and <code>show</code> work on the new records: iterations with stable identity from acceptance, the predecessor, and the <code>current</code> pointer that a directed change builds on. Branch inheritance, notifications and stopping wait for the features that need them. Shape depends on the storage recommendation.</p>
       <aside>
-        <p class="requires">The consumer's pinned server reference and fake-service cases, supplied through the cross-repository coordinator.</p>
-        <p class="informs"><a href="#s-agent-contract-2">Contract, step 2</a>, <a href="#s-equip">Equipped roles</a>, <a href="#d-overrun">Enforcement failure</a></p>
-      </aside>
-    </li>
-
-    <li class="slice" id="s-agent-contract-2" data-state="proposed" data-tentative>
-      <h3>Agent-driven contract, step 2: grants and caps</h3>
-      <p>Amend the contracts and types with the grant vocabulary, the capability-refusal spelling, the submission caps and the host call record bounds, as <a href="#k-e2">E2</a> shows them to hold. Tentative until E2 reports.</p>
-      <aside>
-        <p class="requires"><a href="#k-e2">E2</a> and <a href="#s-agent-contract">step 1</a></p>
-      </aside>
-    </li>
-
-    <li class="slice" id="s-equip" data-state="proposed" data-tentative>
-      <h3 id="f-equip">Equipped roles</h3>
-      <p>Optimus commissions a role with the servers and skills a plugin declares, under operator approval of each launch, and records every call in its own host call record. Tested with scripted agents and no live model.</p>
-      <p class="why">Two slices. Attachment of servers and skills plus the host call record start once step 1 is published. The grants and caps slice waits for step 2 and E2: it applies the intersection with operator policy, refuses a role whose grant it cannot enforce, and enforces before dispatch in a layered stack.</p>
-      <aside>
-        <p class="requires"><a href="#s-agent-contract">Contract, step 1</a>. Its grants and caps slice also needs <a href="#s-agent-contract-2">step 2</a>.</p>
-      </aside>
-    </li>
-
-    <li class="slice" id="s-run" data-state="proposed" data-tentative>
-      <h3 id="f-run"><code>clo run</code> in both execution modes, and the cutover from <code>clo evaluate</code></h3>
-      <p><code>clo run [--at] [--count]</code> executes through the plugin's declared mode and returns the result with verification, per-role usage and local evidence references, creating no commit. It reports outstanding jobs and starts with the live-readiness stage. It removes <code>clo evaluate</code>.</p>
-      <p class="why">Ports the mode-independent core of the retired plugin-run work: the writer lock and <code>clo status</code>, the event file, batches and the combined view, the rubric and summaries, <code>--at</code> worktrees, request and input handling and error documents, each extended with verification, usage and outstanding jobs. The hook orchestration, its fake-plugin test support and the architecture text are rewritten for the two modes. See the retired work below.</p>
-      <aside>
-        <p class="requires"><a href="#s-equip">Equipped roles</a></p>
+        <p class="requires"><a href="#k-storage">Storage investigation</a></p>
       </aside>
     </li>
 
     <li class="slice" id="s-change" data-state="proposed" data-tentative>
-      <h3 id="f-change">Directed change on independent roles</h3>
-      <p>An operator or caller submits one change on a branch. An equipped builder implements it without the rubric or history, an equipped executor runs it, and an evaluator writes the lesson from the executed diff. The result is a recorded try. Includes records and the <code>clo history</code> and <code>clo show</code> reads, status, the progress stream, schema export and validate-only, failure handling for abandonment and halt, and the re-execution cap.</p>
-      <p class="why">Building roles here, not after <code>optimize</code>, prevents the single-conversation loop from re-forming around the new operations. It supplies the recorded-try seam that <code>run</code>'s combined view reads.</p>
+      <h3 id="f-change">Directed change on the new plugin interface</h3>
+      <p>The operator makes a real change, executes it and inspects the result. The first useful Trellis integration needs it. Included: the builder, the check and repair stage, the independent evaluator, schema forms for the operations implemented so far, progress notifications on the project's watch path, and stopping work with the single-writer rule, built beside the runtime they act on. Both modes use a builder for a directed change. In hook mode plugin code executes the artifact. Only agent mode commissions an executor. <code>observe</code> measures the reported run in both modes. It retires <code>optimize --instruction</code>.</p>
+      <p class="why">The hook-mode path runs against a simple non-ComfyUI artifact during development, so the optimizer never meets only one domain. The existing invoice extractor may suffice, and feature planning confirms that. It need not keep its present implementation, and no compatibility machinery is added for it.</p>
       <aside>
-        <p class="requires"><a href="#s-run">Run in both modes</a></p>
+        <p class="requires"><a href="#s-state">Project state and iteration history</a>, <a href="#s-strip">Remove obsolete trust machinery</a></p>
       </aside>
     </li>
 
-    <li class="slice" id="s-optimize" data-state="proposed" data-tentative>
-      <h3 id="f-optimize">Optimization on <code>optimize/&lt;id&gt;</code></h3>
-      <p>A caller delegates a bounded search. The proposer chooses changes and neutral execution controls, mechanical and interpretive target conditions and relative references apply, and the finished search stays unapplied until the caller chooses. An interrupted or halted search can be continued by ID.</p>
+    <li class="slice" id="s-branch" data-state="proposed" data-tentative>
+      <h3 id="f-branch">Branching and additional runs</h3>
+      <p>The operator develops alternatives and generates more samples. Included: <code>branch</code> from a card with inherited history, ordinary branch discard, <code>run</code> addressed to an iteration with combined summaries, and the retirement of <code>clo evaluate</code> once <code>run</code> works. Exploration discard belongs to the exploration feature.</p>
+      <p class="why">The retired plugin-run branch (<code>feature/plugin-run/main</code> at <code>a413451</code>, never on <code>main</code>) holds useful implementation knowledge: the project lock and status, progress events, rubric and summaries, and request-document handling. It was built for a different external contract. Its <code>--at</code> and batch abstractions do not carry over, because a run now belongs to an iteration and the operator names the iteration. Its hook error handling, answer re-checking, evidence path policing and read-only protections stay behind. The cleanup may archive the branch, so read it first.</p>
       <aside>
-        <p class="requires"><a href="#s-change">Directed change on independent roles</a></p>
+        <p class="requires"><a href="#s-change">Directed change</a></p>
       </aside>
     </li>
 
-    <li class="slice" id="s-apply" data-state="proposed" data-tentative>
-      <h3 id="f-apply">Apply a selection and integrate across branches</h3>
-      <p>A caller adopts a chosen member or the starting revision by merge, and carries intent from a source revision onto another target through a new optimization with a reference example. Replaces <code>clo integrate</code>.</p>
+    <li class="slice" id="s-explore" data-state="proposed" data-tentative>
+      <h3 id="f-explore">Exploration and adoption</h3>
+      <p>The operator delegates a bounded optimization, integrates a finding across branches, selects a result and applies it. Included: <code>optimize</code> with the proposer and the stopping and target rules (S1 to S4), the reference run for relative targets, the target-branch reservation, <code>apply</code>, exploration <code>discard</code>, and integration as an exploration with a source iteration. It retires <code>clo integrate</code>.</p>
       <aside>
-        <p class="requires"><a href="#s-optimize">Optimization on <code>optimize/&lt;id&gt;</code></a></p>
+        <p class="requires"><a href="#s-branch">Branching and additional runs</a></p>
       </aside>
     </li>
 
-    <li class="slice" id="s-cutover" data-state="proposed" data-tentative>
-      <h3 id="f-cutover">Retire the baseline and the adapter layer</h3>
-      <p>Remove the single-conversation loop, the adapter interface and its platform commands, <code>clo scaffold</code> and <code>clo scaffold-check</code>, and rewrite <code>clo init</code> against the plugin contract. The single cutover: no dual support, and no older format is read.</p>
+    <li class="slice" id="s-accept" data-state="proposed" data-tentative>
+      <h3 id="f-accept">Complete migration and acceptance</h3>
+      <p>The operator can repeat the product scenarios A1 to A11 on a non-image domain. Included: removing what earlier features left behind, such as the adapter layer, <code>scaffold</code>, <code>scaffold-check</code> and <code>init</code> (the approved contract has no <code>init</code>), and running the acceptance sweep. A small reference program plugin joins only if the invoice extractor does not already cover N4.</p>
       <aside>
-        <p class="requires"><a href="#s-apply">Apply a selection and integrate</a></p>
-        <p class="links">PRD Q2, decided. <code>clo init</code> design reopens with <a href="#d-init">the plugin-authoring story</a>.</p>
+        <p class="requires"><a href="#s-explore">Exploration and adoption</a></p>
       </aside>
     </li>
 
-    <li class="slice" id="k-e1" data-kind="spike" data-state="proposed">
-      <h3>Live comparison of independent roles with the baseline (E1)</h3>
-      <p class="why">E1 gates the full domain guidance and the product limits. It compares whole sequences of tries under equal budgets on a real workload. The baseline arm is the tagged checkout with the consumer's plugin at its current pin. The new arm is the new Optimus with the agent-driven port, and neither arm needs a caller's cutover. The owner starts the domain service and authorizes any paid endpoint for each run.</p>
-      <aside>
-        <p class="requires"><a href="#s-optimize">Optimization on <code>optimize/&lt;id&gt;</code></a> and the consumer's agent-driven plugin, owned by the consumer</p>
-        <p class="informs"><a href="#s-guidance">Full role guidance and product limits</a>, <a href="#d-limits">Product limits</a></p>
-      </aside>
-    </li>
-
-    <li class="slice" id="s-guidance" data-state="proposed" data-tentative>
-      <h3 id="f-guidance">Full role guidance and product limits</h3>
-      <p>Each role receives the plugin's domain guidance and equipment under the information limits, and product limits are set from E1's measured cost and latency. Tentative until E1 reports.</p>
-      <aside>
-        <p class="requires"><a href="#k-e1">Live comparison of independent roles</a></p>
-      </aside>
-    </li>
-
-    <li class="slice" id="s-reference" data-state="proposed" data-tentative>
-      <h3 id="f-reference">Reference plugin and acceptance sweep</h3>
-      <p>A tiny non-image plugin, such as one that runs a test command and reports its duration, lives in this repository as the <code>hook</code>-mode portability check. The product scenarios A1 to A11 are exercised against it and the contract. It can arrive late.</p>
-      <aside>
-        <p class="requires"><a href="#s-apply">Apply a selection and integrate across branches</a></p>
-      </aside>
-    </li>
-
-    <li class="decision" id="d-limits">
-      <h3>What are the product's cost and latency limits?</h3>
-      <p>PRD question Q1. Set from E1's measured results with all role calls and repairs included, the executor and observer among them. An information boundary is never removed to meet an unmeasured target.</p>
-      <aside><p class="affects"><a href="#s-guidance">Full role guidance and product limits</a></p><p class="links">Reopens when <a href="#k-e1">E1</a> reports.</p></aside>
-    </li>
-
-    <li class="decision" id="d-overrun">
-      <h3>What if hard caps and grants cannot be enforced for MCP tools?</h3>
-      <p>PRD question Q3. No render-cap overrun is authorized now. If <a href="#k-e2">E2</a> shows that grants or a hard cap cannot be enforced before dispatch, the result returns to the engineer as a decision. It does not default to leaving the capability unsupported. The engineer could then choose to refuse the operation, require an upstream change, or separately authorize a bounded overrun with a demonstrated finite maximum, typed breach reporting and exclusion of the excess outputs.</p>
-      <aside><p class="affects"><a href="#s-equip">Equipped roles</a>, <a href="#s-agent-contract-2">Contract, step 2</a></p><p class="links">Reopens when <a href="#k-e2">E2</a> reports a failure.</p></aside>
-    </li>
-
-    <li class="decision" id="d-init">
-      <h3>What does <code>clo init</code> do once adapters are gone?</h3>
-      <p>It adopts an existing directory, which <code>clo start</code> refuses to do, so the job survives. Today it writes adapter-era files. It is rewritten against the plugin contract at the cutover. Its design waits for the plugin-authoring story, which spells what a plugin author needs written into a project.</p>
-      <aside><p class="affects"><a href="#s-cutover">Retire the baseline and the adapter layer</a></p><p class="links">Reopens when a plugin-authoring story is specified.</p></aside>
+    <li class="decision" id="d-storage">
+      <h3>How does Optimus store its records?</h3>
+      <p>Open. The investigation reports a recommendation, and the engineer decides. Until then no feature assumes Git, worktrees or flat files. The PRD describes the behavior a caller sees and leaves storage to the architecture.</p>
+      <aside><p class="affects"><a href="#s-state">Project state and iteration history</a></p><p class="links">Reopens when <a href="#k-storage">the investigation</a> reports.</p></aside>
     </li>
 
   </ol>
-
-  <details class="landed"><summary>Retired work</summary><ol>
-    <li class="slice" id="s-plugin-run" data-state="retired">
-      <h3 id="f-plugin-run">Plugin interface and <code>clo run</code> (hook model)</h3>
-      <p>Retired 22 Dec 2026. Seven slices were merged into <code>feature/plugin-run/main</code> (issues #275, #285, #290, #297, #306, #313 and #324, PRs #284 to #334) and the feature PR #323 was merged and then dropped from <code>main</code> by a history rewrite, so none of it is on <code>main</code>. The design had a plugin execute and observe through deterministic hooks and had <code>clo run</code> call no model, which the agent direction replaces. The branch stays on origin at <code>a413451</code> as source for the port. The <a href="#s-run">run feature</a> lifts its writer lock, status, event file, batches, combined view, rubric and summaries, worktree handling and request handling, and the <code>clo evaluate</code> removal, with the new verification, usage and outstanding-job concepts. The hook orchestration, its fake-plugin support and its architecture text are not carried over.</p>
-    </li>
-  </ol></details>
-
-  <details class="landed"><summary>Completed work</summary><ol>
-    <li class="slice" id="s-contract" data-state="delivered">
-      <h3 id="f-contract">Publish the caller and plugin contracts</h3>
-      <p>Merged 22 Dec 2026. <a href="../docs/caller-contract.md">The caller contract</a> spells every operation, the rubric and condition grammar, results and errors, history and show, the progress event file, status, continue, evidence and apply. <a href="../docs/plugin-contract.md">The plugin contract</a> gains the Python interface, per-hook environment, failure vocabulary and settings ownership. Both hold shape and spelling only, with worked fixtures in <code>docs/fixtures/</code>, no version fields, and no code. The plugin interface types merged separately (<a href="https://github.com/Rakurai/optimus/pull/274">#274</a>). The agent direction amends the hook-shaped parts. See <a href="../docs/stories/contract/story.md">the story</a> and its retained plan.</p>
-      <p class="why">Settled on the way: <code>clo</code> exposes no import passthrough (a plugin's own command serves callers), and PRD G3 now applies the clean-checkout rule to a change as well as an apply (#268). Reopen the import question if a second caller or plugin needs it.</p>
-      <aside><p class="links"><a href="https://github.com/Rakurai/optimus/pull/271">#271</a> · <a href="https://github.com/Rakurai/optimus/pull/260">#260</a> · <a href="https://github.com/Rakurai/optimus/pull/267">#267</a> · <a href="https://github.com/Rakurai/optimus/pull/268">#268</a> · <a href="https://github.com/Rakurai/optimus/pull/274">#274</a></p></aside>
-    </li>
-
-    <li class="slice" id="s-baseline" data-state="delivered">
-      <h3>Single-conversation loop on named branches</h3>
-      <p>The code today: one SDK conversation proposes, edits and writes the lesson, and tries commit in place on a branch the operator names, with <code>clo start</code>, <code>evaluate</code> and <code>integrate</code>. Trellis and comfy-opt drive it. The PRD replaces it. Its design and findings remain in Git history and <a href="../docs/architecture.md">the architecture</a>.</p>
-      <aside><p class="links"><a href="https://github.com/Rakurai/optimus/pull/244">#244</a> · <a href="https://github.com/Rakurai/optimus/pull/245">#245</a> · <a href="https://github.com/Rakurai/optimus/pull/250">#250</a></p></aside>
-    </li>
-  </ol></details>
 </section>
 
 <section class="outcome" id="deferred">
   <h2>Deferred</h2>
-  <p>History compaction, staleness detection, <code>clo package</code>, evaluator utilities, per-role model selection and lean mode wait in <a href="../docs/FUTURE.md">FUTURE.md</a> and are not on the route. Hosted endpoints and mixed-trust operation are retired: the PRD fixes one trust domain.</p>
+  <p>History compaction, staleness detection, <code>clo package</code>, evaluator utilities, per-role model selection and lean mode wait in <a href="../docs/FUTURE.md">FUTURE.md</a> and are not on the route. A live comparison of the independent roles with the baseline is not planned. The baseline stays at the tag <code>pre-roles-baseline</code> if the engineer ever commissions one.</p>
 </section>
 </main>
 </body>
