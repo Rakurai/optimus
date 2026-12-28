@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from clo.adapters.cli_subprocess import CLISubprocessAdapter
 from clo.cli.app import app
-from clo.models.manifest import Manifest
+from clo.models.manifest import Manifest, SecretsConfig
 from tests.git_record_support import (
     MANIFEST,
     git,
@@ -18,6 +18,7 @@ from tests.git_record_support import (
 
 PLATFORM = "tests.test_project_start:BootstrapAdapter"
 NEEDS_A_KEY = "tests.test_project_start:NeedsAKeyAdapter"
+BAD_NAME = "tests.test_project_start:BadNameAdapter"
 PLAIN = "clo.adapters.cli_subprocess:CLISubprocessAdapter"
 runner = CliRunner(mix_stderr=False)
 
@@ -39,6 +40,17 @@ class NeedsAKeyAdapter(CLISubprocessAdapter):
                 "platform": NEEDS_A_KEY,
                 "secrets": {"required": ["POSTER_PLATFORM_KEY"]},
             }
+        )
+
+
+class BadNameAdapter(CLISubprocessAdapter):
+    def bootstrap(self, project_name: str) -> Manifest:
+        """A manifest that skips validation, as an adapter that builds one by hand could."""
+        return Manifest.model_construct(
+            id=project_name,
+            name=project_name,
+            platform=BAD_NAME,
+            secrets=SecretsConfig.model_construct(required=["NOT-A-NAME"]),
         )
 
 
@@ -94,19 +106,21 @@ def test_a_start_that_git_rejects_leaves_nothing_behind(
     assert start(tmp_path).exit_code == 0  # type: ignore[attr-defined]
 
 
-
-
-def test_start_refuses_a_manifest_whose_required_name_the_environment_lacks_and_writes_nothing(
+def test_start_commits_a_manifest_whose_required_names_are_unset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("POSTER_PLATFORM_KEY", raising=False)
 
     done = start(tmp_path, NEEDS_A_KEY)
 
-    assert done.exit_code == 1  # type: ignore[attr-defined]
-    message = json.loads(done.stderr)["message"]  # type: ignore[attr-defined]
-    assert message.count("POSTER_PLATFORM_KEY") == 1
-    assert list(tmp_path.iterdir()) == []
+    assert done.exit_code == 0, done.stderr  # type: ignore[attr-defined]
+    manifest = Manifest.model_validate_json((tmp_path / "clo" / "manifest.json").read_text())
+    assert manifest.secrets.required == ["POSTER_PLATFORM_KEY"]
 
-    monkeypatch.setenv("POSTER_PLATFORM_KEY", "value-not-a-secret")
-    assert start(tmp_path, NEEDS_A_KEY).exit_code == 0  # type: ignore[attr-defined]
+
+def test_start_refuses_an_invalid_required_name_and_writes_nothing(tmp_path: Path) -> None:
+    done = start(tmp_path, BAD_NAME)
+
+    assert done.exit_code == 1  # type: ignore[attr-defined]
+    assert json.loads(done.stderr)["code"] == "START_REFUSED"  # type: ignore[attr-defined]
+    assert list(tmp_path.iterdir()) == []
