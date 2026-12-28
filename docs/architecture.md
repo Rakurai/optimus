@@ -124,4 +124,5 @@ The [caller contract](caller-contract.md) and [plugin contract](plugin-contract.
 | S1–S2 | An experiment writes on its target and has separate limits for completed and abandoned tries. Its results are already on the branch when it ends. |
 | F2–F3 | Abandoned directed changes and interrupted tries leave no card. A subsequent experiment identifies earlier work by goal hash. |
 | C1–C5 | The CLI returns command-specific results and errors. Contextual forms, a project watch path, branch actions and combined run summaries are pending. |
+| G2, N3, O15 | Project history lives in a Git repository with worktrees. The approved direction is one project folder with ordinary records and an independent copy of each recorded artifact, and no Git repository. Git remains available as a comparison utility through `git diff --no-index`. The layout is documented here when it is implemented. |
 | N1–N2 | The built-in adapter has a fixed 300 s timeout. The turn audit records duration and outcome without token counts, cost or model. |
