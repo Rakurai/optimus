@@ -12,10 +12,10 @@ A project is one folder with a root record and no Git repository. `clo start` cr
 |---|---|---|
 | `models/` | `models/`, stdlib, third-party | Pydantic v2 data shared by every layer. No behavior |
 | `adapters/` | `adapters/`, `models/` | The adapter contract, its base class, the built-in subprocess adapter and the registry |
-| `core/` | `core/`, `adapters/`, `models/`, `prompts/` | Project folder storage, plugin discovery, plugin-file loading and the kept seams |
+| `core/` | `core/`, `adapters/`, `models/` | Project folder storage, plugin discovery, plugin-file loading and the kept seams |
 | `cli/` | anything | Thin Typer commands: parse, delegate, print the declared output |
 
-`prompts/` is allowed by the layering test but holds no package today. No module imports `claude_agent_sdk`, because the conversation driver was removed with the loop.
+No module imports `claude_agent_sdk`, because the conversation driver was removed with the loop.
 
 ## Commands
 

@@ -17,10 +17,26 @@ class UnknownPluginError(Exception):
         self.name = name
 
 
+class PluginLoadError(Exception):
+    """An installed plugin could not be imported, constructed or described."""
+
+    def __init__(self, name: str, cause: BaseException) -> None:
+        super().__init__(f"Plugin '{name}' failed to load: {type(cause).__name__}: {cause}")
+        self.name = name
+
+
 def describe_plugin(name: str) -> DomainDescription:
-    """Instantiate the named plugin and call `describe()` only."""
+    """Instantiate the named plugin and call `describe()` only.
+
+    Raises :class:`UnknownPluginError` when none is installed under ``name`` and
+    :class:`PluginLoadError`, carrying the cause, when its entry point fails to import, its
+    constructor raises, or ``describe()`` does not return a valid description.
+    """
     ep = next((e for e in entry_points(group=PLUGIN_GROUP) if e.name == name), None)
     if ep is None:
         raise UnknownPluginError(name)
-    plugin = ep.load()()
-    return DomainDescription.model_validate(plugin.describe())
+    try:
+        plugin = ep.load()()
+        return DomainDescription.model_validate(plugin.describe())
+    except Exception as exc:
+        raise PluginLoadError(name, exc) from exc

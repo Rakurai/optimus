@@ -6,7 +6,7 @@ from typing import Annotated
 import typer
 
 from clo.cli.app import OutputFormat, OutputOption, app, fail, load_request, output_result
-from clo.core.plugin_discovery import UnknownPluginError, describe_plugin
+from clo.core.plugin_discovery import PluginLoadError, UnknownPluginError, describe_plugin
 from clo.core.project_store import DestinationNotEmptyError, create_project, read_project
 from clo.models.caller import StartRequest
 
@@ -28,7 +28,7 @@ def start(
         )
     try:
         description = describe_plugin(req.plugin)
-    except UnknownPluginError as e:
+    except (UnknownPluginError, PluginLoadError) as e:
         fail("INVALID_REQUEST", str(e), {"plugin": str(e)})
     folder = Path(req.folder)
     try:
