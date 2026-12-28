@@ -3,8 +3,9 @@
 The conversation edits the candidate worktree with file tools; this module drives the turns around
 it: opening, the Check stage and its ``check`` turns, the runner and its ``repair`` turns, then
 evaluation and the ``evaluation`` turn. The text of each turn comes from :mod:`clo.core.turns`.
-The result is a terminal (``SuccessEvalOutput`` or ``AbandonSignal``) or an :class:`AgentStop`. :class:`~clo.core.conversation.TurnFailed` before
-usable output propagates to the run loop.
+The result is a terminal (``SuccessEvalOutput`` or ``AbandonSignal``) or an
+:class:`AgentStop`. :class:`~clo.core.conversation.TurnFailed` before usable output propagates to
+the run loop.
 """
 
 from __future__ import annotations
