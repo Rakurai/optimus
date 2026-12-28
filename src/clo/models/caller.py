@@ -6,7 +6,16 @@ from typing import Literal
 
 from pydantic import AwareDatetime, Field, NonNegativeInt, PositiveInt
 
-from clo.models.plugin import AnswerValue, Identity, Question, RoleUsage, RowKind, Settings, _Shape
+from clo.models.plugin import (
+    AnswerValue,
+    Identity,
+    InputDeclaration,
+    Question,
+    RoleUsage,
+    RowKind,
+    Settings,
+    _Shape,
+)
 
 State = Literal["running", "finished", "failed", "stopped"]
 Phase = Literal["proposing", "building", "checking", "executing", "scoring", "recording"]
@@ -21,6 +30,7 @@ class StartRequest(_Shape):
     folder: str
     name: str
     plugin: str
+    initial_artifact: str | None = None
 
 
 class HistoryRequest(_Shape):
@@ -87,6 +97,7 @@ class Running(_Shape):
 class Project(_Shape):
     project: str
     plugin: str
+    initial_artifact: str | None = None
     watch: str
     default_branch: str
     running: Running | None
@@ -150,7 +161,7 @@ class Assignment(_Shape):
     questions: list[Question]
     summaries: list[Summary | Fraction] = Field(default_factory=list)
     sample_count: PositiveInt
-    inputs: dict[str, str] = Field(default_factory=dict)
+    inputs: dict[str, str | list[str]] = Field(default_factory=dict)
     controls: Settings = Field(default_factory=dict)
     reference: str | None = None
 
@@ -174,6 +185,7 @@ class Form(_Shape):
     fields: Settings
     defaults: Settings
     limits: Settings
+    inputs: list[InputDeclaration]
     row_kinds: list[RowKind]
 
 
@@ -216,7 +228,7 @@ class Run(_Shape):
 
 
 class Edit(_Shape):
-    summary: str
+    summary: str | None = None
     diff: str
 
 

@@ -99,7 +99,8 @@ class Identity(_Shape):
 class InputDeclaration(_Shape):
     name: str
     kind: InputKind
-    destination: str
+    multiple: bool = False
+    destination: str | None = None
     media_types: list[str]
     required: bool
 
@@ -107,6 +108,7 @@ class InputDeclaration(_Shape):
 class DomainDescription(_Shape):
     identity: Identity
     artifact: str
+    import_paths: list[str] | None = None
     surface: list[str]
     inputs: list[InputDeclaration] = []
     environment: list[str] = []
@@ -163,7 +165,7 @@ class ExecutionRequest(_Shape):
     execution_id: str
     attempt_id: str
     rubric: list[Question]
-    inputs: dict[str, Path] = {}
+    inputs: dict[str, Path | list[Path]] = {}
     first_sample_index: int
     count: int
     settings: Settings = {}

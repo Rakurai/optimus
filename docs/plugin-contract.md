@@ -26,11 +26,19 @@ Optional methods are declared individually by their presence. Their signatures a
 
 ## Description and equipment
 
-DomainDescription identifies the installed plugin and revision. Its artifact and editable patterns are relative to the project. Input destinations are relative to the same directory. Declare required environment names once and read the process environment. Configuration and execution controls are JSON Schemas for setup and request forms. Include applicable bounds, choices, defaults and incompatible combinations. Omit sampling when neither supported mode applies.
+DomainDescription identifies the installed plugin and revision. The artifact path and editable patterns are relative to the working directory. The plugin declares the complete executable file or directory. The editable surface may cover only part of it. The plugin determines the source format and derives any runtime representation from a disposable copy. Declare required environment names once and read the process environment. Configuration and execution controls are JSON Schemas for setup and request forms. Include applicable bounds, choices, defaults and incompatible combinations. Omit sampling when neither supported mode applies.
+
+For a start from existing work, the supplied file or directory becomes `artifact` without conversion. For directory imports, `import_paths` selects relative files and subdirectories to copy recursively, preserving their paths. Omit it to take the whole directory. For example, selecting `src` and `run.py` leaves a sibling virtual environment behind. This selection applies only at import. Later snapshots include the complete artifact, including new files.
+
+Each `InputDeclaration` describes a named file or directory and its accepted media types. Optimus exposes these declarations to callers in `Form.inputs`. The operator keeps the content at the supplied paths stable under PRD O7.
+
+- For a single file or directory, a relative `destination` names the copy itself in each working directory. Optimus makes that disposable copy. For example, a program may read `data/invoices.csv`. Staged inputs stay outside the recorded artifact and its diff.
+- Without a destination, the builder and executor receive the supplied paths directly. The plugin handles service-specific transfers and names. Report substitutions with the realized settings.
+- A `file` declaration with `multiple: true` takes an ordered list of paths and omits `destination`. Keep the list intact even for one file. For example, `images` can accept two separately attached pictures without requiring a directory.
 
 Equipment is keyed by role. Each connection identifies a logical server, its pinned reference and plugin-defined settings. For example, a builder may receive conversion skills and catalog tools while the executor receives the connection configured for execution.
 
-GuidanceContext contains `project_dir`, effective domain `settings` and `operation` (change, optimize or run). For a CheckContext, `project_dir` holds the current candidate and `parent_dir` its basis. Use `settings` to apply domain constraints such as frozen regions. An objection has an actionable `message` and optional `path`. Poor measured quality belongs to evaluation.
+GuidanceContext contains `project_dir`, effective domain `settings` and `operation` (change, optimize or run). For a CheckContext, `project_dir` holds the current candidate and `parent_dir` its actual basis, including the imported copy when applicable. An empty directory represents no basis. Use `settings` to apply domain constraints such as frozen regions. An objection has an actionable `message` and optional `path`. Poor measured quality belongs to evaluation.
 
 ## Execution and observation
 
@@ -42,7 +50,9 @@ GuidanceContext contains `project_dir`, effective domain `settings` and `operati
 
 ### Assignment and report
 
-The project directory holds the assigned artifact. Each attempt has its own output destination. Inputs map supplied names to paths. Settings combine domain configuration and effective controls. Start sample numbering at the assigned index and continue the sequence across additional runs where supported. The deadline gives remaining seconds.
+In ExecutionRequest, `project_dir` holds a disposable working copy of the complete checked artifact. The recorded copy remains independent of caches, runtime writes and exported edits. The `inputs` map gives each name’s staged path when a destination is declared and its supplied path or list of paths otherwise. Name missing paths in failures.
+
+Each attempt has its own `output_dir` inside the project. The executor or hook puts the reported files there, retrieving them from remote services when necessary so the operator can inspect them offline. Settings combine domain configuration and effective controls. Start sample numbering at the assigned index and continue the sequence across additional runs where supported. The deadline gives remaining seconds.
 
 Report the number of realizations separately from the requested count. Include identified failed samples and their causes, and record realized settings such as seeds or substitutions. Each output belongs to a sample and has a path relative to the output directory. Report files even with no questions.
 
