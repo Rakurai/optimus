@@ -1,0 +1,99 @@
+{
+  "branch": "warmer-light",
+  "questions": [
+    {
+      "question_id": "width",
+      "text": "How wide is the image?",
+      "kind_id": "width",
+      "answer_type": "integer",
+      "source": "run",
+      "subject_scope": "output",
+      "measurement": "width",
+      "units": "pixels",
+      "bounds": {
+        "min": 0
+      }
+    },
+    {
+      "question_id": "light",
+      "text": "Is the lighthouse visible?",
+      "kind_id": "visible",
+      "answer_type": "boolean",
+      "source": "vlm",
+      "subject_scope": "output"
+    }
+  ],
+  "summaries": [
+    {
+      "summary_id": "median",
+      "question_id": "width",
+      "operation": "median"
+    }
+  ],
+  "sample_count": 2,
+  "inputs": {},
+  "controls": {},
+  "context": "",
+  "id": "i2",
+  "kind": "iteration",
+  "previous": "i1",
+  "state": "failed",
+  "phase": "executing",
+  "request": "Warm the key light",
+  "change": {
+    "summary": "Warmer light",
+    "diff": "- cool\n+ warm"
+  },
+  "repairs": [],
+  "artifact": "/projects/portrait/artifacts/i2/workflow.json",
+  "plugin": {
+    "plugin": "example-image",
+    "revision": "3f9a1c2"
+  },
+  "runs": [
+    {
+      "id": "r1",
+      "state": "failed",
+      "phase": "executing",
+      "output_dir": "/projects/portrait/outputs/i2/r1",
+      "requested": 2,
+      "realized": 0,
+      "file_count": 0,
+      "samples": [],
+      "answers": [],
+      "summaries": [],
+      "usage": [
+        {
+          "role": "executor",
+          "model": "local",
+          "elapsed_seconds": 15,
+          "input_tokens": 300,
+          "output_tokens": 70,
+          "cost": null
+        }
+      ],
+      "error": "Runtime connection refused"
+    }
+  ],
+  "usage": [
+    {
+      "role": "builder",
+      "model": "local",
+      "elapsed_seconds": 2,
+      "input_tokens": 130,
+      "output_tokens": 27,
+      "cost": null
+    },
+    {
+      "role": "executor",
+      "model": "local",
+      "elapsed_seconds": 15,
+      "input_tokens": 300,
+      "output_tokens": 70,
+      "cost": null
+    }
+  ],
+  "lesson": null,
+  "error": "Runtime connection refused",
+  "actions": []
+}

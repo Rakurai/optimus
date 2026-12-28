@@ -1,0 +1,12 @@
+{
+  "action": "stop",
+  "fields": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "defaults": {},
+  "limits": {},
+  "row_kinds": []
+}

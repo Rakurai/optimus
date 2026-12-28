@@ -1,0 +1,10 @@
+{
+  "code": "INVALID_REQUEST",
+  "message": "Correct the highlighted field",
+  "fields": [
+    {
+      "field": "sample_count",
+      "message": "Choose a positive count"
+    }
+  ]
+}

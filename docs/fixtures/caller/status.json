@@ -1,0 +1,32 @@
+{
+  "project": "portrait",
+  "plugin": "example-image",
+  "watch": "/projects/portrait/changed",
+  "default_branch": "main",
+  "running": null,
+  "branches": [
+    {
+      "name": "main",
+      "current": "i1",
+      "actions": [
+        "change",
+        "integrate"
+      ],
+      "from": null
+    },
+    {
+      "name": "warmer-light",
+      "current": "i2",
+      "actions": [
+        "change",
+        "explore",
+        "integrate",
+        "discard"
+      ],
+      "from": {
+        "branch": "main",
+        "iteration": "i1"
+      }
+    }
+  ]
+}

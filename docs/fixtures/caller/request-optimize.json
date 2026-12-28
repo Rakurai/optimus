@@ -1,58 +1,48 @@
 {
-  "target": "main",
-  "goal": "Cut the execution time and keep a lighthouse visible in every image.",
-  "scope": "The workflow graph and its sampler settings. Not the reference image.",
-  "budget": 6,
-  "target_conditions": [
+  "branch": "warmer-light",
+  "questions": [
     {
-      "condition_id": "c-duration",
-      "type": "mechanical",
-      "summary_id": "s-duration-median",
-      "comparator": "ge",
-      "threshold": 0.25,
-      "relative": {
-        "against": "starting_artifact",
-        "form": "fractional_reduction"
+      "question_id": "width",
+      "text": "How wide is the image?",
+      "kind_id": "width",
+      "answer_type": "integer",
+      "source": "run",
+      "subject_scope": "output",
+      "measurement": "width",
+      "units": "pixels",
+      "bounds": {
+        "min": 0
       }
     },
     {
-      "condition_id": "c-lighthouse",
-      "type": "interpretive",
-      "text": "A lighthouse is clearly visible in every image",
-      "reference": {
-        "commit": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d"
-      }
+      "question_id": "light",
+      "text": "Is the lighthouse visible?",
+      "kind_id": "visible",
+      "answer_type": "boolean",
+      "source": "vlm",
+      "subject_scope": "output"
     }
   ],
-  "direction": {
-    "sense": "minimize",
-    "summary_id": "s-duration-median"
-  },
-  "initial_instruction": "Start by lowering the cost of the second stage.",
-  "context": "Duration matters more than fine texture.",
-  "inputs": {
-    "reference_image": [
-      "refs/lighthouse.png"
-    ]
-  },
-  "rubric_additions": [
+  "summaries": [
     {
-      "op": "add",
-      "target": "question",
-      "id": "q-cottage-visible",
-      "definition": {
-        "question_id": "q-cottage-visible",
-        "text": "Is a keeper's cottage visible?",
-        "answer_type": "boolean",
-        "source": "vlm",
-        "subject_scope": "output",
-        "kind_id": "subject_present"
-      }
+      "summary_id": "median",
+      "question_id": "width",
+      "operation": "median"
     }
   ],
   "sample_count": 2,
-  "execution_controls": {
-    "steps": 30
-  },
-  "reference_commit": "5c7e9a1b3d5f70829a4c6e8f0b2d4f6a8c0e1b3d"
+  "inputs": {},
+  "controls": {},
+  "context": "",
+  "goal": "Warm portrait at full resolution",
+  "scope": "Lighting and resolution",
+  "max_tries": 3,
+  "conditions": [
+    {
+      "type": "mechanical",
+      "summary_id": "median",
+      "comparator": "ge",
+      "threshold": 1024
+    }
+  ]
 }

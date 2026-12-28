@@ -1,0 +1,93 @@
+{
+  "request": {
+    "project_dir": "/projects/portrait/artifacts/i2",
+    "output_dir": "/projects/portrait/outputs/i2/r1",
+    "execution_id": "r1",
+    "attempt_id": "a1",
+    "rubric": [
+      {
+        "question_id": "width",
+        "text": "How wide is the image?",
+        "kind_id": "width",
+        "answer_type": "integer",
+        "source": "run",
+        "subject_scope": "output",
+        "measurement": "width",
+        "units": "pixels",
+        "bounds": {
+          "min": 0
+        }
+      },
+      {
+        "question_id": "light",
+        "text": "Is the lighthouse visible?",
+        "kind_id": "visible",
+        "answer_type": "boolean",
+        "source": "vlm",
+        "subject_scope": "output"
+      }
+    ],
+    "first_sample_index": 1,
+    "count": 2,
+    "deadline_seconds": 120
+  },
+  "result": {
+    "realized": 1,
+    "samples": [
+      {
+        "sample_id": "s1",
+        "index": 1,
+        "settings": {
+          "seed": 811
+        }
+      },
+      {
+        "sample_id": "s2",
+        "index": 2,
+        "settings": {
+          "seed": 812
+        }
+      }
+    ],
+    "outputs": [
+      {
+        "output_id": "image",
+        "sample_id": "s1",
+        "media_type": "image/png",
+        "path": "portrait.png"
+      },
+      {
+        "output_id": "mask",
+        "sample_id": "s1",
+        "media_type": "image/png",
+        "path": "mask.png"
+      }
+    ],
+    "failures": [
+      {
+        "responsibility": "candidate",
+        "kind": "partial_output",
+        "message": "Node 7 ran out of memory",
+        "subject": {
+          "execution_id": "r1",
+          "sample_id": "s2"
+        }
+      }
+    ]
+  },
+  "questions": [
+    {
+      "question_id": "width",
+      "text": "How wide is the image?",
+      "kind_id": "width",
+      "answer_type": "integer",
+      "source": "run",
+      "subject_scope": "output",
+      "measurement": "width",
+      "units": "pixels",
+      "bounds": {
+        "min": 0
+      }
+    }
+  ]
+}

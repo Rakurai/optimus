@@ -1,0 +1,27 @@
+{
+  "action": "apply",
+  "fields": {
+    "type": "object",
+    "properties": {
+      "exploration": {
+        "type": "string"
+      },
+      "iteration": {
+        "enum": [
+          "i1",
+          "i2"
+        ]
+      }
+    },
+    "required": [
+      "exploration",
+      "iteration"
+    ],
+    "additionalProperties": false
+  },
+  "defaults": {
+    "exploration": "x1"
+  },
+  "limits": {},
+  "row_kinds": []
+}

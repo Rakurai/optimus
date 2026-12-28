@@ -1,35 +1,95 @@
 {
-  "identity": {"plugin": "example-plugin", "revision": "3f9a1c2"},
-  "surface": ["src/**"],
+  "identity": {
+    "plugin": "example-image",
+    "revision": "3f9a1c2"
+  },
+  "artifact": "workflow.json",
+  "surface": [
+    "workflow.json"
+  ],
+  "inputs": [
+    {
+      "name": "export",
+      "kind": "file",
+      "destination": "input/source.json",
+      "media_types": [
+        "application/json"
+      ],
+      "required": false
+    }
+  ],
+  "environment": [
+    "RUNTIME_URL"
+  ],
+  "execution_controls": {
+    "type": "object",
+    "properties": {
+      "seed": {
+        "type": "integer"
+      }
+    }
+  },
+  "sampling": "seeded",
   "row_kinds": [
     {
-      "kind_id": "subject_present",
-      "label": "Named subject is visible",
+      "kind_id": "width",
+      "label": "Width",
+      "answer_type": "integer",
+      "source": "run",
+      "subject_scope": "output",
+      "measurement": "width",
+      "units": "pixels",
+      "bounds": {
+        "min": 0
+      }
+    },
+    {
+      "kind_id": "visible",
+      "label": "Subject visible",
       "answer_type": "boolean",
       "source": "vlm",
       "subject_scope": "output",
       "parameters": [
-        {"name": "subject", "type": "text"}
+        {
+          "name": "subject",
+          "type": "text"
+        }
       ]
+    }
+  ],
+  "measurements": [
+    {
+      "measurement_id": "width",
+      "label": "Width"
     }
   ],
   "execution": "agent",
   "equipment": {
-    "executor": {
-      "skills": ["render-sample"],
+    "builder": {
+      "skills": [
+        "convert-export"
+      ],
       "connections": [
         {
-          "server": "example-runtime",
-          "reference": "example-runtime@sha256:4d8f2a6c0e1b3957a8c2d4f60b1e3a5c7d9f10243546576879a0b1c2d3e4f506",
-          "permitted_actions": ["action-a", "action-b"],
-          "settings": {"queue": "default", "timeout_seconds": 300}
+          "server": "runtime",
+          "reference": "example-runtime@3f9a1c2",
+          "settings": {
+            "mode": "catalog"
+          }
+        }
+      ]
+    },
+    "executor": {
+      "connections": [
+        {
+          "server": "runtime",
+          "reference": "example-runtime@3f9a1c2"
         }
       ],
-      "environment": ["RUNTIME_URL"],
-      "instructions": "Run each assigned sample through the example runtime and retrieve its output."
+      "instructions": "Render and report the files for each sample."
     },
     "observer": {
-      "instructions": "Answer each question from the retained output files only."
+      "instructions": "Answer the visible subject question."
     }
   }
 }

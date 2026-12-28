@@ -1,0 +1,393 @@
+{
+  "action": "change",
+  "fields": {
+    "$defs": {
+      "Bounds": {
+        "additionalProperties": false,
+        "properties": {
+          "min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max"
+          }
+        },
+        "title": "Bounds",
+        "type": "object"
+      },
+      "JsonValue": {},
+      "Predicate": {
+        "additionalProperties": false,
+        "properties": {
+          "comparator": {
+            "enum": [
+              "lt",
+              "le",
+              "gt",
+              "ge",
+              "eq",
+              "ne"
+            ],
+            "title": "Comparator",
+            "type": "string"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Threshold"
+          }
+        },
+        "required": [
+          "comparator",
+          "threshold"
+        ],
+        "title": "Predicate",
+        "type": "object"
+      },
+      "Question": {
+        "additionalProperties": false,
+        "properties": {
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "answer_type": {
+            "enum": [
+              "boolean",
+              "integer",
+              "float",
+              "text"
+            ],
+            "title": "Answer Type",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "run",
+              "vlm"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "subject_scope": {
+            "enum": [
+              "execution",
+              "sample",
+              "output"
+            ],
+            "title": "Subject Scope",
+            "type": "string"
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Measurement"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Units"
+          },
+          "bounds": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Bounds"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "allowed_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Allowed Values"
+          },
+          "kind_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Kind Id"
+          }
+        },
+        "required": [
+          "question_id",
+          "text",
+          "answer_type",
+          "source",
+          "subject_scope"
+        ],
+        "title": "Question",
+        "type": "object"
+      },
+      "Summary": {
+        "additionalProperties": false,
+        "properties": {
+          "summary_id": {
+            "title": "Summary Id",
+            "type": "string"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "operation": {
+            "enum": [
+              "count",
+              "fraction",
+              "median",
+              "range"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "predicate": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Predicate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "summary_id",
+          "question_id",
+          "operation"
+        ],
+        "title": "Summary",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "branch": {
+        "title": "Branch",
+        "type": "string"
+      },
+      "context": {
+        "default": "",
+        "title": "Context",
+        "type": "string"
+      },
+      "questions": {
+        "items": {
+          "$ref": "#/$defs/Question"
+        },
+        "title": "Questions",
+        "type": "array"
+      },
+      "summaries": {
+        "items": {
+          "$ref": "#/$defs/Summary"
+        },
+        "title": "Summaries",
+        "type": "array"
+      },
+      "sample_count": {
+        "exclusiveMinimum": 0,
+        "title": "Sample Count",
+        "type": "integer"
+      },
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "export": {
+            "type": "string",
+            "description": "Path to an exported workflow"
+          }
+        },
+        "additionalProperties": false
+      },
+      "controls": {
+        "type": "object",
+        "properties": {
+          "seed": {
+            "type": "integer"
+          }
+        }
+      },
+      "reference": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Reference"
+      },
+      "instruction": {
+        "title": "Instruction",
+        "type": "string"
+      }
+    },
+    "required": [
+      "branch",
+      "questions",
+      "sample_count",
+      "instruction"
+    ],
+    "title": "ChangeRequest",
+    "type": "object"
+  },
+  "defaults": {
+    "branch": "warmer-light",
+    "questions": [
+      {
+        "question_id": "width",
+        "text": "How wide is the image?",
+        "kind_id": "width",
+        "answer_type": "integer",
+        "source": "run",
+        "subject_scope": "output",
+        "measurement": "width",
+        "units": "pixels",
+        "bounds": {
+          "min": 0
+        }
+      },
+      {
+        "question_id": "light",
+        "text": "Is the lighthouse visible?",
+        "kind_id": "visible",
+        "answer_type": "boolean",
+        "source": "vlm",
+        "subject_scope": "output"
+      }
+    ],
+    "summaries": [
+      {
+        "summary_id": "median",
+        "question_id": "width",
+        "operation": "median"
+      }
+    ],
+    "sample_count": 2,
+    "inputs": {},
+    "controls": {},
+    "context": ""
+  },
+  "limits": {
+    "check_retries": 2,
+    "repairs": 1,
+    "model_turns": 16,
+    "deadline_seconds": 120
+  },
+  "row_kinds": [
+    {
+      "kind_id": "width",
+      "label": "Width",
+      "answer_type": "integer",
+      "source": "run",
+      "subject_scope": "output",
+      "measurement": "width",
+      "units": "pixels",
+      "bounds": {
+        "min": 0
+      }
+    },
+    {
+      "kind_id": "visible",
+      "label": "Subject visible",
+      "answer_type": "boolean",
+      "source": "vlm",
+      "subject_scope": "output",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "text"
+        }
+      ]
+    }
+  ]
+}

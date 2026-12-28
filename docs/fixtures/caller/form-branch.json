@@ -1,0 +1,24 @@
+{
+  "action": "branch",
+  "fields": {
+    "type": "object",
+    "properties": {
+      "iteration": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "iteration",
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "defaults": {
+    "iteration": "i2"
+  },
+  "limits": {},
+  "row_kinds": []
+}
