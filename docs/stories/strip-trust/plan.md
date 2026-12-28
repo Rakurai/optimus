@@ -2,7 +2,7 @@
 
 Story: [story.md](story.md). Feature branch: `feature/strip-trust/main`. The implementation specification was retired with the feature. Read it with `git show 40f518b:plans/strip-trust/spec.md`.
 
-All slices merged into the feature branch. Slice 6 is the corrective slice from the whole-feature review.
+All slices merged into the feature branch. Slice 6 is the corrective slice from the whole-feature review. Slice 7 is the corrective slice the engineer required on the feature PR.
 
 | # | Slice | State | Observable outcome |
 | --- | --- | --- | --- |
@@ -12,3 +12,4 @@ All slices merged into the feature branch. Slice 6 is the corrective slice from 
 | 4 | One required-names list (OPT-3) | Merged (#366, PR #369) | A missing required name is refused once. The per-recipient machinery is gone. The `comfy-opt` break is reported to the coordinator first. |
 | 5 | Edit-only path rules (OPT-5) | Merged (#370, PR #372) | Reads are unscoped. Edits through a link out of the surface are refused. |
 | 6 | Mask the credential before every cut (corrective, from the whole-feature review) | Merged (#373, PR #375) | No prefix of the optimizer credential survives a cut in any failure text, committed `Cause:` or standalone evaluate. |
+| 7 | Inherit the environment and drop the start check (corrective, required by the engineer on the feature PR) | Merged (#377, PR #379) | Children inherit the environment, and `clo start` checks only declaration syntax. |
