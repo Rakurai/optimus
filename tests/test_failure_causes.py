@@ -14,7 +14,6 @@ import pytest
 
 from clo.adapters.base_adapter import (
     RUNNER_STREAM_TRACE_LIMIT,
-    BootstrapFailure,
     EvaluatorFailure,
     OutputClaimError,
     PlatformFailure,
@@ -43,7 +42,6 @@ class TestAPlatformCallReportsTheRealMessage:
         [
             (PlatformFailure, "runner"),
             (EvaluatorFailure, "evaluator"),
-            (BootstrapFailure, "bootstrap"),
         ],
     )
     def test_an_exception_is_reported_with_its_type_and_message(
