@@ -4,13 +4,13 @@ Deferred capabilities within Optimus's scope. Items are not committed to a timel
 
 ## History compaction
 
-Optimization branches and merged tries accumulate. Future work: pruning of abandoned exploration paths.
+Consider pruning old exploration paths when the operator wants to reduce the size of retained history.
 
 ## Staleness detection
 
 Detect when recorded measurements may be invalid:
 
-- Track the plugin, rubric and dataset versions behind each measurement.
+- Compare the recorded plugin revision, questions and dataset with those of a proposed rerun.
 - Flag tries whose measurement context changed since they ran.
 - Recommend re-measurement for stale tries.
 
@@ -29,8 +29,8 @@ Packaging an artifact after optimization:
 
 ## Per-role model selection
 
-Use a different model for each role. The roles share one runtime and one trust domain today, and the same model may serve all three.
+Let the operator choose a different model for each role.
 
 ## Lean mode
 
-A policy toggle that stops the builder reading surface contents and forces it to work from the prescription and failure details. Trades generality for a smaller token budget.
+Offer a shorter builder prompt focused on the prescription and relevant failure details to reduce token use.

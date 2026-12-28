@@ -28,9 +28,9 @@ Constrain at the seam and trust downstream. Validate foreign input (manifest, po
 
 Distinguish failure, absence and cancellation in the owning module's vocabulary. Handle an error only where this module owns the response or can add context the caller needs; otherwise let it propagate. Do not swallow an error, log and continue, catch `Exception` without re-raising, or turn a failed read into an empty result.
 
-There is no generic fallback. The product defines exactly three degradations: a malformed reply or exhausted retry abandons the iteration, an infrastructure failure halts the run, and an interrupt exits without recording. Do not add another. A new recovery behavior needs an approved decision first.
+Use the outcomes in [PRD F1–F3](PRD.md#failures-and-bounds) for new work. [Architecture](architecture.md#bounds-and-failures) describes how the current adapter loop handles failures. A new recovery behavior needs an approved decision.
 
-Failure classification happens at the conversation boundary. The SDK's own retries handle transient API errors; what remains is a halt or a malformed reply that abandons the iteration.
+Classify SDK failures at the conversation boundary. Let the SDK handle transient API retries.
 
 Validate configuration at the entry point that consumes it (manifest and policy load, adapter resolution) and name the missing or malformed setting. Keep operational defaults in `Policy` or the manifest, where maintainers change them.
 

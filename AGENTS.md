@@ -1,6 +1,6 @@
 # Project guidance
 
-`clo` (Closed-Loop Plugin Optimizer) is a domain-independent CLI that improves executable artifacts. It makes one directed change, or runs a bounded optimization toward a goal, on a named branch of a project's repository. Git commits are the only state store. `docs/PRD.md` describes the intended product. The code does not implement all of it yet, and `docs/architecture.md` says what it does today.
+`clo` (Closed-Loop Plugin Optimizer) is a domain-independent CLI for improving executable artifacts. The operator directs a change or delegates a bounded exploration. `docs/PRD.md` describes the intended product. `docs/architecture.md` describes the current Git-backed runtime and its gaps.
 
 Read `docs/agents/workflow.md` for repository choices and validation sources. Read `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` for design, implementation, and review; read `docs/DOC_STANDARDS.md` before prose edits. Use these committed documents as the project's operative standards.
 
@@ -18,14 +18,14 @@ Python 3.12+, Ruff lint with line length 100 (no `ruff format`), `mypy --strict`
 ## Document owners
 
 - `docs/PRD.md` owns intended product behavior: users, scope, terminology, operations, contracts and acceptance. A cleanup or simplification may not remove behavior it marks Essential.
-- `docs/plugin-contract.md` owns what a domain plugin supplies and exchanges with Optimus. Role limits and failure semantics stay with the PRD. It keeps the plugin side of the exchange.
+- `docs/plugin-contract.md` owns the plugin side of the exchange. The PRD owns role assignments and failure semantics.
 - `docs/caller-contract.md` owns the meaning of what a caller sends and reads.
 - `src/clo/models/caller.py` and `src/clo/models/plugin.py` own contract shapes. Generate schemas from these types. `docs/fixtures/` illustrates one run across both interfaces.
 - `docs/architecture.md` owns the actual implementation's structure and constraints: layers, the SDK conversation, permissions, bounds, commit mechanics and known gaps against the PRD. It does not define intended behavior. `docs/sdk-permissions.md` records observed tool permissions and visibility in the SDK builds studied.
 - `docs/adapter-interface.md` describes the adapter API as implemented until the plugin contract replaces it.
 - `docs/adr/` records consequential decisions and their reasons. Operative rules live in their owning documents; superseded decisions are history in Git.
 - `docs/stories/<slug>/story.md` owns an active feature's outcome, behavior and acceptance criteria. This project keeps stories in the repository.
-- `plans/roadmap.html` owns project outcomes, the feature sequence, and cross-feature route decisions. The file was replaced on 2026-12-21 by a route planned against the PRD.
+- `plans/roadmap.html` owns project outcomes, the feature sequence and cross-feature route decisions.
 - `plans/<feature>/spec.md` owns the feature's approved implementation requirements and changes to established behavior.
 - `plans/<feature>/plan.md` (or `plan.html` for a feature that already has one) owns the feature's route through slices and spikes. Tentative later work is planning context.
 - `plans/<feature>/notes.md` and `spike-results/` hold unresolved reasoning and supporting evidence.

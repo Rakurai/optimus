@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. The decision survives the move to optimization branches (PRD G1, F1). The mechanism lives in `core/git_ops.py` and `docs/architecture.md`; this record holds the reasons.
+Accepted for the Git-backed runtime. `core/git_ops.py` implements the snapshot described in [Architecture](../architecture.md#git-backed-history).
 
 ## Context
 

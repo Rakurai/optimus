@@ -1,6 +1,6 @@
 # clo — Closed-Loop Plugin Optimizer
 
-`clo` is a CLI that optimizes LLM-based plugins by running a closed evaluation loop: **propose → check → run → evaluate → commit**. History lives in structured git commits on a branch you name — there is no database.
+`clo` is a CLI for improving executable artifacts. A model proposes an edit, the framework and adapter check it, and the adapter runs and evaluates the candidate. The current implementation records tries as Git commits on a branch you name.
 
 This README describes what the code does today. [`docs/PRD.md`](docs/PRD.md) describes where the product is going, and [`docs/architecture.md`](docs/architecture.md) lists the differences.
 

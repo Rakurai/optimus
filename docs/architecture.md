@@ -1,10 +1,10 @@
 # Architecture
 
-**Status.** This document describes how the code works today, at the commit tagged `pre-roles-baseline`, and the constraints on its structure. It does not define intended behavior. [The PRD](PRD.md) does, and where the two differ the PRD wins and the difference is a gap, listed at the end. Executable owners hold the details this document omits: `clo --help` for flags, `models/` for record and policy shapes, `tests/test_layer_boundaries.py` for layering.
+This document describes the running CLI. The [PRD](PRD.md) owns intended behavior. See `clo --help` for flags, `models/` for record and policy shapes and `tests/test_layer_boundaries.py` for layering.
 
 ## Overview
 
-`clo optimize` adds commits to a named, existing local branch. Each commit is one **try**: build, check, execute, repair, evaluate and commit. With an instruction the command makes one try, a **change**. Without one it loops over tries, an **experiment** (the PRD's optimization), until a stop condition in the policy is met. With `--experiment` an instruction instead directs the first try. Each try opens one conversation on the Claude Agent SDK, bound to a worktree at the branch tip. The conversation proposes, edits files and writes the lesson. The loop owns everything else: the Check stage, the execution, the evaluation, the commit, and the decision to retry, abandon or halt. An adapter supplies the platform-specific parts.
+`clo optimize` adds commits to a named, existing local branch. Each commit is one **try**: build, check, execute, repair, evaluate and commit. With an instruction the command makes one try, a **change**. Without one it loops over tries, an **experiment** (called an exploration in the PRD), until a stop condition in the policy is met. With `--experiment` an instruction instead directs the first try. Each try opens one conversation on the Claude Agent SDK, bound to a worktree at the branch tip. The conversation proposes, edits files and writes the lesson. The loop owns everything else: the Check stage, the execution, the evaluation, the commit, and the decision to retry, abandon or halt. An adapter supplies the platform-specific parts.
 
 Optimus never switches a branch. It creates one only in `clo start` and deletes one only in `clo integrate`.
 
@@ -24,12 +24,12 @@ Optimus never switches a branch. It creates one only in `clo start` and deletes 
 
 | Command | Behavior today | PRD |
 |---|---|---|
-| `clo start` | Creates an empty project's repository with one setup commit on `main` holding the manifest from the platform's `bootstrap` hook. Refuses before writing anything. | O1 |
+| `clo start` | Creates a repository with one setup commit on `main` holding the platform’s bootstrap manifest. Refuses an existing `.git` or `clo` path. | O1 |
 | `clo optimize --branch B [--instruction T [--experiment]] [--file DEST=SOURCE]` | A change with an instruction, otherwise the experiment loop, committing on `B` | O2 and O3 |
 | `clo evaluate` | Runs and scores the working tree once. Creates no commit. | O4 (`clo run` replaces it) |
 | `clo history`, `clo show` | Read recorded tries from commit trailers. No manifest, policy or model. | O5 |
 | `clo integrate` | Squashes a branch into a target as one commit and deletes the branch. | O6 and O9 replace it |
-| `clo scaffold`, `clo init`, `clo scaffold-check` | Create and validate the built-in two-script plugin layout. | open (PRD Q2) |
+| `clo scaffold`, `clo init`, `clo scaffold-check` | Create and validate the built-in two-script plugin layout. | Adapter setup only |
 
 Every command supports `--output json`. Success prints the typed result on stdout. A failure prints a `CLIError` (`code`, `message`, optional `details`) on stderr. Exit 0 is success, 1 a refusal or an abandoned change, 2 a halt and 130 an interrupt.
 
@@ -49,11 +49,11 @@ Output is never discarded because scoring or the lesson failed afterwards. A try
 
 ## Tools and permissions
 
-The conversation has five file tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`) and the structured reply. It has no shell and no network tools. The client loads no settings, hooks, servers or instruction files from the plugin, because the plugin is the thing being optimized and must not widen its own permissions. The mode denies any call a rule does not allow. Rules allow reads, search and listing anywhere inside the worktree and writes only inside the effective surface. A symlink whose target leaves the worktree is unreadable and one whose target leaves the surface is unwritable. A denial is returned inside the turn as a tool error. It does not count against the Check cap and is bounded only by the turn limit.
+The conversation has five file tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`) and the structured reply. It has no shell and no network tools. The client loads no settings, hooks, servers or instruction files from the artifact being optimized. The mode denies any call a rule does not allow. Rules allow reads, search and listing anywhere inside the worktree and writes only inside the effective surface. A symlink whose target leaves the worktree is unreadable and one whose target leaves the surface is unwritable. A denial is returned inside the turn as a tool error. It does not count against the Check cap and is bounded only by the turn limit.
 
 Surface enforcement has two layers. The permission rules deny an out-of-surface write when it is made, and the Check floor validates the diff before execution. Rules do not rely on a hook, because a hook fails open. `Glob` checks its `path` and not its `pattern`, so an absolute pattern can list the names, never the contents, of files outside the worktree.
 
-Reads are worktree-wide, so the conversation can read any rubric, policy or history file the branch holds. This is the gap R1 closes. [SDK permission findings](sdk-permissions.md) holds the evidence for scoping tools and reads per role.
+[SDK permission findings](sdk-permissions.md) record the observed behavior of the file tools and permission hooks.
 
 ## Bounds and failures
 
@@ -79,14 +79,14 @@ An abandoned experiment try is a recorded marker. An abandoned change leaves no 
 
 - With a structured-output schema the CLI re-prompts after a failed call and after text-only answers. A stalled endpoint therefore ends only at the deadline, as a `deadline_exceeded` halt. A turn limit of 2 ended the omission case in a scripted run and 5 did not.
 - No setting caps request count.
-- Closing concurrent clients in anything but reverse order raises an anyio cancel-scope error. This matters when roles run concurrent clients.
+- Closing concurrent clients out of reverse order raised an anyio cancel-scope error. SDK close has no timeout, so the driver ends the CLI child directly and removes the conversation’s scratch configuration.
 
 ## Seams
 
 Three functions are the only path for their data.
 
 - **Endpoint** (`core/endpoint.py`) chooses the base URL, model and credential from the policy's `optimizer` settings and decides the child's environment. It clears inherited switches that would redirect the child (cloud-provider modes, other credentials, model overrides), and gives each conversation a fresh scratch configuration directory. A missing credential is refused before anything runs. It cannot verify where requests go. Destination and volume are enforced outside `clo`.
-- **Release** (`core/release.py`) builds every turn the conversation receives from a typed feedback input. `EvaluationResult.details` is not a field of any input type, so it cannot be forwarded by accident. Evaluator `feedback` reaches the conversation only and is never committed. This is the pattern R1's per-role information limits extend.
+- **Release** (`core/release.py`) builds turns from typed feedback. It passes evaluator `feedback` to the conversation and omits `EvaluationResult.details`. The current commit record omits feedback.
 - **Audit** (`core/audit.py`) appends one record per turn (run, experiment, role, endpoint label, outcome, duration, never content) to `clo/output/<run-id>/audit.jsonl`. It is a run output and is never committed.
 
 ## Git-backed history
@@ -111,30 +111,17 @@ Parsing and deriving history are pure functions over commit data (`core/experime
 
 `clo/manifest.json` and `clo/policy.yaml` are the only files the framework reads directly. The adapter named by `manifest.platform` defines every other file. [The adapter interface](adapter-interface.md) describes the adapter API as implemented.
 
-## Non-goals that still hold
-
-- No database or mutable promotion state. History and lineage live in Git.
-- No parallel tries. The loop is strictly sequential and one run owns a project.
-- No mid-try resumability. Resume granularity is the last commit.
-- No framework memory side-channel. The conversation learns of earlier tries only from the released projection.
-- No memory synthesis, output transform or confidential-data routing abstraction. A plugin that needs one makes its own model call through its own client.
-- No shared abstraction for one consumer. Extract a helper only when a second plugin duplicates more than about 100 lines of non-trivial logic.
-- No signal wiring beyond treating `KeyboardInterrupt` as an interrupt.
-
 ## Gaps against the PRD
 
-These are the places the code differs from intended behavior. Cleanup that depends on a gap closing waits for its replacement.
+The [caller contract](caller-contract.md) and [plugin contract](plugin-contract.md) describe the target interfaces. The Python models and [schema export](caller-contract.md#schemas) support development against those interfaces. The running CLI still uses the adapter and command paths described above.
 
-| PRD | Code today |
+| PRD | Current behavior |
 |---|---|
-| R1 role independence | One conversation proposes, builds and writes the lesson. The evaluator is a plugin scoring script. Reads are worktree-wide. |
-| O2, O3, O4, O9 | `optimize --instruction` for a change, `evaluate`, `integrate` (squash and delete). No `change`, `run` or apply. |
-| G1 branches and records | Tries commit in place on the caller's branch. No `optimize/<id>`, start, end or selection commit. An experiment is recognized by goal hash. |
-| M1, M2, S3 | Primary metric, constraints, eligibility, best, stall and `target_score`. No rubric, typed observations, summaries or target conditions. |
-| S1 | `max_iterations` counts non-abandoned tries and `max_abandoned_iterations` counts abandons separately. |
-| F3 | A restart continues by goal hash, not by optimization ID. |
-| C1, C2, C3 | No JSON Schema export. Errors lack stage and guidance. Progress events lack kind, sequence and most identities. [Caller contract](caller-contract.md) spells the intended shapes. |
-| N1, N2 | The built-in adapter has a fixed 300 s timeout. The audit record has no tokens, cost or model. |
-| G2 | Evidence availability is a path-exists check with no integrity or format version. |
-| P1 | Adapters supply one `prompt_fragment`. No per-role advice or typed questions. |
-| P2, P3, A11 | No `hook` or `agent` execution mode, equipped executor or observer, host call record or verification. [Plugin contract](plugin-contract.md) spells the intended shapes, and `clo.models.plugin` and `clo.models.caller` hold their types only. |
+| R1–R3, P1–P3 | One conversation proposes, edits and writes the lesson. An adapter supplies a prompt fragment, runs the artifact and scores it. Role equipment and the common execution report are defined in the contract types only. |
+| O2–O6, O9 | A directed change uses `optimize --instruction`. Standalone evaluation reads the working tree. Integration squashes a branch and deletes it. The CLI cannot add runs to a recorded iteration or apply a choice from an exploration. |
+| G1–G3, O11–O14 | History reads committed tries on the named branch. There is no independent current artifact pointer, readable in-progress card or caller operation for branching from a card, stopping active work or discarding an exploration. |
+| M1–M2, S3–S4 | The loop uses a primary metric, constraints, eligibility, stall and target score. It does not yet evaluate rubric summaries or relative conditions. |
+| S1–S2 | An experiment writes on its target and has separate limits for completed and abandoned tries. Its results are already on the branch when it ends. |
+| F2–F3 | Abandoned directed changes and interrupted tries leave no card. A subsequent experiment identifies earlier work by goal hash. |
+| C1–C5 | The CLI returns command-specific results and errors. Contextual forms, a project watch path, branch actions and combined run summaries are pending. |
+| N1–N2 | The built-in adapter has a fixed 300 s timeout. The turn audit records duration and outcome without token counts, cost or model. |

@@ -22,7 +22,7 @@ Test pure policy through the cheapest interface that establishes the claim. Rese
 
 ## Failure paths
 
-This product defines its failure behavior, so those paths are specified and are tested: conversation halt, malformed-reply abandon, Check burnout in the conversation, repair-cap exhaustion, abandoned-marker round trips and exit code 2. Test each documented category once at its owning boundary. Do not build speculative edge-case matrices for failures the system is not designed to handle.
+Test each specified failure category once at its owning boundary. Use [PRD F1–F3](PRD.md#failures-and-bounds) for intended outcomes and [Architecture](architecture.md#bounds-and-failures) for the current adapter loop. Omit speculative failure matrices.
 
 ## Mechanical invariants
 
