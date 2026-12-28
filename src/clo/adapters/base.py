@@ -21,16 +21,15 @@ class PlatformAdapter(Protocol):
     platform_policy_schema: type[BaseModel] | None
 
     def prompt_fragment(self) -> str:
-        """Platform guidance for the conversation's opening turn."""
+        """Platform guidance for the opening turn."""
         ...
 
     def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
-        """Adapter-owned Check on the candidate diff; every objection goes back to the conversation.
+        """Adapter-owned Check on the candidate diff; every objection is reported.
 
         Runs after the framework floor (surface, syntax) passes. ``diff`` is the unified diff of
         the candidate against the measured parent, additions and deletions included. Return
-        ``[]`` when the candidate passes. Each returned objection is sent back to the conversation
-        as feedback and counts against ``check_retry_cap``.
+        ``[]`` when the candidate passes. Each returned objection is reported as feedback.
         """
         ...
 

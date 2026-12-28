@@ -62,8 +62,7 @@ class EvaluationResult(BaseModel):
     evidence_ref: EvidenceRef | None = None
     evaluator_version: str | None = None
     feedback: str | None = None
-    """The evaluator's written feedback. The experiment commit holds it whole, and the prompt
-    carries it bounded.
+    """The evaluator's written feedback. The prompt carries it bounded.
 
     ``details`` never reaches a prompt.
     """

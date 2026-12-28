@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -16,19 +15,15 @@ class CheckContext(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    worktree_path: Path
     manifest: Manifest
     policy: Policy
-    run_id: str
-    experiment_id: str
-    attempt: int
 
 
 class CheckObjection(BaseModel):
     """One objection to a candidate, from the framework floor or an adapter's ``check``.
 
-    ``severity`` is advisory detail for the reader; every objection goes back to the
-    conversation and counts against ``check_retry_cap``.
+    ``severity`` is advisory detail for the reader; every objection is reported to the
+    caller of the check.
     """
 
     severity: Literal["high", "medium", "low"]

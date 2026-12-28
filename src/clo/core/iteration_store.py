@@ -28,7 +28,7 @@ from clo.core.project_store import (
 )
 from clo.models.caller import Assignment, History, Iteration
 from clo.models.plugin import Identity
-from clo.models.project import IterationCard, IterationUpdate
+from clo.models.project import IterationCard, IterationUpdate, is_plain_name
 
 ITERATIONS_DIR = "iterations"
 PAGE_SIZE = 20
@@ -86,11 +86,6 @@ def card_path(root: Path, iteration: str) -> Path:
     return root / ITERATIONS_DIR / f"{iteration}.json"
 
 
-def _is_plain_name(name: str) -> bool:
-    """A single path component: not empty, not `.` or `..`, no separator, not absolute."""
-    return name not in {"", ".", ".."} and "/" not in name and "\\" not in name and "\0" not in name
-
-
 def _read_card(root: Path, iteration: str) -> IterationCard:
     """Read an accepted iteration's card; anything else is `UnknownIterationError`."""
     path = card_path(root, iteration)
@@ -102,10 +97,6 @@ def _read_card(root: Path, iteration: str) -> IterationCard:
         raise ProjectRecordError(path, str(e)) from e
     if card.id != iteration:
         raise ProjectRecordError(path, f"the card names '{card.id}', not '{iteration}'")
-    if card.artifact is not None and not _is_plain_name(card.artifact):
-        raise ProjectRecordError(
-            path, f"the artifact name '{card.artifact}' is not a single path component"
-        )
     return card
 
 
@@ -195,7 +186,7 @@ def record_artifact(folder: Path, iteration: str, candidate: Path) -> Path:
             f"Candidate '{candidate}' is, contains or lies inside the project folder '{root}'."
         )
     name = source.name
-    if not _is_plain_name(name):
+    if not is_plain_name(name):
         raise ArtifactCopyError(f"Candidate '{candidate}' has no usable base name.")
     staging = _staging(root)
     try:
