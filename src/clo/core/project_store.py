@@ -142,9 +142,14 @@ def create_project(
         (folder / WATCH_FILE).touch()
         if source is not None:
             copy = artifact_copy_path(root, INITIAL_ID, source.name)
-            _copy_source(source, copy, entries)
             export = artifact_export_path(root, INITIAL_ID, source.name)
-            _copy_source(copy, export, None)
+            try:
+                _copy_source(source, copy, entries)
+                _copy_source(copy, export, None)
+            except (OSError, shutil.Error) as e:
+                raise InitialArtifactError(
+                    f"Cannot copy initial artifact '{source}': {e}"
+                ) from e
         temp = folder / f"{RECORD_FILE}.tmp"
         temp.write_text(record.model_dump_json(by_alias=True, indent=2) + "\n")
         os.replace(temp, folder / RECORD_FILE)
