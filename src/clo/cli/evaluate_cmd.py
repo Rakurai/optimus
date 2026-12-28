@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from clo.adapters.base_adapter import PlatformFailure, evaluate_checked, platform_call
@@ -52,8 +53,10 @@ def evaluate(
     except AdapterLoadError as e:
         output_error("ADAPTER_LOAD_FAILED", str(e), output)
         return
+    optimizer = policy_optimizer(ctx.paths.policy)
+    secret = os.environ.get(optimizer.api_key_env) if optimizer is not None else None
     try:
-        check_declarations(ctx.manifest, policy_optimizer(ctx.paths.policy))
+        check_declarations(ctx.manifest, optimizer)
         environments = resolve_environments(ctx.manifest, standalone=True)
     except DeclarationError as e:
         output_error(e.code, e.message, output, {"problems": e.problems})
@@ -69,19 +72,25 @@ def evaluate(
     )
     try:
         runner_output = platform_call(
-            PlatformFailure, "runner", adapter.run, base, ctx.manifest, config
+            PlatformFailure, "runner", secret, adapter.run, base, ctx.manifest, config
         )
         comparable = platform_call(
-            PlatformFailure, "runner", adapter.has_comparable_output, runner_output
+            PlatformFailure, "runner", secret, adapter.has_comparable_output, runner_output
         )
         if not comparable:
-            output_error("RUN_FAILED", "The runner produced no comparable output", output)
+            cause = platform_call(
+                PlatformFailure, "runner", secret, adapter.describe_runner_output, runner_output
+            )
+            output_error(
+                "RUN_FAILED", f"The runner produced no comparable output\n{cause}", output
+            )
         result = evaluate_checked(
             adapter,
             runner_output,
             base,
             ctx.manifest,
             config.model_copy(update={"env": environments.evaluator}),
+            secret,
         )
     except PlatformFailure as e:
         output_error(e.code, e.message, output)
