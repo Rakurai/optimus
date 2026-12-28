@@ -1,9 +1,0 @@
-{
-  "responsibility": "candidate",
-  "kind": "partial_output",
-  "message": "Node 7 ran out of memory",
-  "subject": {
-    "execution_id": "r1",
-    "sample_id": "s2"
-  }
-}

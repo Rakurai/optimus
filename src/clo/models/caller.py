@@ -1,10 +1,10 @@
-"""Caller documents defined in docs/caller-contract.md."""
+"""Wire shapes for the Optimus CLI. Field semantics live in docs/caller-contract.md."""
 
 from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field, PositiveInt
+from pydantic import Field, NonNegativeInt, PositiveInt
 
 from clo.models.plugin import AnswerValue, Identity, Question, RoleUsage, RowKind, Settings, _Shape
 
@@ -17,6 +17,55 @@ Action = Literal[
 Comparator = Literal["lt", "le", "gt", "ge", "eq", "ne"]
 
 
+class StartRequest(_Shape):
+    folder: str
+    name: str
+    plugin: str
+
+
+class HistoryRequest(_Shape):
+    branch: str
+    page: PositiveInt = 1
+
+
+class ShowRequest(_Shape):
+    id: str
+
+
+class BranchRequest(_Shape):
+    iteration: str
+    name: str
+
+
+class RunRequest(_Shape):
+    iteration: str
+    count: PositiveInt
+
+
+class ApplyRequest(_Shape):
+    exploration: str
+    iteration: str
+
+
+class DiscardBranch(_Shape):
+    branch: str
+
+
+class DiscardExploration(_Shape):
+    exploration: str
+
+
+DiscardRequest = DiscardBranch | DiscardExploration
+
+
+class SchemaRequest(_Shape):
+    action: Action
+    branch: str | None = None
+    iteration: str | None = None
+    exploration: str | None = None
+    source: str | None = None
+
+
 class Origin(_Shape):
     branch: str
     iteration: str
@@ -26,7 +75,7 @@ class Branch(_Shape):
     name: str
     from_: Origin | None = Field(alias="from")
     current: str | None
-    actions: list[Action]
+    actions: list[Literal["change", "explore", "integrate", "discard"]]
 
 
 class Running(_Shape):
@@ -52,16 +101,22 @@ class Predicate(_Shape):
 class Summary(_Shape):
     summary_id: str
     question_id: str
-    operation: Literal["count", "fraction", "median", "range"]
-    predicate: Predicate | None = None
+    operation: Literal["count", "median", "range"]
+
+
+class Fraction(_Shape):
+    summary_id: str
+    question_id: str
+    operation: Literal["fraction"]
+    predicate: Predicate
 
 
 class Reduction(_Shape):
     summary_id: str
     value: int | float | None
-    total: int
-    available: int
-    missing: int
+    total: NonNegativeInt
+    available: NonNegativeInt
+    missing: NonNegativeInt
 
 
 class Objective(_Shape):
@@ -69,7 +124,9 @@ class Objective(_Shape):
     sense: Literal["minimize", "maximize"]
 
 
-class Mechanical(Predicate):
+class Mechanical(_Shape):
+    comparator: Comparator
+    threshold: int | float
     type: Literal["mechanical"]
     summary_id: str
     relative: Literal["fractional_reduction", "fractional_increase", "difference"] | None = None
@@ -91,7 +148,7 @@ class Assignment(_Shape):
     branch: str
     context: str = ""
     questions: list[Question]
-    summaries: list[Summary] = Field(default_factory=list)
+    summaries: list[Summary | Fraction] = Field(default_factory=list)
     sample_count: PositiveInt
     inputs: dict[str, str] = Field(default_factory=dict)
     controls: Settings = Field(default_factory=dict)
@@ -127,13 +184,19 @@ class Sample(_Shape):
     error: str | None = None
 
 
-class Answer(_Shape):
+class AnswerSubject(_Shape):
     question: str
     file: str | None = None
     sample: int | None = None
-    value: AnswerValue | None = None
-    unavailable: str | None = None
     note: str | None = None
+
+
+class Answer(AnswerSubject):
+    value: AnswerValue
+
+
+class UnavailableAnswer(AnswerSubject):
+    unavailable: str
 
 
 class Run(_Shape):
@@ -141,11 +204,11 @@ class Run(_Shape):
     state: State
     phase: Phase
     output_dir: str
-    requested: int
-    realized: int
-    file_count: int
+    requested: NonNegativeInt
+    realized: NonNegativeInt
+    file_count: NonNegativeInt
     samples: list[Sample]
-    answers: list[Answer]
+    answers: list[Answer | UnavailableAnswer]
     summaries: list[Reduction]
     usage: list[RoleUsage]
     error: str | None
@@ -175,7 +238,7 @@ class Iteration(Assignment):
     usage: list[RoleUsage]
     lesson: str | None
     error: str | None
-    actions: list[Action]
+    actions: list[Literal["branch", "integrate", "run", "stop"]]
 
 
 class Exploration(OptimizeRequest):
@@ -193,13 +256,13 @@ class Exploration(OptimizeRequest):
     selected: str | None
     usage: list[RoleUsage]
     error: str | None
-    actions: list[Action]
+    actions: list[Literal["apply", "discard", "stop"]]
 
 
 class History(_Shape):
     branch: str
-    page: int
-    next_page: int | None
+    page: PositiveInt
+    next_page: PositiveInt | None
     items: list[Iteration | Exploration]
 
 
