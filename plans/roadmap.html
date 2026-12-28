@@ -29,7 +29,7 @@
 <section class="route" id="route">
   <h2>Route toward the outcome</h2>
   <ol>
-    <li class="slice" id="s-state" data-state="proposed" data-tentative data-next>
+    <li class="slice" id="s-state" data-state="proposed" data-next>
       <h3 id="f-state">Project folder and iteration history</h3>
       <p>The operator can create, open and inspect a project and its recorded work. Included: <code>start</code> with an optional starting artifact (O15), <code>status</code>, <code>history</code> and <code>show</code> on ordinary project records, stable iteration identity from acceptance, the predecessor, the <code>current</code> pointer, an independent copy of each recorded artifact and the editable export of it, and project-relative paths for offline inspection (N3). Diff generation waits for the first feature that produces an edit needing one. Old commands that can no longer work on the new project model are retired as they break.</p>
       <p class="why">Storage is decided (<a href="#d-storage">below</a>). Store layout, identifier scheme and how a started project is recognized belong to this feature's planning. Nothing here builds a version-control system or a pluggable backend.</p>
@@ -74,7 +74,7 @@
 
     <li class="decision" id="d-storage" data-state="delivered">
       <h3>How does Optimus store its records?</h3>
-      <p>Decided (engineer, 28 Dec 2026). A project is one folder of ordinary records with an independent copy of each recorded artifact, and no Git repository. Git stays available as a comparison utility through <code>git diff --no-index</code>. A copy-on-write filesystem clone may later speed the copy as an implementation detail. Input and output sizes do not enter artifact storage. The reasons: application state is mutable and flat under every alternative, so Git history added a second index. Git-native history conflicts with the independent <code>current</code> pointer, <code>apply</code> and cards that gain runs after acceptance. A private Git store saved little custom code against a new dependency. No requirement needs Git-format diffs.</p>
+      <p>Decided (engineer, 28 Dec 2026). A project is one folder of ordinary records with an independent copy of each recorded artifact, and no Git repository. Git stays available as a comparison utility through <code>git diff --no-index</code>. A copy-on-write filesystem clone may later speed the copy as an implementation detail. Input and output sizes do not enter artifact storage. The reasons: application state is mutable and flat under every alternative, so Git history added a second index. Git-native history conflicts with the independent <code>current</code> pointer, <code>apply</code> and cards that gain runs after acceptance. A private Git store saved little custom code and required Optimus to manage a repository. No requirement needs Git-format diffs.</p>
       <aside><p class="affects"><a href="#s-state">Project folder and iteration history</a></p><p class="links">Reopens only if evidence from real executable artifacts warrants it.</p></aside>
     </li>
 

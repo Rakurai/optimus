@@ -103,6 +103,7 @@ p{margin:0;text-wrap:pretty}
 .slice[data-kind=spike][data-state=delivered]>h3::before{content:"Spike · done"}
 .horizon~[data-kind=spike]>h3::before{content:"Spike · tentative"}
 .decision>h3::before{content:"Open decision";color:var(--a-300)}
+.decision[data-state=delivered]>h3::before{content:"Decided"}
 
 .slice>p,.decision>p{font-size:14.5px;max-width:68ch;margin-bottom:8px}
 .slice>.enables{color:var(--a-300)}
