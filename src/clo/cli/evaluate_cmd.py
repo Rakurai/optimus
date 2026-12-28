@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
-from clo.adapters.base_adapter import PlatformFailure, evaluate_checked, platform_call
+from clo.adapters.base_adapter import (
+    PlatformFailure,
+    evaluate_checked,
+    masked_output,
+    platform_call,
+)
 from clo.adapters.registry import AdapterLoadError, load_adapter
 from clo.cli.app import (
     OutputFormat,
@@ -15,6 +21,20 @@ from clo.cli.app import (
 )
 from clo.core.plugin_context import PluginContext, PluginError
 from clo.models.evaluation import ExecutionConfig
+
+
+def _named_credential(base: Path) -> str | None:
+    """The value of the variable the policy names as the optimizer credential, if any.
+
+    An absent or invalid policy, or an unset or empty variable, masks nothing.
+    """
+    try:
+        policy = PluginContext.load(base).policy
+    except PluginError:
+        return None
+    if policy is None:
+        return None
+    return os.environ.get(policy.optimizer.api_key_env) or None
 
 
 @app.command()
@@ -55,16 +75,21 @@ def evaluate(
         trace_dir=ctx.paths.trace_dir,
         project_dir=base,
     )
+    secret = _named_credential(base)
     try:
         runner_output = platform_call(
-            PlatformFailure, "runner", None, adapter.run, base, ctx.manifest, config
+            PlatformFailure, "runner", secret, adapter.run, base, ctx.manifest, config
         )
         comparable = platform_call(
-            PlatformFailure, "runner", None, adapter.has_comparable_output, runner_output
+            PlatformFailure, "runner", secret, adapter.has_comparable_output, runner_output
         )
         if not comparable:
             cause = platform_call(
-                PlatformFailure, "runner", None, adapter.describe_runner_output, runner_output
+                PlatformFailure,
+                "runner",
+                secret,
+                adapter.describe_runner_output,
+                masked_output(runner_output, secret),
             )
             output_error(
                 "RUN_FAILED", f"The runner produced no comparable output\n{cause}", output
@@ -75,7 +100,7 @@ def evaluate(
             base,
             ctx.manifest,
             config,
-            None,
+            secret,
         )
     except PlatformFailure as e:
         output_error(e.code, e.message, output)

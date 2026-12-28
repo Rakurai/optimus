@@ -33,4 +33,4 @@ As in the story. Each slice's issue names its own criteria and tests.
 
 ## Open items
 
-- The coordinator needs the `comfy-opt` interface break (`SecretsConfig`, `DeclaredNames`, `standalone_run_id`) before the required-names slice merges. Routed to the coordinator as a project-level handoff.
+- The coordinator needs the `comfy-opt` interface break (`SecretsConfig` is narrowed to `required`, not removed; `DeclaredNames` and `standalone_run_id` are removed) before the required-names slice merges. Routed to the coordinator as a project-level handoff.

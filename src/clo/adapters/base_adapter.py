@@ -72,14 +72,26 @@ class BootstrapFailure(PlatformFailure):
 
 
 def bounded_cause(text: str, secret: str | None) -> str:
-    """Mask the known credential ``secret`` with ``***``, then cut to the trace limit.
+    """Mask the exact value ``secret`` with ``***``, then cut to the trace limit.
 
-    A ``None`` or empty ``secret`` masks nothing. Nothing else is masked. The mask comes first
-    so a credential straddling the cut cannot leave a readable prefix.
+    A ``None`` or empty ``secret`` masks nothing, and nothing else is masked. It cannot mask a
+    credential an earlier cut already split, so a caller masks before any cut of its own.
     """
     if secret:
         text = text.replace(secret, "***")
     return text[:RUNNER_STREAM_TRACE_LIMIT]
+
+
+def masked_output(output: RunnerOutput, secret: str | None) -> RunnerOutput:
+    """``output`` with ``secret`` masked in stdout and stderr; ``None`` streams stay ``None``."""
+    if not secret:
+        return output
+    return output.model_copy(
+        update={
+            "stdout": None if output.stdout is None else output.stdout.replace(secret, "***"),
+            "stderr": None if output.stderr is None else output.stderr.replace(secret, "***"),
+        }
+    )
 
 
 def platform_call[**P, R](
@@ -95,8 +107,8 @@ def platform_call[**P, R](
     An exception other than a :class:`PlatformFailure` or :class:`OutputClaimError` becomes
     ``failure("the <what> raised <Type>: <message>")``, the message bounded to the trace limit.
     A :class:`PlatformFailure` the adapter raised is re-raised as the same class with its message
-    masked. ``secret`` is the known optimizer credential, or ``None``; its value is replaced by
-    ``***`` before the cut, and nothing else is masked. An interrupt or cancellation is not an
+    masked, then bounded. ``secret`` is the known optimizer credential, or ``None``; its value is
+    replaced by ``***`` before the cut, and nothing else is masked. An interrupt or cancellation is not an
     ``Exception`` and passes through.
     """
     try:
@@ -104,9 +116,7 @@ def platform_call[**P, R](
     except OutputClaimError:
         raise
     except PlatformFailure as exc:
-        if not secret or secret not in str(exc):
-            raise
-        raise type(exc)(str(exc).replace(secret, "***")) from None
+        raise type(exc)(bounded_cause(str(exc), secret)) from None
     except Exception as exc:
         cause = bounded_cause(str(exc), secret)
         raise failure(f"the {what} raised {type(exc).__name__}: {cause}") from None

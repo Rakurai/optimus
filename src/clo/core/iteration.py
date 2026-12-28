@@ -19,6 +19,7 @@ from clo.adapters.base_adapter import (
     PlatformFailure,
     bounded_cause,
     evaluate_checked,
+    masked_output,
     platform_call,
 )
 from clo.core import turns
@@ -340,7 +341,11 @@ async def _drive(
             failed_tree, failure = measured_tree, None
         if failure is None:
             failure = platform_call(
-                PlatformFailure, "runner", secret, adapter.describe_runner_output, output
+                PlatformFailure,
+                "runner",
+                secret,
+                adapter.describe_runner_output,
+                masked_output(output, secret),
             )
         if tally.repairs >= repair_cap:
             return _abandon("repair_burnout", tally, failure, secret, attempts=tally.repairs)
