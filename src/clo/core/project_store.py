@@ -399,13 +399,17 @@ def restore_export(root: Path, artifact_id: str, name: str) -> Path:
 def read_project(folder: Path) -> Project:
     """Return the caller `Project` with paths resolved against the folder's present location."""
     from clo.core.activity import current
+    from clo.core.explorations import reserved
 
     root = folder.resolve()
     record = load_record(root)
     running = current(root)
-    actions: list[Literal["change", "explore", "integrate", "discard"]] = (
-        [] if running is not None else ["change"]
-    )
+
+    def offered(name: str) -> list[Literal["change", "explore", "integrate", "discard"]]:
+        if running is not None or reserved(root, name):
+            return []
+        return ["change"] if name == record.default_branch else ["change", "explore"]
+
     initial_artifact = (
         str(restore_export(root, INITIAL_ID, record.initial_artifact))
         if record.initial_artifact is not None
@@ -413,7 +417,7 @@ def read_project(folder: Path) -> Project:
     )
     branches = [
         Branch.model_validate(
-            {"name": b.name, "from": b.from_, "current": b.current, "actions": actions}
+            {"name": b.name, "from": b.from_, "current": b.current, "actions": offered(b.name)}
         )
         for b in record.branches
     ]
