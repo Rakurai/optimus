@@ -6,7 +6,12 @@ from typing import Annotated
 import typer
 
 from clo.cli.app import OutputFormat, OutputOption, app, fail, output_result
-from clo.core.project_store import NotAProjectError, ProjectRecordError, read_project
+from clo.core.project_store import (
+    ArtifactCopyError,
+    NotAProjectError,
+    ProjectRecordError,
+    read_project,
+)
 
 
 @app.command()
@@ -21,6 +26,6 @@ def status(
         result = read_project(Path(project) if project else Path.cwd())
     except NotAProjectError as e:
         fail("NOT_A_PROJECT", str(e))
-    except ProjectRecordError as e:
+    except (ProjectRecordError, ArtifactCopyError) as e:
         fail("FAILED", str(e))
     output_result(result, output)

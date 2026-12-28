@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import uuid
 from pathlib import Path, PurePosixPath
 
 from clo.models.caller import Branch, Project
@@ -316,12 +317,64 @@ def _copy_initial(
     copy_source(copy, export, None)
 
 
+class ArtifactCopyError(Exception):
+    """An artifact copy or export could not be made; the message names the path."""
+
+
+def _staging(root: Path) -> Path:
+    return root / f".staging-{uuid.uuid4().hex}"
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _make_copy(source: Path, destination: Path) -> None:
+    try:
+        copy_source(source, destination, None)
+    except (OSError, shutil.Error) as e:
+        raise ArtifactCopyError(f"Cannot copy '{source}': {e}") from e
+
+
+def _place(staged: Path, final: Path) -> None:
+    """Rename a staged directory to `final`, which must not exist."""
+    try:
+        final.parent.mkdir(parents=True, exist_ok=True)
+        staged.rename(final)
+    except OSError as e:
+        raise ArtifactCopyError(f"Cannot place '{final}': {e}") from e
+
+
+def restore_export(root: Path, artifact_id: str, name: str) -> Path:
+    """Return the editable export, re-creating it from the recorded copy when it is missing.
+
+    An existing export, edited or not, is never replaced. The copy is staged and renamed into
+    place, so a failure leaves no partial export.
+    """
+    copy = artifact_copy_path(root, artifact_id, name)
+    export = artifact_export_path(root, artifact_id, name)
+    if export.exists() or export.is_symlink():
+        return export
+    if not copy.exists():
+        raise ArtifactCopyError(f"The recorded copy '{copy}' is missing.")
+    staging = _staging(root)
+    try:
+        _make_copy(copy, staging / name)
+        _place(staging / name, export)
+    finally:
+        _remove(staging)
+    return export
+
+
 def read_project(folder: Path) -> Project:
     """Return the caller `Project` with paths resolved against the folder's present location."""
     root = folder.resolve()
     record = load_record(root)
     initial_artifact = (
-        str(artifact_export_path(root, INITIAL_ID, record.initial_artifact))
+        str(restore_export(root, INITIAL_ID, record.initial_artifact))
         if record.initial_artifact is not None
         else None
     )
