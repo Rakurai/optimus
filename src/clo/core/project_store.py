@@ -156,9 +156,9 @@ def copy_source(source: Path, destination: Path, entries: list[str] | None) -> N
         shutil.copy2(source, destination)
         return
     if entries is None:
-        shutil.copytree(source, destination)
+        shutil.copytree(source, destination, dirs_exist_ok=True)
         return
-    destination.mkdir(parents=True)
+    destination.mkdir(parents=True, exist_ok=True)
     for entry in entries:
         origin = source / entry
         target = destination / entry
@@ -200,8 +200,16 @@ class _Created:
         """Record a file this call has created."""
         self._made.append(("file", path))
 
-    def tree(self, path: Path) -> None:
-        """Record a file or directory tree this call is about to create at `path`."""
+    def claim_tree(self, path: Path, directory: bool) -> None:
+        """Create `path` exclusively, empty, and record it as a tree this call owns.
+
+        A path that already exists was made by someone else: it raises `FileExistsError` and
+        records nothing, so a rollback never removes it.
+        """
+        if directory:
+            path.mkdir()
+        else:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
         self._made.append(("tree", path))
 
     def remove(self) -> None:
@@ -311,9 +319,9 @@ def _copy_initial(
         created.directory(root / parent / INITIAL_ID)
     copy = artifact_copy_path(root, INITIAL_ID, name)
     export = artifact_export_path(root, INITIAL_ID, name)
-    created.tree(copy)
+    created.claim_tree(copy, directory=source.is_dir())
     copy_source(source, copy, entries)
-    created.tree(export)
+    created.claim_tree(export, directory=copy.is_dir())
     copy_source(copy, export, None)
 
 
