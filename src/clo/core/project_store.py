@@ -340,11 +340,23 @@ def _make_copy(source: Path, destination: Path) -> None:
 
 
 def _place(staged: Path, final: Path) -> None:
-    """Rename a staged directory to `final`, which must not exist."""
+    """Place a staged copy at `final` without ever replacing what is there.
+
+    An export that another reader placed first is kept and the staged copy is left for the
+    caller to remove. A file is linked into place, which fails when `final` exists; a directory
+    is renamed, which fails when `final` is a non-empty directory.
+    """
     try:
         final.parent.mkdir(parents=True, exist_ok=True)
-        staged.rename(final)
+        if final.exists() or final.is_symlink():
+            return
+        if staged.is_dir():
+            staged.rename(final)
+        else:
+            os.link(staged, final)
     except OSError as e:
+        if final.exists() or final.is_symlink():
+            return
         raise ArtifactCopyError(f"Cannot place '{final}': {e}") from e
 
 
