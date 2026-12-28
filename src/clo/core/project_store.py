@@ -6,8 +6,6 @@ import os
 import shutil
 from pathlib import Path, PurePosixPath
 
-from pydantic import ValidationError
-
 from clo.models.caller import Branch, Project
 from clo.models.plugin import DomainDescription
 from clo.models.project import RECORD_FILE, WATCH_FILE, ProjectRecord, new_record
@@ -77,7 +75,7 @@ def load_record(root: Path) -> ProjectRecord:
         raise NotAProjectError(root)
     try:
         return ProjectRecord.model_validate_json(path.read_text())
-    except (OSError, ValidationError) as e:
+    except (OSError, ValueError) as e:
         raise ProjectRecordError(path, str(e)) from e
 
 
@@ -94,6 +92,15 @@ def artifact_copy_path(root: Path, artifact_id: str, name: str) -> Path:
 def artifact_export_path(root: Path, artifact_id: str, name: str) -> Path:
     """The editable export of an artifact: `exports/<id>/<name>`."""
     return root / "exports" / artifact_id / name
+
+
+def overlaps_folder(source: Path, folder: Path) -> bool:
+    """True when `source` is, contains or lies inside the project `folder`."""
+    resolved_source = source.resolve()
+    resolved_folder = folder.resolve()
+    return resolved_folder.is_relative_to(resolved_source) or resolved_source.is_relative_to(
+        resolved_folder
+    )
 
 
 def _selected_entries(source: Path, import_paths: list[str] | None) -> list[str] | None:
@@ -126,9 +133,9 @@ def _validate_initial_artifact(
     if not source.exists():
         raise InitialArtifactError(f"Initial artifact '{source}' does not exist.")
     if source.is_dir():
-        if folder.resolve().is_relative_to(source.resolve()):
+        if overlaps_folder(source, folder):
             raise InitialArtifactError(
-                f"Project folder '{folder}' is inside the directory '{source}' being copied."
+                f"Project folder '{folder}' overlaps the directory '{source}' being copied."
             )
         return _selected_entries(source, import_paths)
     if not source.is_file():

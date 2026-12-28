@@ -21,7 +21,7 @@ No module imports `claude_agent_sdk`, because the conversation driver was remove
 
 | Command | Behavior | PRD |
 |---|---|---|
-| `clo start --request FILE` | Reads a caller `StartRequest`, loads the named plugin's description, creates the project in the destination folder, copies the initial artifact if one is supplied and prints the resulting `Project`. | O1 | `start`, `status`, `history` and `show` exist. `start` accepts an initial artifact and creates no iteration. The `Project` returned has `running` null and empty branch `actions`, because no operation that appears there is implemented, and `Iteration.actions` is empty for the same reason. Remaining: `running` and the actions wait on the runs and operations that produce them. |
+| `clo start --request FILE` | Reads a caller `StartRequest`, loads the named plugin's description, creates the project in the destination folder, copies the initial artifact if one is supplied and prints the resulting `Project`. | O1 |
 | `clo status [--project DIR]` | Prints the caller `Project` of the folder (default: the current directory). | O1 |
 | `clo history --request FILE [--project DIR]` | Reads a caller `HistoryRequest` and prints the caller `History`: one page of the branch's recorded iterations, newest first. | G1, O1 |
 | `clo show --request FILE [--project DIR]` | Reads a caller `ShowRequest` and prints the caller `Iteration` recorded under the ID. | G1, O1 |
@@ -33,7 +33,7 @@ No module imports `claude_agent_sdk`, because the conversation driver was remove
 - `NOT_A_PROJECT` for any folder without a root record, from `status`, `history` and `show`.
 - `NOT_FOUND` from `history` for a branch that is not in the root record, and from `show` for an iteration ID that has no card and for every exploration ID, because no exploration is recorded yet.
 - `INVALID_REQUEST` from `history` for a page past the last one (field `page`), and from `show` for an ID that is neither an iteration ID nor an exploration ID (field `id`).
-- `FAILED` for a root record or card that is present but unreadable or invalid. The message names the file.
+- `FAILED` for a root record or card that is present but unreadable (including binary or not UTF-8) or invalid, for a card that names a different ID or an artifact name that is not a single path component, and for an unreadable `iterations/` directory. The message names the file or directory.
 
 ## Project folder
 
@@ -101,7 +101,7 @@ The [caller contract](caller-contract.md) and [plugin contract](plugin-contract.
 | PRD | Current behavior |
 |---|---|
 | G1, G2, G3, N3, O15 | Implemented as far as recording and reading go: a project is one folder with a root record, no Git repository, relative project-owned paths resolved on read, and offline `status`, `history` and `show`. The initial artifact and every recorded iteration artifact are independent copies with separate editable exports. The store writer exists, and its operations are exercised only by tests. Remaining: no command accepts a card, so no iteration exists in a real project, and `current` moves only by a store request. |
-| O1 | `start` and `status` exist. `start` accepts an initial artifact and creates no iteration. Remaining: the store writer, iteration copies, `history` and `show`. The `Project` returned has `running` null and empty branch `actions`, because no operation that appears there is implemented. |
+| O1 | `start`, `status`, `history` and `show` exist. `start` accepts an initial artifact and creates no iteration. The store writer and iteration copies exist, and only tests exercise them. The `Project` returned has `running` null and empty branch `actions`, and `Iteration.actions` is empty, because no operation that appears there is implemented. Remaining: `running` and the actions wait on the runs and operations that produce them. |
 | O2–O6, O9, O11–O14 | Nothing optimizes. Directed change, runs, choosing, branching from a card, stopping and discarding are not implemented, and no iteration, card or in-progress record exists. |
 | R1–R3, P1–P3 | An adapter supplies a prompt fragment, runs the artifact and scores it, and no command invokes it. Role equipment and the common execution report are defined in the contract types only. |
 | M1–M2, S1–S4, F2–F3 | No search loop, stop condition or card recording exists. The policy models for metrics, constraints and bounds are read only by scaffolding and validation. |

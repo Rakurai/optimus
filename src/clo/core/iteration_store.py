@@ -15,8 +15,6 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from pydantic import ValidationError
-
 from clo.core.project_store import (
     INITIAL_ID,
     ProjectRecordError,
@@ -24,6 +22,7 @@ from clo.core.project_store import (
     artifact_export_path,
     copy_source,
     load_record,
+    overlaps_folder,
     store_record,
     write_atomic,
 )
@@ -87,6 +86,11 @@ def card_path(root: Path, iteration: str) -> Path:
     return root / ITERATIONS_DIR / f"{iteration}.json"
 
 
+def _is_plain_name(name: str) -> bool:
+    """A single path component: not empty, not `.` or `..`, no separator, not absolute."""
+    return name not in {"", ".", ".."} and "/" not in name and "\\" not in name and "\0" not in name
+
+
 def _read_card(root: Path, iteration: str) -> IterationCard:
     """Read an accepted iteration's card; anything else is `UnknownIterationError`."""
     path = card_path(root, iteration)
@@ -94,10 +98,14 @@ def _read_card(root: Path, iteration: str) -> IterationCard:
         raise UnknownIterationError(iteration)
     try:
         card = IterationCard.model_validate_json(path.read_text())
-    except (OSError, ValidationError) as e:
+    except (OSError, ValueError) as e:
         raise ProjectRecordError(path, str(e)) from e
     if card.id != iteration:
         raise ProjectRecordError(path, f"the card names '{card.id}', not '{iteration}'")
+    if card.artifact is not None and not _is_plain_name(card.artifact):
+        raise ProjectRecordError(
+            path, f"the artifact name '{card.artifact}' is not a single path component"
+        )
     return card
 
 
@@ -182,7 +190,13 @@ def record_artifact(folder: Path, iteration: str, candidate: Path) -> Path:
     source = candidate.resolve()
     if not source.is_file() and not source.is_dir():
         raise ArtifactCopyError(f"Candidate '{candidate}' is not an existing file or directory.")
+    if overlaps_folder(source, root):
+        raise ArtifactCopyError(
+            f"Candidate '{candidate}' is, contains or lies inside the project folder '{root}'."
+        )
     name = source.name
+    if not _is_plain_name(name):
+        raise ArtifactCopyError(f"Candidate '{candidate}' has no usable base name.")
     staging = _staging(root)
     try:
         _make_copy(source, staging / "copy" / name)
@@ -296,7 +310,10 @@ def _accepted_ids(root: Path) -> list[str]:
     directory = root / ITERATIONS_DIR
     if not directory.is_dir():
         return []
-    found = (p.stem for p in directory.iterdir() if p.suffix == ".json")
+    try:
+        found = [p.stem for p in directory.iterdir() if p.suffix == ".json"]
+    except OSError as e:
+        raise ProjectRecordError(directory, str(e)) from e
     return sorted((i for i in found if _ITERATION_ID.fullmatch(i)), key=lambda i: -int(i[1:]))
 
 
