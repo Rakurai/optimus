@@ -302,8 +302,7 @@ class ResourceCatalog(_Shape):
 
 
 class ToolConnection(_Shape):
-    """One tool server a plugin equips a role with. ``permitted_actions`` values are opaque
-    strings: the grant vocabulary is pending and is not spelled here."""
+    """A configured server with opaque, plugin-defined action names."""
 
     server: str
     reference: str

@@ -205,7 +205,7 @@ A form that divides by an s of zero is undefined, and the request is refused wit
 
 | Control | Key in `effective` | Owner | Request may override | Bounds | PRD |
 |---|---|---|---|---|---|
-| Sample count | `sample_count` | Optimus policy document (`clo/policy.yaml` today) holds the project default | Yes, with `sample_count` or `count` | Positive integer, published by `controls` | N1, C1 |
+| Sample count | `sample_count` | Optimus policy document (`clo/policy.yaml` today) holds the project default | Yes, with `sample_count` or `count` | Requested samples per execution, a positive integer published by `controls` | C5, C1 |
 | Try budget | `budget` | The request | Required in the request for `optimize` | Positive integer | S1 |
 | Check retries | `check_retries` | Optimus policy document | No | Non-negative integer, published by `controls` | F1, N1 |
 | Repairs | `repairs` | Optimus policy document | No | Non-negative integer, published by `controls` | F1, N1 |
@@ -232,7 +232,7 @@ Every document, success or error, carries the keys that apply to it (C2). A key 
 | `pinned_revision` | The tip SHA pinned at submission | O7 |
 | `optimization_id`, `try_id` | Identities, where applicable | C2 |
 | `commit` | The resulting commit. For `optimize` the end commit, for `apply` the merge commit. | C2 |
-| `counts` | Object of integers: `samples_requested`, `samples_actual`, `attempts`, `completed` and `abandoned`. A change reports `abandoned` as 0 because it writes no abandonment marker, and the `CHANGE_ABANDONED` error carries no `counts`. | C2, F2 |
+| `counts` | Integer fields `samples_requested` and `samples_actual` distinguish assigned from realized samples (C5). Neither counts tool calls or files. The other integers are `attempts`, `completed` and `abandoned`. A change reports `abandoned` as 0 because it writes no abandonment marker, and the `CHANGE_ABANDONED` error carries no `counts`. | C2, F2 |
 | `warnings` | List of strings | C2 |
 | `stop_reason` | A value of the stop reason set in section 4 | S1 |
 | `target_status` | A value of the target status set in section 4 | S3 |
@@ -304,7 +304,6 @@ The PRD fixes the behavior of these and the contract spells no shape for them, s
 | Part | Reason | PRD |
 |---|---|---|
 | The `reason` wording of an abandonment caused by the cap | The PRD fixes that the try is abandoned, not the words | F1, F2 |
-| The capability-refusal code and the N1 submission-cap controls | Pending E2 and not spelled, so a caller depends on neither the code nor a control until E2 spells them (A11, N1) | A11, N1 |
 | `message` and `explanation` text | A caller reads codes and never parses text | C2 |
 
 ### Exit codes

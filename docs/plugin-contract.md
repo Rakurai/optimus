@@ -17,7 +17,7 @@ Required capabilities apply to every plugin. Optional capabilities apply when ad
 | Advise the evaluator | Required | Meaning and limitations of measurements, diagnostic context for failures | Provides the executed diff and relevant evidence independently of builder rationale and predicted effect | The evaluator can distinguish an intervention that never ran from one that ran and disappointed. |
 | Retain local evidence | Required | Native evidence layout, references and integrity information for retained outputs | Associates references with the originating try or execution. Keeps generated outputs outside Git. | A reader can verify an output or report unavailable evidence without changing a recorded answer. |
 | Declare execution mode | Required | `hook` or `agent` execution in the description (P3) | Commissions an executor and observer only under `agent` (O4, R1) | A caller can read the mode and its runtime requirement before work. |
-| Equip agent roles | Optional, `agent` only | Skills, tool connections with pinned references and permitted actions, environment names and instructions for the executor and observer (P2) | Applies a declaration only as P2 and R1 allow. Enforcement is pending E2. | A declaration alone launches no server. |
+| Equip agent roles | Optional, `agent` only | Skills, configured connections, environment names and role instructions (P2) | Attaches equipment to its declared role subject to operator approval | Each role receives its own configuration. |
 | Verify agent execution | Required under `agent` | A deterministic check of the host call record against the assignment and retained evidence (P3, A11) | Writes the host call record. Reports usage by role (N2). | A capture that was altered or is incomplete is not reported as verified. |
 | Discover resources | Optional | Native import, catalogs, runtime discovery, defaults and examples | Exposes declared choices without embedding domain-specific discovery rules | A caller can distinguish supported settings from unavailable resources. |
 | Extend role guidance | Optional | Reversal strategies, typical failure patterns, variation across samples, detailed diagnostics | Routes guidance to the applicable role under the same information limits | Advice cannot change a target, authorize a retry or end the search. |
@@ -31,8 +31,8 @@ Required capabilities apply to every plugin. Optional capabilities apply when ad
 | Party | Owns | Boundary |
 |---|---|---|
 | Caller | Draft editing, display, attachments, request context, reference selection and adoption policy | Different callers can adopt different revisions from the same recorded tries without changing the target assessment. |
-| Plugin | Domain expertise, native import and runtime discovery where supported, validation, execution, measurement and local evidence format | Guidance is advisory. Domain facts cannot grant wider access, impose a ranking or decide when to stop. |
-| Optimus | Role isolation, sequencing, bounds, records, declared summaries, mechanical conditions and termination | Reports candidates, observations, summaries, stop reason and target status. The evaluator interprets qualitative conditions. The caller chooses what to adopt. |
+| Plugin | Domain expertise, role equipment, native import and runtime discovery where supported, validation, execution, measurement and local evidence format | Guidance is advisory. Domain facts cannot grant wider access, impose a ranking or decide when to stop. |
+| Optimus | Host-provided context, role separation, sequencing, assignment limits, records, declared summaries, mechanical conditions and termination | Reports candidates, observations, summaries, stop reason and target status. The evaluator interprets qualitative conditions. The caller chooses what to adopt. |
 
 ## Plugin interface
 
@@ -85,7 +85,7 @@ class OptionalHooks(Protocol):
 | `verify` | Verify agent execution | Required under `agent` | Once per execution, after the observer, with the host call record (P3) | `VerificationRequest` | One `Verification` per subject it can scope, in the states below |
 | `analyze` | Analyze an image | Optional, `hook` | Once per output that has `vlm`-source questions, after `observe`. Under `agent` an observer commissioned by Optimus answers those questions and `analyze` is not called. | `AnalysisRequest` | `AnalysisResult` |
 | `discover` | Discover resources | Optional | On caller demand outside a try | A topic name and `environment` | `ResourceCatalog` |
-| `cancel` | Execute | Optional, `hook` | Best effort, after an N1 deadline lapses or on interruption (F3), for the `execution_id` of the abandoned call. Optimus does not await it, applies no N1 deadline of its own to it, and ignores its outcome and any exception it raises. Under `agent` the executor is not a plugin call, so F3 cancellation of an agent job is not a `cancel` call and its spelling is pending E2. | An `execution_id` and `environment`, the variables declared for `execute` | Nothing |
+| `cancel` | Execute | Optional, `hook` | Best effort, after an N1 deadline lapses under F3, for the `execution_id` of the abandoned call. Optimus does not await it, applies no N1 deadline of its own to it, and ignores its outcome and any exception it raises. Under `agent` the executor is not a plugin call, so F3 cancellation of an agent job is not a `cancel` call. | An `execution_id` and `environment`, the variables declared for `execute` | Nothing |
 | No method | Retain local evidence | Required | Under `hook`, carried by `ExecutionResult`: each `OutputRecord` holds an evidence reference and the plugin writes the files under the attempt's evidence directory (G2). Under `agent`, the executor writes the files and `Verification.evidence` references them. | | |
 | No method | Control sampling | Optional | Declared by `sampling` in `DomainDescription`, reported by `SampleRecord` | | |
 | No method | Reuse measurements | Optional | Declared by `reuse` in `DomainDescription`. A plugin that declares it sets `content_digest` and `measurement_context` on every `OutputRecord` and reports `reused_from` on an observation. | | |
@@ -113,7 +113,7 @@ A hook raises an exception only for a fault it cannot express as a failure fact.
 | Executes the artifact | `execute` | An executor Optimus commissions after Check, through its equipment (P3, R1) |
 | Answers `run`-source questions | `observe` | Not a plugin call. `verify` checks the facts the host call record and retained evidence support. |
 | Answers `vlm`-source questions | `analyze`, when defined | An isolated observer Optimus commissions, through its equipment (R1) |
-| Cancellation | `cancel`, when defined | F3. The spelling is pending E2. |
+| Cancellation | `cancel`, when defined | Separate assignment under F3. No plugin call. |
 | Deterministic in both modes | `describe`, `check` and factual observation (P3). `guidance` and `extend_guidance` supply text and no judgment. | |
 | Model required | No (P3) | Yes, for the executor and any observer (O4) |
 
@@ -142,7 +142,7 @@ An empty rubric under `agent` still commissions the executor and calls `verify` 
 | | `environment` | Name and value of each variable declared for `verify` |
 | `HostCall` | `call_id`, `at` | Identity and time Optimus assigned |
 | | `server`, `tool` | The logical server name and the tool called |
-| | `arguments`, `response` | What was submitted and what returned, as recorded by Optimus and never by the agent. |
+| | `arguments`, `response` | What Optimus captured of the submission and response. The contract leaves size bounds and handling of sensitive arguments unspecified. Missing proof follows the verification states below. |
 | | `sample_id` | The sample the call served, when known |
 | `Verification` | `subject` | A `Subject` scoping the record by sample or output |
 | | `state` | `verified`, `incomplete` or `contradicted` |
@@ -180,18 +180,10 @@ A verification state is a property of a `Verification` record only. It is separa
 |---|---|
 | `server` | Logical server name |
 | `reference` | Pinned reference of the server |
-| `permitted_actions` | Opaque strings. Their values are pending E2. |
-| `settings` | Server-specific restriction settings within operator approval (P2). Enforcement is pending E2. |
+| `permitted_actions` | List of opaque plugin-defined action names. Use an empty list when unused. Optimus derives no permissions from these names. |
+| `settings` | Plugin-supplied server configuration, including any native restrictions. |
 
-A declaration launches nothing, and a grant only narrows (P2).
-
-| Pending E2 | Status |
-|---|---|
-| Grant vocabulary, the values of `permitted_actions` | Pending E2. Not spelled. |
-| Capability-refusal spelling | Pending E2. Not spelled. |
-| N1 submission caps | Pending E2. Not spelled. The F1 re-execution cap is settled in the caller contract. |
-| Enforcement of a grant before dispatch, including parallel calls | Pending E2 and Q3. A plugin cannot rely on it. |
-| Size bounds on `HostCall` arguments and responses, and handling of a secret that a tool argument carries | Pending E2. Not spelled. |
+The operator approves the pinned server and environment (C1). The plugin owns the meaning and suitability of its configuration (R1, P2).
 
 ### Domain description
 
@@ -233,7 +225,7 @@ A declaration launches nothing, and a grant only narrows (P2).
 | | `rubric` | The parsed rubric for the revision as a sequence of questions |
 | | `inputs` | Declared input name mapped to the frozen file's or directory's path |
 | | `environment` | Name and value of each variable declared for `execute` or `execute_incrementally` |
-| | `first_sample_index`, `count` | The requested samples are those from `first_sample_index` for `count` more (C4) |
+| | `first_sample_index`, `count` | Starting index and number of samples requested for this execution (C4, C5) |
 | | `earlier_answers` | Each `EarlierAnswer`: `content_digest`, `question_id`, `measurement_context`, the answer and its source identity (N3) |
 | | `settings` | Effective domain configuration and execution controls |
 | | `deadline_seconds` | The remaining N1 deadline for this call |
@@ -320,7 +312,7 @@ An escaping or absolute path is rejected when recorded. A reader reports exactly
 | Analyst endpoint | Plugin | Domain configuration | The PRD is silent. |
 | Frozen files or directories | Optimus | The request's supplied inputs (O2, O3), frozen for each try (M1, G1). The plugin declares which inputs it accepts and where they land in `inputs`. | The PRD is silent. |
 | Frozen regions inside an editable file | Plugin | Domain configuration, enforced by the plugin in `check` against `parent_dir`. Optimus has no knowledge of a file's internal structure. | The PRD is silent. |
-| Per-server restriction settings | Plugin, within operator approval | `settings` of a `ToolConnection`. Enforcement is pending E2. | P2 |
+| Server configuration | Plugin | `settings` of a `ToolConnection` | P2 |
 | Time limits: deadlines | Optimus | Effective controls | N1 |
 | Time limits: plugin execution controls | Plugin | `execution_controls`, bounded by the N1 deadlines | N1 |
 
@@ -434,14 +426,14 @@ Keys: `question_id`, `text`, `answer_type`, `source`, `subject_scope`, `measurem
 | PRD | Answered in this document | Left to implementation, with reason |
 |---|---|---|
 | P1, P3 | Capabilities, hooks, execution modes and order | |
-| P2 | Equipment, pending E2 table | Enforcement before dispatch: it is Optimus's and unproven until E2 and Q3 |
-| R1 | Equipment, observer and executor rows, guidance roles | Information limits belong to Optimus's role isolation |
+| P2 | Equipment and host call record | The plugin chooses server-specific settings. |
+| R1 | Equipment, observer and executor rows, guidance roles | Optimus supplies role contexts. Plugins configure their tools. |
 | O4 | Per-run order | Run records belong to the caller contract |
 | M2 | Verification states and exclusion | Reductions are computed by Optimus from stored answers and carry no plugin shape |
 | F1 | `contradicted` state, bounded message | The re-execution cap and the attempt identity belong to the caller contract |
 | F3 | `cancel` row | Outstanding-job reporting belongs to the caller contract |
-| N1 | Deadlines in the hook table | Hard caps are pending E2 |
+| N1 | Deadlines and requested sample count | Optimus owns limits on commissions. |
 | N2 | `RoleUsage` | Reporting belongs to the caller contract |
 | N3 | `measurement_context`, identity | |
 | S4 | | A reference execution is an O4 execution under the plugin's mode and adds no plugin shape |
-| A11 | Verification states and fixtures | The unenforceable grant refusal is pending E2 |
+| A11 | Verification states and fixtures | |
