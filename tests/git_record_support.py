@@ -1,29 +1,15 @@
-"""Shared scenario driver for the Git-recorded experiment tests.
-
-The plugin is a seeded repository whose evaluator scores the surface files, so every expected
-score in the tests is derived by hand from the evaluator formula below, not from the code under
-test. :func:`run_optimization` runs ``clo.core.run_loop.optimize`` on the scripted conversation
-(``tests/scripted_run.py``): the real loop and ``CLISubprocessAdapter`` against a loopback stub
-gateway.
-
-Score formula (``clo/evaluator.py``): ``1 - steps / 40`` (0.0 when ``steps >= 40``), plus 0.05
-when ``surfaces/extra.yaml`` exists and 0.1 when ``surfaces/lora.yaml`` exists. The seeded plugin
-is 20 steps with ``extra.yaml``: 0.55. Seven steps with ``extra.yaml``: 0.875.
-"""
+"""A seeded plugin repository for the retained Git-layer tests."""
 
 from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from clo.core.run_loop import RunResult
 from tests.git_helpers import add_and_commit, init_repo
 
 SURFACE_DIR = "surfaces"
-SEVEN_STEPS_SCORE = 0.875
 
 RUNNER = '''\
 import argparse, os, sys
@@ -129,106 +115,3 @@ def seed_plugin(
     (repo / "clo" / "evaluator.py").write_text(EVALUATOR_TEMPLATE.format(counter=str(counter)))
     add_and_commit("seed plugin", cwd=repo)
     return Plugin(repo=repo, evaluator_calls=counter)
-
-
-Edit = Callable[[Path], None]
-
-
-def steps(n: int) -> Edit:
-    def edit(wt: Path) -> None:
-        sampler = wt / SURFACE_DIR / "sampler.yaml"
-        tail = [ln for ln in sampler.read_text().splitlines() if not ln.startswith("steps:")]
-        sampler.write_text("\n".join([f"steps: {n}", *tail]) + "\n")
-
-    return edit
-
-
-@dataclass(frozen=True)
-class _Write:
-    """An edit that writes one file. A callable object, not a function, so a test class can keep
-    it as an attribute (``STRAY = write(...)``) without it binding as a method."""
-
-    rel: str
-    text: str
-
-    def __call__(self, wt: Path) -> None:
-        (wt / self.rel).write_text(self.text)
-
-
-def write(rel: str, text: str) -> Edit:
-    return _Write(rel, text)
-
-
-def delete(rel: str) -> Edit:
-    def edit(wt: Path) -> None:
-        (wt / rel).unlink()
-
-    return edit
-
-
-def interrupt(_wt: Path) -> None:
-    """Stand in for the engineer pressing Ctrl-C while a conversation turn or the evaluation is running."""
-    raise KeyboardInterrupt
-
-
-def both(*edits: Edit) -> Edit:
-    def edit(wt: Path) -> None:
-        for each in edits:
-            each(wt)
-
-    return edit
-
-
-Script = dict[str, list[Edit]]
-"""Edits per experiment id. The scripted conversation applies the i-th edit on its i-th turn within that
-experiment and repeats the last edit when the Check stage sends it back for more attempts."""
-
-
-def run_optimization(
-    plugin: Plugin,
-    run_id: str,
-    script: Script,
-    *,
-    after_evaluation: Edit | None = None,
-) -> RunResult:
-    """Run the real loop on the scripted conversation: the stub gateway plays ``script`` (see
-    ``tests/scripted_run.py``). ``after_evaluation`` and the edits may raise (for example
-    :func:`interrupt`) to stop the run at that point."""
-    from tests.scripted_run import optimize_api, scripted_run
-
-    with scripted_run(plugin, script, after_evaluation=after_evaluation):
-        return optimize_api(plugin, run_id)
-
-
-def branch_commits(plugin: Plugin, branch: str) -> list[str]:
-    return git("rev-list", "--reverse", branch, cwd=plugin.repo).splitlines()
-
-
-def tree_files(plugin: Plugin, rev: str) -> list[str]:
-    return git("ls-tree", "-r", "--name-only", rev, cwd=plugin.repo).splitlines()
-
-
-def file_at(plugin: Plugin, rev: str, rel: str) -> str:
-    return git("show", f"{rev}:{rel}", cwd=plugin.repo)
-
-
-def experiment_branch(run_id: str) -> str:
-    """The branch a test names by ``run_id``."""
-    return f"try/{run_id}"
-
-
-def ensure_branch(plugin: Plugin, branch: str) -> str:
-    """Create ``branch`` at ``main`` when it does not exist; return its name."""
-    if not git("branch", "--list", branch, cwd=plugin.repo):
-        git("branch", branch, "main", cwd=plugin.repo)
-    return branch
-
-
-def commit_message(plugin: Plugin, rev: str) -> str:
-    return git("log", "-1", "--format=%B", rev, cwd=plugin.repo)
-
-
-def worktree_paths(plugin: Plugin) -> list[Path]:
-    """Every worktree Git knows for the plugin repository, the primary checkout included."""
-    lines = git("worktree", "list", "--porcelain", cwd=plugin.repo).splitlines()
-    return [Path(ln.removeprefix("worktree ")) for ln in lines if ln.startswith("worktree ")]

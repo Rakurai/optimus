@@ -5,7 +5,6 @@ from typing import Literal
 
 import git
 
-from clo.cli.record_json import record_json
 from clo.core.experiment_history import (
     RawCommit,
     derive_best_experiment,
@@ -93,7 +92,6 @@ class TestNoFormatVersion:
 
         assert record is not None
         assert "schema_version" not in record.model_dump()
-        assert "schema_version" not in record_json(record, evidence_is_available=False)
 
     def test_a_commit_with_the_old_trailer_parses_to_the_same_record(
         self, git_repo: Path

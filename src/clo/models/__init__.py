@@ -1,5 +1,5 @@
 from clo.models.cli import CLIError
-from clo.models.conversation import CheckContext, CheckObjection, TurnReply
+from clo.models.conversation import CheckContext, CheckObjection
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.experiment import (
     ExperimentRecord,
@@ -34,6 +34,5 @@ __all__ = [
     "StopConditions",
     "SurfaceConstraints",
     "SurfaceEntry",
-    "TurnReply",
     "ValidationError",
 ]
