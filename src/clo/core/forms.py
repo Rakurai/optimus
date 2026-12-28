@@ -300,7 +300,14 @@ def _run_form(iteration: str) -> Form:
     props["iteration"] = {"type": "string", "const": iteration}
     props["count"] = {**props["count"], "default": 1}
     defaults = {"iteration": iteration, "count": 1}
-    return Form(action="run", fields=fields, defaults=defaults, limits={}, inputs=[], row_kinds=[])
+    return Form(
+        action="run",
+        fields=fields,
+        defaults=defaults,
+        limits={key: LIMITS[key] for key in ("deadline_seconds", "model_turns")},
+        inputs=[],
+        row_kinds=[],
+    )
 
 
 def _apply_form(root: Path, exploration: str) -> Form:
@@ -310,7 +317,9 @@ def _apply_form(root: Path, exploration: str) -> Form:
     props["exploration"] = {"type": "string", "const": exploration}
     props["iteration"] = {**props["iteration"], "enum": choices}
     defaults = {"exploration": exploration}
-    return Form(action="apply", fields=fields, defaults=defaults, limits={}, inputs=[], row_kinds=[])
+    return Form(
+        action="apply", fields=fields, defaults=defaults, limits={}, inputs=[], row_kinds=[]
+    )
 
 
 def _start_form() -> Form:

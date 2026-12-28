@@ -7,8 +7,7 @@ import typer
 
 from clo.cli.app import OutputFormat, OutputOption, app, fail, load_request, output_result
 from clo.core.activity import BusyError, writer
-from clo.core.change import additional
-from clo.core.iteration_store import MalformedIdError, UnknownIterationError
+from clo.core.iteration_store import MalformedIdError, UnknownIterationError, read_iteration
 from clo.core.project_store import NotAProjectError
 from clo.models.caller import Error, RunRequest
 
@@ -20,6 +19,8 @@ def run(
     output: OutputOption = OutputFormat.text,
 ) -> None:
     """Add samples to an iteration and return it with the new run."""
+    from clo.core.change import additional
+
     req = load_request(request, RunRequest)
     root = project.resolve()
     try:
@@ -47,4 +48,4 @@ def run(
             err=True,
         )
         raise typer.Exit(1)
-    output_result(result, output)
+    output_result(read_iteration(root, result.id), output)

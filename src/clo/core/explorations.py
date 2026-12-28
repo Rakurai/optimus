@@ -70,7 +70,7 @@ def read_exploration(root: Path, eid: str) -> Exploration:
     actions: list[str] = []
     if s.state != "running" and s.selected is None:
         choices = ([s.start] if s.start else []) + [
-            t.id for t in cards if t.artifact and any(r.file_count for r in t.runs)
+            t.id for t in cards if t.state == "finished" and t.artifact
         ]
         if choices and not running:
             actions.append("apply")
@@ -81,6 +81,7 @@ def read_exploration(root: Path, eid: str) -> Exploration:
     return Exploration.model_validate(
         {
             **s.model_dump(),
+            "kind": "exploration",
             "tries": cards,
             "choices": choices,
             "actions": actions,

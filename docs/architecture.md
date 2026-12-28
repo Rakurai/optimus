@@ -9,3 +9,12 @@ records its actual predecessor independently of branch selection. Snapshots in `
 are independent of both working copies and editable exports in `exports/`. Reads restore a
 missing export from its snapshot. Project-owned paths are resolved at read time so projects
 can move. External inputs keep their original paths.
+
+The activity lock permits one writer. The watch file signals readers to refresh. Each
+executor report updates the active run, and a directed change advances the branch when
+its first output arrives. An additional run appends samples without moving that pointer.
+
+Explorations store ordered try IDs. A branch inherits source cards through its chosen
+iteration, including failed edits. The proposer chooses the basis for each try. The
+branch stays reserved until the operator applies an offered choice. Apply reuses the
+recorded result without commissioning a role.

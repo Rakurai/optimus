@@ -218,7 +218,9 @@ class Change:
             if result.failures and all(f.responsibility == "candidate" for f in result.failures):
                 return message
             raise RuntimeError(message)
-        self.run = self.run.model_copy(update={"phase": "scoring", "usage": self.usage[self.mark :]})
+        self.run = self.run.model_copy(
+            update={"phase": "scoring", "usage": self.usage[self.mark :]}
+        )
         self.update(phase="scoring")
         measured = [q for q in request.rubric if q.source == "run"]
         values: list[Answer | UnavailableAnswer] = []
@@ -233,6 +235,8 @@ class Change:
                     UnavailableAnswer(question=q.question_id, unavailable=str(exc))
                     for q in measured
                 )
+        if values:
+            self.score(values)
         judgments = [q for q in request.rubric if q.source == "vlm"]
         if judgments:
             for output in result.outputs:
@@ -242,7 +246,7 @@ class Change:
                     + json.dumps([q.model_dump() for q in judgments])
                 )
                 try:
-                    raw = self.ask("observer", cwd, prompt)
+                    raw = self.ask("observer", out, prompt)
                     data = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
                 except (activity.Stopped, TimeoutError):
                     raise
@@ -253,6 +257,7 @@ class Change:
                         )
                         for q in judgments
                     )
+                    self.score(values)
                     continue
                 for q in judgments:
                     value = data.get(q.question_id)
@@ -266,6 +271,13 @@ class Change:
                         )
                     else:
                         values.append(Answer(question=q.question_id, file=output.path, value=value))
+                self.score(values)
+        self.score(values, finished=True)
+        return ""
+
+    def score(self, values: list[Answer | UnavailableAnswer], *, finished: bool = False) -> None:
+        """Publish observations as they arrive so a stop during the next output keeps them."""
+        assert self.run is not None
         combined = summarize(self.request.summaries, values)
         pooled = summarize(
             self.request.summaries, [*(a for r in self.earlier for a in r.answers), *values]
@@ -275,12 +287,11 @@ class Change:
                 "answers": values,
                 "summaries": combined,
                 "usage": self.usage[self.mark :],
-                "state": "finished",
-                "phase": "recording",
+                "state": "finished" if finished else "running",
+                "phase": "recording" if finished else "scoring",
             }
         )
         self.update(combined=pooled)
-        return ""
 
     def perform(self, work: Workspace) -> None:
         diagnostic = ""
