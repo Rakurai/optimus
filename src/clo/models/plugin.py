@@ -106,6 +106,9 @@ class InputDeclaration(_Shape):
 
 
 class DomainDescription(_Shape):
+    """What a plugin declares. ``environment`` lists only the variables the plugin cannot work
+    without; a plugin that has a default for a variable reads it itself and omits it."""
+
     identity: Identity
     artifact: str
     import_paths: list[str] | None = None
@@ -240,12 +243,19 @@ class ResourceCatalog(_Shape):
 
 
 class ToolConnection(_Shape):
+    """One tool server for a role. ``settings`` is the MCP server configuration the Claude
+    Agent SDK accepts (``command``, ``args``, ``env``), passed through unchanged under the name
+    in ``server``. ``reference`` identifies the server in records."""
+
     server: str
     reference: str
     settings: Settings = {}
 
 
 class Equipment(_Shape):
+    """What a plugin gives one role. Each ``skills`` entry is the absolute path of a skill
+    directory the plugin supplies."""
+
     skills: list[str] = []
     connections: list[ToolConnection] = []
     instructions: str | None = None
