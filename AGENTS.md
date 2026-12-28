@@ -1,6 +1,6 @@
 # Project guidance
 
-`clo` (Closed-Loop Plugin Optimizer) is a domain-independent CLI for improving executable artifacts. The operator directs a change or delegates a bounded exploration. `docs/PRD.md` describes the intended product. `docs/architecture.md` describes the current Git-backed runtime and its gaps.
+`clo` (Closed-Loop Plugin Optimizer) is a domain-independent CLI for improving executable artifacts. The operator directs a change or delegates a bounded exploration. `docs/PRD.md` describes the intended product. `docs/architecture.md` describes the current runtime and its gaps.
 
 Read `docs/agents/workflow.md` for repository choices and validation sources. Read `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` for design, implementation, and review; read `docs/DOC_STANDARDS.md` before prose edits. Use these committed documents as the project's operative standards.
 
