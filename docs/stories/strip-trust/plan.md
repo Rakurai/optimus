@@ -1,6 +1,6 @@
 # Slice plan: remove obsolete trust machinery
 
-Story: [story.md](story.md). Feature branch: `feature/strip-trust/main`. The implementation specification was retired with the feature and lives in the branch history.
+Story: [story.md](story.md). Feature branch: `feature/strip-trust/main`. The implementation specification was retired with the feature. Read it with `git show 40f518b:plans/strip-trust/spec.md`.
 
 All slices merged into the feature branch. Slice 6 is the corrective slice from the whole-feature review.
 
