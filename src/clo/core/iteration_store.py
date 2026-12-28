@@ -10,19 +10,22 @@ from __future__ import annotations
 import math
 import os
 import re
-import shutil
-import uuid
 from datetime import datetime
 from pathlib import Path
 
 from clo.core.project_store import (
     INITIAL_ID,
+    ArtifactCopyError,
     ProjectRecordError,
+    _make_copy,
+    _place,
+    _remove,
+    _staging,
     artifact_copy_path,
     artifact_export_path,
-    copy_source,
     load_record,
     overlaps_folder,
+    restore_export,
     store_record,
     write_atomic,
 )
@@ -48,10 +51,6 @@ class UnknownIterationError(Exception):
 
     def __init__(self, iteration: str) -> None:
         super().__init__(f"Iteration '{iteration}' does not exist.")
-
-
-class ArtifactCopyError(Exception):
-    """An artifact copy or export could not be made; the message names the path."""
 
 
 class ArtifactAlreadyRecordedError(Exception):
@@ -86,10 +85,25 @@ def card_path(root: Path, iteration: str) -> Path:
     return root / ITERATIONS_DIR / f"{iteration}.json"
 
 
+def _iterations_dir(root: Path) -> Path | None:
+    """The `iterations` directory, or None when the project has no such entry.
+
+    An entry that is not a readable directory is `ProjectRecordError`, never an empty history.
+    """
+    directory = root / ITERATIONS_DIR
+    if not os.path.lexists(directory):
+        return None
+    if not directory.is_dir():
+        raise ProjectRecordError(directory, "the entry is not a directory")
+    return directory
+
+
 def _read_card(root: Path, iteration: str) -> IterationCard:
     """Read an accepted iteration's card; anything else is `UnknownIterationError`."""
     path = card_path(root, iteration)
-    if _ITERATION_ID.fullmatch(iteration) is None or not os.path.lexists(path):
+    if _ITERATION_ID.fullmatch(iteration) is None or _iterations_dir(root) is None:
+        raise UnknownIterationError(iteration)
+    if not os.path.lexists(path):
         raise UnknownIterationError(iteration)
     try:
         card = IterationCard.model_validate_json(path.read_text())
@@ -139,33 +153,6 @@ def accept_iteration(
     store_record(root, record.model_copy(update={"next_iteration": record.next_iteration + 1}))
     _store_card(root, card)
     return iteration
-
-
-def _staging(root: Path) -> Path:
-    return root / f".staging-{uuid.uuid4().hex}"
-
-
-def _remove(path: Path) -> None:
-    if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path, ignore_errors=True)
-    else:
-        path.unlink(missing_ok=True)
-
-
-def _make_copy(source: Path, destination: Path) -> None:
-    try:
-        copy_source(source, destination, None)
-    except (OSError, shutil.Error) as e:
-        raise ArtifactCopyError(f"Cannot copy '{source}': {e}") from e
-
-
-def _place(staged: Path, final: Path) -> None:
-    """Rename a staged directory to `final`, which must not exist."""
-    try:
-        final.parent.mkdir(parents=True, exist_ok=True)
-        staged.rename(final)
-    except OSError as e:
-        raise ArtifactCopyError(f"Cannot place '{final}': {e}") from e
 
 
 def record_artifact(folder: Path, iteration: str, candidate: Path) -> Path:
@@ -219,23 +206,7 @@ def export_artifact(folder: Path, artifact: str) -> Path:
         name = _read_card(root, artifact).artifact
     if name is None:
         raise ArtifactCopyError(f"'{artifact}' has no recorded artifact to export.")
-    copy = artifact_copy_path(root, artifact, name)
-    export = artifact_export_path(root, artifact, name)
-    if export.exists() or export.is_symlink():
-        return export
-    if not copy.exists():
-        raise ArtifactCopyError(f"The recorded copy '{copy}' is missing.")
-    staging = _staging(root)
-    try:
-        _make_copy(copy, staging / name)
-        try:
-            export.parent.mkdir(parents=True, exist_ok=True)
-            (staging / name).rename(export)
-        except OSError as e:
-            raise ArtifactCopyError(f"Cannot place '{export}': {e}") from e
-    finally:
-        _remove(staging)
-    return export
+    return restore_export(root, artifact, name)
 
 
 def update_iteration(folder: Path, iteration: str, update: IterationUpdate) -> None:
@@ -270,18 +241,16 @@ _EXPLORATION_ID = re.compile(r"e[1-9][0-9]*")
 
 
 def _as_iteration(root: Path, card: IterationCard) -> Iteration:
-    """The caller `Iteration` of a card, its artifact resolved to the present export path."""
+    """The caller `Iteration` of a card; a deleted export is restored so its path is present."""
     fields = {name: getattr(card, name) for name in IterationCard.model_fields}
     fields["artifact"] = (
-        str(artifact_export_path(root, card.id, card.artifact))
-        if card.artifact is not None
-        else None
+        str(restore_export(root, card.id, card.artifact)) if card.artifact is not None else None
     )
     return Iteration(**fields, actions=[])
 
 
 def read_iteration(folder: Path, iteration: str) -> Iteration:
-    """Read one card as the caller `Iteration`; reads never write.
+    """Read one card as the caller `Iteration`; a deleted export is restored, nothing else written.
 
     A malformed ID is `MalformedIdError`; an unaccepted iteration ID and every exploration ID are
     `UnknownIterationError`.
@@ -298,8 +267,8 @@ def read_iteration(folder: Path, iteration: str) -> Iteration:
 
 def _accepted_ids(root: Path) -> list[str]:
     """The IDs of the card files present, newest first; temporary files do not match."""
-    directory = root / ITERATIONS_DIR
-    if not directory.is_dir():
+    directory = _iterations_dir(root)
+    if directory is None:
         return []
     try:
         found = [p.stem for p in directory.iterdir() if p.suffix == ".json"]

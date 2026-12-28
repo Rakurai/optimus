@@ -2,7 +2,7 @@
 
 `clo` is a CLI for improving executable artifacts. This README describes what the code does today. [`docs/PRD.md`](docs/PRD.md) describes where the product is going, and [`docs/architecture.md`](docs/architecture.md) lists the differences.
 
-**Nothing optimizes yet.** The earlier Git-backed optimization loop has been removed, and optimization returns with the next feature. The previous implementation remains reachable in Git history and at the tag `pre-roles-baseline`.
+**Nothing optimizes yet.** The earlier Git-backed optimization loop has been removed, and optimization returns with the next feature. The previous implementation remains reachable in Git history and at commit `b89afe8`. The tag `pre-roles-baseline` predates the trust cleanup, so `b89afe8` is the reference for useful implementation knowledge.
 
 ## What exists
 

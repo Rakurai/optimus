@@ -7,7 +7,7 @@ import typer
 
 from clo.cli.app import OutputFormat, OutputOption, app, fail, load_request, output_result
 from clo.core.iteration_store import MalformedIdError, UnknownIterationError, read_iteration
-from clo.core.project_store import NotAProjectError, ProjectRecordError
+from clo.core.project_store import ArtifactCopyError, NotAProjectError, ProjectRecordError
 from clo.models.caller import ShowRequest
 
 
@@ -31,6 +31,6 @@ def show(
         fail("NOT_FOUND", str(e))
     except MalformedIdError as e:
         fail("INVALID_REQUEST", str(e), {e.field: str(e)})
-    except ProjectRecordError as e:
+    except (ProjectRecordError, ArtifactCopyError) as e:
         fail("FAILED", str(e))
     output_result(result, output)

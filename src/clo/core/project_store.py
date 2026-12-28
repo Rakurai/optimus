@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import uuid
 from pathlib import Path, PurePosixPath
 
 from clo.models.caller import Branch, Project
@@ -123,14 +124,9 @@ def _selected_entries(source: Path, import_paths: list[str] | None) -> list[str]
             raise InitialArtifactError(
                 f"Import path '{entry}' escapes the directory '{source}'."
             )
-        target = base / entry
-        if not target.exists():
+        if not (base / entry).exists():
             raise InitialArtifactError(
                 f"Import path '{entry}' is not present in the directory '{source}'."
-            )
-        if not target.resolve().is_relative_to(base):
-            raise InitialArtifactError(
-                f"Import path '{entry}' escapes the directory '{source}'."
             )
     return list(import_paths)
 
@@ -184,47 +180,57 @@ def _missing_ancestors(folder: Path) -> list[Path]:
     return missing
 
 
-def _make_directories(missing: list[Path], created: list[Path]) -> None:
-    """Create each missing directory exclusively, recording the ones this call made."""
-    for directory in missing:
+class _Created:
+    """The paths one `start` call made, in creation order, so a failure removes exactly them."""
+
+    def __init__(self) -> None:
+        self._made: list[tuple[str, Path]] = []
+
+    def directory(self, path: Path) -> None:
+        """Create `path` exclusively and record it; an existing directory is left unrecorded."""
         try:
-            directory.mkdir()
+            path.mkdir()
         except FileExistsError:
-            if not directory.is_dir():
-                raise DestinationNotEmptyError(directory) from None
+            if not path.is_dir():
+                raise DestinationNotEmptyError(path) from None
         else:
-            created.append(directory)
+            self._made.append(("directory", path))
+
+    def file(self, path: Path) -> None:
+        """Record a file this call has created."""
+        self._made.append(("file", path))
+
+    def tree(self, path: Path) -> None:
+        """Record a file or directory tree this call is about to create at `path`."""
+        self._made.append(("tree", path))
+
+    def remove(self) -> None:
+        """Remove what was recorded, innermost first; a directory that is not empty stays."""
+        for kind, path in reversed(self._made):
+            with contextlib.suppress(OSError):
+                if kind == "directory":
+                    path.rmdir()
+                elif kind == "tree" and path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    path.unlink(missing_ok=True)
+        self._made.clear()
 
 
-def _remove_created(created: list[Path]) -> None:
-    """Remove the directories this call made, innermost first, when they are still empty."""
-    for directory in reversed(created):
-        with contextlib.suppress(OSError):
-            directory.rmdir()
-
-
-def _empty_back(folder: Path) -> None:
-    for child in folder.iterdir():
-        with contextlib.suppress(OSError):
-            if child.is_dir() and not child.is_symlink():
-                shutil.rmtree(child, ignore_errors=True)
-            else:
-                child.unlink()
-
-
-def _claim(folder: Path, created: list[Path]) -> None:
+def _claim(folder: Path, created: _Created) -> None:
     """Take the destination by creating its `watch` file exclusively; refuse a taken one.
 
     A lost claim removes nothing: the winner's files are in the folder. Any other failure
-    removes the directories this call made.
+    removes what this call made.
     """
     try:
         os.close(os.open(folder / WATCH_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
     except FileExistsError:
         raise DestinationNotEmptyError(folder) from None
     except BaseException:
-        _remove_created(created)
+        created.remove()
         raise
+    created.file(folder / WATCH_FILE)
 
 
 def create_project(
@@ -233,11 +239,15 @@ def create_project(
     description: DomainDescription,
     initial_artifact: Path | None = None,
 ) -> None:
-    """Create a project in a missing or empty folder; leave nothing behind on failure.
+    """Create a project in a missing or empty folder; leave nothing of its own behind on failure.
 
     An initial artifact becomes the recorded copy and an editable export made from that copy.
     The exclusive creation of the `watch` file is the claim on the destination: a start that
-    does not win it removes nothing.
+    does not win it removes nothing. A failure removes only the paths this call created.
+
+    A symlink named by the initial artifact, an import path or a nested entry is copied as a
+    regular file or directory with its target's content; the supplied path is recorded under
+    its own base name, not its target's.
     """
     try:
         _create_project(folder, name, description, initial_artifact)
@@ -254,43 +264,121 @@ def _create_project(
     if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
         raise DestinationNotEmptyError(folder)
     source: Path | None = None
+    artifact_name: str | None = None
     entries: list[str] | None = None
     if initial_artifact is not None:
-        source = initial_artifact.resolve()
+        artifact_name = os.path.basename(os.path.abspath(initial_artifact))
+        try:
+            source = initial_artifact.resolve()
+        except RuntimeError:
+            raise InitialArtifactError(
+                f"Initial artifact '{initial_artifact}' does not exist: its links form a cycle."
+            ) from None
         entries = _validate_initial_artifact(source, folder, description.import_paths)
-    record = new_record(name, description, source.name if source is not None else None)
-    created: list[Path] = []
+    record = new_record(name, description, artifact_name)
+    created = _Created()
     try:
-        _make_directories(_missing_ancestors(folder), created)
+        for directory in _missing_ancestors(folder):
+            created.directory(directory)
     except BaseException:
-        _remove_created(created)
+        created.remove()
         raise
     _claim(folder, created)
     try:
         if {child.name for child in folder.iterdir()} != {WATCH_FILE}:
-            (folder / WATCH_FILE).unlink(missing_ok=True)
             raise DestinationNotEmptyError(folder)
         root = folder.resolve()
-        if source is not None:
-            copy = artifact_copy_path(root, INITIAL_ID, source.name)
-            export = artifact_export_path(root, INITIAL_ID, source.name)
+        if source is not None and artifact_name is not None:
             try:
-                copy_source(source, copy, entries)
-                copy_source(copy, export, None)
+                _copy_initial(source, root, artifact_name, entries, created)
             except (OSError, shutil.Error) as e:
                 raise InitialArtifactError(
                     f"Cannot copy initial artifact '{source}': {e}"
                 ) from e
+        created.file(root / f"{RECORD_FILE}.tmp")
         store_record(root, record)
-    except DestinationNotEmptyError:
-        raise
     except BaseException:
-        if created and created[-1] == folder.absolute():
-            shutil.rmtree(folder, ignore_errors=True)
-        else:
-            _empty_back(folder)
-        _remove_created(created)
+        created.remove()
         raise
+
+
+def _copy_initial(
+    source: Path, root: Path, name: str, entries: list[str] | None, created: _Created
+) -> None:
+    """Copy `source` to the recorded copy, then the copy to the editable export."""
+    for parent in ("artifacts", "exports"):
+        created.directory(root / parent)
+        created.directory(root / parent / INITIAL_ID)
+    copy = artifact_copy_path(root, INITIAL_ID, name)
+    export = artifact_export_path(root, INITIAL_ID, name)
+    created.tree(copy)
+    copy_source(source, copy, entries)
+    created.tree(export)
+    copy_source(copy, export, None)
+
+
+class ArtifactCopyError(Exception):
+    """An artifact copy or export could not be made; the message names the path."""
+
+
+def _staging(root: Path) -> Path:
+    return root / f".staging-{uuid.uuid4().hex}"
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _make_copy(source: Path, destination: Path) -> None:
+    try:
+        copy_source(source, destination, None)
+    except (OSError, shutil.Error) as e:
+        raise ArtifactCopyError(f"Cannot copy '{source}': {e}") from e
+
+
+def _place(staged: Path, final: Path) -> None:
+    """Place a staged copy at `final` without ever replacing what is there.
+
+    An export that another reader placed first is kept and the staged copy is left for the
+    caller to remove. A file is linked into place, which fails when `final` exists; a directory
+    is renamed, which fails when `final` is a non-empty directory.
+    """
+    try:
+        final.parent.mkdir(parents=True, exist_ok=True)
+        if final.exists() or final.is_symlink():
+            return
+        if staged.is_dir():
+            staged.rename(final)
+        else:
+            os.link(staged, final)
+    except OSError as e:
+        if final.exists() or final.is_symlink():
+            return
+        raise ArtifactCopyError(f"Cannot place '{final}': {e}") from e
+
+
+def restore_export(root: Path, artifact_id: str, name: str) -> Path:
+    """Return the editable export, re-creating it from the recorded copy when it is missing.
+
+    An existing export, edited or not, is never replaced. The copy is staged and renamed into
+    place, so a failure leaves no partial export.
+    """
+    copy = artifact_copy_path(root, artifact_id, name)
+    export = artifact_export_path(root, artifact_id, name)
+    if export.exists() or export.is_symlink():
+        return export
+    if not copy.exists():
+        raise ArtifactCopyError(f"The recorded copy '{copy}' is missing.")
+    staging = _staging(root)
+    try:
+        _make_copy(copy, staging / name)
+        _place(staging / name, export)
+    finally:
+        _remove(staging)
+    return export
 
 
 def read_project(folder: Path) -> Project:
@@ -298,7 +386,7 @@ def read_project(folder: Path) -> Project:
     root = folder.resolve()
     record = load_record(root)
     initial_artifact = (
-        str(artifact_export_path(root, INITIAL_ID, record.initial_artifact))
+        str(restore_export(root, INITIAL_ID, record.initial_artifact))
         if record.initial_artifact is not None
         else None
     )
