@@ -97,7 +97,7 @@ Parsing and deriving history are pure functions over commit data (`core/experime
 
 **Advancing the branch.** A try's commit is a child of the branch tip, built by plumbing from an explicit tree (`git commit-tree`), and the ref advances by compare-and-swap `update-ref`, so a try is recorded whole or not at all. When the branch is checked out here, `git merge --ff-only` follows so HEAD and the files match the tip. Otherwise only the ref moves.
 
-**What a try commit holds.** The tip's tree with the declared surface and supplied files replaced by the surface tree, additions and deletions included. Nothing else is staged, so run output, traces and unrelated files cannot enter. The commit message holds a subject, `Request:`, `Hypothesis:`, `Result:` and `Lesson:` sections, `CLO-*` trailers and a fenced `clo-metrics` block. `CLO-Schema: 2` marks the layout. The shapes are owned by `models/experiment.py`, `core/git_ops.py` and `core/metrics_envelope.py`.
+**What a try commit holds.** The tip's tree with the declared surface and supplied files replaced by the surface tree, additions and deletions included. Nothing else is staged, so run output, traces and unrelated files cannot enter. The commit message holds a subject, `Request:`, `Hypothesis:`, `Result:` and `Lesson:` sections, `CLO-*` trailers and a fenced `clo-metrics` block. The shapes are owned by `models/experiment.py`, `core/git_ops.py` and `core/metrics_envelope.py`.
 
 **Abandoned try (experiment only).** An empty commit with its parent's tree, the hypothesis, reason, stage and attempt count. It holds no rejected edit, objection text, model output or diagnosis.
 
