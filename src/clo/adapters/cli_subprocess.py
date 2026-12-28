@@ -18,6 +18,7 @@ from pathlib import Path
 from clo.adapters.base_adapter import (
     BasePlatformAdapter,
     EvaluatorFailure,
+    bounded_cause,
     claim_output_leaf,
     format_runner_stream,
 )
@@ -182,8 +183,14 @@ class CLISubprocessAdapter(BasePlatformAdapter):
         if result is None:
             raise EvaluatorFailure(f"the evaluator timed out after {_TIMEOUT_SECONDS}s")
         if result.returncode != 0:
-            raise EvaluatorFailure(f"the evaluator exited with status {result.returncode}")
+            stderr = bounded_cause(result.stderr, None)
+            raise EvaluatorFailure(
+                f"the evaluator exited with status {result.returncode}: {stderr}"
+            )
         try:
             return EvaluationResult.model_validate(json.loads(result.stdout))
-        except ValueError:
-            raise EvaluatorFailure("the evaluator printed no valid evaluation result") from None
+        except ValueError as exc:
+            cause = bounded_cause(str(exc), None)
+            raise EvaluatorFailure(
+                f"the evaluator printed no valid evaluation result: {cause}"
+            ) from None

@@ -46,7 +46,7 @@ def _manifest_for(project: str, platform: str, loader: AdapterLoader) -> Manifes
     adapter = loader(Manifest(id=project, name=project, platform=platform))
     if not isinstance(adapter, BootstrapPlatform):
         raise _refuse(f"The platform '{platform}' does not offer a project bootstrap")
-    manifest = platform_call(BootstrapFailure, "bootstrap", adapter.bootstrap, project)
+    manifest = platform_call(BootstrapFailure, "bootstrap", None, adapter.bootstrap, project)
     if not isinstance(manifest, Manifest) or manifest.platform != platform:
         raise _refuse(f"The platform '{platform}' did not return a manifest declaring itself")
     try:
