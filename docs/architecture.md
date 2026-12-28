@@ -29,7 +29,7 @@ No module imports `claude_agent_sdk`, because the conversation driver was remove
 
 `--output json` prints the typed result on stdout. A failure is the caller-contract `Error` (`code`, `message`, `fields`) on stderr with exit 1. The codes the project commands return are:
 
-- `INVALID_REQUEST` for an unreadable or invalid request, an unknown plugin (field `plugin`), a non-empty destination (field `folder`) and an unusable `initial_artifact` (a path that does not exist or is neither a file nor a directory, an `import_paths` entry absent from the supplied directory or escaping it, or a project folder inside the directory being copied), all on field `initial_artifact` with the cause in the message.
+- `INVALID_REQUEST` for an unreadable or invalid request, an unknown plugin (field `plugin`), a non-empty destination (field `folder`) and an unusable `initial_artifact` (a path that does not exist or is neither a file nor a directory, an `import_paths` entry absent from the supplied directory or escaping it, or a source that contains or lies inside the project folder), all on field `initial_artifact` with the cause in the message.
 - `NOT_A_PROJECT` for any folder without a root record, from `status`, `history` and `show`.
 - `NOT_FOUND` from `history` for a branch that is not in the root record, and from `show` for an iteration ID that has no card and for every exploration ID, because no exploration is recorded yet.
 - `INVALID_REQUEST` from `history` for a page past the last one (field `page`), and from `show` for an ID that is neither an iteration ID nor an exploration ID (field `id`).
