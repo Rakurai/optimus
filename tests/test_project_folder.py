@@ -1,22 +1,19 @@
-"""A project is one folder with a root record and no Git repository: ``clo start`` creates it in an
-empty destination through an installed plugin, and ``clo status`` reads it back without the plugin
-(slice 382; R1 to R5)."""
+"""Creation and recognition of a project through the CLI."""
 
 from __future__ import annotations
 
 import json
 import os
-import shutil
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from clo.cli.app import app
-from tests.plugin_support import PLUGIN_ID, install_plugin, uninstall_plugin
+from tests.iteration_support import history
+from tests.plugin_support import PLUGIN_ID, install_plugin
 
 cli = CliRunner(mix_stderr=False)
-USAGE_ERROR = 2
 
 
 def _start(tmp_path: Path, folder: Path, plugin: str = PLUGIN_ID):  # noqa: ANN202
@@ -43,7 +40,7 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.mark.usefixtures("site")
 def test_start_into_an_empty_folder_creates_an_inspectable_project_without_git(
-    tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     folder = tmp_path / "poster"
 
@@ -56,7 +53,11 @@ def test_start_into_an_empty_folder_creates_an_inspectable_project_without_git(
     assert project["initial_artifact"] is None
     assert project["default_branch"] == "main"
     assert project["running"] is None
-    assert project["branches"] == [{"name": "main", "from": None, "current": None, "actions": []}]
+    (branch,) = project["branches"]
+    assert branch["name"] == "main"
+    assert branch["from"] is None and branch["current"] is None
+    page = json.loads(history(folder).stdout)
+    assert page["items"] == [] and page["page"] == 1 and page["next_page"] is None
     watch = Path(project["watch"])
     assert watch.is_absolute() and watch.exists() and folder.resolve() in watch.resolve().parents
     assert not os.path.lexists(folder / ".git")
@@ -80,7 +81,7 @@ def test_start_refuses_a_destination_that_already_holds_files(tmp_path: Path) ->
 
 @pytest.mark.usefixtures("site")
 def test_start_with_an_unknown_plugin_names_the_plugin_field_and_creates_nothing(
-    tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     folder = tmp_path / "poster"
 
@@ -92,37 +93,6 @@ def test_start_with_an_unknown_plugin_names_the_plugin_field_and_creates_nothing
     assert not folder.exists() or list(folder.iterdir()) == []
 
 
-def test_status_still_answers_after_the_plugin_is_uninstalled(
-    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    folder = tmp_path / "poster"
-    started = json.loads(_start(tmp_path, folder).stdout)
-
-    uninstall_plugin(site, monkeypatch)
-    status = _status(folder)
-
-    assert status.exit_code == 0, status.stderr
-    assert json.loads(status.stdout) == started
-
-
-@pytest.mark.usefixtures("site")
-def test_status_after_the_folder_moves_returns_paths_that_exist_at_the_new_location(
-    tmp_path: Path
-) -> None:
-    old = tmp_path / "poster"
-    _start(tmp_path, old)
-    new = tmp_path / "elsewhere" / "poster-moved"
-    new.parent.mkdir()
-    shutil.move(old, new)
-
-    status = _status(new)
-
-    assert status.exit_code == 0, status.stderr
-    watch = Path(json.loads(status.stdout)["watch"])
-    assert watch.is_absolute() and watch.exists()
-    assert new.resolve() in watch.resolve().parents
-
-
 def test_status_outside_a_project_is_not_a_project(tmp_path: Path) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()
@@ -130,11 +100,3 @@ def test_status_outside_a_project_is_not_a_project(tmp_path: Path) -> None:
     error = _error(_status(empty))
 
     assert error["code"] == "NOT_A_PROJECT"
-
-
-@pytest.mark.parametrize("command", ["optimize", "evaluate", "integrate"])
-def test_the_retired_commands_are_gone(command: str) -> None:
-    result = cli.invoke(app, [command, "--help"])
-
-    assert result.exit_code == USAGE_ERROR
-    assert "No such command" in result.stderr

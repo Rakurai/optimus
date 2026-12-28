@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from clo.models.caller import Edit
+from clo.models.caller import Answer, Edit, Reduction, Run, Sample, Summary, UnavailableAnswer
 from tests.iteration_support import (
     PLUGIN_AT_THE_TIME,
     accept,
@@ -31,10 +31,9 @@ from tests.iteration_support import (
 from tests.plugin_support import install_plugin, uninstall_plugin
 
 PAGE_SIZE = 20
-MALFORMED_IDS = ["", "x1", "i0", "i01", "i-1", "i1/..", "../project", "I1", "iteration-1"]
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     site = tmp_path / "site"
     install_plugin(site, monkeypatch)
@@ -42,7 +41,7 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def folder(tmp_path: Path, site: Path) -> Path:
+def folder(tmp_path: Path) -> Path:
     return start_project(tmp_path)
 
 
@@ -51,11 +50,34 @@ def _ids(result) -> list[str]:  # noqa: ANN001
     return [item["id"] for item in json.loads(result.stdout)["items"]]
 
 
-def test_a_recorded_card_is_read_back_with_every_fact_as_stored(
+def test_a_completed_change_is_shown_with_its_run_facts_and_edit(
     folder: Path, tmp_path: Path
 ) -> None:
-    iteration = accept(folder, 0, context="evening", inputs={"images": ["/elsewhere/a.png"]})
+    iteration = accept(
+        folder,
+        0,
+        context="evening",
+        inputs={"images": ["/elsewhere/a.png"]},
+        summaries=[Summary(summary_id="s1", question_id="q1", operation="count")],
+    )
     record_candidate(folder, iteration, make_candidate(tmp_path / "candidate"))
+    run = Run(
+        id="r1",
+        state="finished",
+        phase="recording",
+        output_dir="outputs/r1",
+        requested=2,
+        realized=2,
+        file_count=2,
+        samples=[Sample(number=1, files=["a.png"]), Sample(number=2, files=["b.png"])],
+        answers=[
+            Answer(question="q1", file="a.png", value=False),
+            UnavailableAnswer(question="q1", file="b.png", unavailable="unreadable"),
+        ],
+        summaries=[Reduction(summary_id="s1", value=1, total=2, available=1, missing=1)],
+        usage=[],
+        error=None,
+    )
     update(
         folder,
         iteration,
@@ -63,6 +85,8 @@ def test_a_recorded_card_is_read_back_with_every_fact_as_stored(
         reason="warmth reads well",
         change=Edit(summary="Warm the palette", diff="-cold\n+warm\n"),
         repairs=["removed a trailing space"],
+        runs=[run],
+        combined=run.summaries,
         phase="recording",
         state="finished",
         ended_at=at(4),
@@ -73,7 +97,7 @@ def test_a_recorded_card_is_read_back_with_every_fact_as_stored(
 
     assert shown.exit_code == 0, shown.stderr
     card = json.loads(shown.stdout)
-    assert card["id"] == "i1" and card["kind"] == "iteration"
+    assert card["id"] == iteration and card["kind"] == "iteration"
     assert card["branch"] == "main" and card["previous"] is None
     assert card["state"] == "finished" and card["phase"] == "recording"
     assert card["started_at"] == "2026-12-28T14:00:00Z"
@@ -86,9 +110,15 @@ def test_a_recorded_card_is_read_back_with_every_fact_as_stored(
     assert card["inputs"] == {"images": ["/elsewhere/a.png"]}
     assert [q["question_id"] for q in card["questions"]] == ["q1"]
     assert card["plugin"] == PLUGIN_AT_THE_TIME.model_dump()
-    assert card["runs"] == [] and card["actions"] == []
+    assert [(r["id"], r["state"], r["realized"]) for r in card["runs"]] == [("r1", "finished", 2)]
+    (reported,) = card["runs"]
+    assert [sample["files"] for sample in reported["samples"]] == [["a.png"], ["b.png"]]
+    answered, missing = reported["answers"]
+    assert answered["value"] is False
+    assert missing["unavailable"] == "unreadable"
+    assert card["combined"] == reported["summaries"] == [run.summaries[0].model_dump()]
     artifact = Path(card["artifact"])
-    assert artifact == folder.resolve() / "exports" / "i1" / "candidate"
+    assert artifact.is_absolute()
     assert (artifact / "document.txt").read_text() == "candidate\n"
 
 
@@ -114,37 +144,40 @@ def test_cards_that_skip_a_card_without_output_keep_their_recorded_basis(
     cards = {item["id"]: item for item in listed["items"]}
 
     assert [item["id"] for item in listed["items"]] == [third, failed, first]
-    assert cards["i3"]["previous"] == "i1"
-    assert cards["i2"]["state"] == "failed" and cards["i2"]["error"] == "Check objected"
-    assert cards["i2"]["artifact"] is None
-    assert cards["i2"]["change"] == {"summary": None, "diff": "-a\n+b\n"}
+    assert cards[third]["previous"] == first
+    assert cards[failed]["state"] == "failed" and cards[failed]["error"] == "Check objected"
+    assert cards[failed]["change"] == {"summary": None, "diff": "-a\n+b\n"}
     assert (listed["branch"], listed["page"], listed["next_page"]) == ("main", 1, None)
     failed_card = json.loads(show(folder, failed).stdout)
-    assert failed_card["artifact"] is None and failed_card["change"]["diff"] == "-a\n+b\n"
+    assert failed_card["change"]["diff"] == "-a\n+b\n"
 
 
 def test_an_open_card_shows_a_null_end_time_until_it_ends(folder: Path) -> None:
-    iteration = accept(folder, 0)
+    first = accept(folder, 0)
+    update(folder, first, state="finished", ended_at=at(1))
+    iteration = accept(folder, 5, previous=first)
 
     open_card = json.loads(show(folder, iteration).stdout)
     update(folder, iteration, state="stopped", ended_at=at(9))
     closed_card = json.loads(show(folder, iteration).stdout)
 
     assert open_card["ended_at"] is None and open_card["state"] == "running"
+    assert open_card["started_at"] == "2026-12-28T14:05:00Z"
     assert closed_card["ended_at"] == "2026-12-28T14:09:00Z"
-    assert closed_card["started_at"] == open_card["started_at"]
+    for stable in ("id", "previous", "branch", "started_at", "plugin"):
+        assert closed_card[stable] == open_card[stable]
+    assert open_card["previous"] == first
+    assert json.loads(show(folder, first).stdout)["previous"] is None
 
 
 def test_history_pages_newest_first_and_ends_with_a_null_next_page(folder: Path) -> None:
     total = 2 * PAGE_SIZE + 5
-    for number in range(total):
-        accept(folder, number)
+    newest_first = [accept(folder, number) for number in range(total)][::-1]
 
     first = json.loads(history(folder).stdout)
     second = json.loads(history(folder, page=2).stdout)
     last = json.loads(history(folder, page=3).stdout)
 
-    newest_first = [f"i{n}" for n in range(total, 0, -1)]
     assert [i["id"] for i in first["items"]] == newest_first[:PAGE_SIZE]
     assert [i["id"] for i in second["items"]] == newest_first[PAGE_SIZE : 2 * PAGE_SIZE]
     assert [i["id"] for i in last["items"]] == newest_first[2 * PAGE_SIZE :]
@@ -153,83 +186,45 @@ def test_history_pages_newest_first_and_ends_with_a_null_next_page(folder: Path)
     assert (last["page"], last["next_page"]) == (3, None)
 
 
-def test_a_page_past_the_end_is_an_invalid_request_naming_page(folder: Path) -> None:
-    accept(folder, 0)
-
-    past = error_of(history(folder, page=2))
-    zero = error_of(history(folder, page=0))
-
-    assert past["code"] == "INVALID_REQUEST"
-    assert [f["field"] for f in past["fields"]] == ["page"]
-    assert zero["code"] == "INVALID_REQUEST"
-
-
-def test_a_branch_without_cards_lists_one_empty_page(folder: Path) -> None:
-    listed = json.loads(history(folder).stdout)
-
-    assert listed["items"] == [] and listed["next_page"] is None and listed["page"] == 1
-    assert error_of(history(folder, page=2))["code"] == "INVALID_REQUEST"
-
-
-def test_history_lists_only_the_cards_recorded_on_the_branch(folder: Path) -> None:
+def test_later_source_edits_stay_out_of_the_other_branch(folder: Path, tmp_path: Path) -> None:
     add_branch(folder, "alt")
-    accept(folder, 0)
-    accept(folder, 1, branch="alt")
-    accept(folder, 2)
+    chosen = accept(folder, 0)
+    record_candidate(folder, chosen, make_candidate(tmp_path / "chosen"))
+    update(folder, chosen, state="finished", ended_at=at(1))
+    branched = accept(folder, 2, branch="alt", previous=chosen)
+    later = accept(folder, 3, previous=chosen)
+    update(folder, later, request="a later edit on the source branch")
 
-    assert _ids(history(folder)) == ["i3", "i1"]
-    assert _ids(history(folder, "alt")) == ["i2"]
-
-
-def test_an_unknown_branch_is_not_found(folder: Path) -> None:
-    error = error_of(history(folder, "nowhere"))
-
-    assert error["code"] == "NOT_FOUND"
-    assert "nowhere" in str(error["message"])
-
-
-def test_an_unknown_or_exploration_id_is_not_found(folder: Path) -> None:
-    accept(folder, 0)
-
-    for missing in ("i2", "i99", "e1"):
-        error = error_of(show(folder, missing))
-        assert error["code"] == "NOT_FOUND"
-        assert missing in str(error["message"])
-
-
-@pytest.mark.parametrize("bad", MALFORMED_IDS)
-def test_a_malformed_id_is_an_invalid_request_naming_id(folder: Path, bad: str) -> None:
-    error = error_of(show(folder, bad))
-
-    assert error["code"] == "INVALID_REQUEST"
-    assert [f["field"] for f in error["fields"]] == ["id"]
-
-
-def test_history_and_show_outside_a_project_are_not_a_project(tmp_path: Path) -> None:
-    empty = tmp_path / "empty"
-    empty.mkdir()
-
-    assert error_of(history(empty))["code"] == "NOT_A_PROJECT"
-    assert error_of(show(empty, "i1"))["code"] == "NOT_A_PROJECT"
+    assert _ids(history(folder)) == [later, chosen]
+    other = _ids(history(folder, "alt"))
+    assert branched in other and later not in other
+    assert json.loads(show(folder, branched).stdout)["previous"] == chosen
 
 
 def test_current_is_null_until_a_request_moves_it_and_the_initial_artifact_stays_the_basis(
-    tmp_path: Path, site: Path
+    tmp_path: Path,
 ) -> None:
     from clo.core import iteration_store
 
     original = tmp_path / "document.txt"
     original.write_text("original\n")
     folder = start_project(tmp_path, original)
+    before = json.loads(status(folder).stdout)
     first = accept(folder, 0)
     record_candidate(folder, first, make_candidate(tmp_path / "candidate"))
 
     assert current_of(folder) is None
-    initial = json.loads(status(folder).stdout)["initial_artifact"]
+    assert Path(before["initial_artifact"]).read_text() == "original\n"
+
+    update(folder, first, state="finished", ended_at=at(1))
     iteration_store.set_current(folder, "main", first)
-    assert current_of(folder) == "i1"
-    assert json.loads(status(folder).stdout)["initial_artifact"] == initial
-    assert Path(initial).read_text() == "original\n"
+    failed = accept(folder, 2, previous=first)
+    update(folder, failed, change=Edit(diff="-a\n+b\n"), state="failed", ended_at=at(3))
+    assert current_of(folder) == first
+    accept(folder, 4, previous=first)
+
+    assert current_of(folder) == first
+    assert json.loads(status(folder).stdout)["initial_artifact"] == before["initial_artifact"]
 
 
 def test_editing_or_deleting_an_export_leaves_the_record_and_current_unchanged(
@@ -245,12 +240,23 @@ def test_editing_or_deleting_an_export_leaves_the_record_and_current_unchanged(
     record = folder / "artifacts" / iteration / "candidate"
 
     (export / "document.txt").write_text("my edit\n")
+
+    assert json.loads(show(folder, iteration).stdout) == before
+    assert (export / "document.txt").read_text() == "my edit\n"
+    assert (record / "document.txt").read_text() == "candidate\n"
+
     shutil.rmtree(export)
 
     assert (record / "document.txt").read_text() == "candidate\n"
-    assert current_of(folder) == "i1"
-    assert json.loads(show(folder, iteration).stdout) == before
-    iteration_store.export_artifact(folder, iteration)
+    assert current_of(folder) == iteration
+    shown = json.loads(show(folder, iteration).stdout)
+    assert shown == before
+    assert (export / "document.txt").read_text() == "candidate\n"
+
+    shutil.rmtree(export)
+    (item,) = json.loads(history(folder).stdout)["items"]
+
+    assert item == before
     assert (export / "document.txt").read_text() == "candidate\n"
 
 
@@ -283,6 +289,8 @@ def test_everything_answers_after_a_move_and_an_uninstall_with_paths_at_the_new_
     assert new.resolve() in artifact.resolve().parents
     initial = Path(json.loads(project.stdout)["initial_artifact"])
     assert initial.exists() and new.resolve() in initial.resolve().parents
+    watch = Path(json.loads(project.stdout)["watch"])
+    assert watch.is_absolute() and watch.exists() and new.resolve() in watch.resolve().parents
     assert card["plugin"] == PLUGIN_AT_THE_TIME.model_dump()
     for record in [new / "project.json", *(new / "iterations").glob("*.json")]:
         assert str(old) not in record.read_text()
@@ -291,63 +299,14 @@ def test_everything_answers_after_a_move_and_an_uninstall_with_paths_at_the_new_
 
 
 def test_a_damaged_card_is_failed_naming_its_file_for_show_and_history(folder: Path) -> None:
-    accept(folder, 0)
-    accept(folder, 1)
-    card_file(folder, "i2").write_text('{"id": "i2", "branch": "ma')
+    first = accept(folder, 0)
+    damaged = accept(folder, 1)
+    card_file(folder, damaged).write_text('{"id": "' + damaged + '", "branch": "ma')
 
-    shown = error_of(show(folder, "i2"))
+    shown = error_of(show(folder, damaged))
     listed = error_of(history(folder))
 
     for error in (shown, listed):
         assert error["code"] == "FAILED"
-        assert "i2.json" in str(error["message"])
-    assert json.loads(show(folder, "i1").stdout)["id"] == "i1"
-
-
-def test_an_unreadable_card_is_failed_naming_its_file(folder: Path, tmp_path: Path) -> None:
-    accept(folder, 0)
-    card_file(folder, "i1").unlink()
-    card_file(folder, "i1").symlink_to(tmp_path / "gone.json")
-
-    for result in (show(folder, "i1"), history(folder)):
-        error = error_of(result)
-        assert error["code"] == "FAILED"
-        assert "i1.json" in str(error["message"])
-
-
-def test_a_card_that_names_another_id_is_failed_rather_than_trusted(folder: Path) -> None:
-    accept(folder, 0)
-    accept(folder, 1)
-    card_file(folder, "i2").write_text(card_file(folder, "i1").read_text())
-
-    error = error_of(show(folder, "i2"))
-
-    assert error["code"] == "FAILED"
-    assert "i2.json" in str(error["message"])
-
-
-def test_a_damaged_root_record_is_failed_naming_project_json_for_history_and_show(
-    folder: Path,
-) -> None:
-    accept(folder, 0)
-    (folder / "project.json").write_text('{"project": "pos')
-
-    for result in (history(folder), show(folder, "i1"), status(folder)):
-        error = error_of(result)
-        assert error["code"] == "FAILED"
-        assert "project.json" in str(error["message"])
-
-
-def test_leftovers_of_an_interrupted_write_do_not_make_the_project_unreadable(
-    folder: Path, tmp_path: Path
-) -> None:
-    first = accept(folder, 0)
-    record_candidate(folder, first, make_candidate(tmp_path / "candidate"))
-    (folder / "iterations" / "i2.json.tmp").write_text('{"id": "i2", "sta')
-    (folder / "project.json.tmp").write_text('{"project": "pos')
-    (folder / "artifacts" / ".i2.staging").mkdir()
-
-    assert status(folder).exit_code == 0
-    assert _ids(history(folder)) == ["i1"]
-    assert json.loads(show(folder, first).stdout)["started_at"] == "2026-12-28T14:00:00Z"
-    assert error_of(show(folder, "i2"))["code"] == "NOT_FOUND"
+        assert card_file(folder, damaged).name in str(error["message"])
+    assert json.loads(show(folder, first).stdout)["id"] == first

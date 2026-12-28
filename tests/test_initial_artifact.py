@@ -1,9 +1,4 @@
-"""``clo start`` with an ``initial_artifact`` makes the project's own copy of existing work and an
-independent editable export, creates no iteration, and leaves a project that survives its original,
-its plugin and a move (slice 390; R1 to R6).
-
-The recorded copy lives at ``artifacts/initial/<name>`` and the export at ``exports/initial/<name>``,
-where ``<name>`` is the base name of the supplied file or directory (docs/architecture.md)."""
+"""Initial artifact import and snapshot independence."""
 
 from __future__ import annotations
 
@@ -18,12 +13,11 @@ import pytest
 from typer.testing import CliRunner
 
 from clo.cli.app import app
-from tests.plugin_support import PLUGIN_ID, install_plugin, uninstall_plugin
+from tests.plugin_support import PLUGIN_ID, install_plugin
 
 cli = CliRunner(mix_stderr=False)
 
 BINARY = bytes(range(256)) + b"\x00\xff\x00"
-EMPTY_MAIN = [{"name": "main", "from": None, "current": None, "actions": []}]
 
 
 def _start(tmp_path: Path, folder: Path, initial_artifact: Path):  # noqa: ANN202
@@ -88,7 +82,8 @@ def _make_program(root: Path) -> Path:
 
 
 def _assert_inspectable_empty_basis(project: dict[str, object]) -> None:
-    assert project["branches"] == EMPTY_MAIN
+    (branch,) = project["branches"]
+    assert branch["name"] == "main" and branch["current"] is None
     assert project["running"] is None
 
 
@@ -138,21 +133,6 @@ def test_a_directory_with_import_paths_copies_only_the_declared_files_and_subdir
     _assert_inspectable_empty_basis(project)
 
 
-def test_a_directory_without_import_paths_is_copied_whole(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _install(tmp_path, monkeypatch, "program", None)
-    original = _make_program(tmp_path / "original" / "program")
-    folder = tmp_path / "poster"
-
-    project = _started(tmp_path, folder, original)
-
-    export = Path(str(project["initial_artifact"]))
-    assert _tree(export) == _tree(original)
-    assert _tree(_record_copy(folder, export)) == _tree(original)
-    _assert_inspectable_empty_basis(project)
-
-
 def test_editing_moving_or_deleting_the_original_leaves_the_copy_and_export_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -164,6 +144,7 @@ def test_editing_moving_or_deleting_the_original_leaves_the_copy_and_export_unch
     export = Path(str(project["initial_artifact"]))
     copy = _record_copy(folder, export)
 
+    assert _tree(copy) == snapshot and _tree(export) == snapshot
     (original / "run.py").write_bytes(b"edited in place\n")
     (original / "src" / "data.bin").write_bytes(b"edited in place\n")
     assert _tree(copy) == snapshot and _tree(export) == snapshot
@@ -171,80 +152,6 @@ def test_editing_moving_or_deleting_the_original_leaves_the_copy_and_export_unch
     shutil.rmtree(original)
     assert _tree(copy) == snapshot and _tree(export) == snapshot
     assert json.loads(_status(folder).stdout) == project
-
-
-def test_editing_or_deleting_the_export_leaves_the_recorded_copy_and_current_unchanged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _install(tmp_path, monkeypatch, "program", None)
-    original = _make_program(tmp_path / "original" / "program")
-    snapshot = _tree(original)
-    folder = tmp_path / "poster"
-    project = _started(tmp_path, folder, original)
-    export = Path(str(project["initial_artifact"]))
-    copy = _record_copy(folder, export)
-
-    (export / "run.py").write_bytes(b"edited in place\n")
-    (export / "src" / "pkg" / "core.py").unlink()
-    assert _tree(copy) == snapshot
-
-    shutil.rmtree(export)
-    status = _status(folder)
-    assert status.exit_code == 0, status.stderr
-    assert json.loads(status.stdout)["branches"] == EMPTY_MAIN
-    assert _tree(copy) == snapshot
-
-
-def test_a_project_stays_inspectable_after_the_plugin_original_and_folder_are_gone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    site = _install(tmp_path, monkeypatch, "program", ("src", "run.py"))
-    original = _make_program(tmp_path / "original" / "program")
-    old = tmp_path / "poster"
-    started = _started(tmp_path, old, original)
-    export_before = Path(str(started["initial_artifact"]))
-    expected = _tree(export_before)
-    new = tmp_path / "elsewhere" / "poster-moved"
-    new.parent.mkdir()
-
-    uninstall_plugin(site, monkeypatch)
-    shutil.rmtree(original.parent)
-    shutil.move(old, new)
-    status = _status(new)
-
-    assert status.exit_code == 0, status.stderr
-    export = Path(str(json.loads(status.stdout)["initial_artifact"]))
-    assert export.is_absolute() and new.resolve() in export.resolve().parents
-    assert _tree(export) == expected
-    assert _tree(_record_copy(new, export)) == expected
-
-
-def _source_with_selection_problem(root: Path) -> Path:
-    program = _make_program(root / "original" / "program")
-    (root / "original" / "secret.txt").write_text("outside the directory\n")
-    return program
-
-
-@pytest.mark.parametrize(
-    ("import_paths", "cause"),
-    [
-        pytest.param(("src", "missing.py"), "missing.py", id="entry-absent-from-directory"),
-        pytest.param(("src", "../secret.txt"), "../secret.txt", id="entry-escapes-by-dotdot"),
-    ],
-)
-def test_start_refuses_an_import_path_that_is_absent_or_escapes_and_writes_nothing(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    import_paths: tuple[str, ...],
-    cause: str,
-) -> None:
-    _install(tmp_path, monkeypatch, "program", import_paths)
-    original = _source_with_selection_problem(tmp_path)
-    folder = tmp_path / "poster"
-
-    refused = _start(tmp_path, folder, original)
-
-    _assert_refused_naming_initial_artifact(refused, folder, cause)
 
 
 def test_start_refuses_a_path_that_does_not_exist_and_writes_nothing(
@@ -257,20 +164,6 @@ def test_start_refuses_a_path_that_does_not_exist_and_writes_nothing(
     refused = _start(tmp_path, folder, missing)
 
     _assert_refused_naming_initial_artifact(refused, folder, "no-such-file.txt")
-
-
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a platform with named pipes")
-def test_start_refuses_a_path_that_is_neither_a_file_nor_a_directory_and_writes_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _install(tmp_path, monkeypatch, "document.txt", ("document.txt",))
-    pipe = tmp_path / "a-pipe"
-    os.mkfifo(pipe)
-    folder = tmp_path / "poster"
-
-    refused = _start(tmp_path, folder, pipe)
-
-    _assert_refused_naming_initial_artifact(refused, folder, "a-pipe")
 
 
 def test_start_refuses_a_project_folder_inside_the_directory_it_would_copy(

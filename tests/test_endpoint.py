@@ -29,14 +29,15 @@ INHERITED_HAZARDS = (
 def test_the_environment_overrides_the_inherited_hazards(tmp_path: Path) -> None:
     """The SDK merges the endpoint's variables over the caller's environment, so the effective
     environment of the CLI is the merge; each hazard must be neutral (empty or absent) in it."""
-    inherited = {name: "inherited-value" for name in INHERITED_HAZARDS}
+    inherited = dict.fromkeys(INHERITED_HAZARDS, "inherited-value")
     endpoint = choose_endpoint(
-        OptimizerConfig(endpoint_name="gw"), {"ANTHROPIC_API_KEY": KEY}
+        OptimizerConfig(endpoint_name="gw"),
+        {"ANTHROPIC_API_KEY": KEY, "ANTHROPIC_BASE_URL": "http://localhost:1337"},
     )
 
     effective = {**inherited, **endpoint.environment(tmp_path)}
 
-    assert endpoint.name == "gw"
+    assert effective["ANTHROPIC_BASE_URL"] == "http://localhost:1337"
     assert effective["ANTHROPIC_API_KEY"] == KEY
     assert effective["CLAUDE_CONFIG_DIR"] == str(tmp_path)
     assert effective["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
