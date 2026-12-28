@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import AwareDatetime, Field
+from pydantic import AwareDatetime, Field, field_validator
 
 from clo.models.caller import (
     Assessment,
@@ -21,6 +21,17 @@ from clo.models.plugin import DomainDescription, Identity, RoleUsage, _Shape
 DEFAULT_BRANCH = "main"
 RECORD_FILE = "project.json"
 WATCH_FILE = "watch"
+
+
+def is_plain_name(name: str) -> bool:
+    """A single path component: not empty, not `.` or `..`, no separator, not absolute."""
+    return name not in {"", ".", ".."} and "/" not in name and "\\" not in name and "\0" not in name
+
+
+def _require_plain_name(name: str | None) -> str | None:
+    if name is not None and not is_plain_name(name):
+        raise ValueError(f"the name '{name}' is not a single path component")
+    return name
 
 
 class BranchRecord(_Shape):
@@ -46,6 +57,11 @@ class ProjectRecord(_Shape):
     branches: list[BranchRecord]
     next_iteration: int = 1
     next_exploration: int = 1
+
+    @field_validator("watch", "initial_artifact")
+    @classmethod
+    def _plain_name(cls, name: str | None) -> str | None:
+        return _require_plain_name(name)
 
 
 def new_record(
@@ -93,6 +109,11 @@ class IterationCard(Assignment):
     usage: list[RoleUsage] = Field(default_factory=list)
     lesson: str | None = None
     error: str | None = None
+
+    @field_validator("artifact")
+    @classmethod
+    def _plain_artifact(cls, name: str | None) -> str | None:
+        return _require_plain_name(name)
 
 
 class IterationUpdate(_Shape):
