@@ -2,8 +2,7 @@
 
 The conversation edits the candidate worktree with file tools; this module drives the turns around
 it: opening, the Check stage and its ``check`` turns, the runner and its ``repair`` turns, then
-evaluation and the ``evaluation`` turn. Every piece of feedback the conversation receives is built
-by :func:`~clo.core.release.release`. The result is a terminal (``SuccessEvalOutput`` or
+evaluation and the ``evaluation`` turn. The text of each turn comes from :mod:`clo.core.turns`. The result is a terminal (``SuccessEvalOutput`` or
 ``AbandonSignal``) or an :class:`AgentStop`. :class:`~clo.core.conversation.TurnFailed` before
 usable output propagates to the run loop.
 """
@@ -20,6 +19,7 @@ from clo.adapters.base_adapter import (
     evaluate_checked,
     platform_call,
 )
+from clo.core import turns
 from clo.core.audit import AuditLog
 from clo.core.conversation import (
     RESPONSE_TOO_LONG,
@@ -33,16 +33,6 @@ from clo.core.proposer_precheck import (
     check_surface_compliance,
     check_syntax,
     resolve_effective_surface,
-)
-from clo.core.release import (
-    CheckFeedback,
-    EvaluationFeedback,
-    OpeningFeedback,
-    PriorExperiment,
-    Released,
-    RepairFeedback,
-    SurfaceItem,
-    release,
 )
 from clo.models.conversation import CheckContext, CheckObjection, TurnReply
 from clo.models.evaluation import EvaluationResult, ExecutionConfig
@@ -155,12 +145,12 @@ class _Malformed(Exception):  # noqa: N818 - internal control flow
 
 async def _send(
     conversation: Conversation,
-    feedback: Released,
+    turn: str,
     reason: AbandonReason = "proposal_malformed",
 ) -> TurnReply:
     """Send a turn; a missing or malformed reply becomes :class:`_Malformed`, a halt propagates."""
     try:
-        return await conversation.send(feedback)
+        return await conversation.send(turn)
     except TurnFailed as exc:
         if exc.halt_kind is None:
             if exc.subtype == RESPONSE_TOO_LONG:
@@ -178,31 +168,18 @@ def _proposal(reply: TurnReply) -> str | None:
     return reply.hypothesis
 
 
-def _prior(record: ExperimentRecord, repo: Path) -> PriorExperiment:
-    failed = record.outcome == "abandoned"
-    return PriorExperiment(
-        hypothesis=record.hypothesis,
-        outcome=record.outcome,
-        metrics=record.metrics_after,
-        constraints=record.constraints,
-        lesson=record.lesson,
-        failure=f"{record.abandon_reason} at {record.abandon_stage}" if failed else "",
-        diff="" if failed else get_commit_diff(record.commit_sha, cwd=repo),
-        feedback=record.evaluator_feedback,
-    )
+def _card(index: int, record: ExperimentRecord, repo: Path) -> str:
+    diff = "" if record.outcome == "abandoned" else get_commit_diff(record.commit_sha, cwd=repo)
+    return turns.card(index, record, diff)
 
 
-def _opening(inp: IterationInput, adapter: PlatformAdapter) -> OpeningFeedback:
-    surface = [
-        SurfaceItem(id=s.id, kind=s.kind, path=s.path, description=s.description)
-        for s in resolve_effective_surface(inp.manifest, inp.policy)
-    ]
-    return OpeningFeedback(
+def _opening(inp: IterationInput, adapter: PlatformAdapter) -> str:
+    return turns.opening(
         primary_metric=inp.policy.objective.primary_metric,
         direction=inp.policy.objective.direction.value,
-        surface=surface,
         instruction=inp.instruction,
-        prior_experiments=[_prior(r, inp.repo_path) for r in inp.history],
+        surface=resolve_effective_surface(inp.manifest, inp.policy),
+        cards=[_card(i, r, inp.repo_path) for i, r in enumerate(inp.history, start=1)],
         prompt_fragment=adapter.prompt_fragment(),
     )
 
@@ -306,7 +283,7 @@ async def _drive(
         inp.worktree_path, inp.supplied_paths, parent=inp.tip, supplied=inp.supplied_paths
     )
     snapshot_paths = [e.path.rstrip("/") for e in inp.manifest.surface] + inp.supplied_paths
-    reply = await _send(conversation, release(_opening(inp, adapter)))
+    reply = await _send(conversation, _opening(inp, adapter))
     attempt = 0
     failed_tree: str | None = None
     failure: str | None = None
@@ -325,7 +302,7 @@ async def _drive(
                 return _abandon("check_burnout", tally, attempts=checks + 1)
             checks += 1
             tally.check_retries += 1
-            reply = await _send(conversation, release(CheckFeedback(objections=objections)))
+            reply = await _send(conversation, turns.check(objections))
             hypothesis = _proposal(reply)
             if hypothesis is None:
                 return AgentStop()
@@ -362,7 +339,7 @@ async def _drive(
             failure = platform_call(
                 PlatformFailure, "runner", secret, adapter.describe_runner_output, output
             )
-        reply = await _send(conversation, release(RepairFeedback(runner_failure=failure)))
+        reply = await _send(conversation, turns.repair(failure))
 
     done = SuccessEvalOutput(
         hypothesis=hypothesis,
@@ -387,13 +364,11 @@ async def _drive(
     try:
         lesson_reply = await _send(
             conversation,
-            release(
-                EvaluationFeedback(
-                    metrics=result.aggregate_metrics,
-                    constraints=dict(result.constraints),
-                    evidence_ref=result.evidence_ref,
-                    feedback=result.feedback or "",
-                )
+            turns.evaluation(
+                metrics=result.aggregate_metrics,
+                constraints=dict(result.constraints),
+                evidence_ref=result.evidence_ref,
+                feedback=result.feedback or "",
             ),
             "lesson_malformed",
         )

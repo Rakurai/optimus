@@ -6,8 +6,8 @@ every exit (success, failure, cancellation): the SDK child process ends and the 
 is removed. The client exposes only the file tools, loads no settings, and runs in ``dontAsk``
 mode with permission rules from :mod:`clo.core.permission_scope`: reads are limited to the
 worktree and writes to the surface, so any other tool call is denied inside the turn.
-:meth:`Conversation.send` is the only way to send a turn; it accepts only
-:class:`~clo.core.release.Released` and passes the audit hook around every turn.
+:meth:`Conversation.send` is the only way to send a turn; it takes
+the turn text and passes the audit hook around every turn.
 """
 
 from __future__ import annotations
@@ -44,7 +44,6 @@ from clo.adapters.base_adapter import bounded_cause
 from clo.core.audit import AuditLog, Outcome
 from clo.core.endpoint import Endpoint
 from clo.core.permission_scope import find_links, scope_rules
-from clo.core.release import Released
 from clo.models.conversation import TurnReply
 from clo.models.manifest import SurfaceEntry
 from clo.models.policy import OptimizerConfig
@@ -162,8 +161,8 @@ class Conversation:
         self._endpoint_name = endpoint_name
         self.deadline_seconds = deadline_seconds
 
-    async def send(self, turn: Released) -> TurnReply:
-        """Send one released turn and return its validated structured reply."""
+    async def send(self, turn: str) -> TurnReply:
+        """Send one turn and return its validated structured reply."""
         started = time.monotonic()
         outcome: Outcome = "cancelled"
         try:
@@ -201,9 +200,9 @@ class Conversation:
                 raise
             log.exception("the audit log could not record a %s turn", outcome)
 
-    async def _exchange(self, turn: Released) -> TurnReply:
+    async def _exchange(self, turn: str) -> TurnReply:
         try:
-            await self._client.query(turn.text)
+            await self._client.query(turn)
         except ClaudeSDKError as exc:
             raise _sdk_failure("query", exc, self._secret) from None
         try:
