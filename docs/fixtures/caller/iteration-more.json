@@ -38,6 +38,8 @@
   "kind": "iteration",
   "previous": "i1",
   "state": "finished",
+  "started_at": "2026-12-28T14:01:00Z",
+  "ended_at": "2026-12-28T14:01:24Z",
   "phase": "recording",
   "request": "Warm the key light",
   "change": {

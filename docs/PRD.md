@@ -92,7 +92,7 @@ Freeze the rubric per iteration. Between tries the proposer may add questions an
 
 ## History and branches
 
-**G1 · Essential · Readable history.** Assign a stable identity on acceptance. An exploration can end before a proposal produces a try. The same card shows progress and the eventual outcome, including a failed or stopped attempt. Keep the request, basis, phase, Check objections, repairs, available edit and diff, rubric, inputs, settings, runs, results, lesson and errors. For exploration tries also record the prescription and why it might help. Keep the ordered sequence, stop reason and choice together. Reopening the project recovers this history independently of the caller.
+**G1 · Essential · Readable history.** Assign a stable identity on acceptance. Record each iteration’s and exploration’s start time (`started_at`) and end time (`ended_at`). Leave the end time null while the work runs. Additional runs preserve both times. An exploration can end before a proposal produces a try. The same card shows progress and the eventual outcome, including a failed or stopped attempt. Keep the request, basis, phase, Check objections, repairs, available edit and diff, rubric, inputs, settings, runs, results, lesson and errors. For exploration tries also record the prescription and why it might help. Keep the ordered sequence, stop reason and choice together. Reopening the project recovers this history independently of the caller.
 
 A branch created from a card inherits the source history up to and including that card. Earlier cards remain in the new branch’s history after the source branch is discarded. Later work on the source branch belongs to its own history.
 

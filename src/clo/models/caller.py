@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field, NonNegativeInt, PositiveInt
+from pydantic import AwareDatetime, Field, NonNegativeInt, PositiveInt
 
 from clo.models.plugin import AnswerValue, Identity, Question, RoleUsage, RowKind, Settings, _Shape
 
@@ -225,6 +225,8 @@ class Iteration(Assignment):
     kind: Literal["iteration"]
     previous: str | None
     state: State
+    started_at: AwareDatetime
+    ended_at: AwareDatetime | None
     phase: Phase
     request: str | None
     reason: str | None = None
@@ -245,6 +247,8 @@ class Exploration(OptimizeRequest):
     id: str
     kind: Literal["exploration"]
     state: State
+    started_at: AwareDatetime
+    ended_at: AwareDatetime | None
     phase: Phase
     assessments: list[Assessment]
     target: Verdict | None

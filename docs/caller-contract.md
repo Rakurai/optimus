@@ -67,6 +67,8 @@ For starting summary s and try summary x, `relative` may be `difference` (x − 
 
 ## Reading work
 
+Every iteration and exploration includes `started_at` and `ended_at`. Use RFC 3339 timestamps with a UTC offset or `Z`. For example, a running exploration reports `"started_at": "2026-12-28T14:00:00Z", "ended_at": null`. Set `ended_at` when the item finishes, fails or stops. Additional runs leave both timestamps unchanged, even while a new run is active. An exploration ends when the search ends, independently of when the operator applies a choice.
+
 The phase stays at the point of failure or stop. Results fill in as work proceeds. Usage includes nested work, so read the desired level without adding parent and child totals. Unknown model, token counts or cost are null.
 
 ### Iteration
