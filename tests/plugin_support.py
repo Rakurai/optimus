@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import shutil
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ PLUGIN_ID = "minimal"
 PLUGIN_REVISION = "1.2.3"
 MODULE = "minimal_plugin"
 
-_SOURCE = f'''\
+_TEMPLATE = '''\
 from clo.models.plugin import DomainDescription
 
 
@@ -26,10 +27,10 @@ class MinimalPlugin:
     def describe(self):
         return DomainDescription.model_validate(
             {{
-                "identity": {{"plugin": "{PLUGIN_ID}", "revision": "{PLUGIN_REVISION}"}},
-                "artifact": "document.txt",
-                "import_paths": ["document.txt"],
-                "surface": ["document.txt"],
+                "identity": {{"plugin": "{plugin_id}", "revision": "{revision}"}},
+                "artifact": {artifact!r},
+                "import_paths": {import_paths!r},
+                "surface": [{artifact!r}],
                 "row_kinds": [
                     {{
                         "kind_id": "reads-well",
@@ -53,9 +54,20 @@ class MinimalPlugin:
 '''
 
 
-def install_plugin(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def install_plugin(
+    site: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    artifact: str = "document.txt",
+    import_paths: Sequence[str] | None = ("document.txt",),
+) -> None:
+    """Install the plugin. ``import_paths=None`` declares none, so a whole directory is taken."""
+    selected = None if import_paths is None else list(import_paths)
+    source = _TEMPLATE.format(
+        plugin_id=PLUGIN_ID, revision=PLUGIN_REVISION, artifact=artifact, import_paths=selected
+    )
     site.mkdir(parents=True, exist_ok=True)
-    (site / f"{MODULE}.py").write_text(_SOURCE)
+    (site / f"{MODULE}.py").write_text(source)
     info = site / f"{MODULE}-1.0.dist-info"
     info.mkdir()
     (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {MODULE}\nVersion: 1.0\n")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from pydantic import ValidationError
 
@@ -21,6 +21,14 @@ class DestinationNotEmptyError(Exception):
         self.field = "folder"
 
 
+class InitialArtifactError(Exception):
+    """The supplied initial artifact cannot be copied; the `initial_artifact` field is at fault."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.field = "initial_artifact"
+
+
 class NotAProjectError(Exception):
     """The folder has no root record."""
 
@@ -35,15 +43,113 @@ class ProjectRecordError(Exception):
         super().__init__(f"Cannot read project record '{path}': {reason}")
 
 
-def create_project(folder: Path, name: str, description: DomainDescription) -> None:
-    """Create a project in a missing or empty folder; leave nothing behind on failure."""
+INITIAL_ID = "initial"
+
+
+def artifact_copy_path(root: Path, artifact_id: str, name: str) -> Path:
+    """The recorded copy of an artifact: `artifacts/<id>/<name>`."""
+    return root / "artifacts" / artifact_id / name
+
+
+def artifact_export_path(root: Path, artifact_id: str, name: str) -> Path:
+    """The editable export of an artifact: `exports/<id>/<name>`."""
+    return root / "exports" / artifact_id / name
+
+
+def _selected_entries(source: Path, import_paths: list[str] | None) -> list[str] | None:
+    """Validate the `import_paths` entries against a directory; None means copy everything."""
+    if import_paths is None:
+        return None
+    base = source.resolve()
+    for entry in import_paths:
+        parts = PurePosixPath(entry).parts
+        if PurePosixPath(entry).is_absolute() or ".." in parts:
+            raise InitialArtifactError(
+                f"Import path '{entry}' escapes the directory '{source}'."
+            )
+        target = base / entry
+        if not target.exists():
+            raise InitialArtifactError(
+                f"Import path '{entry}' is not present in the directory '{source}'."
+            )
+        if not target.resolve().is_relative_to(base):
+            raise InitialArtifactError(
+                f"Import path '{entry}' escapes the directory '{source}'."
+            )
+    return list(import_paths)
+
+
+def _validate_initial_artifact(
+    source: Path, folder: Path, import_paths: list[str] | None
+) -> list[str] | None:
+    """Check everything before the first write; return the entries to copy for a directory."""
+    if not source.exists():
+        raise InitialArtifactError(f"Initial artifact '{source}' does not exist.")
+    if source.is_dir():
+        if folder.resolve().is_relative_to(source.resolve()):
+            raise InitialArtifactError(
+                f"Project folder '{folder}' is inside the directory '{source}' being copied."
+            )
+        return _selected_entries(source, import_paths)
+    if not source.is_file():
+        raise InitialArtifactError(
+            f"Initial artifact '{source}' is neither a file nor a directory."
+        )
+    return None
+
+
+def _copy_source(source: Path, destination: Path, entries: list[str] | None) -> None:
+    if source.is_file():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+        return
+    if entries is None:
+        shutil.copytree(source, destination)
+        return
+    destination.mkdir(parents=True)
+    for entry in entries:
+        origin = source / entry
+        target = destination / entry
+        if origin.is_dir():
+            shutil.copytree(origin, target, dirs_exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(origin, target)
+
+
+def create_project(
+    folder: Path,
+    name: str,
+    description: DomainDescription,
+    initial_artifact: Path | None = None,
+) -> None:
+    """Create a project in a missing or empty folder; leave nothing behind on failure.
+
+    An initial artifact becomes the recorded copy and an editable export made from that copy.
+    """
     if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
         raise DestinationNotEmptyError(folder)
+    source: Path | None = None
+    entries: list[str] | None = None
+    if initial_artifact is not None:
+        source = initial_artifact.resolve()
+        entries = _validate_initial_artifact(source, folder, description.import_paths)
     made_folder = not folder.exists()
-    record = new_record(name, description)
+    record = new_record(name, description, source.name if source is not None else None)
     try:
         folder.mkdir(parents=True, exist_ok=True)
+        root = folder.resolve()
         (folder / WATCH_FILE).touch()
+        if source is not None:
+            copy = artifact_copy_path(root, INITIAL_ID, source.name)
+            export = artifact_export_path(root, INITIAL_ID, source.name)
+            try:
+                _copy_source(source, copy, entries)
+                _copy_source(copy, export, None)
+            except (OSError, shutil.Error) as e:
+                raise InitialArtifactError(
+                    f"Cannot copy initial artifact '{source}': {e}"
+                ) from e
         temp = folder / f"{RECORD_FILE}.tmp"
         temp.write_text(record.model_dump_json(by_alias=True, indent=2) + "\n")
         os.replace(temp, folder / RECORD_FILE)
@@ -52,7 +158,10 @@ def create_project(folder: Path, name: str, description: DomainDescription) -> N
             shutil.rmtree(folder, ignore_errors=True)
         else:
             for child in folder.iterdir():
-                child.unlink()
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    child.unlink()
         raise
 
 
@@ -66,6 +175,11 @@ def read_project(folder: Path) -> Project:
         record = ProjectRecord.model_validate_json(path.read_text())
     except (OSError, ValidationError) as e:
         raise ProjectRecordError(path, str(e)) from e
+    initial_artifact = (
+        str(artifact_export_path(root, INITIAL_ID, record.initial_artifact))
+        if record.initial_artifact is not None
+        else None
+    )
     branches = [
         Branch.model_validate(
             {"name": b.name, "from": b.from_, "current": b.current, "actions": []}
@@ -75,7 +189,7 @@ def read_project(folder: Path) -> Project:
     return Project(
         project=record.project,
         plugin=record.plugin.plugin,
-        initial_artifact=None,
+        initial_artifact=initial_artifact,
         watch=str(root / record.watch),
         default_branch=record.default_branch,
         running=None,

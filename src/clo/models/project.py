@@ -31,12 +31,15 @@ class ProjectRecord(_Shape):
     surface: list[str]
     default_branch: str
     watch: str
+    initial_artifact: str | None = None
     branches: list[BranchRecord]
     next_iteration: int = 1
     next_exploration: int = 1
 
 
-def new_record(name: str, description: DomainDescription) -> ProjectRecord:
+def new_record(
+    name: str, description: DomainDescription, initial_artifact: str | None = None
+) -> ProjectRecord:
     """Build the record of an empty project from a plugin's description."""
     main = BranchRecord.model_validate({"name": DEFAULT_BRANCH, "from": None, "current": None})
     return ProjectRecord(
@@ -47,5 +50,6 @@ def new_record(name: str, description: DomainDescription) -> ProjectRecord:
         surface=description.surface,
         default_branch=DEFAULT_BRANCH,
         watch=WATCH_FILE,
+        initial_artifact=initial_artifact,
         branches=[main],
     )
