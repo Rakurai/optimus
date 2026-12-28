@@ -77,9 +77,9 @@ Its manifest declares `"secrets": {"required": ["RENDER_URL", "ANALYST_KEY"]}`; 
 
 ## Environment
 
-`manifest.secrets` (`SecretsConfig`) declares one `required` list of environment variable names, never values. Each name must be a valid environment variable name, and the manifest is refused otherwise. The list is checked once, before any expensive work starts: an unset or empty name refuses the command, and `"0"` is a value. A plugin may declare any name, including the optimizer's credential name.
+`manifest.secrets` (`SecretsConfig`) declares one `required` list of environment variable names, never values. Each name must be a valid environment variable name, and the manifest is refused otherwise. The names are prerequisites: the list is checked once, when an operation that needs them (`clo optimize` or `clo evaluate`) starts, and an unset or empty name refuses that command before any expensive work. `"0"` is a value. `clo start` checks only that the manifest is valid, not that the names are set. A plugin may declare any name, including the optimizer's credential name.
 
-Every recipient (runner, evaluator and scaffold check) reads the same process environment. An adapter reads the variables it needs from `os.environ`; there are no per-recipient copies. A child process of `CLISubprocessAdapter` receives the declared names that are set plus the minimum runtime it needs to start: path, home and user, locale and timezone, temporary directories, the active virtual environment and the Windows system variables, as listed in `cli_subprocess.py`. An adapter that launches its own children decides what they inherit.
+Every recipient (runner, evaluator and scaffold check) reads the same process environment. An adapter reads the variables it needs from `os.environ`; there are no per-recipient copies. A child process of `CLISubprocessAdapter` inherits the operator's environment unchanged, so a variable the manifest does not declare is available to it. An adapter that launches its own children decides what they inherit.
 
 ## Execution context
 

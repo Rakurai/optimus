@@ -1,6 +1,6 @@
-"""Who receives which input, and which output leaf an execution owns (#113; #108 revision 2 R2, R3).
+"""What children inherit, and which output leaf an execution owns (#113; #108 revision 2 R2, R3).
 
-Real children report the declared names they could see and the output directory they were given.
+Real children report the sampled names they could see and the output directory they were given.
 The platform fixture of ``tests/fixtures/scoped_adapter.py`` reports the context it was handed.
 Every value is synthetic.
 """
@@ -128,8 +128,8 @@ def ambient(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("ambient")
-class TestEveryChildReceivesTheEnvironmentTheManifestRequires:
-    def test_a_standalone_runner_and_evaluator_both_see_the_required_name_and_nothing_else(
+class TestEveryChildInheritsTheEnvironment:
+    def test_a_standalone_runner_and_evaluator_both_inherit_every_variable_declared_or_not(
         self, tmp_path: Path
     ) -> None:
         plugin, log = _plugin(tmp_path)
@@ -138,10 +138,10 @@ class TestEveryChildReceivesTheEnvironmentTheManifestRequires:
         done = _evaluate(plugin)
 
         assert done.exit_code == 0, done.stderr
-        assert _seen(log, "runner") == [{RUNNER_KEY: VALUES[RUNNER_KEY]}]
-        assert _seen(log, "evaluator") == [{RUNNER_KEY: VALUES[RUNNER_KEY]}]
+        assert _seen(log, "runner") == [VALUES]
+        assert _seen(log, "evaluator") == [VALUES]
 
-    def test_an_optimization_runner_and_evaluator_both_see_the_required_name_and_nothing_else(
+    def test_an_optimization_runner_and_evaluator_both_inherit_every_variable_declared_or_not(
         self, tmp_path: Path
     ) -> None:
         plugin, log = _plugin(tmp_path)
@@ -150,10 +150,10 @@ class TestEveryChildReceivesTheEnvironmentTheManifestRequires:
             done = optimize_cli(plugin, "--run-id", "run-scope", "--output", "json")
 
         assert done.exit_code == 0, done.stderr
-        assert _seen(log, "runner") == [{RUNNER_KEY: VALUES[RUNNER_KEY]}]
-        assert _seen(log, "evaluator") == [{RUNNER_KEY: VALUES[RUNNER_KEY]}]
+        assert _seen(log, "runner") == [VALUES]
+        assert _seen(log, "evaluator") == [VALUES]
 
-    def test_the_keys_of_the_old_shape_are_not_read_and_their_names_are_not_forwarded(
+    def test_the_keys_of_the_old_shape_are_not_read_and_the_environment_is_inherited_whole(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         plugin, log = _plugin(tmp_path, OLD_SHAPE)
@@ -162,9 +162,10 @@ class TestEveryChildReceivesTheEnvironmentTheManifestRequires:
 
         done = _evaluate(plugin)
 
+        without_demo = {n: v for n, v in VALUES.items() if n != DEMO_KEY}
         assert done.exit_code == 0, done.stderr
-        assert _seen(log, "runner") == [{RUNNER_KEY: VALUES[RUNNER_KEY]}]
-        assert _seen(log, "evaluator") == [{RUNNER_KEY: VALUES[RUNNER_KEY]}]
+        assert _seen(log, "runner") == [without_demo]
+        assert _seen(log, "evaluator") == [without_demo]
 
 
 @pytest.mark.usefixtures("ambient")
@@ -263,7 +264,7 @@ class TestTheOptimizersCredentialNameMayBeDeclared:
         done = _evaluate(plugin)
 
         assert done.exit_code == 0, done.stderr
-        assert _seen(log, "runner") == [{DEMO_KEY: VALUES[DEMO_KEY]}]
+        assert _seen(log, "runner") == [VALUES]
 
     def test_an_optimization_whose_credential_name_is_declared_runs_and_prints_no_value(
         self, tmp_path: Path

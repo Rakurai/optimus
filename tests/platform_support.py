@@ -3,11 +3,11 @@
 The plugin is the seeded repository of ``tests/git_record_support.py`` (score ``1 - steps / 40``)
 with a recording runner and evaluator. Every execution appends one JSON line to a log: the
 directory it ran in, the output directory it was handed and whether that directory already held
-anything, the policy file it was handed and which of a fixed sample of variable names it could see. The
-sample is the declared test secret (logged with its synthetic value), the credential names of
-``FORBIDDEN_IN_CHILDREN`` and ``PATH`` (logged as present or absent, never by value); nothing else
-in the environment is read, so a failing run never prints a developer's environment. The tests read
-the log, so a claim about what a child received is observed in the child.
+anything, the policy file it was handed and which of a fixed sample of variable names it could
+see. The sample is the declared test secret (logged with its synthetic value) and ``PATH`` (logged
+as present or absent, never by value); nothing else in the environment is read, so a failing run
+never prints a developer's environment. The tests read the log, so a claim about what a child
+received is observed in the child.
 
 The evaluator also reacts to the sampler's step count so one plugin can play the measurement
 outcomes a platform can produce. The scripted edit of the step count selects the outcome:
@@ -38,18 +38,12 @@ from tests.git_record_support import Plugin, seed_plugin
 
 DECLARED_SECRET = "PLUGIN_DECLARED_KEY"
 DECLARED_VALUE = "declared-value-not-a-secret"
-AMBIENT_TOKEN = "AMBIENT_SERVICE_TOKEN"
-FORBIDDEN_IN_CHILDREN = frozenset(
-    {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "AWS_PROFILE", AMBIENT_TOKEN}
-)
-"""The optimizer's credential and endpoint, and credentials a shell happens to carry. A plugin
-child that did not declare them must not see them."""
 
 MISSING_PRIMARY, NOT_A_RESULT, NOT_FINITE, CRASH, UNJUDGED, MALFORMED, UNSIGNALLED = (
     11, 12, 13, 14, 15, 16, 17
 )
 
-SAMPLED_NAMES = tuple(sorted({DECLARED_SECRET, *FORBIDDEN_IN_CHILDREN, "PATH"}))
+SAMPLED_NAMES = tuple(sorted({DECLARED_SECRET, "PATH"}))
 
 SAMPLE = '''\
 def sampled_env():

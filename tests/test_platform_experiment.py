@@ -31,10 +31,8 @@ from tests.git_record_support import (
     write,
 )
 from tests.platform_support import (
-    AMBIENT_TOKEN,
     DECLARED_SECRET,
     DECLARED_VALUE,
-    FORBIDDEN_IN_CHILDREN,
     Execution,
     Executions,
     seed_recording_plugin,
@@ -81,8 +79,7 @@ def experiment(tmp_path_factory: pytest.TempPathFactory) -> Experiment:
             delete(STRAY),
         ]
     }
-    env = {DECLARED_SECRET: DECLARED_VALUE, AMBIENT_TOKEN: "ambient-credential"}
-    with scripted_run(plugin, script, env=env) as run:
+    with scripted_run(plugin, script, env={DECLARED_SECRET: DECLARED_VALUE}) as run:
         done = optimize_cli(plugin, "--run-id", RUN, "--policy", str(selected), "--output", "json")
         assert done.exit_code == 0, done.stderr
         (record,) = get_experiment_log(experiment_branch(RUN), cwd=plugin.repo)
@@ -102,18 +99,6 @@ class TestACandidateRunsOnlyOnceItsCheckPasses:
         ]
         assert [e.steps for e in experiment.candidate_runs()] == [0, 7]
         assert experiment.record.primary_after == SEVEN_STEPS_SCORE
-
-
-class TestChildrenReceiveOnlyWhatTheyNeed:
-    def test_every_child_sees_neither_the_optimizer_credential_nor_an_ambient_one(
-        self, experiment: Experiment
-    ) -> None:
-        children = experiment.executions.all()
-
-        assert [c.role for c in children].count("evaluator") == 1
-        for child in children:
-            assert "PATH" in child.env
-            assert FORBIDDEN_IN_CHILDREN.isdisjoint(child.env), child.role
 
 
 class TestTheSelectedWorkingPolicyReachesEveryExecution:

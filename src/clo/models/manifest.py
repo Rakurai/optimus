@@ -24,7 +24,11 @@ class RuntimeConfig(BaseModel):
 
 
 class SecretsConfig(BaseModel):
-    """Environment variable names the plugin requires. Names only, never values."""
+    """Environment variable names the plugin requires. Names only, never values.
+
+    The names are prerequisites, checked once when an operation needs them. They do not limit
+    what a child process sees: children inherit the whole environment.
+    """
 
     required: list[EnvironmentName] = Field(default_factory=list)
 

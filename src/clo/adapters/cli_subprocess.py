@@ -10,7 +10,6 @@ The registry resolves to this adapter when ``manifest.platform`` is unset.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
 
@@ -25,45 +24,19 @@ from clo.models.manifest import Manifest
 
 _TIMEOUT_SECONDS = 300
 
-_RUNTIME_NAMES = (
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TZ",
-    "TMPDIR",
-    "TEMP",
-    "TMP",
-    "VIRTUAL_ENV",
-    "SYSTEMROOT",
-    "COMSPEC",
-    "PATHEXT",
-)
-"""What a child needs to start and find its interpreter. Never a credential."""
-
-
-def _runtime_environment() -> dict[str, str]:
-    """The ordinary runtime variables of this process that a child needs to start."""
-    return {n: os.environ[n] for n in _RUNTIME_NAMES if n in os.environ}
-
 
 def _run_script(
     script: Path,
     args: list[str],
     *,
     plugin_dir: Path,
-    manifest: Manifest,
     stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str] | None:
     """Run ``python <script> <args>`` in ``plugin_dir``; ``None`` when it times out.
 
-    The child gets the ordinary runtime variables and the manifest's required names that are
-    set, nothing else of this process's environment.
+    The child inherits this process's environment, so a variable the operator set, declared in
+    the manifest or not, is available to the plugin.
     """
-    declared = {n: os.environ[n] for n in manifest.secrets.required if n in os.environ}
     try:
         return subprocess.run(
             ["python", str(script), *args],
@@ -72,7 +45,6 @@ def _run_script(
             text=True,
             timeout=_TIMEOUT_SECONDS,
             cwd=plugin_dir,
-            env={**_runtime_environment(), **declared},
             check=False,
         )
     except subprocess.TimeoutExpired:
@@ -121,7 +93,12 @@ class CLISubprocessAdapter(BasePlatformAdapter):
 
         return errors
 
-    def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
+    def run(
+        self,
+        plugin_dir: Path,
+        manifest: Manifest,  # noqa: ARG002 -- required by PlatformAdapter Protocol
+        config: ExecutionConfig,
+    ) -> RunnerOutput:
         runner_path = plugin_dir / "clo" / "runner.py"
         if not runner_path.exists():
             return RunnerOutput(exit_code=1, stderr="runner.py not found")
@@ -141,7 +118,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
         if leaf is not None:
             args += ["--output-dir", str(leaf)]
 
-        result = _run_script(runner_path, args, plugin_dir=plugin_dir, manifest=manifest)
+        result = _run_script(runner_path, args, plugin_dir=plugin_dir)
         if result is None:
             return RunnerOutput(
                 exit_code=1, stderr=f"runner.py timed out after {_TIMEOUT_SECONDS}s"
@@ -154,7 +131,7 @@ class CLISubprocessAdapter(BasePlatformAdapter):
         self,
         output: RunnerOutput,
         plugin_dir: Path,
-        manifest: Manifest,
+        manifest: Manifest,  # noqa: ARG002 -- required by PlatformAdapter Protocol
         config: ExecutionConfig,  # noqa: ARG002 -- required by PlatformAdapter Protocol
     ) -> EvaluationResult:
         """Score ``output`` with ``clo/evaluator.py``, which reads the runner's stdout.
@@ -172,7 +149,6 @@ class CLISubprocessAdapter(BasePlatformAdapter):
             evaluator_path,
             ["--plugin-dir", str(plugin_dir), "--manifest", str(plugin_dir / "clo" / "manifest.json")],
             plugin_dir=plugin_dir,
-            manifest=manifest,
             stdin=output.stdout,
         )
         if result is None:
