@@ -45,10 +45,20 @@ GuidanceContext contains `project_dir`, effective domain `settings` and `operati
 ## Execution and observation
 
 1. For a change or try, guide the relevant roles and check the candidate. Repeat Check for a changed repair. A standalone or starting reference run begins with the recorded artifact.
-2. Optimus assigns an ExecutionRequest. In agent mode the equipped executor runs the artifact and returns its own ExecutionResult. In hook mode the plugin returns the same type. This report is the record of the run.
+2. Optimus assigns an ExecutionRequest. In agent mode the equipped executor reports samples as it works. Optimus assembles ExecutionResult solely from those calls. In hook mode the plugin returns the same type. This report is the record of the run.
 3. Optimus passes the original request, the report and the deterministic subset of questions to `observe` in both modes. The [ObservationRequest](fixtures/plugin/observation-request.json) shows all three fields, `request`, `result` and `questions`. The plugin can read files under the assigned output directory to produce measurements.
 4. For each applicable output, the observer answers the judgment questions in agent mode. In hook mode `analyze` receives the output record, readable `path`, applicable `questions` and remaining `deadline_seconds`. AnalysisResult contains `observations` and optional `commentary`.
 5. Optimus records the answers and computes the requested summaries. An empty question list still produces the run report. Empty measurement or judgment subsets require no corresponding measurement work.
+
+### Agent sample reporting
+
+Optimus equips the executor with one reporting tool, `mcp__optimus__report_sample`.
+Call it once per sample, immediately on success or failure. Supply the assigned integer
+`index`, `files` as a list of relative output paths and `settings` as an object of realized values.
+For failure, include `error` with the real message and `responsibility` of `candidate` or
+`infrastructure`. Include `limitation` of `single_realization` when applicable, or report
+the limitation alone. Optimus assigns sample and output identities, publishes progress
+and counts successful realizations. The executor sends no final report.
 
 ### Assignment and report
 
