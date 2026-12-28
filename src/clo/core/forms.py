@@ -1,4 +1,4 @@
-"""Forms for the start, change and stop actions, and the request check behind `change`.
+"""Forms for every action, and the request checks behind `change` and `optimize`.
 
 A form's `fields` is one self-contained JSON Schema. Plugin schemas are embedded whole under
 `$defs` and their local references are rewritten to point there, so every `$ref` resolves
@@ -7,7 +7,9 @@ inside the form.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 from pathlib import Path
 from typing import Any, cast
 
@@ -15,10 +17,26 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError, best_match
 from pydantic import JsonValue
 
-from clo.core.iteration_store import UnknownBranchError, read_history, read_iteration
+from clo.core.explorations import read_exploration
+from clo.core.iteration_store import (
+    MalformedIdError,
+    UnknownBranchError,
+    read_history,
+    read_iteration,
+)
 from clo.core.plugin_discovery import describe_plugin, installed_plugins
 from clo.core.project_store import load_record
-from clo.models.caller import ChangeRequest, Form, SchemaRequest, StartRequest
+from clo.models.caller import (
+    ApplyRequest,
+    Assignment,
+    BranchRequest,
+    ChangeRequest,
+    Form,
+    OptimizeRequest,
+    RunRequest,
+    SchemaRequest,
+    StartRequest,
+)
 from clo.models.plugin import AnswerValue, DomainDescription, InputDeclaration, RowKind
 
 
@@ -146,15 +164,59 @@ def _inputs_schema(declared: list[InputDeclaration]) -> dict[str, Any]:
     return schema
 
 
-def _change_fields(branch: str, description: DomainDescription) -> dict[str, Any]:
-    fields: dict[str, Any] = ChangeRequest.model_json_schema()
+_HIDDEN_OPTIMIZE = ("conditions", "objective", "source")
+MAX_TRIES = 20
+DEFAULT_TRIES = 2
+
+
+def _prune_defs(fields: dict[str, Any]) -> None:
+    """Drop `$defs` that nothing reachable from the schema refers to."""
+    defs: dict[str, Any] = fields.get("$defs", {})
+    used: set[str] = set()
+    pending = [{k: v for k, v in fields.items() if k != "$defs"}]
+    while pending:
+        text = json.dumps(pending.pop())
+        for name in re.findall(r"#/\$defs/([^\"/]+)", text):
+            if name in defs and name not in used:
+                used.add(name)
+                pending.append(defs[name])
+    fields["$defs"] = {k: v for k, v in defs.items() if k in used}
+
+
+def _optimize_fields(branch: str, description: DomainDescription) -> dict[str, Any]:
+    fields = _assignment_fields(OptimizeRequest, branch, description)
     props = fields["properties"]
-    props["branch"] = {"type": "string", "const": branch}
-    props["instruction"] = {
+    for key in _HIDDEN_OPTIMIZE:
+        props.pop(key, None)
+    props["goal"] = {"type": "string", "minLength": 1, "description": "What to achieve."}
+    props["scope"] = {"type": "string", "minLength": 1, "description": "What may be changed."}
+    props["max_tries"] = {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": MAX_TRIES,
+        "default": DEFAULT_TRIES,
+        "description": "The most tries the exploration may make.",
+    }
+    _prune_defs(fields)
+    return fields
+
+
+def _change_fields(branch: str, description: DomainDescription) -> dict[str, Any]:
+    fields = _assignment_fields(ChangeRequest, branch, description)
+    fields["properties"]["instruction"] = {
         "type": "string",
         "minLength": 1,
         "description": "What the operator wants changed.",
     }
+    return fields
+
+
+def _assignment_fields(
+    model: type[Assignment], branch: str, description: DomainDescription
+) -> dict[str, Any]:
+    fields: dict[str, Any] = model.model_json_schema()
+    props = fields["properties"]
+    props["branch"] = {"type": "string", "const": branch}
     props["sample_count"] = {**props["sample_count"], "default": 1}
     props["inputs"] = _inputs_schema(description.inputs)
     controls, embedded = _controls_schema(description)
@@ -172,7 +234,9 @@ def _dump(models: list[Any]) -> list[Any]:
     return [m.model_dump(mode="json", exclude_none=True) for m in models]
 
 
-def _change_defaults(root: Path, branch: str, declared: list[InputDeclaration]) -> dict[str, Any]:
+def _assignment_defaults(
+    root: Path, branch: str, declared: list[InputDeclaration]
+) -> dict[str, Any]:
     record = load_record(root)
     entry = next((b for b in record.branches if b.name == branch), None)
     if entry is None:
@@ -185,7 +249,11 @@ def _change_defaults(root: Path, branch: str, declared: list[InputDeclaration]) 
         "inputs": {},
         "controls": {},
     }
-    items = read_history(root, branch).items
+    items = [
+        i
+        for i in read_history(root, branch).items
+        if i.kind == "iteration" or i.selected is not None
+    ]
     current = read_iteration(root, entry.current) if entry.current is not None else None
     latest = items[0] if items else current
     if latest is not None:
@@ -197,6 +265,52 @@ def _change_defaults(root: Path, branch: str, declared: list[InputDeclaration]) 
         defaults["inputs"] = {k: v for k, v in current.inputs.items() if k in names}
         defaults["controls"] = current.controls
     return defaults
+
+
+def _existing_iteration(root: Path, iteration: str | None) -> str:
+    if iteration is None:
+        raise FormRequestError("iteration", "This form needs 'iteration'.")
+    try:
+        read_iteration(root, iteration)
+    except MalformedIdError as e:
+        raise FormRequestError("iteration", str(e)) from e
+    return iteration
+
+
+def _branch_form(root: Path, iteration: str) -> Form:
+    names = {b.name for b in load_record(root).branches}
+    base = f"alt-{iteration}"
+    proposal, n = base, 1
+    while proposal in names:
+        n += 1
+        proposal = f"{base}-{n}"
+    fields: dict[str, Any] = BranchRequest.model_json_schema()
+    props = fields["properties"]
+    props["iteration"] = {"type": "string", "const": iteration}
+    props["name"] = {**props["name"], "minLength": 1, "not": {"enum": sorted(names)}}
+    defaults = {"iteration": iteration, "name": proposal}
+    return Form(
+        action="branch", fields=fields, defaults=defaults, limits={}, inputs=[], row_kinds=[]
+    )
+
+
+def _run_form(iteration: str) -> Form:
+    fields: dict[str, Any] = RunRequest.model_json_schema()
+    props = fields["properties"]
+    props["iteration"] = {"type": "string", "const": iteration}
+    props["count"] = {**props["count"], "default": 1}
+    defaults = {"iteration": iteration, "count": 1}
+    return Form(action="run", fields=fields, defaults=defaults, limits={}, inputs=[], row_kinds=[])
+
+
+def _apply_form(root: Path, exploration: str) -> Form:
+    choices = read_exploration(root, exploration).choices
+    fields: dict[str, Any] = ApplyRequest.model_json_schema()
+    props = fields["properties"]
+    props["exploration"] = {"type": "string", "const": exploration}
+    props["iteration"] = {**props["iteration"], "enum": choices}
+    defaults = {"exploration": exploration}
+    return Form(action="apply", fields=fields, defaults=defaults, limits={}, inputs=[], row_kinds=[])
 
 
 def _start_form() -> Form:
@@ -222,16 +336,35 @@ def build_form(root: Path, request: SchemaRequest) -> Form:
             return _start_form()
         case "stop":
             return _stop_form(root)
-        case "change":
+        case "branch":
+            return _branch_form(root, _existing_iteration(root, request.iteration))
+        case "run":
+            return _run_form(_existing_iteration(root, request.iteration))
+        case "apply":
+            if request.exploration is None:
+                raise FormRequestError("exploration", "An apply form needs 'exploration'.")
+            return _apply_form(root, request.exploration)
+        case "change" | "explore":
             if request.branch is None:
-                raise FormRequestError("branch", "A change form needs 'branch'.")
+                raise FormRequestError("branch", f"A {request.action} form needs 'branch'.")
             record = load_record(root)
             description = describe_plugin(record.plugin.plugin)
+            explore = request.action == "explore"
+            fields = (
+                _optimize_fields(request.branch, description)
+                if explore
+                else _change_fields(request.branch, description)
+            )
+            defaults = _assignment_defaults(root, request.branch, description.inputs)
+            limits = dict(LIMITS)
+            if explore:
+                defaults["max_tries"] = DEFAULT_TRIES
+                limits["max_tries"] = MAX_TRIES
             return Form(
-                action="change",
-                fields=_change_fields(request.branch, description),
-                defaults=_change_defaults(root, request.branch, description.inputs),
-                limits=dict(LIMITS),
+                action=request.action,
+                fields=fields,
+                defaults=defaults,
+                limits=limits,
                 inputs=description.inputs,
                 row_kinds=description.row_kinds,
             )
@@ -269,14 +402,12 @@ def _fits(answer_type: str, value: AnswerValue) -> bool:
 
 
 def _operator_errors(
-    request: ChangeRequest,
+    request: Assignment,
     declared: list[InputDeclaration],
     kinds: list[RowKind],
     root: Path,
 ) -> dict[str, str]:
     errors: dict[str, str] = {}
-    if not request.instruction.strip():
-        errors["instruction"] = "Describe the change to make."
     by_kind = {k.kind_id: k for k in kinds}
     seen: set[str] = set()
     answer_types: dict[str, str] = {}
@@ -343,6 +474,38 @@ def validate_change(root: Path, request: ChangeRequest) -> dict[str, str]:
     except UnknownBranchError as e:
         return {"branch": str(e)}
     errors = _schema_errors(form.fields, request.model_dump(mode="json"))
+    if not request.instruction.strip():
+        errors.setdefault("instruction", "Describe the change to make.")
+    for field, message in _operator_errors(request, form.inputs, form.row_kinds, root).items():
+        errors.setdefault(field, message)
+    return errors
+
+
+def validate_optimize(root: Path, request: OptimizeRequest) -> dict[str, str]:
+    """Field errors for an exploration request; empty means valid.
+
+    The shared fields are checked as in `validate_change`. The branch must not be the default,
+    the goal and scope must be given, and `max_tries` is at most `limits.max_tries`. Integration,
+    conditions and the objective are not offered, so a request that sets them is refused.
+    """
+    root = root.resolve()
+    try:
+        form = build_form(root, SchemaRequest(action="explore", branch=request.branch))
+    except UnknownBranchError as e:
+        return {"branch": str(e)}
+    data = request.model_dump(mode="json")
+    for key in _HIDDEN_OPTIMIZE:
+        if data[key] in (None, []):
+            del data[key]
+    errors = _schema_errors(form.fields, data)
+    default = load_record(root).default_branch
+    if request.branch == default:
+        errors["branch"] = f"Explore on a branch other than '{default}'."
+    for key in ("goal", "scope"):
+        if not getattr(request, key).strip():
+            errors.setdefault(key, f"Give the {key}.")
+    if request.max_tries > MAX_TRIES:
+        errors["max_tries"] = f"At most {MAX_TRIES} tries."
     for field, message in _operator_errors(request, form.inputs, form.row_kinds, root).items():
         errors.setdefault(field, message)
     return errors
