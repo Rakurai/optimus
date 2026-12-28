@@ -4,7 +4,7 @@ Layers (each may import only the listed ``clo`` packages):
 
 - models/   -> models
 - adapters/ -> adapters, models
-- core/     -> core, adapters, models, prompts
+- core/     -> core, adapters, models
 - cli/      -> anything
 """
 
@@ -18,7 +18,7 @@ SRC = Path(__file__).parent.parent / "src" / "clo"
 ALLOWED: dict[str, set[str]] = {
     "models": {"models"},
     "adapters": {"adapters", "models"},
-    "core": {"core", "adapters", "models", "prompts"},
+    "core": {"core", "adapters", "models"},
 }
 
 
