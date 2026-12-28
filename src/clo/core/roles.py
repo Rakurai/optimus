@@ -127,7 +127,10 @@ def _turn_limit(environ: dict[str, str]) -> int:
 
 
 def _system_prompt(
-    plugin: DomainPlugin, role: Role, context: GuidanceContext, instructions: str | None,
+    plugin: DomainPlugin,
+    role: Role,
+    context: GuidanceContext,
+    instructions: str | None,
     skills: list[str],
 ) -> str:
     parts = [f"You are the {role} in an Optimus session. Work in {context.project_dir}."]
@@ -190,6 +193,7 @@ def commission(
     *,
     deadline: float,
     report: Callable[[dict[str, Any]], None] | None = None,
+    fallback: bool = False,
 ) -> tuple[str, RoleUsage]:
     """Run one independent conversation for ``role`` and return its final text and usage.
 
@@ -203,6 +207,8 @@ def commission(
 
     environ = dict(os.environ)
     model, bedrock = _model_for(role, environ)
+    if fallback:
+        model, bedrock = "us.anthropic.claude-sonnet-5-5", True
     equipment = plugin.describe().equipment.get(role)
     skills = list(equipment.skills) if equipment else []
 
@@ -221,9 +227,19 @@ def commission(
     env = dict.fromkeys(_SUPPRESSED, "")
     env.update(CLAUDE_CODE_SIMPLE="1", ENABLE_TOOL_SEARCH="false")
     if bedrock:
-        env["CLAUDE_CODE_USE_BEDROCK"] = "1"
+        env.update(
+            CLAUDE_CODE_USE_BEDROCK="1",
+            ANTHROPIC_BASE_URL="",
+            ANTHROPIC_API_KEY="",
+            AWS_PROFILE="default",
+            AWS_REGION="us-east-1",
+            AWS_DEFAULT_REGION="us-east-1",
+        )
     else:
-        env.update(ANTHROPIC_BASE_URL=_BASE_URL, ANTHROPIC_API_KEY=_API_KEY)
+        env.update(
+            ANTHROPIC_BASE_URL=environ.get("ANTHROPIC_BASE_URL", _BASE_URL),
+            ANTHROPIC_API_KEY=environ.get("ANTHROPIC_API_KEY", _API_KEY),
+        )
 
     stderr: deque[str] = deque(maxlen=20)
     options = ClaudeAgentOptions(
@@ -238,7 +254,7 @@ def commission(
         mcp_servers=servers,
         strict_mcp_config=True,
         setting_sources=[],
-        permission_mode="dontAsk",
+        permission_mode="default",
         max_turns=_turn_limit(environ),
         add_dirs=list(skills),
         env=env,
@@ -266,7 +282,9 @@ def commission(
         usage.get(key)
         for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
     ]
-    input_tokens = sum(n for n in counted if isinstance(n, int)) if "input_tokens" in usage else None
+    input_tokens = (
+        sum(n for n in counted if isinstance(n, int)) if "input_tokens" in usage else None
+    )
     output_tokens = usage.get("output_tokens")
     return text, RoleUsage(
         role=role,

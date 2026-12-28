@@ -178,7 +178,7 @@ def accept_iteration(
     return iteration
 
 
-def record_artifact(folder: Path, iteration: str, candidate: Path) -> Path:
+def record_artifact(folder: Path, iteration: str, candidate: Path, *, repair: bool = False) -> Path:
     """Record an independent copy of the whole candidate and its export; return the export path.
 
     The copy is staged, the export is made from the copy, both are renamed into place and the
@@ -186,7 +186,7 @@ def record_artifact(folder: Path, iteration: str, candidate: Path) -> Path:
     """
     root = folder.resolve()
     card = _read_card(root, iteration)
-    if card.artifact is not None:
+    if card.artifact is not None and not (repair and card.state == "running"):
         raise ArtifactAlreadyRecordedError(iteration, card.artifact)
     source = candidate.resolve()
     if not source.is_file() and not source.is_dir():

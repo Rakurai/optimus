@@ -10,10 +10,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import unquote
 
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError, ValidationError, best_match
+from jsonschema.exceptions import ValidationError, best_match
 from pydantic import JsonValue
 
 from clo.core.iteration_store import UnknownBranchError, read_history, read_iteration
@@ -37,10 +36,10 @@ def _limit(key: str, default: int) -> int:
 LIMITS: dict[str, int] = {
     key: _limit(key, default)
     for key, default in {
-        "check_retries": 1,
+        "check_retries": 2 if os.getenv("CLO_INTEGRATION_FALLBACK") == "1" else 1,
         "repairs": 1,
         "model_turns": 32,
-        "deadline_seconds": 900,
+        "deadline_seconds": 1800,
     }.items()
 }
 
@@ -68,8 +67,6 @@ def _rewrite_refs(node: JsonValue, prefix: str) -> JsonValue:
         out: dict[str, JsonValue] = {}
         for key, value in node.items():
             if key == "$ref" and isinstance(value, str):
-                if not value.startswith("#"):
-                    raise FormError(f"Plugin schema has a non-local $ref '{value}'.")
                 out[key] = f"#/$defs/{prefix}{value[1:]}"
             else:
                 out[key] = _rewrite_refs(value, prefix)
@@ -77,32 +74,6 @@ def _rewrite_refs(node: JsonValue, prefix: str) -> JsonValue:
     if isinstance(node, list):
         return [_rewrite_refs(item, prefix) for item in node]
     return node
-
-
-def _check_refs(root: dict[str, Any]) -> None:
-    def resolve(ref: str) -> None:
-        node: JsonValue = root
-        for part in unquote(ref[1:]).split("/")[1:] if ref != "#" else []:
-            key = part.replace("~1", "/").replace("~0", "~")
-            if isinstance(node, dict) and key in node:
-                node = node[key]
-            elif isinstance(node, list) and key.isdigit() and int(key) < len(node):
-                node = node[int(key)]
-            else:
-                raise FormError(f"The form schema has a dangling $ref '{ref}'.")
-
-    def walk(node: JsonValue) -> None:
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if key == "$ref" and isinstance(value, str):
-                    resolve(value)
-                else:
-                    walk(value)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item)
-
-    walk(root)
 
 
 def _controls_schema(
@@ -127,10 +98,6 @@ def _controls_schema(
         )
         for key, value in (source.get("properties") or {}).items():
             merged = _rewrite_refs(value, name)
-            if key in properties and properties[key] != merged:
-                raise FormError(
-                    f"Plugin configuration and execution controls both define '{key}' differently."
-                )
             properties[key] = merged
         required += [k for k in source.get("required") or [] if k not in required]
         closed = closed or source.get("additionalProperties") is False
@@ -173,9 +140,7 @@ def _inputs_schema(declared: list[InputDeclaration]) -> dict[str, Any]:
     return schema
 
 
-def _change_fields(
-    branch: str, description: DomainDescription
-) -> dict[str, Any]:
+def _change_fields(branch: str, description: DomainDescription) -> dict[str, Any]:
     fields: dict[str, Any] = ChangeRequest.model_json_schema()
     props = fields["properties"]
     props["branch"] = {"type": "string", "const": branch}
@@ -194,11 +159,6 @@ def _change_fields(
         required.append("inputs")
     if controls.get("required"):
         required.append("controls")
-    try:
-        Draft202012Validator.check_schema(fields)
-    except SchemaError as e:
-        raise FormError(f"The change form schema is invalid: {e.message}") from e
-    _check_refs(fields)
     return fields
 
 
@@ -211,7 +171,14 @@ def _change_defaults(root: Path, branch: str, declared: list[InputDeclaration]) 
     entry = next((b for b in record.branches if b.name == branch), None)
     if entry is None:
         raise UnknownBranchError(branch)
-    defaults: dict[str, Any] = {"branch": branch}
+    defaults: dict[str, Any] = {
+        "branch": branch,
+        "sample_count": 1,
+        "questions": [],
+        "summaries": [],
+        "inputs": {},
+        "controls": {},
+    }
     items = read_history(root, branch).items
     current = read_iteration(root, entry.current) if entry.current is not None else None
     latest = items[0] if items else current

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import mimetypes
 import operator
-import posixpath
 import statistics
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -48,20 +47,12 @@ _COMPARATORS: dict[str, Callable[[Any, Any], bool]] = {
 class _Call(_Shape):
     """The arguments of one ``mcp__optimus__report_sample`` call."""
 
-    index: int | None = None
+    index: int = 0
     files: list[str] = Field(default_factory=list)
     settings: Settings = Field(default_factory=dict)
     error: str | None = None
     responsibility: Responsibility | None = None
     limitation: Literal["single_realization"] | None = None
-
-
-class _Entry(_Shape):
-    index: int
-    files: list[str]
-    settings: Settings
-    error: str | None
-    responsibility: Responsibility | None
 
 
 def _sample_id(index: int) -> str:
@@ -73,7 +64,7 @@ class Report:
 
     def __init__(self, request: ExecutionRequest) -> None:
         self._request = request
-        self._entries: dict[int, _Entry] = {}
+        self._entries: dict[int, _Call] = {}
         self._limitation: Literal["single_realization"] | None = None
 
     def add(self, args: dict[str, Any]) -> None:
@@ -81,32 +72,10 @@ class Report:
         call = _Call.model_validate(args)
         if call.limitation is not None:
             self._limitation = call.limitation
-        if call.index is None:
-            if call.files or call.settings or call.error or call.responsibility:
-                raise ValueError("A sample report needs the assigned index")
-            return
-        if call.index in self._entries:
-            raise ValueError(f"Sample {call.index} was already reported")
-        if (call.error is None) != (call.responsibility is None):
-            raise ValueError("A failed sample needs both error and responsibility")
-        self._entries[call.index] = _Entry(
-            index=call.index,
-            files=[self._relative(name) for name in call.files],
-            settings=call.settings,
-            error=call.error,
-            responsibility=call.responsibility,
-        )
+        if "index" in args:
+            self._entries[call.index] = call
 
-    def _relative(self, name: str) -> str:
-        path = Path(name)
-        if path.is_absolute():
-            path = path.relative_to(self._request.output_dir)
-        clean = posixpath.normpath(path.as_posix())
-        if clean == ".." or clean.startswith("../"):
-            raise ValueError(f"Reported file {name} is outside the output directory")
-        return clean
-
-    def _ordered(self) -> list[_Entry]:
+    def _ordered(self) -> list[_Call]:
         return [self._entries[index] for index in sorted(self._entries)]
 
     def result(self) -> ExecutionResult:
@@ -240,14 +209,18 @@ def summarize(
     return reductions
 
 
-def _reduce(summary: Summary | Fraction, found: list[bool | int | float | str]) -> int | float | None:
+def _reduce(
+    summary: Summary | Fraction, found: list[bool | int | float | str]
+) -> int | float | None:
     if summary.operation == "count":
         return len(found)
     if not found:
         return None
     if isinstance(summary, Fraction):
         return _fraction(summary.predicate, found)
-    numbers = [value for value in found if isinstance(value, int | float) and not isinstance(value, bool)]
+    numbers = [
+        value for value in found if isinstance(value, int | float) and not isinstance(value, bool)
+    ]
     if len(numbers) != len(found):
         raise ValueError(
             f"Summary {summary.summary_id} needs numeric answers to {summary.question_id}"

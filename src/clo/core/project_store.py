@@ -404,7 +404,7 @@ def read_project(folder: Path) -> Project:
     record = load_record(root)
     running = current(root)
     actions: list[Literal["change", "explore", "integrate", "discard"]] = (
-        [] if running is not None else ["change", "explore"]
+        [] if running is not None else ["change"]
     )
     initial_artifact = (
         str(restore_export(root, INITIAL_ID, record.initial_artifact))

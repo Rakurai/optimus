@@ -1,8 +1,10 @@
-import clo.cli.history_cmd
-import clo.cli.init_cmd
-import clo.cli.scaffold_check_cmd
-import clo.cli.scaffold_cmd
-import clo.cli.show_cmd
-import clo.cli.start_cmd
-import clo.cli.status_cmd  # noqa: F401
-from clo.cli.app import app  # noqa: F401
+from clo.cli import (  # noqa: F401
+    change_cmd,
+    history_cmd,
+    schema_cmd,
+    show_cmd,
+    start_cmd,
+    status_cmd,
+    stop_cmd,
+)
+from clo.cli.app import app as app
