@@ -24,6 +24,7 @@ from clo.models.manifest import Manifest
 
 _TIMEOUT_SECONDS = 300
 
+
 def _run_script(
     script: Path,
     args: list[str],

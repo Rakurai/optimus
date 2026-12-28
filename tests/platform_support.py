@@ -6,7 +6,8 @@ directory it ran in, the output directory it was handed and whether that directo
 anything, the policy file it was handed and which of a fixed sample of variable names it could
 see. The sample is the declared test secret (logged with its synthetic value) and ``PATH`` (logged
 as present or absent, never by value); nothing else in the environment is read, so a failing run
-never prints a developer's environment. The tests read the log, so a claim about what a child received is observed in the child.
+never prints a developer's environment. The tests read the log, so a claim about what a child
+received is observed in the child.
 
 The evaluator also reacts to the sampler's step count so one plugin can play the measurement
 outcomes a platform can produce. The scripted edit of the step count selects the outcome:
