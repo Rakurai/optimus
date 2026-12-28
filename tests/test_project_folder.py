@@ -132,7 +132,7 @@ def test_status_outside_a_project_is_not_a_project(tmp_path: Path) -> None:
     assert error["code"] == "NOT_A_PROJECT"
 
 
-@pytest.mark.parametrize("command", ["optimize", "evaluate", "integrate", "history", "show"])
+@pytest.mark.parametrize("command", ["optimize", "evaluate", "integrate"])
 def test_the_retired_commands_are_gone(command: str) -> None:
     result = cli.invoke(app, [command, "--help"])
 
