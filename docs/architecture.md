@@ -35,9 +35,13 @@ No module imports `claude_agent_sdk`, because the conversation driver was remove
 
 ```
 <project>/
-  project.json   root record
-  watch          empty file; the caller's watch path
+  project.json                   root record
+  watch                          empty file; the caller's watch path
+  artifacts/<id>/<name>          recorded artifact copy, never edited
+  exports/<id>/<name>            separate editable export of that copy
 ```
+
+`<id>` names what was recorded: `initial` for the project's initial artifact, and an iteration ID for an iteration's artifact. `<name>` is the base name of the file or directory that was supplied, so `artifacts/` and `exports/` hold the same shape for every recorded artifact and an export is always made from the recorded copy, never from the original. The root record keeps `<name>` for the initial artifact, and `Project.initial_artifact` is `exports/initial/<name>` resolved against the folder's present location.
 
 `core/project_store.py` creates and reads this layout, and `models/project.py` owns the record shape.
 
