@@ -4,6 +4,8 @@ The [PRD](PRD.md) owns product behavior. The Python interface is [clo.models.plu
 
 ## Plugin interface
 
+A plugin registers on the `clo.plugins` entry-point group, named by its plugin ID. Optimus finds installed plugins there.
+
 Implement `DomainPlugin` in both execution modes. Implement `HookExecution` as well when declaring hook execution. The methods are synchronous. Optimus runs calls under the applicable deadline. Return useful domain errors and preserve the cause of a failed call.
 
 | Method | Call and result |
@@ -26,7 +28,7 @@ Optional methods are declared individually by their presence. Their signatures a
 
 ## Description and equipment
 
-DomainDescription identifies the installed plugin and revision. The artifact path and editable patterns are relative to the working directory. The plugin declares the complete executable file or directory. The editable surface may cover only part of it. The plugin determines the source format and derives any runtime representation from a disposable copy. Declare required environment names once and read the process environment. Configuration and execution controls are JSON Schemas for setup and request forms. Include applicable bounds, choices, defaults and incompatible combinations. Omit sampling when neither supported mode applies.
+DomainDescription identifies the installed plugin and revision. The artifact path and editable patterns are relative to the working directory. The plugin declares the complete executable file or directory. The editable surface may cover only part of it. The plugin determines the source format and derives any runtime representation from a disposable copy. Declare required environment names once and read the process environment. List only variables the plugin cannot work without. A plugin that has a default for a variable reads it itself and does not list it. Configuration and execution controls are JSON Schemas for setup and request forms. Include applicable bounds, choices, defaults and incompatible combinations. Omit sampling when neither supported mode applies.
 
 For a start from existing work, the supplied file or directory becomes `artifact` without conversion. For directory imports, `import_paths` selects relative files and subdirectories to copy recursively, preserving their paths. Omit it to take the whole directory. For example, selecting `src` and `run.py` leaves a sibling virtual environment behind. This selection applies only at import. Later snapshots include the complete artifact, including new files.
 
@@ -36,7 +38,7 @@ Each `InputDeclaration` describes a named file or directory and its accepted med
 - Without a destination, the builder and executor receive the supplied paths directly. The plugin handles service-specific transfers and names. Report substitutions with the realized settings.
 - A `file` declaration with `multiple: true` takes an ordered list of paths and omits `destination`. Keep the list intact even for one file. For example, `images` can accept two separately attached pictures without requiring a directory.
 
-Equipment is keyed by role. Each connection identifies a logical server, its pinned reference and plugin-defined settings. For example, a builder may receive conversion skills and catalog tools while the executor receives the connection configured for execution.
+Equipment is keyed by role. Each connection identifies a logical server, its pinned reference and its settings. The settings are the MCP server configuration the Claude Agent SDK accepts, such as `command`, `args` and `env`. Optimus passes them through unchanged under the name in `server`, and `reference` identifies the server in records. Each entry in `skills` is the absolute path of a skill directory that the plugin supplies. For example, a builder may receive conversion skills and catalog tools while the executor receives the connection configured for execution.
 
 GuidanceContext contains `project_dir`, effective domain `settings` and `operation` (change, optimize or run). For a CheckContext, `project_dir` holds the current candidate and `parent_dir` its actual basis, including the imported copy when applicable. An empty directory represents no basis. Use `settings` to apply domain constraints such as frozen regions. An objection has an actionable `message` and optional `path`. Poor measured quality belongs to evaluation.
 
