@@ -57,7 +57,6 @@ class ExperimentRecord(BaseModel):
     check_retries: int | None = None
     repairs: int | None = None
     output_subpath: str = ""
-    schema_version: int | None = None
     constraints: dict[str, ConstraintStatus] = Field(default_factory=dict)
     evidence_ref: str | None = None
     goal: str = ""

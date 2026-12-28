@@ -21,10 +21,6 @@ from clo.core.experiment_history import (
 from clo.core.metrics_envelope import write as write_metrics_envelope
 from clo.models.experiment import ExperimentRecord
 
-# Commit schema version stamped on every CLO commit. Readers branch on it
-# when fields are added; absence means a pre-versioning commit.
-CLO_SCHEMA_VERSION = 2
-
 __all__ = [
     "BranchInUseError",
     "BranchMovedError",
@@ -493,7 +489,6 @@ def commit_experiment(
         *_count_trailers(check_retries, repairs),
         *_constraint_trailers(constraints, evidence_ref),
         *([f"CLO-Goal: {goal}"] if goal else []),
-        f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
     if output_subpath:
         trailer_lines.append(f"CLO-Output-Dir: {output_subpath}")
@@ -538,7 +533,6 @@ def commit_abandoned(
         f"CLO-Abandoned: {reason}",
         *([f"CLO-Stage: {stage}"] if stage else []),
         *([f"CLO-Goal: {goal}"] if goal else []),
-        f"CLO-Schema: {CLO_SCHEMA_VERSION}",
     ]
     if attempts:
         trailer_lines.append(f"CLO-Attempts: {attempts}")

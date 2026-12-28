@@ -136,7 +136,6 @@ def parse_commit_message(message: str, *, sha: str = "") -> ExperimentRecord | N
         check_retries=_parse_int(trailers.get("CLO-Check-Retries")),
         repairs=_parse_int(trailers.get("CLO-Repairs")),
         output_subpath=trailers.get("CLO-Output-Dir", ""),
-        schema_version=_parse_int(trailers.get("CLO-Schema")),
         constraints=_constraints(parts.trailers),
         evidence_ref=trailers.get("CLO-Evidence"),
         goal=trailers.get("CLO-Goal", ""),
