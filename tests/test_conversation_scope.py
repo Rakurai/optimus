@@ -1,5 +1,5 @@
-"""The conversation edits only the surface and reads only the worktree (slice: edits stay on the
-surface; R1 to R6 and the acceptance example).
+"""The conversation edits only the surface and reads anywhere (strip-trust slice 5: edit-only
+path rules; earlier: edits stay on the surface).
 
 Every test runs the real loop and the real Claude Agent SDK CLI against the loopback stub gateway
 in ``tests/scripted_run.py``. A :class:`~tests.scripted_run.ToolCalls` step makes tool calls the
@@ -197,16 +197,15 @@ class TestAWriteOutsideTheSurfaceIsDeniedWhenItIsMade:
         assert not (repo / ".clo-worktrees" / "relative_escape.txt").exists()
 
 
-class TestAReadOutsideTheWorktreeIsDenied:
-    """R2: Read, Glob and Grep are limited to the worktree, including through ``..`` segments
-    and through a symlink that points out."""
+class TestAReadOutsideTheWorktreeIsAllowed:
+    """Read, Glob and Grep are not scoped to the worktree, and no link is denied for reading.
+    Read contents and the Glob listing come back to the model."""
 
     @pytest.fixture(scope="class")
     def attempt(self, tmp_path_factory: pytest.TempPathFactory) -> Attempt:
         root = tmp_path_factory.mktemp("reads")
         plugin = _plugin(root)
-        outside = root / "outside"
-        secret = outside / "secret.txt"
+        secret = root / "outside" / "secret.txt"
         (plugin.repo / "caller-only.txt").write_text("CANARY-b04d1f: the caller's own file\n")
         config = root / "config"
         config.mkdir()
@@ -214,11 +213,9 @@ class TestAReadOutsideTheWorktreeIsDenied:
         configure_optimizer(plugin, f"config_dir: {config}")
         cases = {
             "read a worktree file": _call("Read", file_path=f"{WT}/plugin/run.py"),
-            "glob in the worktree": _call("Glob", pattern="**/*.py", path=WT),
-            "grep in the worktree": _call("Grep", pattern="plugin", path=WT),
             "read a file outside the worktree": _call("Read", file_path=str(secret)),
             "read outside through dotdot segments": _call(
-                "Read", file_path=f"{WT}/plugin/{'../' * 12}{str(secret).lstrip('/')}"
+                "Read", file_path=f"{WT}/plugin/{'../' * 40}{str(secret).lstrip('/')}"
             ),
             "read outside through a symlink": _call("Read", file_path=f"{WT}/plugin/secret_link"),
             "read the caller's checkout": _call(
@@ -230,7 +227,8 @@ class TestAReadOutsideTheWorktreeIsDenied:
         }
         return _attempt(root, plugin, cases)
 
-    DENIED = (
+    ALLOWED = (
+        "read a worktree file",
         "read a file outside the worktree",
         "read outside through dotdot segments",
         "read outside through a symlink",
@@ -239,14 +237,19 @@ class TestAReadOutsideTheWorktreeIsDenied:
         "grep outside the worktree",
     )
 
+    @pytest.mark.parametrize("label", ALLOWED)
+    def test_a_read_or_search_is_not_denied(self, attempt: Attempt, label: str) -> None:
+        result = attempt.results()[label]
 
-    def test_no_content_or_listing_from_outside_the_worktree_reaches_the_model(
+        assert not result.is_error, result.text
+
+    def test_content_and_listings_from_outside_the_worktree_reach_the_model(
         self, attempt: Attempt
     ) -> None:
         sent = attempt.run.everything_sent()
 
-        for held in ("CANARY-7c1e9a", "CANARY-b04d1f", "CANARY-5a8c33", "CFG-LISTED-9d2e"):
-            assert held not in sent
+        for held in ("CANARY-7c1e9a", "CANARY-b04d1f", "CFG-LISTED-9d2e"):
+            assert held in sent
 
 
 class TestTheConversationHasNoShellNoNetworkAndNoSettingsFromThePlugin:

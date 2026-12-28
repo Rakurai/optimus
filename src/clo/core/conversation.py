@@ -4,8 +4,8 @@ This is the only module that imports ``claude_agent_sdk``. :func:`open_conversat
 client with the endpoint environment and a fresh scratch configuration directory, and closes it on
 every exit (success, failure, cancellation): the SDK child process ends and the scratch directory
 is removed. The client exposes only the file tools, loads no settings, and runs in ``dontAsk``
-mode with permission rules from :mod:`clo.core.permission_scope`: reads are limited to the
-worktree and writes to the surface, so any other tool call is denied inside the turn.
+mode with permission rules from :mod:`clo.core.permission_scope`: reads and searches are
+unscoped and writes are limited to the surface, so any other tool call is denied inside the turn.
 :meth:`Conversation.send` is the only way to send a turn; it takes
 the turn text and passes the audit hook around every turn.
 """
@@ -247,7 +247,7 @@ async def open_conversation(
 ) -> AsyncIterator[Conversation]:
     """Open one conversation for the candidate ``worktree``; close it on every exit.
 
-    ``surface`` is the set of entries the conversation may write. Reads stay inside the worktree.
+    ``surface`` is the set of entries the conversation may write. Reads and searches are not scoped.
     An empty surface leaves nothing writable.
     """
     real_worktree = worktree.resolve()

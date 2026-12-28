@@ -49,9 +49,9 @@ Output is never discarded because scoring or the lesson failed afterwards. A try
 
 ## Tools and permissions
 
-The conversation has five file tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`) and the structured reply. It has no shell and no network tools. The client loads no settings, hooks, servers or instruction files from the artifact being optimized. The mode denies any call a rule does not allow. Rules allow reads, search and listing anywhere inside the worktree and writes only inside the effective surface. A symlink whose target leaves the worktree is unreadable and one whose target leaves the surface is unwritable. A denial is returned inside the turn as a tool error. It does not count against the Check cap and is bounded only by the turn limit.
+The conversation has five file tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`) and the structured reply. It has no shell and no network tools. The client loads no settings, hooks, servers or instruction files from the artifact being optimized. The mode denies any call a rule does not allow. Rules allow reads, search and listing without path limits and writes only inside the effective surface. A symlink whose target leaves the surface is unwritable. A denial is returned inside the turn as a tool error. It does not count against the Check cap and is bounded only by the turn limit.
 
-Surface enforcement has two layers. The permission rules deny an out-of-surface write when it is made, and the Check floor validates the diff before execution. Rules do not rely on a hook, because a hook fails open. `Glob` checks its `path` and not its `pattern`, so an absolute pattern can list the names, never the contents, of files outside the worktree.
+Surface enforcement has two layers. The permission rules deny an out-of-surface write when it is made, and the Check floor validates the diff before execution. Rules do not rely on a hook, because a hook fails open.
 
 [SDK permission findings](sdk-permissions.md) record the observed behavior of the file tools and permission hooks.
 
