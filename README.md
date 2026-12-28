@@ -99,7 +99,7 @@ stop_conditions:
 ### 3. Check the layout and measure once
 
 ```bash
-clo scaffold-check    # check the layout, the policy and the required environment names
+clo scaffold-check    # check the layout and the policy
 clo evaluate          # run the plugin and score it once
 ```
 

@@ -54,8 +54,6 @@ def scaffold_check(
     except AdapterLoadError as e:
         output_error("ADAPTER_LOAD_FAILED", str(e), output)
         return
-    if missing := ctx.manifest.secrets.missing():
-        errors.append(f"Missing required environment variables: {', '.join(missing)}")
     errors.extend(e.message for e in adapter.scaffold_check(base, ctx.manifest))
 
     for entry in ctx.manifest.surface:

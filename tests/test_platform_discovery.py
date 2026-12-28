@@ -64,7 +64,7 @@ def test_a_platform_installed_under_clo_platforms_is_the_one_that_checks_the_sca
     assert "the installed platform's own scaffold check ran" in done.stdout
 
 
-def test_a_required_name_the_environment_lacks_fails_the_scaffold_check_once(
+def test_a_declared_secret_the_environment_lacks_does_not_fail_the_scaffold_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plugin = seed_plugin(tmp_path / "p")
@@ -76,6 +76,4 @@ def test_a_required_name_the_environment_lacks_fails_the_scaffold_check_once(
 
     done = _scaffold_check(plugin.repo)
 
-    result = json.loads(done.stdout)
-    assert result["valid"] is False
-    assert [e.count("PLUGIN_DECLARED_KEY") for e in result["errors"]] == [1]
+    assert json.loads(done.stdout) == {"valid": True, "errors": []}
