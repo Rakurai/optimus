@@ -12,17 +12,22 @@ Model calls go to the local endpoint. A role uses Bedrock only when the caller's
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 from collections import deque
 from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 
 from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
     ResultMessage,
+    SystemMessage,
     TextBlock,
+    ToolUseBlock,
     create_sdk_mcp_server,
     query,
     tool,
@@ -169,14 +174,44 @@ def _report_server(
     return create_sdk_mcp_server(_REPORT_SERVER, tools=[report_sample])
 
 
+def _trace(role: Role, event: str, **fields: object) -> None:
+    """Opt-in integration trace. Never accept messages, arguments or exception text."""
+    path = os.getenv("CLO_INTEGRATION_LOG")
+    if not path or os.getenv("CLO_INTEGRATION_FALLBACK") != "1":
+        return
+    entry = {"at": datetime.now(UTC).isoformat(), "role": role, "event": event, **fields}
+    try:
+        with Path(path).open("a", encoding="utf-8") as log:
+            log.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+
+
 async def _converse(
-    prompt: str, options: ClaudeAgentOptions, remaining: float
+    role: Role, prompt: str, options: ClaudeAgentOptions, remaining: float
 ) -> tuple[str, ResultMessage]:
     texts: list[str] = []
     result: ResultMessage | None = None
     async with asyncio.timeout(remaining):
         async for message in query(prompt=prompt, options=options):
-            if isinstance(message, AssistantMessage):
+            if isinstance(message, SystemMessage) and message.subtype == "api_retry":
+                numbers = {
+                    key: message.data[key]
+                    for key in (
+                        "attempt",
+                        "max_retries",
+                        "retry_delay_ms",
+                        "error_status",
+                        "status",
+                        "status_code",
+                    )
+                    if isinstance(message.data.get(key), int)
+                }
+                _trace(role, "api_retry", **numbers)
+            elif isinstance(message, AssistantMessage):
+                for block in message.content:
+                    if isinstance(block, ToolUseBlock):
+                        _trace(role, "tool", name=block.name)
                 texts = [b.text for b in message.content if isinstance(b, TextBlock)] or texts
             elif isinstance(message, ResultMessage):
                 result = message
@@ -241,6 +276,9 @@ def commission(
             ANTHROPIC_API_KEY=environ.get("ANTHROPIC_API_KEY", _API_KEY),
         )
 
+    if not bedrock and environ.get("CLO_INTEGRATION_FALLBACK") == "1":
+        env["API_MAX_RETRIES"] = "0"
+
     stderr: deque[str] = deque(maxlen=20)
     options = ClaudeAgentOptions(
         cwd=context.project_dir,
@@ -261,16 +299,26 @@ def commission(
         stderr=stderr.append,
     )
 
+    _trace(role, "start", provider="bedrock" if bedrock else "local")
     try:
-        text, result = asyncio.run(_converse(prompt, options, deadline - time.monotonic()))
+        text, result = asyncio.run(_converse(role, prompt, options, deadline - time.monotonic()))
     except TimeoutError as exc:
+        _trace(role, "exception", kind=type(exc).__name__)
         raise RoleError(f"The {role} conversation passed its deadline.") from exc
     except RoleError:
+        _trace(role, "exception", kind="RoleError")
         raise
     except Exception as exc:
+        _trace(role, "exception", kind=type(exc).__name__)
         tail = "\n".join(stderr)
         raise RoleError(f"The {role} conversation failed: {exc}\n{tail}".rstrip()) from exc
 
+    _trace(
+        role,
+        "end",
+        error=result.is_error or bool(failures),
+        elapsed_seconds=round(time.monotonic() - started, 2),
+    )
     if failures:
         raise RoleError(f"The sample report callback failed: {failures[0]}") from failures[0]
     if result.is_error:
@@ -292,5 +340,5 @@ def commission(
         elapsed_seconds=time.monotonic() - started,
         input_tokens=input_tokens,
         output_tokens=output_tokens if isinstance(output_tokens, int) else None,
-        cost=result.total_cost_usd,
+        cost=result.total_cost_usd if bedrock else None,
     )

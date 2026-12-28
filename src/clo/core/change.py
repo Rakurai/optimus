@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from clo.core import activity
 from clo.core import iteration_store as store
-from clo.core.forms import LIMITS
+from clo.core.forms import LIMITS, LOCAL_ATTEMPTS
 from clo.core.plugin_discovery import load_plugin
 from clo.core.project_store import load_record
 from clo.core.reports import Report, answers, summarize
@@ -36,8 +36,6 @@ from clo.models.plugin import (
     RoleUsage,
 )
 from clo.models.project import IterationUpdate
-
-LOCAL_ATTEMPTS = 2
 
 
 def now() -> datetime:
@@ -114,7 +112,8 @@ class Change:
             except (RoleError, ValueError) as exc:
                 self.remaining()
                 if (
-                    not self.integration
+                    role == "builder"
+                    or not self.integration
                     or fallback
                     or (role == "executor" and self.run and self.run.file_count)
                 ):
@@ -145,7 +144,14 @@ class Change:
                 f"Inputs: {json.dumps(work.inputs, default=str)}\n"
                 f"Controls: {json.dumps(req.controls)}\n{diagnostic}"
             )
-            summary = self.ask("builder", work.project_dir, prompt, attempt=attempt)
+            # Both SDK failures and rejected edits consume one builder attempt.
+            try:
+                summary = self.ask("builder", work.project_dir, prompt, attempt=attempt)
+            except RoleError as exc:
+                if not self.integration or attempt == retries:
+                    raise
+                self.repairs.append(f"builder: {exc}")
+                continue
             edit = Edit(summary=summary, diff=work.diff())
             self.update(phase="checking", change=edit)
             objections = work.check()

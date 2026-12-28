@@ -36,12 +36,18 @@ def _limit(key: str, default: int) -> int:
 LIMITS: dict[str, int] = {
     key: _limit(key, default)
     for key, default in {
-        "check_retries": 2 if os.getenv("CLO_INTEGRATION_FALLBACK") == "1" else 1,
+        "check_retries": 1,
         "repairs": 1,
         "model_turns": 32,
         "deadline_seconds": 1800,
     }.items()
 }
+
+
+LOCAL_ATTEMPTS = 2
+if os.getenv("CLO_INTEGRATION_FALLBACK") == "1":
+    # Initial local edit, one local correction, then one Sonnet correction.
+    LIMITS["check_retries"] = LOCAL_ATTEMPTS
 
 
 class FormRequestError(Exception):
