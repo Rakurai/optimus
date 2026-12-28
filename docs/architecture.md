@@ -4,7 +4,7 @@ This document describes the running CLI. The [PRD](PRD.md) owns intended behavio
 
 ## Overview
 
-A project is one folder with a root record and no Git repository. `clo start` creates it from an installed plugin. `clo status` reads it back. Nothing optimizes yet: the Git-backed commands that ran tries and recorded them were removed, and their replacement belongs to the Directed change feature. Until then the CLI starts and inspects projects and scaffolds the built-in plugin layout.
+A project is one folder with a root record and no Git repository. `clo start` creates it from an installed plugin and can copy an initial artifact into it. `clo status` reads it back. Nothing optimizes yet: the Git-backed commands that ran tries and recorded them were removed, and their replacement belongs to the Directed change feature. Until then the CLI starts and inspects projects and scaffolds the built-in plugin layout.
 
 ## Layers
 
@@ -21,13 +21,13 @@ No module imports `claude_agent_sdk`, because the conversation driver was remove
 
 | Command | Behavior | PRD |
 |---|---|---|
-| `clo start --request FILE` | Reads a caller `StartRequest`, loads the named plugin's description, creates the project in the destination folder and prints the resulting `Project`. | O1 |
+| `clo start --request FILE` | Reads a caller `StartRequest`, loads the named plugin's description, creates the project in the destination folder, copies the initial artifact if one is supplied and prints the resulting `Project`. | O1 |
 | `clo status [--project DIR]` | Prints the caller `Project` of the folder (default: the current directory). | O1 |
 | `clo scaffold`, `clo init`, `clo scaffold-check` | Create and validate the built-in two-script plugin layout. They need only the manifest and policy files and no project folder. | Adapter setup only |
 
 `--output json` prints the typed result on stdout. A failure is the caller-contract `Error` (`code`, `message`, `fields`) on stderr with exit 1. The codes `start` and `status` return are:
 
-- `INVALID_REQUEST` for an unreadable or invalid request, an unknown plugin (field `plugin`), a non-empty destination (field `folder`) and a supplied `initial_artifact`, which is not supported yet.
+- `INVALID_REQUEST` for an unreadable or invalid request, an unknown plugin (field `plugin`), a non-empty destination (field `folder`) and an unusable `initial_artifact` (a path that does not exist or is neither a file nor a directory, an `import_paths` entry absent from the supplied directory or escaping it, or a project folder inside the directory being copied), all on field `initial_artifact` with the cause in the message.
 - `NOT_A_PROJECT` for any folder without a root record. The caller contract also defines a `NOT_A_PROJECT` for commands other than `status`; no other project command exists yet.
 - `FAILED` for a root record that is present but unreadable or invalid.
 
@@ -41,12 +41,15 @@ No module imports `claude_agent_sdk`, because the conversation driver was remove
   exports/<id>/<name>            separate editable export of that copy
 ```
 
-`<id>` names what was recorded: `initial` for the project's initial artifact, and an iteration ID for an iteration's artifact. `<name>` is the base name of the file or directory that was supplied, so `artifacts/` and `exports/` hold the same shape for every recorded artifact and an export is always made from the recorded copy, never from the original. The root record keeps `<name>` for the initial artifact, and `Project.initial_artifact` is `exports/initial/<name>` resolved against the folder's present location.
+`<id>` names what was recorded: `initial` for the project's initial artifact, and an iteration ID for an iteration's artifact. `<name>` is the base name of the file or directory that was supplied, so `artifacts/` and `exports/` hold the same shape for every recorded artifact and an export is always made from the recorded copy, never from the original. The root record keeps `<name>` for the initial artifact, and `Project.initial_artifact` is `exports/initial/<name>` resolved against the folder's present location, or null for an empty start.
+
+Starting from an initial artifact writes the recorded copy first and then makes the export from that copy. A file is copied unchanged. A directory is copied whole, or, when the plugin's recorded `import_paths` exist, only the declared files and subdirectories with their relative paths preserved. Content, modes and the executable bit are kept. Nothing is linked: a symlink inside the source is dereferenced and its target's content copied. The copy creates no iteration, so `current` stays null.
 
 `core/project_store.py` creates and reads this layout, and `models/project.py` owns the record shape.
 
-- **Root record.** `project.json` holds the project name, the plugin's identity (id and revision), its artifact path, `import_paths` and surface as `describe()` reported them at start, the default branch, the `watch` path, the branch list and the next iteration and exploration counters. A new project has one branch, `main`, with `from` null and `current` null, so no iteration exists.
-- **Atomic creation.** The record is written to a temporary file and renamed into place. A failure removes what the call created and leaves a pre-existing empty destination empty.
+- **Root record.** `project.json` holds the project name, the plugin's identity (id and revision), its artifact path, `import_paths` and surface as `describe()` reported them at start, the default branch, the `watch` path, the branch list and the next iteration and exploration counters. It also holds the base name of the initial artifact, or null. A new project has one branch, `main`, with `from` null and `current` null, so no iteration exists, with or without an initial artifact.
+- **Atomic creation.** The artifact copy and export are written first. The record is then written to a temporary file and renamed into place, so a project folder with a root record is complete. A failure removes what the call created, including the copies, and leaves a pre-existing empty destination empty.
+- **Validation before write.** The initial artifact is checked before the destination is touched: it exists, is a file or directory, and each `import_paths` entry is present in the directory and stays inside it, by lexical form and after resolving symlinks. A refusal writes nothing.
 - **Empty destination.** A missing folder is created. An existing folder must be empty, and anything else is refused before any write.
 - **Relative storage.** Project-owned paths in the record (today `watch`) are stored relative to the project folder. `status` resolves them against the folder's present location, so a moved or renamed project still reports correct absolute paths. Paths that name the plugin's own artifact (`artifact`, `import_paths`) are recorded as the plugin described them and are not project-owned.
 - **No Git.** The folder is not a repository and `start` does not run Git. Comparing recorded artifacts is meant to use `git diff --no-index` as an external utility.
@@ -75,8 +78,8 @@ The [caller contract](caller-contract.md) and [plugin contract](plugin-contract.
 
 | PRD | Current behavior |
 |---|---|
-| G2, N3, O15 | Implemented: a project is one folder with a root record, no Git repository, relative project-owned paths resolved on read, and an offline `status`. Remaining: the initial artifact copy and export, the store writer that records an independent copy of each artifact, and the commands that read recorded iterations. |
-| O1 | `start` and `status` exist. `start` rejects an initial artifact. The `Project` returned has `running` null and empty branch `actions`, because no operation that appears there is implemented. |
+| G2, N3, O15 | Implemented: a project is one folder with a root record, no Git repository, relative project-owned paths resolved on read, and an offline `status`. The initial artifact is copied into the project and exported separately for editing. Remaining: the store writer that records an independent copy of each iteration's artifact, and the commands that read recorded iterations. |
+| O1 | `start` and `status` exist. `start` accepts an initial artifact and creates no iteration. Remaining: the store writer, iteration copies, `history` and `show`. The `Project` returned has `running` null and empty branch `actions`, because no operation that appears there is implemented. |
 | O2–O6, O9, O11–O14 | Nothing optimizes. Directed change, runs, choosing, branching from a card, stopping and discarding are not implemented, and no iteration, card or in-progress record exists. |
 | R1–R3, P1–P3 | An adapter supplies a prompt fragment, runs the artifact and scores it, and no command invokes it. Role equipment and the common execution report are defined in the contract types only. |
 | M1–M2, S1–S4, F2–F3 | No search loop, stop condition or card recording exists. The policy models for metrics, constraints and bounds are read only by scaffolding and validation. |

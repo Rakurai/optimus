@@ -96,7 +96,15 @@ clo status --project ./poster-project --output json
 
 `clo start` refuses a destination that already holds files and an unknown plugin with an `INVALID_REQUEST` error that names the field. `clo status` prints the project: its name, plugin, the absolute `watch` path, the default branch `main` and the branch list. A new project has no iteration, so `main` has a null `current` and `actions` is empty. Any command run outside a project fails with `NOT_A_PROJECT`. The project stores its own paths relative to its folder, so moving the folder does not break it. [`docs/caller-contract.md`](docs/caller-contract.md) describes the request and result shapes.
 
-Starting with an initial artifact, history, optimization and the other commands in the contract are not implemented yet.
+To start from existing work, add `initial_artifact`, a path to a file or directory in the plugin's artifact format:
+
+```bash
+echo '{"folder": "./poster-project", "name": "poster", "plugin": "my-plugin", "initial_artifact": "./poster"}' > start.json
+```
+
+A file is copied unchanged. A directory is copied whole, unless the plugin declares `import_paths`, in which case only those files and subdirectories are copied and anything else, such as a sibling virtual environment, is left out. The project keeps its own independent copy, so changing or deleting the original afterwards does not affect it. `status` reports `initial_artifact` as the absolute path to a separate editable export of that copy. Editing or deleting the export does not change the recorded copy. The path is null for an empty start. The initial artifact creates no iteration, so `current` stays null. `clo start` refuses a path that does not exist, a path that is neither a file nor a directory, and an `import_paths` entry that is missing from the directory or escapes it. It reports `INVALID_REQUEST` naming `initial_artifact` and writes nothing.
+
+History, `show`, optimization and the other commands in the contract are not implemented yet.
 
 ## Writing an adapter
 
