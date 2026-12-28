@@ -15,13 +15,13 @@ import pytest
 from click.testing import Result
 from typer.testing import CliRunner
 
+from clo.adapters.base_adapter import RUNNER_STREAM_TRACE_LIMIT
 from clo.cli.app import app
 from clo.core.git_ops import get_experiment_log
 from tests.git_record_support import (
     Edit,
     Plugin,
     both,
-    commit_message,
     experiment_branch,
     git,
     run_optimization,
@@ -29,13 +29,13 @@ from tests.git_record_support import (
     steps,
     write,
 )
+from tests.scripted_run import SYNTHETIC_KEY, optimize_api, scripted_run
 
 runner = CliRunner()
 
 REJECTED = "SENTINEL_REJECTED_EDIT"
-RAW = "SENTINEL_RAW_MODEL_OUTPUT"
 RUNNER_FAILURE = "SENTINEL_RUNNER_FAILURE"
-NEVER_RELEASED = [REJECTED, RAW, RUNNER_FAILURE]
+CAUSE_LIMIT = RUNNER_STREAM_TRACE_LIMIT
 
 REJECTED_FILES = both(
     write("surfaces/broken.yaml", f"key: [{REJECTED}\n"),
@@ -102,29 +102,94 @@ class TestAnAbandonedMarkerNamesWhatStopped:
         assert "measured_parent" not in shown
 
 
-@pytest.mark.parametrize("name", SCENARIOS)
-class TestAnAbandonedMarkerReleasesNothingOfTheEditOrTheTranscript:
-    """R2."""
+@dataclass
+class Cause:
+    scenario: str
+    expected: str
 
-    def test_neither_the_marker_nor_any_output_carries_it(self, tmp_path: Path, name: str) -> None:
-        plugin, branch = _run(tmp_path, SCENARIOS[name])
-        clone = _clone(plugin, tmp_path / "scratch")
+
+CAUSES = [
+    Cause("check", "surfaces/broken.yaml: Invalid YAML"),
+    Cause("repair", "exit_code: 1"),
+]
+
+
+@pytest.mark.parametrize("cause", CAUSES, ids=lambda c: c.scenario)
+class TestAnAbandonedMarkerRecordsTheActualCause:
+    """R3: the validation or runner failure text is committed, read back from a fresh clone, and
+    shown by ``clo show``; the reason, stage and counts stay beside it."""
+
+    def test_the_cause_is_in_the_marker_and_in_show(self, tmp_path: Path, cause: Cause) -> None:
+        scenario = SCENARIOS[cause.scenario]
+        plugin, branch = _run(tmp_path, scenario)
         marker = get_experiment_log(branch, cwd=plugin.repo)[0]
+        clone = _clone(plugin, tmp_path / "scratch")
 
-        released = "\n".join(
-            [
-                commit_message(plugin, marker.commit_sha),
-                git("show", marker.commit_sha, cwd=plugin.repo),
-                _cli(clone, "show", marker.commit_sha).output,
-                _cli(clone, "show", marker.commit_sha, "--output", "json").output,
-                _cli(clone, "history", "--branch", f"origin/{branch}").output,
-                _cli(clone, "history", "--branch", f"origin/{branch}", "--output", "json").output,
-                marker.model_dump_json(),
-            ]
+        shown = json.loads(_cli(clone, "show", marker.commit_sha, "--output", "json").output)
+
+        assert cause.expected in marker.abandon_cause
+        assert cause.expected in shown["abandon_cause"]
+        assert cause.expected in _cli(clone, "show", marker.commit_sha).output
+        assert (shown["abandon_reason"], shown["abandon_stage"]) == (
+            scenario.reason,
+            scenario.stage,
         )
 
-        for secret in NEVER_RELEASED:
-            assert secret not in released
+
+class TestTheCauseOfAMalformedReplyIsRecorded:
+    def test_an_unusable_reply_leaves_the_turn_failure_text(self, tmp_path: Path) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
+
+        with scripted_run(
+            plugin, {"exp-001": [steps(7)]}, invalid_kinds=frozenset({"opening"})
+        ):
+            optimize_api(plugin, "run-malformed")
+
+        (marker,) = get_experiment_log(experiment_branch("run-malformed"), cwd=plugin.repo)
+        assert marker.abandon_reason == "proposal_malformed"
+        assert "turn ended without a structured reply" in marker.abandon_cause
+
+
+class TestTheCauseIsBoundedAndTheCredentialIsMasked:
+    def test_a_long_cause_is_cut_at_the_trace_limit(self, tmp_path: Path) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
+        many = both(
+            *(write(f"surfaces/b{n:02}.yaml", f"key: [{REJECTED}{n}\n") for n in range(40))
+        )
+
+        with scripted_run(plugin, {"exp-001": [many]}):
+            optimize_api(plugin, "run-long")
+
+        (marker,) = get_experiment_log(experiment_branch("run-long"), cwd=plugin.repo)
+        assert marker.abandon_reason == "check_burnout"
+        assert 0 < len(marker.abandon_cause) <= CAUSE_LIMIT
+
+    def test_the_optimizer_credential_never_reaches_the_record(self, tmp_path: Path) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=2, max_abandoned=1)
+        leaky = write("surfaces/a.yaml", f"key: [{SYNTHETIC_KEY}\n")
+
+        with scripted_run(plugin, {"exp-001": [leaky]}):
+            optimize_api(plugin, "run-key")
+
+        branch = experiment_branch("run-key")
+        (marker,) = get_experiment_log(branch, cwd=plugin.repo)
+        assert "Invalid YAML" in marker.abandon_cause and "***" in marker.abandon_cause
+        assert SYNTHETIC_KEY not in git("show", marker.commit_sha, cwd=plugin.repo)
+
+
+class TestAnAbandonedChangeUnderAnExperimentRecordsItsRequest:
+    def test_the_marker_names_the_instruction_it_was_asked_to_apply(self, tmp_path: Path) -> None:
+        plugin = seed_plugin(tmp_path / "p", max_iterations=2, max_abandoned=2)
+        request = "TRY-THIS\n" + "and the long tail\n" * 200 + "END-OF-REQUEST"
+
+        script = {
+            "exp-001": [both(steps(5), REJECTED_FILES)],
+            "exp-002": [steps(10)],
+            "exp-003": [steps(7)],
+        }
+        with scripted_run(plugin, script):
+            optimize_api(plugin, "run-req", instruction=request, experiment=True)
+
+        marker = get_experiment_log(experiment_branch("run-req"), cwd=plugin.repo)[0]
         assert marker.outcome == "abandoned"
-
-
+        assert marker.request == request

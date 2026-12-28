@@ -16,7 +16,6 @@ from claude_agent_sdk import AssistantMessage, ClaudeSDKClient, ResultMessage
 
 from clo.core.audit import AuditLog
 from clo.core.conversation import Conversation, TurnFailed
-from clo.core.release import OpeningFeedback, release
 
 
 class _Replies:
@@ -46,7 +45,7 @@ def _failed(error: str | None, *messages: object) -> TurnFailed:
         endpoint_name="default",
         deadline_seconds=30,
     )
-    turn = release(OpeningFeedback(primary_metric="score", direction="maximize"))
+    turn = "CLO-TURN: opening\n\nPropose one change."
     with pytest.raises(TurnFailed) as caught:
         asyncio.run(conversation.send(turn))
     return caught.value

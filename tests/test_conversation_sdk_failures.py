@@ -38,7 +38,6 @@ from clo.adapters.base_adapter import RUNNER_STREAM_TRACE_LIMIT
 from clo.core.audit import AuditLog
 from clo.core.conversation import TurnFailed, open_conversation
 from clo.core.endpoint import Endpoint
-from clo.core.release import OpeningFeedback, release
 from clo.core.run_loop import RunResult
 from clo.models.policy import OptimizerConfig
 from tests.git_helpers import get_head_sha
@@ -86,8 +85,8 @@ FAILURES = [
 """Each place the SDK failure is caught, with one error class."""
 
 
-def _turn() -> object:
-    return release(OpeningFeedback(primary_metric="score", direction="maximize"))
+def _turn() -> str:
+    return "CLO-TURN: opening\n\nPropose one change."
 
 
 # --- the SDK boundary, no loop ---------------------------------------------------------------
