@@ -152,7 +152,7 @@ def _system_prompt(
 
 
 def _report_server(
-    report: Callable[[dict[str, Any]], None], failures: list[Exception]
+    report: Callable[[dict[str, Any]], bool], failures: list[Exception], completed: asyncio.Event
 ) -> McpServerConfig:
     @tool("report_sample", _REPORT_DESCRIPTION, _REPORT_SCHEMA)
     async def report_sample(args: dict[str, Any]) -> dict[str, Any]:
@@ -162,7 +162,8 @@ def _report_server(
                 "is_error": True,
             }
         try:
-            report(args)
+            if report(args):
+                completed.set()
         except Exception as exc:
             failures.append(exc)
             return {
@@ -220,6 +221,30 @@ async def _converse(
     return (result.result or "\n".join(texts)), result
 
 
+async def _executor(
+    prompt: str, options: ClaudeAgentOptions, remaining: float, completed: asyncio.Event
+) -> tuple[str, ResultMessage | None]:
+    """Stop consuming the SDK stream as soon as the tool report finishes the assignment."""
+    conversation = asyncio.create_task(_converse("executor", prompt, options, remaining))
+    reported = asyncio.create_task(completed.wait())
+    try:
+        await asyncio.wait((conversation, reported), return_when=asyncio.FIRST_COMPLETED)
+        if not completed.is_set():
+            return conversation.result()
+        _trace("executor", "reported")
+        # The tool callback has published all samples. No further assistant turn is needed.
+        # A result that already arrived can still supply usage.
+        if conversation.done() and not conversation.cancelled() and not conversation.exception():
+            return conversation.result()
+        return "", None
+    finally:
+        # Cancel the stream owner, not its callback. The SDK closes its subprocess in that task.
+        for task in (reported, conversation):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(reported, conversation, return_exceptions=True)
+
+
 def commission(
     plugin: DomainPlugin,
     role: Role,
@@ -227,7 +252,7 @@ def commission(
     prompt: str,
     *,
     deadline: float,
-    report: Callable[[dict[str, Any]], None] | None = None,
+    report: Callable[[dict[str, Any]], bool] | None = None,
     fallback: bool = False,
 ) -> tuple[str, RoleUsage]:
     """Run one independent conversation for ``role`` and return its final text and usage.
@@ -255,8 +280,9 @@ def commission(
         servers[connection.server] = cast(McpServerConfig, dict(connection.settings))
         allowed.append(f"mcp__{connection.server}__*")
     failures: list[Exception] = []
+    completed = asyncio.Event()
     if role == "executor" and report is not None:
-        servers[_REPORT_SERVER] = _report_server(report, failures)
+        servers[_REPORT_SERVER] = _report_server(report, failures, completed)
         allowed.append(_REPORT_TOOL)
 
     env = dict.fromkeys(_SUPPRESSED, "")
@@ -307,7 +333,10 @@ def commission(
     if attempt_limit is not None:
         remaining = min(remaining, attempt_limit)
     try:
-        text, result = asyncio.run(_converse(role, prompt, options, remaining))
+        if role == "executor" and report is not None:
+            text, result = asyncio.run(_executor(prompt, options, remaining, completed))
+        else:
+            text, result = asyncio.run(_converse(role, prompt, options, remaining))
     except TimeoutError as exc:
         _trace(role, "exception", kind=type(exc).__name__)
         if attempt_limit is None or time.monotonic() >= deadline:
@@ -324,11 +353,14 @@ def commission(
     _trace(
         role,
         "end",
-        error=result.is_error or bool(failures),
+        error=not completed.is_set() and (bool(result and result.is_error) or bool(failures)),
         elapsed_seconds=round(time.monotonic() - started, 2),
     )
-    if failures:
+    if completed.is_set() and (result is None or result.is_error):
+        return "", RoleUsage(role=role, model=model, elapsed_seconds=time.monotonic() - started)
+    if failures and not completed.is_set():
         raise RoleError(f"The sample report callback failed: {failures[0]}") from failures[0]
+    assert result is not None
     if result.is_error:
         detail = "; ".join(result.errors or []) or result.result or result.subtype
         raise RoleError(f"The {role} conversation ended with {result.subtype}: {detail}")

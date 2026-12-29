@@ -116,7 +116,12 @@ class Change:
                 )
                 self.usage.append(usage)
                 self.remaining()
-                if role == "executor" and self.report and not self.report.result().samples:
+                if (
+                    role == "executor"
+                    and self.report
+                    and not self.report.complete
+                    and not self.report.result().samples
+                ):
                     raise RoleError(text or "No sample reported")
                 if role == "observer":
                     json.loads(text[text.index("{") : text.rindex("}") + 1])
@@ -134,7 +139,7 @@ class Change:
                 self.update()
                 attempt += 1
 
-    def sample(self, args: dict[str, Any]) -> None:
+    def sample(self, args: dict[str, Any]) -> bool:
         assert self.report is not None
         self.report.add(args)
         self.run = self.report.run(self.root)
@@ -142,6 +147,7 @@ class Change:
         if self.operation == "change" and self.run.file_count and not self.promoted:
             store.set_current(self.root, self.request.branch, self.iteration)
             self.promoted = True
+        return self.report.complete
 
     def build(self, work: Workspace, diagnostic: str) -> Edit:
         req = self.request

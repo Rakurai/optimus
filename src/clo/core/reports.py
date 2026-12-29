@@ -73,7 +73,18 @@ class Report:
         if call.limitation is not None:
             self._limitation = call.limitation
         if "index" in args:
+            if previous := self._entries.get(call.index):
+                call = call.model_copy(
+                    update={
+                        "files": list(dict.fromkeys([*previous.files, *call.files])),
+                        "settings": {**previous.settings, **call.settings},
+                    }
+                )
             self._entries[call.index] = call
+
+    @property
+    def complete(self) -> bool:
+        return self._limitation is not None or len(self._entries) >= self._request.count
 
     def _ordered(self) -> list[_Call]:
         return [self._entries[index] for index in sorted(self._entries)]
