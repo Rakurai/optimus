@@ -172,6 +172,9 @@ class Workspace:
         staged: Inputs = {}
         declared: dict[str, InputDeclaration] = {d.name: d for d in self._description.inputs}
         for name, value in self._request.inputs.items():
+            for path in value if isinstance(value, list) else [value]:
+                if not Path(path).exists():
+                    raise WorkspaceError(f"Input '{name}' path '{path}' does not exist.")
             declaration = declared.get(name)
             if declaration is None:
                 raise WorkspaceError(f"Input '{name}' is not declared by the plugin.")
@@ -184,7 +187,9 @@ class Workspace:
             elif declaration.destination is None:
                 staged[name] = Path(value).absolute()
             else:
-                target = directory / _relative(declaration.destination, f"Input '{name}' destination")
+                target = directory / _relative(
+                    declaration.destination, f"Input '{name}' destination"
+                )
                 source = Path(value)
                 if not (source.exists() or source.is_symlink()):
                     raise WorkspaceError(f"Input '{name}' path '{source}' does not exist.")
@@ -214,9 +219,7 @@ class Workspace:
         for path in before.keys() & after.keys():
             old, new = before[path], after[path]
             if old.is_symlink() or new.is_symlink():
-                differs = (
-                    old.is_symlink() != new.is_symlink() or old.readlink() != new.readlink()
-                )
+                differs = old.is_symlink() != new.is_symlink() or old.readlink() != new.readlink()
             else:
                 differs = not filecmp.cmp(old, new, shallow=False)
             if differs:

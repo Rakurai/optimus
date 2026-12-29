@@ -212,6 +212,7 @@ class AnalysisResult(_Shape):
 
 class GuidanceContext(_Shape):
     project_dir: Path
+    inputs: dict[str, Path | list[Path]] = {}
     settings: Settings = {}
     operation: Operation
 

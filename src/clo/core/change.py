@@ -100,7 +100,17 @@ class Change:
     def ask(self, role: Role, directory: Path, prompt: str, *, attempt: int = 0) -> str:
         self.remaining()
         context = GuidanceContext(
-            project_dir=directory, settings=self.request.controls, operation=self.operation
+            project_dir=directory,
+            settings=self.request.controls,
+            operation=self.operation,
+            inputs={
+                name: [Path(p).absolute() for p in value]
+                if isinstance(value, list)
+                else Path(value).absolute()
+                for name, value in self.request.inputs.items()
+            }
+            if role in {"builder", "executor"}
+            else {},
         )
         while True:
             fallback = self.integration and attempt >= LOCAL_ATTEMPTS
