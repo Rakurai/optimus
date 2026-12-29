@@ -408,7 +408,9 @@ def read_project(folder: Path) -> Project:
     def offered(name: str) -> list[Literal["change", "explore", "integrate", "discard"]]:
         if running is not None or reserved(root, name):
             return []
-        return ["change"] if name == record.default_branch else ["change", "explore"]
+        if name == record.default_branch:
+            return ["change", "integrate"]
+        return ["change", "explore", "integrate", "discard"]
 
     initial_artifact = (
         str(restore_export(root, INITIAL_ID, record.initial_artifact))

@@ -297,14 +297,23 @@ def create_branch(folder: Path, iteration: str, name: str) -> None:
         raise InvalidBranchError(
             "iteration", f"Iteration '{iteration}' has no usable recorded artifact."
         )
-    owner = next((b for b in record.branches if b.name == card.branch), None)
-    limit = int(iteration[1:])
-    own = [
-        i
-        for i in reversed(_accepted_ids(root))
-        if int(i[1:]) <= limit and _read_card(root, i).branch == card.branch
-    ]
-    inherited = (owner.inherited if owner else []) + own
+    retired = set(record.discarded_iterations)
+    if iteration in retired:
+        carrier = next((b for b in record.branches if iteration in b.inherited), None)
+        if carrier is None:
+            raise UnknownIterationError(iteration)
+        inherited = carrier.inherited[: carrier.inherited.index(iteration) + 1]
+    else:
+        owner = next((b for b in record.branches if b.name == card.branch), None)
+        limit = int(iteration[1:])
+        own = [
+            i
+            for i in reversed(_accepted_ids(root))
+            if i not in retired
+            and int(i[1:]) <= limit
+            and _read_card(root, i).branch == card.branch
+        ]
+        inherited = (owner.inherited if owner else []) + own
     branch = BranchRecord.model_validate(
         {
             "name": name,
@@ -336,7 +345,7 @@ def _as_iteration(root: Path, card: IterationCard, running: Running | None) -> I
     if stoppable:
         actions = ["stop"]
     elif running is None and _usable(card):
-        actions = ["branch", "run"]
+        actions = ["branch", "integrate", "run"]
     return Iteration(**fields, actions=actions)
 
 
@@ -395,17 +404,19 @@ def read_history(folder: Path, branch: str, page: int = 1) -> History:
         raise UnknownBranchError(branch)
     running = activity.current(root)
     inherited = set(entry.inherited)
+    retired = set(record.discarded_iterations)
+    discarded = set(record.discarded_explorations)
     found = searches(root)
     grouped = {t for s in found for t in s.tries}
     entries: list[tuple[datetime, int, IterationCard | str]] = [
         (card.started_at, int(card.id[1:]), card)
         for card in (_read_card(root, i) for i in _accepted_ids(root) if i not in grouped)
-        if card.branch == branch or card.id in inherited
+        if card.id in inherited or (card.branch == branch and card.id not in retired)
     ]
     entries += [
         (s.started_at, int(s.id[1:]), s.id)
         for s in found
-        if s.branch == branch or inherited.intersection(s.tries)
+        if (s.branch == branch and s.id not in discarded) or inherited.intersection(s.tries)
     ]
     entries.sort(key=lambda e: (e[0], e[1]), reverse=True)
     last = max(1, math.ceil(len(entries) / PAGE_SIZE))
@@ -418,7 +429,7 @@ def read_history(folder: Path, branch: str, page: int = 1) -> History:
             items.append(_as_iteration(root, item, running))
             continue
         exploration = read_exploration(root, item)
-        if exploration.branch != branch:
+        if exploration.branch != branch or item in discarded:
             exploration = exploration.model_copy(
                 update={
                     "tries": [t for t in exploration.tries if t.id in inherited],
