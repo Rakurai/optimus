@@ -10,12 +10,15 @@ from pydantic import Field
 from clo.core import activity
 from clo.core.iteration_store import UnknownIterationError, read_iteration
 from clo.core.project_store import load_record, store_record, touch_watch, write_atomic
-from clo.models.caller import Exploration, OptimizeRequest, Phase, State
+from clo.models.caller import Assessment, Exploration, OptimizeRequest, Phase, Run, State, Verdict
 from clo.models.plugin import RoleUsage
 
 
 class Search(OptimizeRequest):
     id: str
+    baseline: Run | None = None
+    target: Verdict | None = None
+    assessments: list[Assessment] = Field(default_factory=list)
     started_at: datetime
     ended_at: datetime | None = None
     start: str | None
@@ -40,7 +43,13 @@ def begin(root: Path, request: OptimizeRequest, started_at: datetime) -> Search:
     start = next(b.current for b in record.branches if b.name == request.branch)
     number = record.next_exploration
     store_record(root, record.model_copy(update={"next_exploration": number + 1}))
-    search = Search(**request.model_dump(), id=f"e{number}", start=start, started_at=started_at)
+    search = Search(
+        **request.model_dump(),
+        target="inconclusive" if request.conditions else None,
+        id=f"e{number}",
+        start=start,
+        started_at=started_at,
+    )
     save(root, search)
     return search
 
@@ -59,7 +68,10 @@ def load_search(root: Path, eid: str) -> Search:
 
 
 def reserved(root: Path, branch: str) -> bool:
-    return any(s.branch == branch and s.selected is None for s in searches(root))
+    discarded = load_record(root).discarded_explorations
+    return any(
+        s.branch == branch and s.selected is None and s.id not in discarded for s in searches(root)
+    )
 
 
 def read_exploration(root: Path, eid: str) -> Exploration:
@@ -68,15 +80,25 @@ def read_exploration(root: Path, eid: str) -> Exploration:
     cards = [read_iteration(root, i) for i in s.tries]
     choices: list[str] = []
     actions: list[str] = []
-    if s.state != "running" and s.selected is None:
+    if (
+        s.state != "running"
+        and s.selected is None
+        and eid not in load_record(root).discarded_explorations
+    ):
         choices = ([s.start] if s.start else []) + [
             t.id for t in cards if t.state == "finished" and t.artifact
         ]
+        if not running:
+            actions.append("discard")
         if choices and not running:
             actions.append("apply")
     if running and running.on == eid and running.can_stop:
         actions.append("stop")
+    baseline = s.baseline
     usage = s.usage + [u for card in cards for u in card.usage]
+    if baseline:
+        usage.extend(baseline.usage)
+        baseline = baseline.model_copy(update={"output_dir": str(root / baseline.output_dir)})
     phase = cards[-1].phase if cards and cards[-1].state == "running" else s.phase
     return Exploration.model_validate(
         {
@@ -87,8 +109,6 @@ def read_exploration(root: Path, eid: str) -> Exploration:
             "actions": actions,
             "phase": phase,
             "usage": usage,
-            "assessments": [],
-            "target": None,
-            "baseline": None,
+            "baseline": baseline,
         }
     )

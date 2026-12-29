@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from clo.core import activity
 from clo.core.explorations import Search
 from clo.core.forms import LOCAL_ATTEMPTS
+from clo.core.iteration_store import read_iteration
 from clo.core.project_store import artifact_copy_path
 from clo.core.roles import RoleError, commission
 from clo.core.transcripts import SessionRef
@@ -53,11 +54,15 @@ def _undefined(condition: Mechanical, start: Reduction | None) -> str | None:
     """Why the relative comparison against the starting artifact cannot be made, if it cannot."""
     sid = condition.summary_id
     if start is None:
-        return f"The starting artifact has no summary '{sid}' for the {condition.relative} comparison."
+        return (
+            f"The starting artifact has no summary '{sid}' for the {condition.relative} comparison."
+        )
     if start.value is None:
         return f"The starting artifact's summary '{sid}' is unavailable."
     if condition.relative != "difference" and start.value == 0:
-        return f"The {condition.relative} of summary '{sid}' is undefined: the starting value is zero."
+        return (
+            f"The {condition.relative} of summary '{sid}' is undefined: the starting value is zero."
+        )
     return None
 
 
@@ -131,7 +136,14 @@ def _interpret(
         {"index": i, "condition": c.text, "reference": c.reference or search.reference}
         for i, c in pending
     ]
+    references = {c.reference or search.reference for _, c in pending}
+    evidence = "\n".join(
+        f"Reference {ref}: " + _evidence(root, read_iteration(root, ref), search)
+        for ref in references
+        if ref
+    )
     prompt = (
+        f"{evidence}\n"
         f"Judge each interpretive condition on this try of the exploration goal: {search.goal}\n"
         f"{_evidence(root, card, search)}\n"
         "Read the files you need, including any reference path given, and do not edit anything. "
@@ -199,7 +211,13 @@ def assess(
         else:
             pending.append((i, condition))
     if pending:
-        found = _interpret(root, search, card, pending, plugin, deadline, usage)
+        try:
+            found = _interpret(root, search, card, pending, plugin, deadline, usage)
+        except (RoleError, ValueError, KeyError, TypeError) as exc:
+            found = {
+                i: _Judgment(index=i, status="inconclusive", basis=card.id, reason=str(exc))
+                for i, _ in pending
+            }
         for i, condition in pending:
             judgment = found[i]
             results[i] = Assessment(

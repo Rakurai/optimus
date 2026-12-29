@@ -17,7 +17,7 @@ from clo.core.project_store import INITIAL_ID, artifact_copy_path, load_record
 from clo.core.roles import RoleError, commission
 from clo.core.transcripts import SessionRef
 from clo.models.caller import Fraction, Iteration, Summary
-from clo.models.plugin import DomainPlugin, GuidanceContext, Question, RoleUsage
+from clo.models.plugin import DomainPlugin, GuidanceContext, Question, RoleUsage, Settings
 
 
 class Proposal(BaseModel):
@@ -25,6 +25,7 @@ class Proposal(BaseModel):
     reason: str
     previous: str | None = None
     stop_reason: str | None = None
+    controls: Settings = Field(default_factory=dict)
     add_questions: list[Question] = Field(default_factory=list)
     add_summaries: list[Summary | Fraction] = Field(default_factory=list)
 
@@ -92,7 +93,6 @@ def propose(
         for role, ident in (("Source", search.source), ("Reference", search.reference))
         if ident
     }
-    bases += [i for i in (search.source, search.reference) if i and i not in bases]
 
     desc = plugin.describe()
     prompt = (
@@ -102,6 +102,8 @@ def propose(
         f"Budget: {search.max_tries - len(tries)} of {search.max_tries} tries left, "
         f"{max(0, deadline - time.monotonic()):.0f} seconds left.\n"
         f"Objective: {search.objective.model_dump_json() if search.objective else 'none'}\n"
+        f"Effective controls: {json.dumps(search.controls)}. You may supply a controls object "
+        f"within scope using this schema: {json.dumps(desc.execution_controls)}.\n"
         f"Conditions: {json.dumps([c.model_dump() for c in search.conditions])}\n"
         f"Questions: {json.dumps([q.model_dump() for q in search.questions], default=str)}\n"
         f"Summaries: {json.dumps([s.model_dump() for s in search.summaries], default=str)}\n"
@@ -111,7 +113,7 @@ def propose(
     )
     for role, found in learned.items():
         prompt += (
-            f"{role} iteration, to learn from and not a basis unless it fits the goal: "
+            f"{role} iteration, to learn from while editing the target: "
             f"{json.dumps(found, default=str)}\n"
         )
     prompt += (
