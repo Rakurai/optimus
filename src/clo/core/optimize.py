@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from clo.core import activity
-from clo.core.change import Change, now
+from clo.core.change import CandidateError, Change, now
 from clo.core.explorations import Search, begin, load_search, read_exploration, save
 from clo.core.forms import LIMITS
 from clo.core.iteration_store import accept_iteration, read_iteration, update_iteration
@@ -87,7 +87,7 @@ def _try(
         job.interrupt(exc)
         card = read_iteration(root, iteration)
         search = search.model_copy(update={"phase": card.phase})
-        if not isinstance(exc, ValueError):
+        if not isinstance(exc, CandidateError):
             if isinstance(exc, (KeyboardInterrupt, activity.Stopped)):
                 return search.model_copy(
                     update={"state": "stopped", "stop_reason": "Stopped by operator"}

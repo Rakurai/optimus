@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from types import FrameType
 from typing import Any
 from uuid import uuid4
 
 from clo.core import activity
 from clo.core import iteration_store as store
-from clo.core.forms import LIMITS, LOCAL_ATTEMPTS
+from clo.core.forms import LIMITS, LOCAL_ATTEMPTS, _fits
 from clo.core.iteration_store import _read_card
 from clo.core.plugin_discovery import load_plugin
-from clo.core.project_store import load_record
+from clo.core.project_store import load_record, write_atomic
 from clo.core.reports import Report, answers, summarize
 from clo.core.roles import RoleError, commission
 from clo.core.transcripts import SessionRef
@@ -45,6 +49,26 @@ from clo.models.project import IterationUpdate
 
 def now() -> datetime:
     return datetime.now(UTC)
+
+
+class CandidateError(ValueError):
+    """This try failed, but a later try can choose a different edit."""
+
+
+@contextmanager
+def bound_hook(seconds: float) -> Iterator[None]:
+    """The CLI calls synchronous plugin hooks on the main thread."""
+
+    def expired(_sig: int, _frame: FrameType | None) -> None:
+        raise TimeoutError("Operation deadline reached in plugin hook")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 class Change:
@@ -191,7 +215,8 @@ class Change:
                 continue
             edit = Edit(summary=summary, diff=work.diff())
             self.update(phase="checking", change=edit)
-            objections = work.check()
+            with bound_hook(self.remaining()):
+                objections = work.check()
             if not edit.diff and "unchanged" not in req.instruction.lower():
                 objections.append("No edit. Apply the requested change to the artifact.")
             if not objections:
@@ -200,7 +225,7 @@ class Change:
             self.repairs.extend(objections)
             self.update()
             if attempt == retries:
-                raise ValueError(f"Check retry limit reached: {diagnostic}")
+                raise CandidateError(f"Check retry limit reached: {diagnostic}")
         raise AssertionError
 
     def execute(self, work: Workspace) -> str:
@@ -220,6 +245,26 @@ class Change:
             settings=self.request.controls,
             deadline_seconds=self.remaining(),
         )
+        # Retain the definitions for this exact attempt, even after a plugin upgrade
+        # or a later extension to an exploration rubric. Never serialize equipment.
+        description = self.plugin.describe()
+        evidence = {
+            "id": rid,
+            "owner": self.iteration,
+            "operation": self.operation,
+            "plugin": description.identity.model_dump(),
+            "measurements": [m.model_dump() for m in description.measurements],
+            "limits": LIMITS,
+            "assignment": self.request.model_dump(
+                mode="json", include=set(Assignment.model_fields)
+            ),
+            "first_sample_index": self.first_sample,
+        }
+        folder = self.root / "assignments"
+        folder.mkdir(exist_ok=True)
+        write_atomic(folder / f"{rid}.json", json.dumps(evidence, indent=2) + "\n")
+        if self.run:
+            self.earlier.append(self.run)
         self.report = Report(request)
         self.run = self.report.run(self.root)
         self.update(phase="executing")
@@ -251,10 +296,13 @@ class Change:
         values: list[Answer | UnavailableAnswer] = []
         if measured:
             try:
-                observations = self.plugin.observe(
-                    ObservationRequest(request=request, result=result, questions=measured)
-                )
-                values.extend(answers(observations, result))
+                with bound_hook(self.remaining()):
+                    observations = self.plugin.observe(
+                        ObservationRequest(request=request, result=result, questions=measured)
+                    )
+                    values.extend(answers(observations, result))
+            except (activity.Stopped, TimeoutError):
+                raise
             except Exception as exc:
                 values.extend(
                     UnavailableAnswer(question=q.question_id, unavailable=str(exc))
@@ -286,12 +334,12 @@ class Change:
                     continue
                 for q in judgments:
                     value = data.get(q.question_id)
-                    if value is None:
+                    if value is None or not _fits(q.answer_type, value):
                         values.append(
                             UnavailableAnswer(
                                 question=q.question_id,
                                 file=output.path,
-                                unavailable="No answer returned",
+                                unavailable="No answer of the requested type returned",
                             )
                         )
                     else:
@@ -334,13 +382,16 @@ class Change:
                     break
                 self.repairs.append(diagnostic)
             if diagnostic:
-                raise RuntimeError(f"Repair limit reached: {diagnostic}")
+                raise CandidateError(f"Repair limit reached: {diagnostic}")
         except (Exception, KeyboardInterrupt):
             if work.artifact.exists() and work.diff() != previous_diff:
                 store.record_artifact(
                     self.root, self.iteration, work.artifact, repair=previous_diff is not None
                 )
-                self.update(change=Edit(diff=work.diff()))
+                diff = work.diff()
+                stored = _read_card(self.root, self.iteration).change
+                if not stored or stored.diff != diff:
+                    self.update(change=Edit(diff=diff))
             raise
         assert self.run is not None
         try:

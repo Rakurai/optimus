@@ -143,7 +143,26 @@ def stop_lost_work(root: Path) -> None:
     now = datetime.now(UTC)
     for search in searches(root):
         if search.state == "running":
-            save(root, search.model_copy(update={"state": "stopped", "ended_at": now}))
+            phase = search.phase
+            if search.tries:
+                last = _read_card(root, search.tries[-1])
+                if last.state == "running":
+                    phase = last.phase
+            baseline = search.baseline
+            if baseline and baseline.state == "running":
+                baseline = baseline.model_copy(update={"state": "stopped"})
+            save(
+                root,
+                search.model_copy(
+                    update={
+                        "state": "stopped",
+                        "ended_at": now,
+                        "stop_reason": "Writer process ended",
+                        "phase": phase,
+                        "baseline": baseline,
+                    }
+                ),
+            )
     for iteration in _accepted_ids(root):
         card = _read_card(root, iteration)
         runs = [
