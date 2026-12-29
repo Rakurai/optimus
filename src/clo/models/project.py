@@ -60,6 +60,8 @@ class ProjectRecord(_Shape):
     branches: list[BranchRecord]
     next_iteration: int = 1
     next_exploration: int = 1
+    discarded_iterations: list[str] = Field(default_factory=list)
+    discarded_explorations: list[str] = Field(default_factory=list)
 
     @field_validator("watch", "initial_artifact")
     @classmethod
