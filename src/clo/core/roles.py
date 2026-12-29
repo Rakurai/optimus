@@ -276,8 +276,11 @@ def commission(
             ANTHROPIC_API_KEY=environ.get("ANTHROPIC_API_KEY", _API_KEY),
         )
 
+    attempt_limit = None
     if not bedrock and environ.get("CLO_INTEGRATION_FALLBACK") == "1":
         env["API_MAX_RETRIES"] = "0"
+        if cap := environ.get("CLO_INTEGRATION_ATTEMPT_SECONDS"):
+            attempt_limit = float(cap)
 
     stderr: deque[str] = deque(maxlen=20)
     options = ClaudeAgentOptions(
@@ -300,11 +303,16 @@ def commission(
     )
 
     _trace(role, "start", provider="bedrock" if bedrock else "local")
+    remaining = deadline - time.monotonic()
+    if attempt_limit is not None:
+        remaining = min(remaining, attempt_limit)
     try:
-        text, result = asyncio.run(_converse(role, prompt, options, deadline - time.monotonic()))
+        text, result = asyncio.run(_converse(role, prompt, options, remaining))
     except TimeoutError as exc:
         _trace(role, "exception", kind=type(exc).__name__)
-        raise RoleError(f"The {role} conversation passed its deadline.") from exc
+        if attempt_limit is None or time.monotonic() >= deadline:
+            raise RoleError(f"The {role} conversation passed its deadline.") from exc
+        raise RoleError(f"The local {role} attempt timed out after {remaining:g}s.") from exc
     except RoleError:
         _trace(role, "exception", kind="RoleError")
         raise
