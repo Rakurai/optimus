@@ -21,6 +21,7 @@ from clo.core.explorations import read_exploration
 from clo.core.iteration_store import (
     MalformedIdError,
     UnknownBranchError,
+    UnknownIterationError,
     read_history,
     read_iteration,
 )
@@ -31,7 +32,11 @@ from clo.models.caller import (
     Assignment,
     BranchRequest,
     ChangeRequest,
+    DiscardBranch,
+    DiscardExploration,
     Form,
+    Iteration,
+    Mechanical,
     OptimizeRequest,
     RunRequest,
     SchemaRequest,
@@ -164,7 +169,6 @@ def _inputs_schema(declared: list[InputDeclaration]) -> dict[str, Any]:
     return schema
 
 
-_HIDDEN_OPTIMIZE = ("conditions", "objective", "source")
 MAX_TRIES = 20
 DEFAULT_TRIES = 2
 
@@ -183,11 +187,16 @@ def _prune_defs(fields: dict[str, Any]) -> None:
     fields["$defs"] = {k: v for k, v in defs.items() if k in used}
 
 
-def _optimize_fields(branch: str, description: DomainDescription) -> dict[str, Any]:
+def _optimize_fields(
+    branch: str, description: DomainDescription, source: str | None = None
+) -> dict[str, Any]:
     fields = _assignment_fields(OptimizeRequest, branch, description)
     props = fields["properties"]
-    for key in _HIDDEN_OPTIMIZE:
-        props.pop(key, None)
+    if source is None:
+        props.pop("source", None)
+    else:
+        props["source"] = {"type": "string", "const": source}
+        fields["required"].append("source")
     props["goal"] = {"type": "string", "minLength": 1, "description": "What to achieve."}
     props["scope"] = {"type": "string", "minLength": 1, "description": "What may be changed."}
     props["max_tries"] = {
@@ -267,6 +276,84 @@ def _assignment_defaults(
     return defaults
 
 
+def _rename(taken: set[str], name: str, suffix: str) -> str:
+    candidate, n = f"{name}-{suffix}", 1
+    while candidate in taken:
+        n += 1
+        candidate = f"{name}-{suffix}-{n}"
+    return candidate
+
+
+def _merge_rubric(
+    questions: list[Any], summaries: list[Any], source: Iteration
+) -> tuple[list[Any], list[Any]]:
+    """The target's rubric plus the source's; a conflicting source ID gets a distinct one."""
+    merged_q = list(questions)
+    by_id = {q["question_id"]: q for q in merged_q}
+    taken = set(by_id)
+    renamed: dict[str, str] = {}
+    for q in _dump(source.questions):
+        qid = q["question_id"]
+        if qid in by_id and {**by_id[qid], "question_id": ""} == {**q, "question_id": ""}:
+            continue
+        if qid in taken:
+            renamed[qid] = q["question_id"] = _rename(taken, qid, source.id)
+        taken.add(q["question_id"])
+        merged_q.append(q)
+    merged_s = list(summaries)
+    sums = {s["summary_id"]: s for s in merged_s}
+    taken = set(sums)
+    for s in _dump(source.summaries):
+        s["question_id"] = renamed.get(s["question_id"], s["question_id"])
+        sid = s["summary_id"]
+        if sid in sums and {**sums[sid], "summary_id": ""} == {**s, "summary_id": ""}:
+            continue
+        if sid in taken:
+            s["summary_id"] = _rename(taken, sid, source.id)
+        taken.add(s["summary_id"])
+        merged_s.append(s)
+    return merged_q, merged_s
+
+
+def _integration_defaults(
+    root: Path, target: str, source_id: str, declared: list[InputDeclaration]
+) -> dict[str, Any]:
+    defaults = _assignment_defaults(root, target, declared)
+    source = read_iteration(root, source_id)
+    if source.branch == target:
+        raise FormRequestError("source", f"'{source_id}' is on '{target}'; pick another branch.")
+    if "integrate" not in source.actions:
+        raise FormRequestError("source", f"'{source_id}' cannot supply a finding.")
+    defaults["questions"], defaults["summaries"] = _merge_rubric(
+        defaults["questions"], defaults["summaries"], source
+    )
+    defaults["source"] = source_id
+    return defaults
+
+
+def _discard_form(root: Path, request: SchemaRequest) -> Form:
+    if (request.branch is None) == (request.exploration is None):
+        raise FormRequestError("branch", "A discard form needs 'branch' or 'exploration'.")
+    if request.branch is not None:
+        record = load_record(root)
+        if request.branch not in {b.name for b in record.branches}:
+            raise UnknownBranchError(request.branch)
+        if request.branch == record.default_branch:
+            raise FormRequestError("branch", f"'{request.branch}' is the default branch.")
+        fields: dict[str, Any] = DiscardBranch.model_json_schema()
+        fields["properties"]["branch"] = {"type": "string", "const": request.branch}
+        defaults = {"branch": request.branch}
+    else:
+        exploration = cast("str", request.exploration)
+        read_exploration(root, exploration)
+        fields = DiscardExploration.model_json_schema()
+        fields["properties"]["exploration"] = {"type": "string", "const": exploration}
+        defaults = {"exploration": exploration}
+    return Form(
+        action="discard", fields=fields, defaults=defaults, limits={}, inputs=[], row_kinds=[]
+    )
+
+
 def _existing_iteration(root: Path, iteration: str | None) -> str:
     if iteration is None:
         raise FormRequestError("iteration", "This form needs 'iteration'.")
@@ -337,6 +424,44 @@ def _stop_form(root: Path) -> Form:
     return Form(action="stop", fields=fields, defaults={}, limits={}, inputs=[], row_kinds=[])
 
 
+def _assignment_form(root: Path, request: SchemaRequest) -> Form:
+    if request.branch is None:
+        raise FormRequestError("branch", f"A {request.action} form needs 'branch'.")
+    integrate = request.action == "integrate"
+    if integrate and request.source is None:
+        raise FormRequestError("source", "An integrate form needs 'source'.")
+    record = load_record(root)
+    description = describe_plugin(record.plugin.plugin)
+    explore = request.action != "change"
+    if integrate:
+        source = cast("str", request.source)
+        try:
+            defaults = _integration_defaults(
+                root, request.branch, source, description.inputs
+            )
+        except MalformedIdError as e:
+            raise FormRequestError("source", str(e)) from e
+    else:
+        defaults = _assignment_defaults(root, request.branch, description.inputs)
+    fields = (
+        _optimize_fields(request.branch, description, request.source if integrate else None)
+        if explore
+        else _change_fields(request.branch, description)
+    )
+    limits = dict(LIMITS)
+    if explore:
+        defaults["max_tries"] = DEFAULT_TRIES
+        limits["max_tries"] = MAX_TRIES
+    return Form(
+        action=request.action,
+        fields=fields,
+        defaults=defaults,
+        limits=limits,
+        inputs=description.inputs,
+        row_kinds=description.row_kinds,
+    )
+
+
 def build_form(root: Path, request: SchemaRequest) -> Form:
     """The form for `request.action` in the project at `root` (unused by `start`)."""
     root = root.resolve()
@@ -345,38 +470,17 @@ def build_form(root: Path, request: SchemaRequest) -> Form:
             return _start_form()
         case "stop":
             return _stop_form(root)
-        case "branch":
-            return _branch_form(root, _existing_iteration(root, request.iteration))
-        case "run":
-            return _run_form(_existing_iteration(root, request.iteration))
+        case "branch" | "run":
+            iteration = _existing_iteration(root, request.iteration)
+            return _branch_form(root, iteration) if request.action == "branch" else _run_form(iteration)
         case "apply":
             if request.exploration is None:
                 raise FormRequestError("exploration", "An apply form needs 'exploration'.")
             return _apply_form(root, request.exploration)
-        case "change" | "explore":
-            if request.branch is None:
-                raise FormRequestError("branch", f"A {request.action} form needs 'branch'.")
-            record = load_record(root)
-            description = describe_plugin(record.plugin.plugin)
-            explore = request.action == "explore"
-            fields = (
-                _optimize_fields(request.branch, description)
-                if explore
-                else _change_fields(request.branch, description)
-            )
-            defaults = _assignment_defaults(root, request.branch, description.inputs)
-            limits = dict(LIMITS)
-            if explore:
-                defaults["max_tries"] = DEFAULT_TRIES
-                limits["max_tries"] = MAX_TRIES
-            return Form(
-                action=request.action,
-                fields=fields,
-                defaults=defaults,
-                limits=limits,
-                inputs=description.inputs,
-                row_kinds=description.row_kinds,
-            )
+        case "discard":
+            return _discard_form(root, request)
+        case "change" | "explore" | "integrate":
+            return _assignment_form(root, request)
         case action:
             raise FormRequestError("action", f"The '{action}' form is not available yet.")
 
@@ -493,28 +597,49 @@ def validate_change(root: Path, request: ChangeRequest) -> dict[str, str]:
 def validate_optimize(root: Path, request: OptimizeRequest) -> dict[str, str]:
     """Field errors for an exploration request; empty means valid.
 
-    The shared fields are checked as in `validate_change`. The branch must not be the default,
-    the goal and scope must be given, and `max_tries` is at most `limits.max_tries`. Integration,
-    conditions and the objective are not offered, so a request that sets them is refused.
+    The shared fields are checked as in `validate_change`. The goal and scope must be given and
+    `max_tries` is at most `limits.max_tries`. Without a source the branch must not be the
+    default. With a source (integration) the target may be the default or empty branch, and the
+    source iteration must exist on another branch. The objective and every condition must name
+    a summary of the request, and an interpretive condition needs text and an existing reference.
     """
     root = root.resolve()
+    action = "explore" if request.source is None else "integrate"
     try:
-        form = build_form(root, SchemaRequest(action="explore", branch=request.branch))
+        form = build_form(
+            root, SchemaRequest(action=action, branch=request.branch, source=request.source)
+        )
     except UnknownBranchError as e:
         return {"branch": str(e)}
+    except (FormRequestError, UnknownIterationError) as e:
+        return {getattr(e, "field", "source"): str(e)}
     data = request.model_dump(mode="json")
-    for key in _HIDDEN_OPTIMIZE:
-        if data[key] in (None, []):
+    for key in ("objective", "source"):
+        if data[key] is None:
             del data[key]
     errors = _schema_errors(form.fields, data)
     default = load_record(root).default_branch
-    if request.branch == default:
+    if request.source is None and request.branch == default:
         errors["branch"] = f"Explore on a branch other than '{default}'."
     for key in ("goal", "scope"):
         if not getattr(request, key).strip():
             errors.setdefault(key, f"Give the {key}.")
     if request.max_tries > MAX_TRIES:
         errors["max_tries"] = f"At most {MAX_TRIES} tries."
+    ids = {s.summary_id for s in request.summaries}
+    if request.objective and request.objective.summary_id not in ids:
+        errors["objective.summary_id"] = f"No summary '{request.objective.summary_id}'."
+    for i, c in enumerate(request.conditions):
+        if isinstance(c, Mechanical):
+            if c.summary_id not in ids:
+                errors[f"conditions.{i}.summary_id"] = f"No summary '{c.summary_id}'."
+        elif not c.text.strip():
+            errors[f"conditions.{i}.text"] = "Describe the condition."
+        elif c.reference is not None:
+            try:
+                read_iteration(root, c.reference)
+            except Exception as e:
+                errors[f"conditions.{i}.reference"] = str(e)
     for field, message in _operator_errors(request, form.inputs, form.row_kinds, root).items():
         errors.setdefault(field, message)
     return errors
