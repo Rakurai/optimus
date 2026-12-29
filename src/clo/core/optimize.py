@@ -30,7 +30,9 @@ def _try(
     )
     search = search.model_copy(update={"tries": [*search.tries, iteration], "phase": "building"})
     save(root, search)
-    job = Change(root, request, plugin, iteration, deadline, operation="optimize")
+    job = Change(
+        root, request, plugin, iteration, deadline, operation="optimize", exploration=search.id
+    )
     try:
         job.update(phase="building", request=proposal.instruction, reason=proposal.reason)
         with Workspace(root, previous, request, plugin) as work:

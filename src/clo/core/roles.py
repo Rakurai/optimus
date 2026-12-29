@@ -34,6 +34,7 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import McpServerConfig
 
+from clo.core.transcripts import SessionRef, Transcript
 from clo.models.plugin import DomainPlugin, GuidanceContext, Role, RoleUsage
 
 _BASE_URL = "http://localhost:1337"
@@ -252,6 +253,7 @@ def commission(
     prompt: str,
     *,
     deadline: float,
+    session: SessionRef,
     report: Callable[[dict[str, Any]], bool] | None = None,
     fallback: bool = False,
 ) -> tuple[str, RoleUsage]:
@@ -269,6 +271,36 @@ def commission(
     model, bedrock = _model_for(role, environ)
     if fallback:
         model, bedrock = "us.anthropic.claude-sonnet-5-5", True
+    transcript = Transcript(session, role, model, "bedrock" if bedrock else "local", fallback)
+    completed = asyncio.Event()
+    try:
+        text, usage = _run(
+            plugin, role, context, prompt, deadline, report, transcript, completed, model, bedrock
+        )
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        transcript.finish("interrupted")
+        raise
+    except Exception as exc:
+        transcript.finish("timeout" if isinstance(exc.__cause__, TimeoutError) else "failed")
+        raise
+    transcript.finish("reported" if completed.is_set() else "finished", usage)
+    return text, usage
+
+
+def _run(
+    plugin: DomainPlugin,
+    role: Role,
+    context: GuidanceContext,
+    prompt: str,
+    deadline: float,
+    report: Callable[[dict[str, Any]], bool] | None,
+    transcript: Transcript,
+    completed: asyncio.Event,
+    model: str,
+    bedrock: bool,
+) -> tuple[str, RoleUsage]:
+    started = time.monotonic()
+    environ = dict(os.environ)
     equipment = plugin.describe().equipment.get(role)
     skills = list(equipment.skills) if equipment else []
 
@@ -280,7 +312,6 @@ def commission(
         servers[connection.server] = cast(McpServerConfig, dict(connection.settings))
         allowed.append(f"mcp__{connection.server}__*")
     failures: list[Exception] = []
-    completed = asyncio.Event()
     if role == "executor" and report is not None:
         servers[_REPORT_SERVER] = _report_server(report, failures, completed)
         allowed.append(_REPORT_TOOL)
@@ -308,9 +339,17 @@ def commission(
         if cap := environ.get("CLO_INTEGRATION_ATTEMPT_SECONDS"):
             attempt_limit = float(cap)
 
+    env.update(
+        CLAUDE_CONFIG_DIR=str(transcript.config),
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
+        DISABLE_TELEMETRY="1",
+    )
     stderr: deque[str] = deque(maxlen=20)
     options = ClaudeAgentOptions(
         cwd=context.project_dir,
+        session_id=transcript.id,
+        settings=json.dumps({"cleanupPeriodDays": 36500}),
         model=model,
         system_prompt=_system_prompt(
             plugin, role, context, equipment.instructions if equipment else None, skills
@@ -333,7 +372,7 @@ def commission(
     if attempt_limit is not None:
         remaining = min(remaining, attempt_limit)
     try:
-        if role == "executor" and report is not None:
+        if role == "executor":
             text, result = asyncio.run(_executor(prompt, options, remaining, completed))
         else:
             text, result = asyncio.run(_converse(role, prompt, options, remaining))

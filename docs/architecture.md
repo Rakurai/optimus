@@ -18,3 +18,15 @@ Explorations store ordered try IDs. A branch inherits source cards through its c
 iteration, including failed edits. The proposer chooses the basis for each try. The
 branch stays reserved until the operator applies an offered choice. Apply reuses the
 recorded result without commissioning a role.
+
+### Private agent transcripts
+
+Each role attempt has a fresh SDK session. Look under the project's
+`.optimus/agents/index/` for one JSON record per session ID. Its matching native
+transcript is `.optimus/agents/config/projects/<working-directory-key>/<session-id>.jsonl`.
+SDK retention is 36,500 days. The index records the role, provider, model, related
+work, timing, outcome and available usage. A session that stopped before the SDK
+wrote its first message may have only an index record.
+
+Transcripts can contain prompts, tool calls, images and local paths. Treat this
+directory as private. It stays separate from workflow exports and branch history.

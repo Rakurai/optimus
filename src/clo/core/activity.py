@@ -71,8 +71,10 @@ def _clear(root: Path) -> None:
 def _recover(root: Path) -> None:
     """Report work whose process is gone as stopped; the caller holds the lock."""
     from clo.core.iteration_store import stop_lost_work
+    from clo.core.transcripts import recover_transcripts
 
     stop_lost_work(root)
+    recover_transcripts(root)
     _clear(root)
     touch_watch(root)
 

@@ -15,6 +15,7 @@ from clo.core.forms import LOCAL_ATTEMPTS
 from clo.core.iteration_store import read_history, read_iteration
 from clo.core.project_store import INITIAL_ID, artifact_copy_path, load_record
 from clo.core.roles import RoleError, commission
+from clo.core.transcripts import SessionRef
 from clo.models.caller import Iteration
 from clo.models.plugin import DomainPlugin, GuidanceContext, RoleUsage
 
@@ -106,7 +107,13 @@ def propose(
         fallback = integration and attempt >= LOCAL_ATTEMPTS
         try:
             text, used = commission(
-                plugin, "proposer", context, prompt, deadline=deadline, fallback=fallback
+                plugin,
+                "proposer",
+                context,
+                prompt,
+                deadline=deadline,
+                session=SessionRef(root, exploration=search.id),
+                fallback=fallback,
             )
             usage.append(used)
             proposal = Proposal.model_validate_json(text[text.index("{") : text.rindex("}") + 1])

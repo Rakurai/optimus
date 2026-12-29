@@ -18,6 +18,7 @@ from clo.core.plugin_discovery import load_plugin
 from clo.core.project_store import load_record
 from clo.core.reports import Report, answers, summarize
 from clo.core.roles import RoleError, commission
+from clo.core.transcripts import SessionRef
 from clo.core.workspace import Workspace
 from clo.models.caller import (
     Answer,
@@ -56,8 +57,10 @@ class Change:
         deadline: float,
         *,
         operation: Operation = "change",
+        exploration: str | None = None,
     ) -> None:
         self.operation = operation
+        self.exploration = exploration
         self.earlier: list[Run] = []
         self.first_sample = 1
         self.mark = 0
@@ -111,6 +114,12 @@ class Change:
                     context,
                     prompt,
                     deadline=self.deadline,
+                    session=SessionRef(
+                        root=self.root,
+                        iteration=self.iteration,
+                        exploration=self.exploration,
+                        run=self.run.id if self.run and role != "builder" else None,
+                    ),
                     report=self.sample if role == "executor" else None,
                     fallback=fallback,
                 )
