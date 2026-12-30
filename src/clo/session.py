@@ -9,7 +9,7 @@ from uuid import uuid4
 from claude_agent_sdk import create_sdk_mcp_server, tool
 from loam.catalog import author_question, authoring_description, authoring_schema
 from loam.client import Refused
-from loam.models import Question
+from loam.models import Question, Summary
 from loam.reader import Reader
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -61,6 +61,7 @@ class Session:
         self.files: dict[str, str] = {}
         self.ids: dict[str, str] = {}
         self.subjects: dict[str, Obj] = {}
+        self.targets: dict[str, str] = {}
         self.answers: dict[str, str] = {}
         self.citations: set[str] = set()
         self.additions: Obj = {}
@@ -124,9 +125,9 @@ class Session:
         self.subjects[key] = {"kind": kind, "id": ident}
         return key
 
-    def run(self, rid: str) -> Obj:
+    def run(self, rid: str, owner: str) -> Obj:
         r = self.reader.run(rid)
-        return {
+        view: Obj = {
             "run": self.subject("run", rid),
             "requested": r.requested,
             "limitation": r.limitation,
@@ -148,6 +149,13 @@ class Session:
                 for o in r.outputs
             ],
         }
+
+        self.targets[view["run"]] = owner
+        for sample in view["samples"]:
+            self.targets[sample["sample"]] = owner
+        for output in view["outputs"]:
+            self.targets[output["output"]] = f"{owner} output (file {output['file']})"
+        return view
 
     def evidence(self, items: list[Obj], *, cite: bool = False) -> list[Obj]:
         result = []
@@ -232,7 +240,7 @@ class Session:
             trial.update(
                 basis=self.label("c", t["basis"]) if t["basis"] else "scratch",
                 change=self.label("c", t["change"]) if t["change"] else None,
-                runs=[self.run(r) for r in t["runs"]],
+                runs=[self.run(r, f"try {t['number']}") for r in t["runs"]],
                 observations=[self.observation(o) for o in t["observations"]],
                 diagnostics=[d.get("message") for d in t["diagnostics"]],
             )
@@ -242,7 +250,9 @@ class Session:
             out.update(
                 basis=self.source(ctx["basis"]) if ctx["basis"] else "scratch",
                 bases=list(self.bases),
-                starting_runs=[self.run(r.id) for r in self.reader.runs(m["start"])]
+                starting_runs=[
+                    self.run(r.id, "starting change") for r in self.reader.runs(m["start"])
+                ]
                 if m["start"]
                 else [],
             )
@@ -337,7 +347,7 @@ class Session:
                 )
         return {"lesson": parsed.lesson, "judgments": judgments}
 
-    def stage(self, args: Obj) -> None:
+    def stage(self, args: Obj) -> str:
         addition = Addition.model_validate(args)
         params = addition.parameters.copy()
         if "reference" in params:
@@ -352,67 +362,98 @@ class Session:
         question = author_question(
             self.methods, addition.method, params, addition.output, uuid4().hex
         )
-        target = self.additions.copy()
+        metric = f"{addition.method}.{addition.output}"
+        if not addition.subjects:
+            current = extend(self.rubric, self.additions)
+            updated = self.include(current, question, addition.summaries)
+            for key in ("questions", "summaries"):
+                self.additions[f"add_{key}"] = updated[key][len(self.rubric[key]) :]
+            return f"{metric} is included in the upcoming try and future tries."
+
+        labels = sorted(set(addition.subjects))
+        if not self.subjects.keys() >= set(labels):
+            raise ValueError("Use listed subject labels.")
+        subjects = [self.subjects[k] for k in labels]
+        if any(s["kind"] != question.scope for s in subjects):
+            raise ValueError(f"Use {question.scope} labels for this method.")
+        requests = self.additions.get("observe", [])
+        for request in requests:
+            if request["subjects"] == subjects:
+                request["rubric"] = self.include(request["rubric"], question, addition.summaries)
+                break
+        else:
+            rubric = self.include({"questions": [], "summaries": []}, question, addition.summaries)
+            self.additions.setdefault("observe", []).append(
+                {"subjects": subjects, "rubric": rubric}
+            )
+        targets = ", ".join(f"{key} {self.targets.get(key, '')}" for key in labels)
+        return (
+            f"{metric} is staged only for earlier subjects {targets}. "
+            "The upcoming try is unchanged. Omit subjects to include this metric in upcoming tries."
+        )
+
+    def include(self, rubric: Obj, question: Question, choices: list[Obj]) -> Obj:
+        """Reuse matching definitions within this selection, including default predicates."""
         question_id = question.id
         questions = [question.model_dump(mode="json")]
-        if not addition.subjects:
-            current = extend(self.rubric, target)
-            for existing in current["questions"]:
-                if self.reader.match(question, Question.model_validate(existing)):
-                    question_id = existing["id"]
-                    questions = []
-                    break
+        for existing in rubric["questions"]:
+            if self.reader.match(question, Question.model_validate(existing)):
+                question_id = existing["id"]
+                questions = []
+                break
         summaries = []
-        for choice in addition.summaries:
+        for choice in choices:
             if choice.keys() - {"operation", "predicate"}:
                 raise ValueError("Supply only the operation and optional predicate.")
             summaries.append({**choice, "id": uuid4().hex, "question": question_id})
-        option = {"add_questions": questions, "add_summaries": summaries}
-        if addition.subjects:
-            if not self.subjects.keys() >= set(addition.subjects):
-                raise ValueError("Use listed subject labels.")
-            subjects = [self.subjects[k] for k in dict.fromkeys(addition.subjects)]
-            if any(s["kind"] != question.scope for s in subjects):
-                raise ValueError(f"Use {question.scope} labels for this method.")
-            requests = list(target.get("observe", []))
-            for i, request in enumerate(requests):
-                if request["subjects"] == subjects:
-                    requests[i] = {
-                        "subjects": subjects,
-                        "rubric": extend(request["rubric"], option),
-                    }
-                    break
-            else:
-                rubric = extend({"questions": [], "summaries": []}, option)
-                requests.append({"subjects": subjects, "rubric": rubric})
-            target["observe"] = requests
-        else:
-            for name, items in option.items():
-                target[name] = [*target.get(name, []), *items]
-            extend(self.rubric, target)
-        self.additions = target
+        updated = extend(rubric, {"add_questions": questions, "add_summaries": summaries})
+        retained = list(rubric["summaries"])
+        for item in updated["summaries"][len(retained) :]:
+            candidate = Summary.model_validate(item)
+            if not any(
+                other["question"] == question_id
+                and self.reader.match_summary(candidate, Summary.model_validate(other))
+                for other in retained
+            ):
+                retained.append(item)
+        updated["summaries"] = retained
+        return updated
 
     def servers(self) -> dict[str, Any]:
         schema = Addition.model_json_schema()
         schema["properties"].update(authoring_schema(self.methods))
         if self.subjects:
             schema["properties"]["subjects"]["items"]["enum"] = list(self.subjects)
+            schema["properties"]["subjects"]["description"] = (
+                "Only for earlier results. Choose the subject to score. "
+                + ", ".join(f"{key} = {value}" for key, value in self.targets.items())
+            )
         else:
             schema["properties"]["subjects"]["maxItems"] = 0
 
+        parameters = schema["properties"]["parameters"]["properties"]
+        if "reference" in parameters:
+            parameters["reference"]["description"] = (
+                "File label (f…) for comparison. To score an earlier output, put its "
+                "output label (u…) in subjects."
+            )
+            if self.files:
+                parameters["reference"]["enum"] = list(self.files)
+
         @tool(
             "add_questions",
-            "Stage one output for future tries. For an independent observation only, "
-            "supply subject labels of the method's scope. Use file labels for references. "
+            "Omit subjects to stage one output for the upcoming try and future tries. "
+            "Supplying subject labels scores only those earlier subjects and leaves upcoming "
+            "tries unchanged. Use file labels for references. "
             + authoring_description(self.methods),
             schema,
         )
         async def add(args: Obj) -> Obj:
             try:
-                self.stage(args)
+                message = self.stage(args)
             except (Refused, ValidationError, ValueError) as exc:
                 return {"is_error": True, "content": [{"type": "text", "text": f"Fix: {exc}"}]}
-            return {"content": [{"type": "text", "text": "Staged."}]}
+            return {"content": [{"type": "text", "text": message}]}
 
         @tool("read_file", "Inspect one labelled artifact or image.", {"label": str})
         async def read(args: Obj) -> Obj:

@@ -93,7 +93,14 @@ def test_optional_questions_are_staged_per_attempt_and_stop_drops_them(tmp_path)
     proposal = Session(tmp_path, "proposer", ctx)
     for output in ("width", "height"):
         proposal.stage(dict(method="size", output=output, summaries=[dict(operation="range")]))
-    proposal.stage(dict(method="size", output="width", summaries=[dict(operation="median")]))
+    message = proposal.stage(
+        dict(
+            method="size",
+            output="width",
+            summaries=[dict(operation="range"), dict(operation="median"), dict(operation="median")],
+        )
+    )
+    assert "upcoming try" in message
     assert proposal.decode({"action": "stop", "why": "Enough."}) == {"stop_reason": "Enough."}
     attempt = {"action": "try", "basis": "scratch", "change": "Edit", "why": "Check"}
     staged = proposal.decode(attempt)
@@ -179,12 +186,29 @@ def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
         )
     ]
     proposal = Session(tmp_path, "proposer", ctx)
+    choice = dict(
+        method="visible", output="answer", parameters={"text": "Visible?"}, subjects=["u1"]
+    )
+    message = proposal.stage(dict(choice, summaries=[dict(operation="fraction")]))
+    assert "u1" in message and "try 2" in message and "Omit subjects" in message
     proposal.stage(
-        dict(method="visible", output="answer", parameters={"text": "Visible?"}, subjects=["u1"])
+        dict(
+            choice,
+            summaries=[
+                dict(operation="fraction", predicate=dict(op="eq", value=True)),
+                dict(operation="fraction", predicate=dict(op="eq", value=False)),
+            ],
+        )
     )
     action = proposal.decode(dict(action="try", basis="t2", change="new", why="compare"))
     assert action["basis"] == cid
-    assert action["observe"][0]["subjects"] == [{"kind": "output", "id": oid}]
+    assert "add_questions" not in action
+    (observation,) = action["observe"]
+    assert observation["subjects"] == [{"kind": "output", "id": oid}]
+    (question,) = observation["rubric"]["questions"]
+    summaries = observation["rubric"]["summaries"]
+    assert [s["predicate"]["value"] for s in summaries] == [True, False]
+    assert all(s["question"] == question["id"] for s in summaries)
     assert "judgments" not in Session(tmp_path, "interpreter", ctx).schema()["properties"]
     ctx["mandate"]["conditions"] = [dict(type="mechanical"), dict(type="interpretive")]
     interpreter = Session(tmp_path, "interpreter", ctx)
