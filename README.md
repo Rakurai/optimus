@@ -1,21 +1,38 @@
 # Optimus
 
-Optimus pursues a bounded experimental goal and reports the evidence behind each decision.
-It commissions operations through the local Loam service. Trellis is optional.
+Optimus runs a bounded sequence of experiments in a Loam project. It reports what changed, which evidence supports each conclusion and why the search ended. The operator chooses what to adopt. Trellis is optional.
 
-- [Product requirements](docs/PRD.md)
-- [Contract 4](docs/contracts/optimus-caller.md)
-- [Architecture and CLI conventions](docs/architecture.md)
-- [Loam service](../loam/docs/contracts/loam-service.md)
+## Set up the standalone CLI
 
-Keep Loam alongside this checkout. Use Python 3.13, `uv sync --dev` and
-`make check-fast`. To inspect a project, pipe a JSON object containing
-its absolute `project` path to `uv run clo list`. Add an exploration `id`
-for `uv run clo read` or `uv run clo stop`. Supply a `mandate` to
-`uv run clo start`. Accepted work continues after the terminal closes.
+Use a POSIX environment with `uv`, Python 3.12 or 3.13 and a sibling [Loam checkout](../loam/README.md). Run these commands from this checkout.
 
-Loam must be running for new explorations. Set `LOAM_URL` if needed.
-Reasoning uses local Qwen by default. Set `CLO_MODEL`, `ANTHROPIC_BASE_URL`
-and `CLO_MODEL_TURNS` to adjust the model, endpoint and turn limit.
-Review private reasoning transcripts via the project's
-`.optimus/agents/index.jsonl`. Keep these files private when sharing work.
+```sh
+uv sync --dev
+make check-fast
+```
+
+## Inspect an existing project offline
+
+Replace `/work/example` with the absolute directory of an existing Loam project. These commands require neither a running Loam service nor a model.
+
+```sh
+echo '{"project":"/work/example"}' | uv run clo list
+```
+
+Use an ID from the list in place of `composition`, the ID in the [example report](docs/contracts/examples/report.json).
+
+```sh
+echo '{"project":"/work/example","id":"composition"}' | uv run clo read
+```
+
+Inspect `tries` for interventions, lessons and dated assessments. Check `attainment` for the first successful try and `last_assessment` for the most recent conclusion. They can differ after reassessment. Keep the project’s `.optimus/` directory private. Reports and transcripts can contain prompts, file references and images.
+
+## Run and stop a search
+
+A new exploration requires the local [Loam service](../loam/docs/contracts/loam-service.md), its project adapter and a reasoning model. Use `LOAM_URL` for the service address. For standalone reasoning set `CLO_MODEL` to the served model name and `ANTHROPIC_BASE_URL` to its local Anthropic-compatible endpoint. `CLO_MODEL_TURNS` sets the turn budget per reasoning attempt. Keep `CLO_INTEGRATION_FALLBACK` unset for local operation. Setting it to `1` can send reasoning requests to Bedrock after two unsuccessful local attempts.
+
+Use the mandate’s `seconds` to bound elapsed time, including waiting. A turn limit alone cannot end a stalled local request. If you omit the deadline, you may need to stop the exploration manually.
+
+Use [Contract 4](docs/contracts/optimus-caller.md) to prepare the JSON request. Send the same project JSON as for `list` to `uv run clo describe` for supported limits. Pipe the request to `uv run clo start` and retain the returned ID. Work continues after the terminal closes. Send the project and ID to `uv run clo stop` to request cancellation. Check `uv run clo activity` and reopen the report to verify the outcome.
+
+See the [product requirements](docs/PRD.md) and [architecture](docs/architecture.md) for responsibilities and limitations.

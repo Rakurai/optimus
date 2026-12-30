@@ -57,7 +57,8 @@
     "conditions": [
       {
         "type": "interpretive",
-        "text": "Is the figure centered?"
+        "text": "Is the figure centered?",
+        "reference": null
       }
     ]
   },
@@ -457,7 +458,10 @@
     "reasoning": [],
     "loam": {}
   },
-  "limitations": [],
+  "limitations": [
+    "r1: mark missing 1 of 2 answers.",
+    "r2: mark missing 1 of 2 answers."
+  ],
   "interruptions": [],
   "stop_reason": "target",
   "explanation": "Try 2 met the condition.",

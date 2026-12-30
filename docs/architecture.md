@@ -1,65 +1,25 @@
-# Optimus redesign
+# How Optimus runs an exploration
 
-[Contract 4](contracts/optimus-caller.md) defines the JSON command line.
-The pre-loam tag preserves the earlier MVP.
-Use the [Loam reader](../../loam/docs/contracts/loam-project-and-inspection.md)
-for evidence and offline summaries. Commission work through the
-[Loam service](../../loam/docs/contracts/loam-service.md). Use
-[adapter equipment](../../loam/docs/contracts/loam-adapter.md) for domain guidance.
+[Contract 4](contracts/optimus-caller.md) defines the commands, evidence and stop rules. Optimus owns decisions and private reports. It uses the [Loam service](../../loam/docs/contracts/loam-service.md) to commission work and the [Loam reader](../../loam/docs/contracts/loam-project-and-inspection.md) to inspect shared evidence. Trellis manages branch placement and operator choices.
 
-Each accepted exploration owns an independent worker and report in the project's
-`.optimus/` directory. The worker releases the caller's pipes. Stop addresses this
-exploration alone and signals its commissioned Loam IDs. Keep private SDK transcripts
-under `.optimus/agents/`. Keep credentials out of project data.
+## Worker lifetime
 
-Store the exact answer selections, definitions and reductions used by each assessment.
-Later observations and independent runs never rewrite that conclusion.
-The caller selects a lineage locally. Optimus never applies a choice.
+`start` validates the mandate, saves the accepted report and launches a detached worker. The worker inherits a lock, releases the caller’s pipes and writes the report by atomic replacement. A stop request creates a marker for that exploration. The worker checks it and the overall deadline while waiting and before new commissions. It signals only the Loam operation in its current scope.
 
-## CLI result conventions
+Reports live under `.optimus/explorations/<id>/`. An unfinished report without a live worker is shown as interrupted. This can also happen if worker launch fails after the report is saved. The last saved facts remain available. Optimus cannot resume the worker or reconstruct an unrecorded result. An unreadable report gets a placeholder in the list so other reports remain accessible.
 
-- `start` and `stop` return `{id}`. Read returns the Contract 4 report.
-- `list` returns an array of `{id, goal, start, donor, progress: {tries, max_tries, phase}, stop_reason}`. Tries is the number of slots spent.
-- `activity` returns an array of `{id, state, phase, try_number, active}`. State is running or stopping. The try number is nullable. Active lists Loam IDs.
-- `describe` returns `{defaults: {max_tries, samples, seconds, work_limits}, limits: {max_tries, seconds}, conditions: {comparators, relative, types}}`. Condition options are arrays.
+## Decision and evidence flow
 
-## Evidence and failure boundaries
+The proposer sees the goal, scope, permitted bases and previous results. Only the current intervention, operator context, references, inputs, controls and applicable limits go to construction. Future steps stay with the proposer. An empty recorded diff is flagged for both roles. A completed render alone cannot confirm that a requested edit occurred.
 
-Each assessment selects answers with Loam's reader within explicit observations.
-Required relative comparisons use complete answer coverage on each side. A short
-run can still cover every actual subject. Preserve optional gaps as limitations.
-After a shared Observe, finish all affected assessments unless stopped or out of
-time. Preserve the first attainment alongside the latest assessment. Pass the
-latest lesson and compact evidence forward without modifying the original try.
-The interpreter receives the intended intervention and actual result independently
-of the proposer's rationale. Only citations in scope can support attainment.
+Each reasoning attempt uses a fresh view of the evidence. Optimus gives the agents short labels for files and records, then resolves selections and citations before submitting requests or recording conclusions. The interpreter sees the requested intervention and actual result independently of the proposal rationale. It supplies judgments only for interpretive conditions. Mechanical comparisons use the recorded answers and Loam reductions.
 
-A request refusal exits with status 1 and dotted field paths. An internal failure
-exits with status 2 and a diagnostic on stderr. Callers can still inspect the
-last recorded evidence without replaying work.
+The proposer receives read-only [adapter guidance](../../loam/docs/contracts/loam-adapter.md) and a typed tool derived from the catalog. Each call stages one output and its summaries. Calls for the same earlier subjects share an independent Observe. Omitting subjects stages additions for the upcoming and subsequent tries. Only a completed proposal to try something retains those selections. A reasoning retry starts with fresh staging.
 
-## Experiment conversations
+Reassessment combines the affected try’s rubric with independent observations commissioned for it. The report keeps the cited answers and definitions. The next proposer sees the latest relevant lesson, values and coverage. Consult the [assessment rules](contracts/optimus-caller.md#4-assessments) before changing how evidence is selected.
 
-Each attempt gets its own labelled view of the evidence, built from the Loam reader.
-Only read-only guidance text comes from adapter equipment. A local tool opens
-labelled files. The SDK accepts message frames up to 8 MiB. The tool declines
-images larger than 5 MiB with a request for smaller material, leaving the
-originals untouched. The private transcript keeps the label map for later inspection.
-The SDK returns a structured result. Optimus resolves the basis and citations to
-the original identifiers before commissioning work or recording an assessment.
+## Local limits and diagnostics
 
-A proposer can stop with a reason alone. Its optional question tool uses Loam’s
-catalog schema and description. Each call selects one output and its summaries.
-Optimus supplies IDs, resolves reference labels and reuses matching questions for
-future tries. Calls targeting the same earlier subjects share an independent
-Observe. Reassessment uses the original try’s rubric and its independent
-observations. The next try inherits only explicit additions. Only an accepted
-proposal to try something retains these requests. A retry starts with fresh staging.
-An interpreter receives judgment fields only for mandates with interpretive
-conditions. Existing coverage and citation rules still apply to its answer.
+The reasoning SDK accepts frames up to 8 MiB. The file tool refuses images over 5 MiB with a request for smaller material. It leaves the originals untouched. The project’s private `.optimus/agents/` directory contains reasoning transcripts and their label maps when available. Internal failures can include a diagnostic ID for a sanitized record in `.optimus/diagnostics/`.
 
-
-Only the current intervention, operator context and structured controls and
-limits go to construction. Goal and scope can describe future steps and stay
-with the reasoning agents. An empty recorded diff is flagged for interpretation
-and follow-up proposals. Completion alone cannot confirm the requested edit.
+The [MVP documents and fixtures](history/) are historical. Use the [current requirements](PRD.md) for product behavior.

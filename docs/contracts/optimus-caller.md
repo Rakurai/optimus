@@ -1,33 +1,33 @@
 # Optimus caller contract
 
-**Contract 4 · Agreed**
+**Contract 4**
 
-A caller delegates one bounded exploration, follows the work and can stop it. Optimus explains its choices and conclusions. The operator decides what to use. The first strategy is sequential. No caller needs to drive its steps.
+A caller delegates one bounded exploration, follows the work and can stop it. Optimus explains its choices and conclusions. The operator decides what to use. The worker runs the sequence independently.
 
 This contract implements [Optimus O1–O5](../PRD.md) and [Trellis T6–T7](../../../trellis/docs/PRD.md). Optimus commissions ordinary [Loam service](../../../loam/docs/contracts/loam-service.md) operations and reads evidence through the [project reader](../../../loam/docs/contracts/loam-project-and-inspection.md). It can use [adapter equipment](../../../loam/docs/contracts/loam-adapter.md) for domain guidance. Loam knows nothing about explorations.
 
 ## 1. Caller surface
 
-Each call names the current local project directory. Exploration IDs are opaque and project-scoped, separate from Loam IDs. A caller can exit after acceptance. Closing Studio leaves the exploration running. Trellis invokes the same `clo` command used for standalone testing. Run `clo <call>` with the call name from the table. Read one UTF-8 JSON object from stdin with the named arguments, including `project` as an absolute directory. Write one JSON result to stdout and reserve stderr for diagnostics. Exit zero on success. On refusal return `{errors: [{field, message}]}` and exit nonzero. A missing command or unusable response leaves ordinary Studio operations available.
+Each call names the current local project directory. Exploration IDs are opaque and project-scoped, separate from Loam IDs. A caller can exit after acceptance. Closing Studio leaves the exploration running. Trellis invokes the same `clo` command used by standalone callers. Run `clo <call>` with the call name from the table. Read one UTF-8 JSON object from stdin with the named arguments, including `project` as an absolute directory. Write one JSON result to stdout and reserve stderr for diagnostics. Exit zero on success. On refusal return `{errors: [{field, message}]}` and exit nonzero. A missing command or unusable response leaves ordinary Studio operations available.
 
 For example, `clo read` accepts `{"project":"/work/example","id":"exp1"}`. `clo start` accepts `project` and `mandate`, launches an independent worker process and returns `{"id":"exp1"}` after acceptance. The worker must release the caller’s pipes and survive the CLI and Studio exiting. Integration uses the same start call with a donor.
 
 | Call | Result |
 | --- | --- |
-| `describe(project)` | Available exploration settings, effective defaults, limits and supported condition forms. Use Loam for domain choices. |
+| `describe(project)` | Returns `defaults` for max_tries, samples, seconds and work_limits, `limits` for max_tries and seconds, and `conditions` with the supported comparators, relative modes and types. Use Loam for domain choices. |
 | `start(project, mandate)` | An exploration ID after recording the accepted mandate, or field errors without starting work. |
-| `list(project)` | Newest accepted first, with ID, goal, starting change, donor, progress and stop reason if ended. Include work started elsewhere. A report that cannot be listed appears last with its ID, a placeholder goal and an error. Other reports remain readable. |
+| `list(project)` | Newest accepted first. Each readable entry has `id`, `goal`, `start`, `donor`, `progress` (tries spent, max_tries and phase), and `stop_reason` when ended. Include work started elsewhere. A report that cannot be listed appears last with its ID, a placeholder goal and an error. Other reports remain readable. |
 | `read(project, id)` | The complete report below, including partial results. Usable offline. |
 | `activity(project)` | Live exploration IDs with running or stopping state, display phase, current try number if any and active Loam IDs. |
 | `stop(project, id)` | Acknowledge a stop request for this exploration. Repeating it or targeting an ended exploration has no further effect. |
 
-Use Contract 3’s field and message error shape, including dotted paths such as `conditions.0.summary_id`. Exit 1 for refusals and 2 for unexpected failures, with sanitized diagnostics on stderr. Poll activity and refresh reports by ID. Read a report without contacting a model or running Loam. If live status is unavailable, show it as unknown. An unfinished report alone proves no activity. When the owner can confirm interruption, show the last recorded work and interruption. No automatic recovery or replay is promised.
+Use Contract 3’s field and message error shape, including dotted paths such as `conditions.0.summary_id`. Exit 1 for refusals and 2 for unexpected failures, with sanitized diagnostics on stderr. Poll activity and refresh reports by ID. Read a report without contacting a model or running Loam. If live status is unavailable, show it as unknown. An unfinished report alone cannot establish whether work is active. An interrupted worker leaves the last recorded work visible with phase `interrupted` and an explanation in `interruptions`. No automatic recovery or replay is promised.
 
 ## 2. Mandate
 
-To reuse settings, copy the recorded mandate into an editable request. Review inherited criteria against the selected start and submit a new `start`. The original exploration and assessments remain unchanged.
+To reuse settings, copy the recorded mandate into an editable request. Review inputs, controls and inherited criteria against the selected basis, then submit a new `start` request. The original exploration and assessments remain unchanged.
 
-Use Contract 1 types for project references, inputs and rubrics. `?` allows omission or null. Use empty collections where no entries are supplied. Resolve defaults before recording the mandate.
+Use Contract 1 types for project references, inputs and rubrics. The shape below shows a resolved mandate. `?` marks nullable values. Requests must supply `start` (possibly null), `goal` and `scope`. Omit other fields to use the defaults from `describe`, empty collections, empty context or null as appropriate. Optimus resolves the defaults before recording the mandate.
 
 ~~~text
 Mandate = {start: ChangeID?, donor: ChangeID?, references: [ChangeID],
@@ -51,7 +51,7 @@ Relative = "difference" | "fractional_reduction" | "fractional_increase"
 - `inputs` supplies construction material. `execution_inputs` binds declared data inputs. `controls` constrains construction. A baseline always executes the starting artifact with its own fixed controls. Explain any incompatibility that prevents a valid comparison.
 - `work_limits` uses Contract 3 request keys, forwarded only where applicable. Optimus owns its reasoning models, credentials and reasoning limits. Optional `seconds` bounds the whole exploration from acceptance, including waiting. Loam measures its own active work separately.
 
-The proposer receives the project adapter’s read-only guidance and one typed authoring tool based on the [discovered methods](../../../loam/docs/contracts/loam-adapter.md). Optimus supplies local IDs and resolves labelled reference files to actual material before submission. Reference material does not select subjects. These choices produce ordinary flat questions and summaries. The proposer may add criteria within scope but cannot replace the caller’s definitions or change the target.
+The proposer receives the project adapter’s read-only guidance and typed choices based on the [discovered methods](../../../loam/docs/contracts/loam-adapter.md). Optimus supplies local IDs and resolves labelled reference files to actual material before submission. Reference material does not select subjects. These choices produce ordinary flat questions and summaries. The proposer may add criteria within scope but cannot replace the caller’s definitions or change the target.
 
 ## 3. Following one try
 
@@ -69,9 +69,9 @@ Use explicit answer IDs and the reader’s deterministic summaries. For candidat
 
 All conditions must hold on the same completed try with required execution evidence. Any failed condition makes the verdict `unmet`. Otherwise missing required evidence gives `inconclusive`. Only full satisfaction gives `met`. With conditions and no assessment report `inconclusive`. Without conditions the verdict is null even when an objective improves. Report coverage. Repeated judgments never increase the sample count.
 
-Require complete answer coverage for the questions needed by relative conditions on both sides. If a required baseline question is incomplete, halt before spending a try. An incomplete required candidate question makes the condition inconclusive. An independently failed condition still gives unmet. Preserve limitations for optional questions and continue. Coverage counts actual subjects separately from the number of requested draws. A cached baseline with no new realization cannot establish a comparison.
+Mechanical conditions require complete candidate coverage. Relative comparisons also require complete baseline coverage. If a required baseline question is incomplete, halt before spending a try. An incomplete required candidate question makes the condition inconclusive. An independently failed condition still gives unmet. Preserve limitations for optional questions and continue. Coverage counts actual subjects separately from the number of requested draws. A cached baseline with no new realization cannot establish a comparison.
 
-Require exactly one judgment per interpretive condition. Attainment requires a rationale and citations resolving to the evidence for that assessment. Give the interpreter the requested intervention and any required reference. Withhold the proposal rationale. Citation checks establish that evidence is available and in scope. They do not evaluate the interpreter’s reasoning.
+Require exactly one judgment per interpretive condition. A missing or duplicate judgment makes that condition inconclusive. Judgments for any other index cannot support attainment and can invalidate an otherwise successful interpretation. Attainment requires a rationale and citations resolving to the evidence for that assessment. Give the interpreter the requested intervention and any required reference. Withhold the proposal rationale. Citation checks establish that evidence is available and in scope. They do not evaluate the interpreter’s reasoning.
 
 Append a dated assessment for each reassessment with its reason and evidence selection. Include independently requested questions and summaries in the reassessment of each affected try. Select answers from that try’s subjects and cited observations. Preserve its original rubric and every earlier assessment. An independent request alone adds nothing to future tries. Later runs, new answers and operator choices never silently revise an assessment. Preserve the last completed assessment when a later try fails or stops. Finish reassessing all completed tries touched by one observation before stopping for attainment, subject to the operator’s stop and deadline. Keep each try’s original lesson. The next proposer sees the latest lesson and the supporting definitions, values and coverage. Attainment on the final slot takes precedence over try exhaustion.
 
@@ -83,13 +83,15 @@ Optimus owns the report under `.optimus/`. Loam remains authoritative for artifa
 Report = {id, mandate, accepted_at, started_at?, ended_at?, phase,
           baseline: Baseline?, tries: [Try], last_assessment: Assessment?,
           attainment: {try_number: integer, assessment: Assessment}?, verdict?,
-          alternatives: [ChangeID], usage, limitations, interruptions: [string],
+          alternatives: [ChangeID], observations?: [ID], active: [ID],
+          usage: {reasoning: [Usage], loam: {ID: [Usage]}},
+          limitations: [string], interruptions: [string],
           stop_reason?, explanation?}
 Baseline = {run: ID, observations: [ID], evidence: [Evidence]}
 Try = {number, started_at, ended_at?, basis?, references, prescription,
        reason, rubric, change: ChangeID?, runs: [ID], observations: [ID],
        outcome: TryOutcome?, diagnostics: [Diagnostic | DiagnosticRef | FieldError],
-       lesson?, assessments: [Assessment], usage}
+       lesson?, assessments: [Assessment], usage: {ID: [Usage]}}
 TryOutcome = "completed" | "failed" | "stopped" | "refused"
 FieldError = {field: string, message: string}
 Assessment = {at, reason, lesson?, objective: ObjectiveResult?, conditions: [ConditionResult],
@@ -98,17 +100,17 @@ ObjectiveResult = {summary_id: string, sense: "minimize" | "maximize",
                    value: number?, baseline_value: number?}
 ConditionResult = {condition: integer, result: "met" | "unmet" | "inconclusive",
                    evidence: Evidence?, rationale: string}
-Evidence = {question: Question?, summary: Summary?, subjects, answer_ids, contributing_ids,
+Evidence = {question: Question?, summary: Summary?, summary_id?, subjects, answer_ids, contributing_ids,
             total, available, missing, value: Scalar | [Scalar] | null,
             baseline_value?, comparison?, files?: [string], reference?: ChangeID}
 Scalar = boolean | integer | number | string
 ~~~
 
-Use the report ID and one-based try number to identify an attempt even before it has a change ID. A refused try retains the service’s field errors and has no change ID. Accepted work can include Loam diagnostics and references to run diagnostics.
+Use the report ID and one-based try number to identify an attempt even before it has a change ID. A refused try consumes a slot, retains the service’s field errors and has no change ID. Its lesson records the refusal without an interpretation. Accepted work can include Loam diagnostics and references to run diagnostics.
 
-Read pending work from `activity`. Each entry has `id`, `state`, `phase`, nullable `try_number` and `active`, an array of Loam operation IDs. An exploration can be reasoning with no active Loam operation. A completed sample can establish a completed try while scoring or interpretation is still pending.
+Read pending work from `activity`. Each entry has `id`, `state`, `phase`, nullable `try_number` and `active`, an array of Loam operation IDs. An exploration can be reasoning with no active Loam operation. A completed sample can establish a completed try while scoring or interpretation is still pending. The report’s `active` array is a saved snapshot. Use a successful activity lookup to establish current status.
 
-The [producer report](examples/report.json) contains two completed tries. Each assessment includes all three evidence forms.
+The [synthetic report](examples/report.json) illustrates two completed tries. It can be read independently of the underlying Loam files. Recomputing the values requires the original project records. Each assessment includes all three evidence forms.
 
 | Definition | Value and coverage |
 | --- | --- |
@@ -118,9 +120,9 @@ The [producer report](examples/report.json) contains two completed tries. Each a
 
 `last_assessment` records the latest completed assessment in time order. `attainment` records the first assessment that met every condition and its one-based try number. Until then it is null. Once attained, the report verdict remains `met` even if a later reassessment is unmet. Each assessment keeps its lesson. The try’s original lesson and assessments remain intact.
 
-Baseline and try IDs refer to Loam records in this project. A baseline appears once its Execute is accepted. A condition index is zero-based in the accepted mandate. A try has null outcome while underway, `refused` if Loam declined the prescription, `stopped` if cancelled, `failed` if construction or execution produced no usable result, and `completed` when a completed change produced a completed sample. Missing scores can leave a completed try inconclusive.
+Change, run and observation IDs refer to Loam records in this project. Report-level `observations` lists independent Observe requests. Each affected try cites the observations used for its own assessments. A baseline appears once its Execute is accepted. A condition index is zero-based in the accepted mandate. Until a result is known, the outcome is null. A refused submission has outcome `refused`. Cancellation before completion yields `stopped`, and a construction or execution that produced no usable result yields `failed`. A completed change with a completed sample qualifies as `completed` even while scoring continues. Missing scores can leave a completed try inconclusive.
 
-Keep the effective definition, selection and resulting value for each reduction, including the baseline. Include cited files and records for qualitative evidence. Identify each condition’s result and basis. Expose usage by operation and role with unknowns preserved. Count each Loam operation once, separately from Optimus reasoning. Return the starting artifact when present and every completed try with an artifact, including unscored alternatives, in try order. Failed edits remain inspectable.
+Keep the effective definition, selection and resulting value for each reduction, including the baseline. Include cited files and records for qualitative evidence. Identify each condition’s result and basis. Use Contract 1 usage entries with unknowns preserved. Key Loam usage by operation ID. Count each Loam operation once, separately from Optimus reasoning. Return the starting artifact when present and every completed try with an artifact, including unscored alternatives, in try order. Failed edits remain inspectable.
 
 End with `target`, `budget`, `strategic`, `operator` or `failure` and explain the cause. Exhausting `max_tries` or reaching the overall `seconds` deadline gives `budget`. On operator stop or deadline prevent further commissions, signal Optimus reasoning and apply these rules only to this exploration’s work.
 
