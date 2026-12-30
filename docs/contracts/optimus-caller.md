@@ -21,7 +21,7 @@ For example, `clo read` accepts `{"project":"/work/example","id":"exp1"}`. `clo 
 | `activity(project)` | Live exploration IDs with running or stopping state, display phase, current try number if any and active Loam IDs. |
 | `stop(project, id)` | Acknowledge a stop request for this exploration. Repeating it or targeting an ended exploration has no further effect. |
 
-Use Contract 3’s field and message error shape. Poll activity and refresh reports by ID. Read a report without contacting a model or running Loam. If live status is unavailable, show it as unknown. An unfinished report alone proves no activity. When the owner can confirm interruption, show the last recorded work and interruption. No automatic recovery or replay is promised.
+Use Contract 3’s field and message error shape, including dotted paths such as `conditions.0.summary_id`. Exit 1 for refusals and 2 for unexpected failures, with sanitized diagnostics on stderr. Poll activity and refresh reports by ID. Read a report without contacting a model or running Loam. If live status is unavailable, show it as unknown. An unfinished report alone proves no activity. When the owner can confirm interruption, show the last recorded work and interruption. No automatic recovery or replay is promised.
 
 ## 2. Mandate
 
@@ -63,6 +63,10 @@ A candidate failure can inform another try. Out of memory is an infrastructure f
 Use explicit answer IDs and the reader’s deterministic summaries. For candidate value `x` and fresh baseline `b` compare the threshold to `x` for absolute conditions, `x − b` for difference, `(b − x) / b` for fractional reduction or `(x − b) / b` for fractional increase. A zero baseline makes either fraction undefined. A reduction from 10 to 8 meets `ge 0.20` for fractional reduction. For interpretive conditions, cite the evidence examined, any requested reference and the reason.
 
 All conditions must hold on the same completed try with required execution evidence. Any failed condition makes the verdict `unmet`. Otherwise missing required evidence gives `inconclusive`. Only full satisfaction gives `met`. With conditions and no assessment report `inconclusive`. Without conditions the verdict is null even when an objective improves. Report coverage. Repeated judgments never increase the sample count.
+
+Require complete answer coverage for the questions needed by relative conditions on both sides. If a required baseline question is incomplete, halt before spending a try. An incomplete required candidate question makes the condition inconclusive. An independently failed condition still gives unmet. Preserve limitations for optional questions and continue. Coverage counts actual subjects separately from the number of requested draws. A cached baseline with no new realization cannot establish a comparison.
+
+Require exactly one judgment per interpretive condition. Attainment requires a rationale and citations resolving to the evidence for that assessment. Give the interpreter the requested intervention and any required reference. Withhold the proposal rationale. Citation checks establish that evidence is available and in scope. They do not evaluate the interpreter’s reasoning.
 
 Append a dated assessment for each reassessment with its reason and evidence selection. Later runs, new answers and operator choices never silently revise an assessment. Preserve the last completed assessment when a later try fails or stops. Attainment on the final slot takes precedence over try exhaustion.
 

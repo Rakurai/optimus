@@ -1,0 +1,125 @@
+import asyncio
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from clo import cli, mandate
+
+SECRET = "private-goal-text"
+
+
+class NoChanges:
+    def __init__(self, root: Path) -> None:
+        pass
+
+    def changes(self) -> list[Any]:
+        return []
+
+
+class DefaultLimits:
+    async def limits(self) -> dict[str, Any]:
+        return {}
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(cli, "Reader", NoChanges)
+    monkeypatch.setattr(mandate, "Reader", NoChanges)
+    monkeypatch.setattr(mandate, "Client", DefaultLimits)
+    return tmp_path
+
+
+def run(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    call: str,
+    stdin: bytes,
+) -> tuple[int, Any, str]:
+    monkeypatch.setattr("sys.argv", ["clo", call])
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(stdin)))
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    captured = capsys.readouterr()
+    return int(str(stop.value.code)), json.loads(captured.out), captured.err
+
+
+def test_invalid_start_is_refused_with_dotted_fields_and_starts_no_work(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    request = {
+        "project": str(project),
+        "mandate": {
+            "references": "x",
+            "goal": "",
+            "conditions": [{"type": "mechanical", "summary_id": ["a"], "comparator": "lt"}],
+        },
+    }
+    code, out, _ = run(monkeypatch, capsys, "start", json.dumps(request).encode())
+    assert code == 1
+    fields = {e["field"] for e in out["errors"]}
+    assert {
+        "start",
+        "goal",
+        "scope",
+        "references",
+        "conditions.0.summary_id",
+        "conditions.0.threshold",
+    } <= fields
+    assert not (project / ".optimus").exists()
+
+
+@pytest.mark.parametrize(
+    ("call", "stdin"),
+    [
+        ("describe", b"not json"),
+        ("describe", b"[]"),
+        ("describe", json.dumps({"project": "relative/dir"}).encode()),
+        ("nonsense", b"{}"),
+    ],
+)
+def test_unusable_request_is_a_refusal_not_a_fault(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], call: str, stdin: bytes
+) -> None:
+    code, out, _ = run(monkeypatch, capsys, call, stdin)
+    assert code == 1
+    assert out["errors"]
+
+
+def test_unexpected_fault_exits_2_and_keeps_inputs_out_of_output(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def explode() -> None:
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(cli, "describe", explode)
+    request = {"project": str(project), "note": SECRET}
+    code, out, err = run(monkeypatch, capsys, "describe", json.dumps(request).encode())
+    assert code == 2
+    assert SECRET not in json.dumps(out) + err
+    saved = list((project / ".optimus" / "diagnostics").glob("*.json"))
+    assert len(saved) == 1
+    assert saved[0].stem in out["errors"][0]["message"]
+    assert SECRET not in saved[0].read_text()
+    assert json.loads(saved[0].read_text())["error"] == "RuntimeError"
+
+
+def test_describe_advertises_only_optimus_limits(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    request = json.dumps({"project": str(project)}).encode()
+    code, out, _ = run(monkeypatch, capsys, "describe", request)
+    assert code == 0
+    assert set(out["limits"]) == {"max_tries", "seconds"}
+
+
+def test_minimal_mandate_is_accepted_with_defaults(project: Path) -> None:
+    accepted = asyncio.run(
+        mandate.validate(project, {"start": None, "goal": "Reduce time", "scope": "Model code"})
+    )
+    assert accepted["start"] is None
+    assert accepted["max_tries"] == mandate.DEFAULT_MAX_TRIES
+    assert accepted["samples"] == mandate.DEFAULT_SAMPLES
+    assert accepted["conditions"] == []

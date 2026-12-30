@@ -12,3 +12,8 @@ Use uv sync --dev and make check-fast. Check important behavior selectively.
 Use local main. Do not push, open pull requests or edit issues.
 Treat docs/history as historical MVP material.
 Do not add migration or compatibility layers.
+
+Use the shared [code](../trellis-program/docs/CODE_STANDARDS.md),
+[documentation](../trellis-program/docs/DOC_STANDARDS.md) and
+[test](../trellis-program/docs/TEST_STANDARDS.md) standards. In isolated
+worktrees use the supplied program documents.

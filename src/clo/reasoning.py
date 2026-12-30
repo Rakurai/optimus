@@ -13,12 +13,11 @@ import asyncio
 import dataclasses
 import json
 import os
-import re
 import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from claude_agent_sdk import (
     AssistantMessage,
@@ -29,6 +28,7 @@ from claude_agent_sdk import (
     ResultMessage,
     TextBlock,
 )
+from pydantic import BaseModel, ConfigDict, Field
 
 from clo.mandate import extend
 
@@ -40,7 +40,6 @@ DEFAULT_TURNS = 32
 DEFAULT_ATTEMPT_SECONDS = 90.0
 FILE_TOOLS = {"Read": "file_path", "Glob": "path", "Grep": "path"}
 PRIVATE = (".optimus", ".loam", ".trellis")
-RESULTS = ("met", "unmet", "inconclusive")
 SUPPRESSED = (
     "CLAUDECODE",
     "CLAUDE_CODE_USE_BEDROCK",
@@ -58,25 +57,46 @@ SUPPRESSED = (
     "AWS_BEARER_TOKEN_BEDROCK",
 )
 
+
+class Reply(BaseModel):
+    model_config = ConfigDict(strict=True, str_strip_whitespace=True)
+
+
+class ObservationRequest(Reply):
+    subjects: list[dict[str, Any]]
+    rubric: dict[str, Any]
+
+
+class Proposal(Reply):
+    basis: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Omit to keep the current basis. Explicit null starts from scratch.",
+    )
+    instruction: str = ""
+    reason: str = Field(min_length=1)
+    stop_reason: str | None = Field(default=None, min_length=1)
+    add_questions: list[dict[str, Any]] = []
+    add_summaries: list[dict[str, Any]] = []
+    observe: list[ObservationRequest] = []
+
+
+class Judgment(Reply):
+    condition: int = Field(ge=0, description="Zero-based interpretive condition index")
+    result: Literal["met", "unmet", "inconclusive"]
+    rationale: str = Field(min_length=1)
+    files: list[str] = []
+    answer_ids: list[str] = []
+
+
+class Interpretation(Reply):
+    lesson: str = Field(min_length=1)
+    judgments: list[Judgment] = []
+
+
 SHAPES = {
-    "proposer": (
-        "Propose the next try. Reply with one JSON object only: "
-        '{"basis": ChangeID or null (the change to build on; null builds from scratch), '
-        '"instruction": string (what to construct, within scope), '
-        '"reason": string (why, the expected effect and the prior evidence relied on), '
-        '"stop_reason": string or null (set only to stop instead of commissioning a try), '
-        '"add_questions": [], "add_summaries": [] (optional additions within scope under new '
-        'names), "observe": [{"subjects": [...], "rubric": {...}}] (optional new questions about '
-        "earlier evidence)}. Propose only. Do not interpret results beyond choosing the next try."
-    ),
-    "interpreter": (
-        "Interpret the try independently of its proposal from the actual diff, results, "
-        "variation, limitations and alternate explanations. Reply with one JSON object only: "
-        '{"lesson": string (what was learned and how it changes the next decision), '
-        '"judgments": [{"condition": integer (zero-based index), '
-        '"result": "met" | "unmet" | "inconclusive", "rationale": string, '
-        '"files": [paths examined]}]}. Judge only interpretive conditions listed in the context.'
-    ),
+    "proposer": "Propose the next intervention within scope. Give its reason and expected effect.",
+    "interpreter": "Independently compare the actual diff with the intended edit. Explain variation, limitations and the next decision. Judge each interpretive condition once. Cite relevant project-relative files or answer IDs.",
 }
 
 
@@ -90,10 +110,12 @@ async def reason(
     """Run one independent ``proposer`` or ``interpreter`` reasoning step."""
     if role not in SHAPES:
         raise ReasoningError(f"Unknown reasoning role {role!r}.")
+    schema = Proposal if role == "proposer" else Interpretation
     entries: list[dict[str, Any]] = report.setdefault("usage", {}).setdefault("reasoning", [])
     prompt = (
         f"You are the {role} of a bounded exploration. Use only Read, Glob and Grep on the "
         f"project at {root}. Never edit.\n\n{SHAPES[role]}\n\n"
+        f"Reply with one JSON object matching {json.dumps(schema.model_json_schema())}\n"
         f"Context:\n{json.dumps(context, indent=2, default=str)}"
     )
     opted = os.environ.get("CLO_INTEGRATION_FALLBACK") == "1"
@@ -175,7 +197,15 @@ async def _converse(
                 if item.is_error:
                     raise ReasoningError(f"The conversation failed: {item.subtype}")
                 text = item.result or text
-    return _validate(role, _extract(text))
+    payload = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    if role == "interpreter":
+        return Interpretation.model_validate_json(payload).model_dump()
+    proposal = Proposal.model_validate_json(payload)
+    if not proposal.stop_reason and not proposal.instruction:
+        raise ValueError("A continuing proposal needs an instruction.")
+    return proposal.model_dump(
+        exclude={"basis"} if "basis" not in proposal.model_fields_set else set()
+    )
 
 
 def _options(root: Path, model: str, fallback: bool) -> ClaudeAgentOptions:
@@ -190,9 +220,6 @@ def _options(root: Path, model: str, fallback: bool) -> ClaudeAgentOptions:
             CLAUDE_CODE_USE_BEDROCK="1",
             ANTHROPIC_BASE_URL="",
             ANTHROPIC_API_KEY="",
-            AWS_PROFILE="default",
-            AWS_REGION="us-east-1",
-            AWS_DEFAULT_REGION="us-east-1",
         )
     else:
         env.update(
@@ -295,75 +322,3 @@ def _plain(obj: object) -> object:
         else {"value": repr(obj)}
     )
     return {"type": type(obj).__name__, **data}
-
-
-def _extract(text: str) -> dict[str, Any]:
-    text = re.sub(r"```(?:json)?", "", text)
-    decoder = json.JSONDecoder()
-    for start in (m.start() for m in re.finditer(r"\{", text)):
-        try:
-            value, _ = decoder.raw_decode(text, start)
-        except ValueError:
-            continue
-        if isinstance(value, dict):
-            return value
-    raise ValueError("no JSON object found")
-
-
-def _text(data: dict[str, Any], key: str, *, null: bool = False, empty: bool = False) -> str | None:
-    value = data.get(key)
-    if value is None and null:
-        return None
-    if not isinstance(value, str) or not (empty or value.strip()):
-        raise ValueError(f"{key} must be a non-empty string" + (" or null" if null else ""))
-    return value
-
-
-def _list(data: dict[str, Any], key: str) -> list[Any]:
-    value = data.get(key, [])
-    if not isinstance(value, list):
-        raise ValueError(f"{key} must be a list")
-    return value
-
-
-def _validate(role: str, data: dict[str, Any]) -> dict[str, Any]:
-    if role == "proposer":
-        stop = _text(data, "stop_reason", null=True)
-        observe = _list(data, "observe")
-        for item in observe:
-            if not (
-                isinstance(item, dict)
-                and isinstance(item.get("subjects"), list)
-                and isinstance(item.get("rubric"), dict)
-            ):
-                raise ValueError("observe entries need subjects (list) and rubric (object)")
-        return {
-            "basis": _text(data, "basis", null=True),
-            "instruction": _text(data, "instruction", empty=stop is not None),
-            "reason": _text(data, "reason"),
-            "stop_reason": stop,
-            "add_questions": _list(data, "add_questions"),
-            "add_summaries": _list(data, "add_summaries"),
-            "observe": [{"subjects": i["subjects"], "rubric": i["rubric"]} for i in observe],
-        }
-    judgments = []
-    for item in _list(data, "judgments"):
-        if not isinstance(item, dict):
-            raise ValueError("each judgment must be an object")
-        index = item.get("condition")
-        files = item.get("files", [])
-        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
-            raise ValueError("condition must be a zero-based integer")
-        if item.get("result") not in RESULTS:
-            raise ValueError("result must be met, unmet or inconclusive")
-        if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
-            raise ValueError("files must be a list of strings")
-        judgments.append(
-            {
-                "condition": index,
-                "result": item["result"],
-                "rationale": _text(item, "rationale"),
-                "files": files,
-            }
-        )
-    return {"lesson": _text(data, "lesson"), "judgments": judgments}

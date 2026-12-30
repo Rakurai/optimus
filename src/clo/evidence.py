@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from loam.models import Answer, Question, Rubric, Subject
+from loam.models import Rubric, Subject
 from loam.reader import Reader
 
 _COMPARE: dict[str, Callable[[float, float], bool]] = {
@@ -34,35 +34,11 @@ def _subjects(reader: Reader, run_id: str, scope: str) -> list[Subject]:
     return [Subject(kind="output", id=o.id) for o in run.outputs]
 
 
-def _latest(
-    reader: Reader, question: Question, subjects: list[Subject], observations: list[str]
-) -> list[Answer]:
-    """Newest available answer per subject, from the named observations only."""
-    wanted = set(subjects)
-    best: dict[Subject, Answer] = {}
-    for oid in dict.fromkeys(observations):
-        obs = reader.observation(oid)
-        local = {q.id: q for q in obs.rubric.questions}
-        for a in obs.answers:
-            q = local.get(a.question)
-            if q is None or a.subject not in wanted or not reader.match(q, question):
-                continue
-            if a.value is None or a.unavailable is not None:
-                continue
-            cur = best.get(a.subject)
-            if cur is None or (datetime.fromisoformat(a.at), a.id) > (
-                datetime.fromisoformat(cur.at),
-                cur.id,
-            ):
-                best[a.subject] = a
-    return [best[s] for s in subjects if s in best]
-
-
 def evidence(
     root: Path, rubric: dict[str, Any], run_id: str, observations: list[str]
 ) -> list[dict[str, Any]]:
     """One Evidence per summary, then one per question that no summary reduces."""
-    reader = Reader(root)
+    reader = Reader(root, snapshot=True)
     rub = Rubric.model_validate(rubric)
     out: list[dict[str, Any]] = []
     for sdef in rub.summaries:
@@ -70,7 +46,7 @@ def evidence(
         if qdef is None:
             continue
         subjects = _subjects(reader, run_id, qdef.scope)
-        picked = _latest(reader, qdef, subjects, observations)
+        picked = reader.latest(qdef, subjects, observations=observations)
         done = reader.summarize(rub, sdef.id, subjects, [a.id for a in picked])
         item = done.model_dump(mode="json", exclude={"summary", "question"})
         item.update(
@@ -84,7 +60,7 @@ def evidence(
         if qdef.id in reduced:
             continue
         subjects = _subjects(reader, run_id, qdef.scope)
-        picked = _latest(reader, qdef, subjects, observations)
+        picked = reader.latest(qdef, subjects, observations=observations)
         out.append(
             {
                 "question": qdef.model_dump(mode="json"),
@@ -105,19 +81,29 @@ def _find(items: list[dict[str, Any]], summary_id: str) -> dict[str, Any] | None
     return next((e for e in items if e.get("summary_id") == summary_id), None)
 
 
+def _coverage(item: dict[str, Any]) -> str:
+    return f"{item.get('available', 0)} of {item.get('total', 0)} subjects"
+
+
 def _relative_problem(condition: dict[str, Any], base: dict[str, Any] | None) -> str | None:
     sid, relative = condition["summary_id"], condition["relative"]
     if base is None:
         return f"The baseline has no summary '{sid}' for the {relative} comparison."
     if base["value"] is None:
         return f"The baseline summary '{sid}' is unavailable."
+    if base["missing"]:
+        return f"The baseline summary '{sid}' is incomplete: {_coverage(base)} answered."
     if relative != "difference" and base["value"] == 0:
         return f"The {relative} of summary '{sid}' is undefined: the baseline value is zero."
     return None
 
 
 def baseline_error(mandate: dict[str, Any], baseline: list[dict[str, Any]]) -> str | None:
-    """Why a relative condition cannot be compared with the baseline, if any cannot."""
+    """Why a relative condition cannot be compared with the baseline, if any cannot.
+
+    Only the summaries a relative condition needs must be complete. Other
+    questions may stay partly unanswered.
+    """
     for c in mandate.get("conditions", []):
         if c.get("type") == "mechanical" and c.get("relative"):
             problem = _relative_problem(c, _find(baseline, c["summary_id"]))
@@ -150,11 +136,15 @@ def _mechanical(
     ev = dict(got)
     value = float(got["value"])
     shown = f"summary '{sid}' = {value:g}"
+    base = _find(baseline, sid) if relative else None
     if relative:
-        base = _find(baseline, sid)
         problem = _relative_problem(c, base)
         if problem or base is None:
             return {"result": "inconclusive", "evidence": ev, "rationale": problem}
+    if got["missing"]:
+        rationale = f"{shown}. Coverage incomplete: {_coverage(got)} answered."
+        return {"result": "inconclusive", "evidence": ev, "rationale": rationale}
+    if relative and base is not None:
         b = float(base["value"])
         value = _compared(value, b, relative)
         ev["baseline_value"] = base["value"]
@@ -166,31 +156,76 @@ def _mechanical(
         "threshold": c["threshold"],
     }
     rationale = f"{shown}; needs {c['comparator']} {c['threshold']:g}."
-    if not _COMPARE[c["comparator"]](value, c["threshold"]):
-        return {"result": "unmet", "evidence": ev, "rationale": rationale}
-    if got["missing"]:
-        rationale += f" Coverage incomplete: {got['available']} of {got['total']} subjects."
-        return {"result": "inconclusive", "evidence": ev, "rationale": rationale}
-    return {"result": "met", "evidence": ev, "rationale": rationale}
+    result = "met" if _COMPARE[c["comparator"]](value, c["threshold"]) else "unmet"
+    return {"result": result, "evidence": ev, "rationale": rationale}
 
 
-def _interpretive(c: dict[str, Any], judgment: dict[str, Any] | None) -> dict[str, Any]:
-    if judgment is None or judgment.get("result") not in _RESULTS:
+def _strings(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(v for v in value if isinstance(v, str) and v))
+
+
+def _interpretive(
+    c: dict[str, Any],
+    given: list[dict[str, Any]],
+    known_answers: set[str],
+    scope_files: set[str],
+) -> dict[str, Any]:
+    """One judgment of an interpretive condition, checked against the evidence in scope.
+
+    Success needs a stated reason and at least one citation, all of which must
+    resolve to the try's answers or files. A negative finding stands even when
+    its citations do not resolve; the unresolved ones are dropped and reported.
+    """
+    if not given:
         return {"result": "inconclusive", "evidence": None, "rationale": "No judgment was given."}
+    if len(given) > 1:
+        note = f"{len(given)} judgments were given for this condition; exactly one is required."
+        return {"result": "inconclusive", "evidence": None, "rationale": note}
+    judgment = given[0]
+    result = judgment.get("result")
+    if result not in _RESULTS:
+        return {"result": "inconclusive", "evidence": None, "rationale": "The judgment is invalid."}
+    files = _strings(judgment.get("files"))
+    answers = _strings(judgment.get("answer_ids"))
+    stray = [f for f in files if f not in scope_files] + [
+        a for a in answers if a not in known_answers
+    ]
+    files = [f for f in files if f in scope_files]
+    answers = [a for a in answers if a in known_answers]
+    given_reason = judgment.get("rationale")
+    rationale = given_reason.strip() if isinstance(given_reason, str) else ""
+    has_reason = bool(rationale)
+    if stray:
+        rationale += f" Citations outside the evidence in scope were ignored: {', '.join(stray)}."
+    if result == "met":
+        why = (
+            "gives no reason"
+            if not has_reason
+            else "has unresolved citations"
+            if stray
+            else "cites no evidence in scope"
+            if not (files or answers)
+            else None
+        )
+        if why:
+            note = f"A success judgment that {why} is insufficient. {rationale}".strip()
+            return {"result": "inconclusive", "evidence": None, "rationale": note}
     cited = {
         "question": None,
         "summary": None,
         "subjects": [],
-        "answer_ids": [],
-        "contributing_ids": [],
+        "answer_ids": answers,
+        "contributing_ids": answers,
         "total": 0,
         "available": 0,
         "missing": 0,
         "value": None,
-        "files": list(judgment.get("files", [])),
+        "files": files,
         "reference": c.get("reference"),
     }
-    return {"result": judgment["result"], "evidence": cited, "rationale": judgment["rationale"]}
+    return {"result": result, "evidence": cited, "rationale": rationale or "No reason was given."}
 
 
 def assess(
@@ -200,14 +235,23 @@ def assess(
     interpretation: dict[str, Any],
 ) -> dict[str, Any]:
     """Assess one completed try against every condition of the mandate."""
-    judgments = {j["condition"]: j for j in interpretation.get("judgments", [])}
+    conditions = mandate.get("conditions", [])
+    judgments: dict[int, list[dict[str, Any]]] = {}
+    for j in interpretation.get("judgments", []):
+        index = j.get("condition") if isinstance(j, dict) else None
+        if isinstance(index, int) and not isinstance(index, bool):
+            judgments.setdefault(index, []).append(j)
+    known_answers = {
+        a for e in evidence for a in e.get("contributing_ids", e.get("answer_ids", []))
+    }
+    scope_files = set(_strings(interpretation.get("scope_files")))
     results: list[dict[str, Any]] = []
     cited: list[dict[str, Any]] = list(evidence)
-    for i, c in enumerate(mandate.get("conditions", [])):
+    for i, c in enumerate(conditions):
         if c["type"] == "mechanical":
             part = _mechanical(c, evidence, baseline)
         else:
-            part = _interpretive(c, judgments.get(i))
+            part = _interpretive(c, judgments.get(i, []), known_answers, scope_files)
         if part["evidence"] is not None and part["evidence"].get("summary") is None:
             cited.append(part["evidence"])
         results.append({"condition": i, **part})
@@ -232,12 +276,38 @@ def assess(
             "value": got["value"] if got else None,
             "baseline_value": base["value"] if base else None,
         }
+    reason = interpretation.get("reason", "Assessment of a completed try.")
+    stray = sorted(
+        i
+        for i in judgments
+        if not (0 <= i < len(conditions) and conditions[i]["type"] == "interpretive")
+    )
+    if stray:
+        reason += f" Judgments for conditions that are not interpretive were ignored: {stray}."
+        if verdict == "met" and any(c["type"] == "interpretive" for c in conditions):
+            verdict = "inconclusive"
     return {
         "at": datetime.now(UTC).isoformat(),
-        "reason": interpretation.get("reason", "Assessment of a completed try."),
+        "reason": reason,
         "objective": objective,
         "conditions": results,
         "evidence": cited,
         "verdict": verdict,
         "rationale": " ".join(f"[{r['condition']}] {r['rationale']}" for r in results),
     }
+
+
+def scope_files(reader: Reader, run_id: str) -> list[str]:
+    """Existing files belonging to this try, independent of any model claim."""
+    run = reader.run(run_id)
+    change = reader.change(run.change)
+    files = [o.path for o in run.outputs if reader.resolve(o.path).present]
+    if change.artifact:
+        artifact = Path(reader.resolve(change.artifact).absolute)
+        if artifact.is_file():
+            files.append(change.artifact)
+        elif artifact.is_dir():
+            files.extend(
+                p.relative_to(reader.root).as_posix() for p in artifact.rglob("*") if p.is_file()
+            )
+    return files

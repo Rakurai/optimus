@@ -21,4 +21,16 @@ The caller selects a lineage locally. Optimus never applies a choice.
 - `start` and `stop` return `{id}`. Read returns the Contract 4 report.
 - `list` returns an array of `{id, goal, start, donor, progress: {tries, max_tries, phase}, stop_reason}`. Tries is the number of slots spent.
 - `activity` returns an array of `{id, state, phase, try_number, active}`. State is running or stopping. The try number is nullable. Active lists Loam IDs.
-- `describe` returns `{defaults: {max_tries, samples, seconds, work_limits}, limits: {max_tries, seconds, agent_turns}, conditions: {comparators, relative, types}}`. Condition options are arrays.
+- `describe` returns `{defaults: {max_tries, samples, seconds, work_limits}, limits: {max_tries, seconds}, conditions: {comparators, relative, types}}`. Condition options are arrays.
+
+## Evidence and failure boundaries
+
+Each assessment selects answers with Loam's reader within explicit observations.
+Required relative comparisons use complete answer coverage on each side. A short
+run can still cover every actual subject. Preserve optional gaps as limitations.
+The interpreter receives the intended intervention and actual result independently
+of the proposer's rationale. Only citations in scope can support attainment.
+
+A request refusal exits with status 1 and dotted field paths. An internal failure
+exits with status 2 and a diagnostic on stderr. Callers can still inspect the
+last recorded evidence without replaying work.

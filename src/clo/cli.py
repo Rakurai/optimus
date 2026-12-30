@@ -5,17 +5,19 @@ import fcntl
 import json
 import subprocess
 import sys
+import traceback
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from uuid import uuid4
 
 from loam.client import Refused
-from loam.reader import Reader
+from loam.reader import Reader, ReaderError
 
 from clo.mandate import describe, validate
 
 Obj = dict[str, Any]
+CALLS = frozenset({"describe", "start", "list", "read", "activity", "stop"})
 
 
 def now() -> str:
@@ -70,7 +72,7 @@ def start(root: Path, mandate: Obj) -> Obj:
         "explanation": None,
         "active": [],
     }
-    with (path / "worker.lock").open("wb") as lock:
+    with (path / "worker.lock").open("wb") as lock, (path / "worker.log").open("ab") as log:
         fcntl.flock(lock, fcntl.LOCK_EX)
         save(path, report)
         subprocess.Popen(
@@ -79,7 +81,7 @@ def start(root: Path, mandate: Obj) -> Obj:
             start_new_session=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=log,
         )
     return {"id": eid}
 
@@ -100,22 +102,42 @@ def listing(report: Obj) -> Obj:
     }
 
 
-def dispatch(call: str, args: Obj) -> object:
-    root = Path(args["project"])
-    if not root.is_absolute():
-        raise Refused([{"field": "project", "message": "Supply an absolute project directory."}])
-    root = root.resolve()
-    Reader(root)
+def refusal(field: str, message: str) -> Refused:
+    return Refused([{"field": field, "message": message}])
+
+
+def project_dir(args: object) -> Path | None:
+    """The named absolute project directory, or None when the request does not supply one."""
+    project = args.get("project") if isinstance(args, dict) else None
+    if isinstance(project, str) and Path(project).is_absolute():
+        return Path(project).resolve()
+    return None
+
+
+def dispatch(call: str, args: object) -> object:
+    if call not in CALLS:
+        raise refusal("call", f"Expected one of {', '.join(sorted(CALLS))}.")
+    if not isinstance(args, dict):
+        raise refusal("request", "Supply one JSON object.")
+    root = project_dir(args)
+    if root is None:
+        raise refusal("project", "Supply an absolute project directory.")
+    try:
+        Reader(root)
+    except ReaderError as exc:
+        raise refusal("project", str(exc)) from exc
     base = root / ".optimus" / "explorations"
     if call == "describe":
         return describe()
     if call == "start":
-        return start(root, asyncio.run(validate(root, args["mandate"])))
+        return start(root, asyncio.run(validate(root, args.get("mandate"))))
     if call in {"read", "stop"}:
-        eid = args["id"]
+        eid = args.get("id")
+        if not isinstance(eid, str):
+            raise refusal("id", "Supply the exploration ID.")
         path = base / eid
         if not eid or Path(eid).name != eid or eid == ".." or not (path / "report.json").exists():
-            raise Refused([{"field": "id", "message": "Unknown exploration."}])
+            raise refusal("id", "Unknown exploration.")
         report = read(path)
         if call == "read":
             return report
@@ -146,16 +168,62 @@ def dispatch(call: str, args: Obj) -> object:
                     )
                 )
         return [item for _, item in sorted(entries, key=lambda pair: pair[0], reverse=True)]
-    raise ValueError("Expected describe, start, list, read, activity or stop.")
+    raise AssertionError(call)
+
+
+def read_request() -> object:
+    try:
+        return json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    except ValueError as exc:
+        raise refusal("request", "Supply one UTF-8 JSON object on stdin.") from exc
+
+
+def record_bug(exc: Exception, call: str, args: object) -> str | None:
+    """Save a local diagnostic holding the exception type and code locations, never its text."""
+    root = project_dir(args)
+    if root is None:
+        return None
+    diagnostic = uuid4().hex[:12]
+    frames = [
+        f"{Path(f.filename).name}:{f.lineno} {f.name}"
+        for f in traceback.extract_tb(exc.__traceback__)
+    ]
+    entry = {
+        "id": diagnostic,
+        "at": now(),
+        "call": call,
+        "error": type(exc).__name__,
+        "frames": frames,
+    }
+    try:
+        folder = root / ".optimus" / "diagnostics"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{diagnostic}.json").write_text(json.dumps(entry, indent=2))
+    except OSError:
+        return None
+    return diagnostic
+
+
+def finish(result: object, code: int) -> NoReturn:
+    sys.stdout.write(json.dumps(result) + "\n")
+    sys.exit(code)
 
 
 def main() -> None:
+    call = sys.argv[1] if len(sys.argv[1:]) == 1 else ""
+    args: object = None
     try:
-        result = dispatch(sys.argv[1], json.load(sys.stdin))
+        args = read_request()
+        result = dispatch(call, args)
+    except Refused as exc:
+        finish({"errors": exc.errors}, 1)
     except Exception as exc:
-        errors = (
-            exc.errors if isinstance(exc, Refused) else [{"field": "request", "message": str(exc)}]
+        diagnostic = record_bug(exc, call, args)
+        where = (
+            f"Diagnostic {diagnostic} is saved under .optimus/diagnostics in the project."
+            if diagnostic
+            else "No local diagnostic could be saved."
         )
-        sys.stdout.write(json.dumps({"errors": errors}) + "\n")
-        raise SystemExit(1) from None
-    sys.stdout.write(json.dumps(result) + "\n")
+        sys.stderr.write(f"clo {call}: unexpected {type(exc).__name__}. {where}\n")
+        finish({"errors": [{"field": "internal", "message": f"Unexpected fault. {where}"}]}, 2)
+    finish(result, 0)

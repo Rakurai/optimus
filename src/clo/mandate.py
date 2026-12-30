@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -12,20 +13,17 @@ from loam.models import Change
 from loam.reader import Reader, ReaderError
 from loam.validation import (
     LIMIT_KEYS,
-    _err,
-    _inputs,
-    _is_num,
-    _is_str,
-    _limits,
-    _rubric,
-    _usable_basis,
+    usable_basis,
+    validate_inputs,
+    validate_limits,
+    validate_rubric,
 )
 
 Errors = list[dict[str, str]]
 
 DEFAULT_MAX_TRIES = 5
 DEFAULT_SAMPLES = 1
-LIMITS = {"max_tries": 50, "seconds": 86400, "agent_turns": 256}
+LIMITS = {"max_tries": 50, "seconds": 86400}
 COMPARATORS = ("lt", "le", "eq", "ne", "ge", "gt")
 RELATIVE = ("difference", "fractional_reduction", "fractional_increase")
 CONDITION_TYPES = ("mechanical", "interpretive")
@@ -49,6 +47,18 @@ FIELDS = {
     "objective",
     "conditions",
 }
+
+
+def _err(errors: Errors, field: str, message: str) -> None:
+    errors.append({"field": field, "message": message})
+
+
+def _is_num(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _is_str(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
 
 
 def describe() -> dict[str, Any]:
@@ -98,9 +108,9 @@ def _ids(
     if "start" not in raw:
         _err(errors, "start", "required: name a change or null to construct from scratch")
     elif raw["start"] is not None:
-        start = _usable_basis(raw["start"], "start", known, root, errors)
+        start = usable_basis(raw["start"], "start", known, root, errors)
     if raw.get("donor") is not None:
-        donor = _usable_basis(raw["donor"], "donor", known, root, errors)
+        donor = usable_basis(raw["donor"], "donor", known, root, errors)
         if "start" in raw and raw["start"] is None:
             _err(errors, "donor", "integration needs a starting change")
         elif donor is not None and start is not None and donor.id == start.id:
@@ -111,8 +121,8 @@ def _ids(
         _err(errors, "references", "must be a list of change IDs")
         return start, donor, refs
     for i, r in enumerate(refs_in):
-        at = f"references[{i}]"
-        if _usable_basis(r, at, known, root, errors) is None:
+        at = f"references.{i}"
+        if usable_basis(r, at, known, root, errors) is None:
             continue
         if r in refs or (donor is not None and r == donor.id):
             _err(errors, at, f"duplicate reference {r!r}")
@@ -131,7 +141,7 @@ def _objective(value: object, summaries: set[str], errors: Errors) -> dict[str, 
     if extra:
         _err(errors, "objective", f"unknown fields: {', '.join(map(str, extra))}")
     sid, sense = value.get("summary_id"), value.get("sense")
-    if sid not in summaries:
+    if not isinstance(sid, str) or sid not in summaries:
         _err(errors, "objective.summary_id", f"unknown summary {sid!r}")
     if sense not in SENSES:
         _err(errors, "objective.sense", f"must be one of {', '.join(SENSES)}")
@@ -156,7 +166,7 @@ def _condition(
         if extra:
             _err(errors, at, f"unknown fields: {', '.join(map(str, extra))}")
         ref = c.get("reference")
-        if ref is not None and _usable_basis(ref, f"{at}.reference", known, root, errors) is None:
+        if ref is not None and usable_basis(ref, f"{at}.reference", known, root, errors) is None:
             ref = None
         return {"type": kind, "text": _text(c.get("text"), f"{at}.text", errors), "reference": ref}
     if kind != "mechanical":
@@ -166,7 +176,7 @@ def _condition(
     if extra:
         _err(errors, at, f"unknown fields: {', '.join(map(str, extra))}")
     sid = c.get("summary_id")
-    if sid not in summaries:
+    if not isinstance(sid, str) or sid not in summaries:
         _err(errors, f"{at}.summary_id", f"unknown summary {sid!r}")
     if c.get("comparator") not in COMPARATORS:
         _err(errors, f"{at}.comparator", f"must be one of {', '.join(COMPARATORS)}")
@@ -187,7 +197,7 @@ def _condition(
     }
 
 
-async def validate(root: Path, raw: dict[str, Any]) -> dict[str, Any]:
+async def validate(root: Path, raw: object) -> dict[str, Any]:
     """Return the accepted, default-resolved mandate or raise ``Refused`` with all field errors."""
     errors: Errors = []
     if not isinstance(raw, dict):
@@ -222,23 +232,28 @@ async def validate(root: Path, raw: dict[str, Any]) -> dict[str, Any]:
     elif seconds is not None and seconds > LIMITS["seconds"]:
         _err(errors, "seconds", f"exceeds the limit of {LIMITS['seconds']}")
     samples = _positive_int(_get(raw, "samples", DEFAULT_SAMPLES), "samples", None, errors)
-    inputs = _inputs(_get(raw, "inputs", {}), "inputs", root, errors)
-    execution_inputs = _inputs(_get(raw, "execution_inputs", {}), "execution_inputs", root, errors)
+    inputs = validate_inputs(_get(raw, "inputs", {}), "inputs", root, errors)
+    execution_inputs = validate_inputs(
+        _get(raw, "execution_inputs", {}), "execution_inputs", root, errors
+    )
     controls = _get(raw, "controls", {})
     if not isinstance(controls, dict):
         _err(errors, "controls", "must be an object")
         controls = {}
 
     work_errors: Errors = []
-    work_limits = _limits(
+    work_limits = validate_limits(
         _get(raw, "work_limits", {}), set(LIMIT_KEYS), await Client().limits(), work_errors
     )
     errors.extend(
-        {"field": e["field"].replace("limits", "work_limits", 1), "message": e["message"]}
+        {
+            "field": "work_" + e["field"] if e["field"].startswith("limits") else e["field"],
+            "message": e["message"],
+        }
         for e in work_errors
     )
 
-    rubric = _rubric(_get(raw, "rubric", {}), "rubric", errors)
+    rubric = validate_rubric(_get(raw, "rubric", {}), "rubric", errors)
     summaries = {s["id"] for s in rubric["summaries"]}
     objective = _objective(raw.get("objective"), summaries, errors)
     conditions_in = _get(raw, "conditions", [])
@@ -247,14 +262,14 @@ async def validate(root: Path, raw: dict[str, Any]) -> dict[str, Any]:
         _err(errors, "conditions", "must be a list")
     else:
         conditions = [
-            _condition(c, f"conditions[{i}]", summaries, start, known, root, errors)
+            _condition(c, f"conditions.{i}", summaries, start, known, root, errors)
             for i, c in enumerate(conditions_in)
         ]
     if raw.get("start") is None and "start" in raw:
         for i, c in enumerate(conditions):
             if c.get("relative") is not None:
                 _err(
-                    errors, f"conditions[{i}].relative", "a relative target needs a starting change"
+                    errors, f"conditions.{i}.relative", "a relative target needs a starting change"
                 )
 
     if errors:
@@ -292,13 +307,13 @@ def extend(rubric: dict[str, Any], proposal: dict[str, Any]) -> dict[str, Any]:
         adds[kind] = value
     base = {k: len(rubric.get(k, [])) for k in adds}
     merged = {k: [*copy.deepcopy(rubric.get(k, [])), *adds[k]] for k in adds}
-    result = _rubric(merged, "rubric", errors) if not errors else {}
+    result = validate_rubric(merged, "rubric", errors) if not errors else {}
 
     def field(e: dict[str, str]) -> dict[str, str]:
-        m = re.match(r"rubric\.(questions|summaries)\[(\d+)\]", e["field"])
+        m = re.match(r"rubric\.(questions|summaries)\.(\d+)", e["field"])
         if m is None or int(m[2]) < base[m[1]]:
             return e
-        at = f"add_{m[1]}[{int(m[2]) - base[m[1]]}]"
+        at = f"add_{m[1]}.{int(m[2]) - base[m[1]]}"
         return {"field": at + e["field"][m.end() :], "message": e["message"]}
 
     if errors:
