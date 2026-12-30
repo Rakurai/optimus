@@ -10,5 +10,5 @@ Use the agreed JSON CLI. Only the exploration worker commissions work.
 Keep proposal and interpretation distinct. Preserve cited answers and definitions.
 Use uv sync --dev and make check-fast. Check important behavior selectively.
 Use local main. Do not push, open pull requests or edit issues.
-Treat docs/history and the invoice example as historical MVP material.
+Treat docs/history as historical MVP material.
 Do not add migration or compatibility layers.

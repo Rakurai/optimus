@@ -5,7 +5,7 @@ setup:
 	git config core.hooksPath .githooks
 
 lint:
-	uv run ruff check src/ tests/ examples/
+	uv run ruff check src/ tests/
 
 typecheck:
 	uv run mypy

@@ -1,7 +1,7 @@
 # Optimus redesign
 
 [Contract 4](contracts/optimus-caller.md) defines the JSON command line.
-The implementation is transitioning from the MVP preserved at pre-loam.
+The pre-loam tag preserves the earlier MVP.
 Use the [Loam reader](../../loam/docs/contracts/loam-project-and-inspection.md)
 for evidence and offline summaries. Commission work through the
 [Loam service](../../loam/docs/contracts/loam-service.md). Use

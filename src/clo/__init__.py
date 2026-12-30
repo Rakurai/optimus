@@ -1,1 +1,1 @@
-"""Closed-Loop Plugin Optimizer."""
+"""Bounded exploration over Loam evidence."""
