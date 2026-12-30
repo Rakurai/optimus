@@ -1,0 +1,732 @@
+{
+  "id": "composition",
+  "mandate": {
+    "start": null,
+    "donor": null,
+    "references": [],
+    "goal": "Produce a centered image",
+    "scope": "Adjust the composition",
+    "context": "",
+    "first_idea": null,
+    "max_tries": 2,
+    "seconds": null,
+    "inputs": {},
+    "execution_inputs": {},
+    "controls": {},
+    "samples": 2,
+    "work_limits": {},
+    "rubric": {
+      "questions": [
+        {
+          "id": "w",
+          "text": "Width",
+          "scope": "output",
+          "type": "integer",
+          "method": "measure",
+          "measurement": "width",
+          "unit": "px",
+          "parameters": {},
+          "min": null,
+          "max": null,
+          "choices": []
+        },
+        {
+          "id": "mark",
+          "text": "Is a watermark visible?",
+          "scope": "output",
+          "type": "boolean",
+          "method": "judge",
+          "measurement": null,
+          "unit": null,
+          "parameters": {},
+          "min": null,
+          "max": null,
+          "choices": []
+        }
+      ],
+      "summaries": [
+        {
+          "id": "median-width",
+          "question": "w",
+          "operation": "median",
+          "predicate": null
+        }
+      ]
+    },
+    "objective": null,
+    "conditions": [
+      {
+        "type": "interpretive",
+        "text": "Is the figure centered?"
+      }
+    ]
+  },
+  "phase": "ended",
+  "accepted_at": "2026-01-01T00:00:00Z",
+  "started_at": "2026-01-01T00:00:00Z",
+  "baseline": null,
+  "tries": [
+    {
+      "number": 1,
+      "started_at": "2026-01-01T00:00:00Z",
+      "ended_at": "2026-01-01T00:00:01Z",
+      "basis": null,
+      "references": [],
+      "prescription": "Draw a figure.",
+      "reason": "Test composition.",
+      "rubric": {
+        "questions": [
+          {
+            "id": "w",
+            "text": "Width",
+            "scope": "output",
+            "type": "integer",
+            "method": "measure",
+            "measurement": "width",
+            "unit": "px",
+            "parameters": {},
+            "min": null,
+            "max": null,
+            "choices": []
+          },
+          {
+            "id": "mark",
+            "text": "Is a watermark visible?",
+            "scope": "output",
+            "type": "boolean",
+            "method": "judge",
+            "measurement": null,
+            "unit": null,
+            "parameters": {},
+            "min": null,
+            "max": null,
+            "choices": []
+          }
+        ],
+        "summaries": [
+          {
+            "id": "median-width",
+            "question": "w",
+            "operation": "median",
+            "predicate": null
+          }
+        ]
+      },
+      "change": "c1",
+      "runs": [
+        "r1"
+      ],
+      "observations": [
+        "o1"
+      ],
+      "outcome": "completed",
+      "diagnostics": [],
+      "lesson": "Figure at left.",
+      "assessments": [
+        {
+          "at": "2026-01-01T00:00:01Z",
+          "reason": "Assessment of a completed try.",
+          "objective": null,
+          "conditions": [
+            {
+              "condition": 0,
+              "result": "unmet",
+              "evidence": {
+                "question": null,
+                "summary": null,
+                "subjects": [],
+                "answer_ids": [],
+                "contributing_ids": [],
+                "total": 0,
+                "available": 0,
+                "missing": 0,
+                "value": null,
+                "files": [
+                  "changes/c1/runs/r1/outputs/1.png",
+                  "changes/c1/runs/r1/outputs/2.png"
+                ],
+                "reference": null
+              },
+              "rationale": "Figure at left."
+            }
+          ],
+          "evidence": [
+            {
+              "subjects": [
+                {
+                  "kind": "output",
+                  "id": "u11"
+                },
+                {
+                  "kind": "output",
+                  "id": "u12"
+                }
+              ],
+              "answer_ids": [
+                "w10",
+                "w11"
+              ],
+              "contributing_ids": [
+                "w10",
+                "w11"
+              ],
+              "total": 2,
+              "available": 2,
+              "missing": 0,
+              "value": 128.0,
+              "summary_id": "median-width",
+              "question": {
+                "id": "w",
+                "text": "Width",
+                "scope": "output",
+                "type": "integer",
+                "method": "measure",
+                "measurement": "width",
+                "unit": "px",
+                "parameters": {},
+                "min": null,
+                "max": null,
+                "choices": []
+              },
+              "summary": {
+                "id": "median-width",
+                "question": "w",
+                "operation": "median",
+                "predicate": null
+              }
+            },
+            {
+              "question": {
+                "id": "mark",
+                "text": "Is a watermark visible?",
+                "scope": "output",
+                "type": "boolean",
+                "method": "judge",
+                "measurement": null,
+                "unit": null,
+                "parameters": {},
+                "min": null,
+                "max": null,
+                "choices": []
+              },
+              "summary": null,
+              "subjects": [
+                {
+                  "kind": "output",
+                  "id": "u11"
+                },
+                {
+                  "kind": "output",
+                  "id": "u12"
+                }
+              ],
+              "answer_ids": [
+                "m1a"
+              ],
+              "contributing_ids": [
+                "m1a"
+              ],
+              "total": 2,
+              "available": 1,
+              "missing": 1,
+              "value": [
+                false
+              ]
+            },
+            {
+              "question": null,
+              "summary": null,
+              "subjects": [],
+              "answer_ids": [],
+              "contributing_ids": [],
+              "total": 0,
+              "available": 0,
+              "missing": 0,
+              "value": null,
+              "files": [
+                "changes/c1/runs/r1/outputs/1.png",
+                "changes/c1/runs/r1/outputs/2.png"
+              ],
+              "reference": null
+            }
+          ],
+          "verdict": "unmet",
+          "rationale": "[0] Figure at left.",
+          "lesson": "Figure at left."
+        }
+      ],
+      "usage": {}
+    },
+    {
+      "number": 2,
+      "started_at": "2026-01-01T00:00:01Z",
+      "ended_at": "2026-01-01T00:00:02Z",
+      "basis": "c1",
+      "references": [],
+      "prescription": "Center the figure.",
+      "reason": "Test composition.",
+      "rubric": {
+        "questions": [
+          {
+            "id": "w",
+            "text": "Width",
+            "scope": "output",
+            "type": "integer",
+            "method": "measure",
+            "measurement": "width",
+            "unit": "px",
+            "parameters": {},
+            "min": null,
+            "max": null,
+            "choices": []
+          },
+          {
+            "id": "mark",
+            "text": "Is a watermark visible?",
+            "scope": "output",
+            "type": "boolean",
+            "method": "judge",
+            "measurement": null,
+            "unit": null,
+            "parameters": {},
+            "min": null,
+            "max": null,
+            "choices": []
+          }
+        ],
+        "summaries": [
+          {
+            "id": "median-width",
+            "question": "w",
+            "operation": "median",
+            "predicate": null
+          }
+        ]
+      },
+      "change": "c2",
+      "runs": [
+        "r2"
+      ],
+      "observations": [
+        "o2"
+      ],
+      "outcome": "completed",
+      "diagnostics": [],
+      "lesson": "Figure in center.",
+      "assessments": [
+        {
+          "at": "2026-01-01T00:00:02Z",
+          "reason": "Assessment of a completed try.",
+          "objective": null,
+          "conditions": [
+            {
+              "condition": 0,
+              "result": "met",
+              "evidence": {
+                "question": null,
+                "summary": null,
+                "subjects": [],
+                "answer_ids": [],
+                "contributing_ids": [],
+                "total": 0,
+                "available": 0,
+                "missing": 0,
+                "value": null,
+                "files": [
+                  "changes/c2/runs/r2/outputs/1.png",
+                  "changes/c2/runs/r2/outputs/2.png"
+                ],
+                "reference": null
+              },
+              "rationale": "Figure in center."
+            }
+          ],
+          "evidence": [
+            {
+              "subjects": [
+                {
+                  "kind": "output",
+                  "id": "u21"
+                },
+                {
+                  "kind": "output",
+                  "id": "u22"
+                }
+              ],
+              "answer_ids": [
+                "w20",
+                "w21"
+              ],
+              "contributing_ids": [
+                "w20",
+                "w21"
+              ],
+              "total": 2,
+              "available": 2,
+              "missing": 0,
+              "value": 128.0,
+              "summary_id": "median-width",
+              "question": {
+                "id": "w",
+                "text": "Width",
+                "scope": "output",
+                "type": "integer",
+                "method": "measure",
+                "measurement": "width",
+                "unit": "px",
+                "parameters": {},
+                "min": null,
+                "max": null,
+                "choices": []
+              },
+              "summary": {
+                "id": "median-width",
+                "question": "w",
+                "operation": "median",
+                "predicate": null
+              }
+            },
+            {
+              "question": {
+                "id": "mark",
+                "text": "Is a watermark visible?",
+                "scope": "output",
+                "type": "boolean",
+                "method": "judge",
+                "measurement": null,
+                "unit": null,
+                "parameters": {},
+                "min": null,
+                "max": null,
+                "choices": []
+              },
+              "summary": null,
+              "subjects": [
+                {
+                  "kind": "output",
+                  "id": "u21"
+                },
+                {
+                  "kind": "output",
+                  "id": "u22"
+                }
+              ],
+              "answer_ids": [
+                "m2a"
+              ],
+              "contributing_ids": [
+                "m2a"
+              ],
+              "total": 2,
+              "available": 1,
+              "missing": 1,
+              "value": [
+                false
+              ]
+            },
+            {
+              "question": null,
+              "summary": null,
+              "subjects": [],
+              "answer_ids": [],
+              "contributing_ids": [],
+              "total": 0,
+              "available": 0,
+              "missing": 0,
+              "value": null,
+              "files": [
+                "changes/c2/runs/r2/outputs/1.png",
+                "changes/c2/runs/r2/outputs/2.png"
+              ],
+              "reference": null
+            }
+          ],
+          "verdict": "met",
+          "rationale": "[0] Figure in center.",
+          "lesson": "Figure in center."
+        }
+      ],
+      "usage": {}
+    }
+  ],
+  "alternatives": [
+    "c1",
+    "c2"
+  ],
+  "usage": {
+    "reasoning": [],
+    "loam": {}
+  },
+  "limitations": [],
+  "interruptions": [],
+  "stop_reason": "target",
+  "explanation": "Try 2 met the condition.",
+  "active": [],
+  "ended_at": "2026-01-01T00:00:02Z",
+  "last_assessment": {
+    "at": "2026-01-01T00:00:02Z",
+    "reason": "Assessment of a completed try.",
+    "objective": null,
+    "conditions": [
+      {
+        "condition": 0,
+        "result": "met",
+        "evidence": {
+          "question": null,
+          "summary": null,
+          "subjects": [],
+          "answer_ids": [],
+          "contributing_ids": [],
+          "total": 0,
+          "available": 0,
+          "missing": 0,
+          "value": null,
+          "files": [
+            "changes/c2/runs/r2/outputs/1.png",
+            "changes/c2/runs/r2/outputs/2.png"
+          ],
+          "reference": null
+        },
+        "rationale": "Figure in center."
+      }
+    ],
+    "evidence": [
+      {
+        "subjects": [
+          {
+            "kind": "output",
+            "id": "u21"
+          },
+          {
+            "kind": "output",
+            "id": "u22"
+          }
+        ],
+        "answer_ids": [
+          "w20",
+          "w21"
+        ],
+        "contributing_ids": [
+          "w20",
+          "w21"
+        ],
+        "total": 2,
+        "available": 2,
+        "missing": 0,
+        "value": 128.0,
+        "summary_id": "median-width",
+        "question": {
+          "id": "w",
+          "text": "Width",
+          "scope": "output",
+          "type": "integer",
+          "method": "measure",
+          "measurement": "width",
+          "unit": "px",
+          "parameters": {},
+          "min": null,
+          "max": null,
+          "choices": []
+        },
+        "summary": {
+          "id": "median-width",
+          "question": "w",
+          "operation": "median",
+          "predicate": null
+        }
+      },
+      {
+        "question": {
+          "id": "mark",
+          "text": "Is a watermark visible?",
+          "scope": "output",
+          "type": "boolean",
+          "method": "judge",
+          "measurement": null,
+          "unit": null,
+          "parameters": {},
+          "min": null,
+          "max": null,
+          "choices": []
+        },
+        "summary": null,
+        "subjects": [
+          {
+            "kind": "output",
+            "id": "u21"
+          },
+          {
+            "kind": "output",
+            "id": "u22"
+          }
+        ],
+        "answer_ids": [
+          "m2a"
+        ],
+        "contributing_ids": [
+          "m2a"
+        ],
+        "total": 2,
+        "available": 1,
+        "missing": 1,
+        "value": [
+          false
+        ]
+      },
+      {
+        "question": null,
+        "summary": null,
+        "subjects": [],
+        "answer_ids": [],
+        "contributing_ids": [],
+        "total": 0,
+        "available": 0,
+        "missing": 0,
+        "value": null,
+        "files": [
+          "changes/c2/runs/r2/outputs/1.png",
+          "changes/c2/runs/r2/outputs/2.png"
+        ],
+        "reference": null
+      }
+    ],
+    "verdict": "met",
+    "rationale": "[0] Figure in center.",
+    "lesson": "Figure in center."
+  },
+  "attainment": {
+    "try_number": 2,
+    "assessment": {
+      "at": "2026-01-01T00:00:02Z",
+      "reason": "Assessment of a completed try.",
+      "objective": null,
+      "conditions": [
+        {
+          "condition": 0,
+          "result": "met",
+          "evidence": {
+            "question": null,
+            "summary": null,
+            "subjects": [],
+            "answer_ids": [],
+            "contributing_ids": [],
+            "total": 0,
+            "available": 0,
+            "missing": 0,
+            "value": null,
+            "files": [
+              "changes/c2/runs/r2/outputs/1.png",
+              "changes/c2/runs/r2/outputs/2.png"
+            ],
+            "reference": null
+          },
+          "rationale": "Figure in center."
+        }
+      ],
+      "evidence": [
+        {
+          "subjects": [
+            {
+              "kind": "output",
+              "id": "u21"
+            },
+            {
+              "kind": "output",
+              "id": "u22"
+            }
+          ],
+          "answer_ids": [
+            "w20",
+            "w21"
+          ],
+          "contributing_ids": [
+            "w20",
+            "w21"
+          ],
+          "total": 2,
+          "available": 2,
+          "missing": 0,
+          "value": 128.0,
+          "summary_id": "median-width",
+          "question": {
+            "id": "w",
+            "text": "Width",
+            "scope": "output",
+            "type": "integer",
+            "method": "measure",
+            "measurement": "width",
+            "unit": "px",
+            "parameters": {},
+            "min": null,
+            "max": null,
+            "choices": []
+          },
+          "summary": {
+            "id": "median-width",
+            "question": "w",
+            "operation": "median",
+            "predicate": null
+          }
+        },
+        {
+          "question": {
+            "id": "mark",
+            "text": "Is a watermark visible?",
+            "scope": "output",
+            "type": "boolean",
+            "method": "judge",
+            "measurement": null,
+            "unit": null,
+            "parameters": {},
+            "min": null,
+            "max": null,
+            "choices": []
+          },
+          "summary": null,
+          "subjects": [
+            {
+              "kind": "output",
+              "id": "u21"
+            },
+            {
+              "kind": "output",
+              "id": "u22"
+            }
+          ],
+          "answer_ids": [
+            "m2a"
+          ],
+          "contributing_ids": [
+            "m2a"
+          ],
+          "total": 2,
+          "available": 1,
+          "missing": 1,
+          "value": [
+            false
+          ]
+        },
+        {
+          "question": null,
+          "summary": null,
+          "subjects": [],
+          "answer_ids": [],
+          "contributing_ids": [],
+          "total": 0,
+          "available": 0,
+          "missing": 0,
+          "value": null,
+          "files": [
+            "changes/c2/runs/r2/outputs/1.png",
+            "changes/c2/runs/r2/outputs/2.png"
+          ],
+          "reference": null
+        }
+      ],
+      "verdict": "met",
+      "rationale": "[0] Figure in center.",
+      "lesson": "Figure in center."
+    }
+  },
+  "verdict": "met"
+}

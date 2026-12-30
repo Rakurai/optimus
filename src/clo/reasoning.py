@@ -207,6 +207,7 @@ def _options(root: Path, model: str, fallback: bool, assignment: Session) -> Cla
         allowed_tools=[f"mcp__{n}__*" for n in servers],
         permission_mode="default",
         max_turns=turns if turns > 0 else DEFAULT_TURNS,
+        max_buffer_size=8 * 1024 * 1024,  # Tool frames can include the same base64 image twice.
         strict_mcp_config=True,
         setting_sources=[],
         settings=json.dumps({"cleanupPeriodDays": 36500}),

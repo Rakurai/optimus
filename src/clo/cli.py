@@ -40,13 +40,18 @@ def running(path: Path) -> bool:
 
 
 def read(path: Path) -> Obj:
-    report: Obj = json.loads((path / "report.json").read_text())
-    if not report["ended_at"] and not running(path):
-        report = json.loads((path / "report.json").read_text())
-        if not report["ended_at"]:
-            report["interruptions"].append("Worker exited without closing this exploration.")
-            report["phase"] = "interrupted"
-    return report
+    try:
+        report: Obj = json.loads((path / "report.json").read_text())
+        if not report["ended_at"] and not running(path):
+            report = json.loads((path / "report.json").read_text())
+            if not report["ended_at"]:
+                report["interruptions"].append("Worker exited without closing this exploration.")
+                report["phase"] = "interrupted"
+        if report["id"] != path.name or not isinstance(report["accepted_at"], str):
+            raise ValueError("Invalid report identity or timestamp.")
+        return report
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise refusal("id", "Unreadable exploration report.") from exc
 
 
 def start(root: Path, mandate: Obj) -> Obj:
@@ -63,6 +68,7 @@ def start(root: Path, mandate: Obj) -> Obj:
         "baseline": None,
         "tries": [],
         "last_assessment": None,
+        "attainment": None,
         "verdict": "inconclusive" if mandate["conditions"] else None,
         "alternatives": [mandate["start"]] if mandate["start"] else [],
         "usage": {"reasoning": [], "loam": {}},
@@ -88,6 +94,11 @@ def start(root: Path, mandate: Obj) -> Obj:
 
 def listing(report: Obj) -> Obj:
     m = report["mandate"]
+    if not isinstance(m["goal"], str) or any(
+        value is not None and not isinstance(value, str)
+        for value in (m["start"], m["donor"], report["stop_reason"])
+    ):
+        raise refusal("id", "Unreadable exploration listing.")
     return {
         "id": report["id"],
         "goal": m["goal"],
@@ -148,10 +159,26 @@ def dispatch(call: str, args: object) -> object:
         entries = []
         for f in base.glob("*/report.json"):
             path = f.parent
-            report = read(path)
             if call == "list":
-                entries.append((report["accepted_at"], listing(report)))
-            elif not report["ended_at"] and running(path):
+                try:
+                    report = read(path)
+                    entries.append((report["accepted_at"], listing(report)))
+                except (Refused, KeyError, TypeError):
+                    entries.append(
+                        (
+                            "",
+                            {
+                                "id": path.name,
+                                "goal": "Unreadable report",
+                                "error": "Unreadable report",
+                            },
+                        )
+                    )
+                continue
+            if not (path / "worker.lock").exists() or not running(path):
+                continue
+            report = read(path)
+            if not report["ended_at"]:
                 tries = report["tries"]
                 entries.append(
                     (

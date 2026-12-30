@@ -28,6 +28,9 @@ The caller selects a lineage locally. Optimus never applies a choice.
 Each assessment selects answers with Loam's reader within explicit observations.
 Required relative comparisons use complete answer coverage on each side. A short
 run can still cover every actual subject. Preserve optional gaps as limitations.
+After a shared Observe, finish all affected assessments unless stopped or out of
+time. Preserve the first attainment alongside the latest assessment. Pass the
+latest lesson and compact evidence forward without modifying the original try.
 The interpreter receives the intended intervention and actual result independently
 of the proposer's rationale. Only citations in scope can support attainment.
 
@@ -39,7 +42,9 @@ last recorded evidence without replaying work.
 
 Each attempt gets its own labelled view of the evidence, built from the Loam reader.
 Only read-only guidance text comes from adapter equipment. A local tool opens
-labelled files. The private transcript keeps the label map for later inspection.
+labelled files. The SDK accepts message frames up to 8 MiB. The tool declines
+images larger than 5 MiB with a request for smaller material, leaving the
+originals untouched. The private transcript keeps the label map for later inspection.
 The SDK returns a structured result. Optimus resolves the basis and citations to
 the original identifiers before commissioning work or recording an assessment.
 
@@ -52,3 +57,9 @@ observations. The next try inherits only explicit additions. Only an accepted
 proposal to try something retains these requests. A retry starts with fresh staging.
 An interpreter receives judgment fields only for mandates with interpretive
 conditions. Existing coverage and citation rules still apply to its answer.
+
+
+Only the current intervention, operator context and structured controls and
+limits go to construction. Goal and scope can describe future steps and stay
+with the reasoning agents. An empty recorded diff is flagged for interpretation
+and follow-up proposals. Completion alone cannot confirm the requested edit.

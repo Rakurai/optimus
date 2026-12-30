@@ -20,6 +20,8 @@ from loam.models import (
 from loam.storage import write
 
 from clo import cli, worker
+from clo.evidence import evidence
+from clo.mandate import extend
 from clo.session import Session
 
 
@@ -342,3 +344,226 @@ async def test_reference_observation_reassesses_only_the_earlier_try(search, mon
     assert item["summary"]["predicate"] == {"op": "eq", "value": True}
     assert item["available"] == item["total"] == 1
     assert earlier["rubric"] == later["rubric"] == submitted[1]["rubric"] == search.m["rubric"]
+
+
+def stage_completed_changes(search):
+    """Each submitted change completes with its own run and one output image<n>."""
+    requests = []
+
+    async def change(project, request):
+        requests.append(request)
+        n = len(requests)
+        at = cli.now()
+        common = dict(adapter=Adapter(name="test"), accepted_at=at, started_at=at, ended_at=at)
+        done = dict(**common, outcome="completed")
+        write(search.root, Change(**done, id=f"c{n}", submission=Submission(**request["source"])))
+        write(
+            search.root,
+            Run(
+                **done,
+                id=f"r{n}",
+                change=f"c{n}",
+                origin="construction",
+                requested=1,
+                outputs=[Output(id=f"image{n}", sample=f"s{n}", path=f"outputs/{n}.png")],
+                samples=[Sample(id=f"s{n}", number=1, outcome="completed")],
+            ),
+        )
+        return {"id": f"c{n}"}
+
+    search.client.change = change
+    return requests
+
+
+def stage_observation(search, values):
+    """One independent Observe, answering each output by id, and the condition it can meet."""
+    rubric = {
+        "questions": [
+            dict(
+                id="retrospective-question",
+                text="Same kite?",
+                scope="output",
+                type="boolean",
+                method="judge",
+            )
+        ],
+        "summaries": [
+            dict(
+                id="s1",
+                question="retrospective-question",
+                operation="fraction",
+                predicate=dict(op="eq", value=True),
+            )
+        ],
+    }
+    search.m["conditions"] = [dict(type="interpretive", text="Does the kite match?")]
+
+    async def observe(project, request):
+        at = cli.now()
+        answers = [
+            Answer(
+                id=f"a-{s['id']}",
+                question="retrospective-question",
+                subject=s,
+                at=at,
+                value=values[s["id"]],
+            )
+            for s in request["subjects"]
+        ]
+        write(
+            search.root,
+            Observation(
+                id="later",
+                subjects=request["subjects"],
+                rubric=request["rubric"],
+                adapter=Adapter(name="test"),
+                accepted_at=at,
+                started_at=at,
+                ended_at=at,
+                outcome="completed",
+                answers=answers,
+            ),
+        )
+        return {"id": "later"}
+
+    search.client.observe = observe
+    return rubric
+
+
+def interpret(context):
+    if not context.get("reconsidering"):
+        return {"lesson": "Uncertain.", "judgments": []}
+    (item,) = context["evidence"]
+    judgment = dict(
+        condition=0,
+        result="met" if item["value"] else "unmet",
+        rationale="Based on the new answer.",
+        answer_ids=item["answer_ids"],
+    )
+    return {"lesson": f"lesson {context['reconsidering']}", "judgments": [judgment]}
+
+
+def outputs(*numbers):
+    return [dict(kind="output", id=f"image{n}") for n in numbers]
+
+
+@pytest.mark.asyncio
+async def test_one_observe_reconsiders_every_touched_try_before_stopping_for_attainment(
+    search, monkeypatch
+):
+    search.m["max_tries"] = 3
+    stage_completed_changes(search)
+    rubric = stage_observation(search, {"image1": True, "image2": False})
+
+    async def reasoning(root, report, role, context):
+        if role == "interpreter":
+            return interpret(context)
+        tries = len(context["tries"])
+        observe = [dict(subjects=outputs(1, 2), rubric=rubric)] if tries == 2 else []
+        return dict(instruction="edit", reason="r", observe=observe)
+
+    monkeypatch.setattr(worker, "reason", reasoning)
+    await search.run()
+    report = cli.read(search.path)
+    assert report["stop_reason"] == "target"
+    one, two = report["tries"]
+    assert [a["verdict"] for a in one["assessments"]] == ["inconclusive", "met"]
+    assert [a["verdict"] for a in two["assessments"]] == ["inconclusive", "unmet"]
+    assert report["attainment"] == {"try_number": 1, "assessment": one["assessments"][1]}
+    assert report["last_assessment"] == two["assessments"][1]
+    assert report["verdict"] == "met"
+    assert one["observations"] == two["observations"] == ["later"]
+    assert one["rubric"] == two["rubric"] == search.m["rubric"]
+    both = dict(add_questions=rubric["questions"], add_summaries=rubric["summaries"])
+    for t, value in ((one, 1), (two, 0)):
+        (item,) = evidence(search.root, extend(t["rubric"], both), t["runs"][0], ["later"])
+        assert t["lesson"] == t["assessments"][0]["lesson"] == "Uncertain."
+        cited, citation = t["assessments"][1]["evidence"]
+        assert citation["answer_ids"] == item["answer_ids"]
+        assert item["value"] == cited["value"] == value
+        assert item["available"] == item["total"] == 1
+
+
+@pytest.mark.asyncio
+async def test_unattained_reconsideration_continues_with_labelled_retrospective(
+    search, monkeypatch
+):
+    search.m["max_tries"] = 3
+    stage_completed_changes(search)
+    rubric = stage_observation(search, {"image1": False})
+    prompts = []
+
+    async def reasoning(root, report, role, context):
+        session = Session(root, role, context)
+        if role == "interpreter":
+            return interpret(context)
+        prompts.append(session.prompt)
+        if len(context["tries"]) == 2:
+            return {"stop_reason": "enough"}
+        observe = [dict(subjects=outputs(1), rubric=rubric)] if context["tries"] else []
+        return dict(instruction="edit", reason="r", observe=observe)
+
+    monkeypatch.setattr(worker, "reason", reasoning)
+    await search.run()
+    report = cli.read(search.path)
+    assert report["stop_reason"] == "strategic" and report["attainment"] is None
+    assert [a["verdict"] for a in report["tries"][0]["assessments"]] == ["inconclusive", "unmet"]
+    first, second = prompts[1]["tries"][0], prompts[2]["tries"][0]
+    assert "retrospective" not in first
+    assert second["lesson"] == "lesson 1"
+    (item,) = second["retrospective"]
+    assert item["text"] == "Same kite?"
+    assert item["question"] == second["observations"][0]["answers"][0]["question"]
+    assert "retrospective-question" not in json.dumps(second)
+    assert (item["value"], item["available"], item["total"]) == (0, 1, 1)
+    assert "later" not in json.dumps(second["retrospective"])
+    assert "a-image1" not in json.dumps(second["retrospective"])
+
+
+@pytest.mark.asyncio
+async def test_intervention_carries_only_operator_context_and_keeps_first_idea_until_success(
+    search, monkeypatch
+):
+    m = search.m
+    m.update(
+        max_tries=3,
+        goal="width goal",
+        scope="width 120 then 152",
+        context="Operator note.",
+        first_idea="Set width 120.",
+        controls={"steps": 4},
+        work_limits={"seconds": 9},
+    )
+    search.first = m["first_idea"]
+    submitted = []
+    first = search.client.change
+    pending = []
+    prompts = {}
+
+    async def change(project, request):
+        submitted.append(request)
+        if len(submitted) == 1:
+            raise Refused([{"field": "source", "message": "declined"}])
+        return await first(project, request)
+
+    async def reasoning(root, report, role, context):
+        session = Session(root, role, context)
+        prompts[role, len(context["tries"])] = session.prompt
+        if role == "interpreter":
+            return {"lesson": "lesson", "judgments": []}
+        pending.append(context["first_idea_pending"])
+        if len(context["tries"]) == 2:
+            return {"stop_reason": "enough"}
+        return dict(instruction="Set width 120.", reason="r")
+
+    search.client.change = change
+    monkeypatch.setattr(worker, "reason", reasoning)
+    await search.run()
+    assert pending == ["Set width 120.", "Set width 120.", None]
+    for request in submitted:
+        assert request["context"] == "Operator note."
+        assert "152" not in json.dumps(request)
+        assert request["controls"] == {"steps": 4} and request["limits"] == {"seconds": 9}
+    assert [r["source"]["instruction"] for r in submitted] == ["Set width 120."] * 2
+    assert prompts["interpreter", 2]["actual"]["no_recorded_change"] is True
+    assert prompts["proposer", 2]["tries"][1]["no_recorded_change"] is True

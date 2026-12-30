@@ -67,6 +67,7 @@ class Session:
         self.additions: Obj = {}
         m = context["mandate"]
         self.rubric = context.get("rubric", m["rubric"])
+        self.question_ids = {q["id"] for q in self.rubric["questions"]}
         self.bases: dict[str, str | None] = (
             {"start": m["start"]} if m["start"] else {"scratch": None}
         )
@@ -107,6 +108,8 @@ class Session:
             "summary": c.summary,
             "diff": [d.model_dump() for d in c.diff],
         }
+        if not c.diff:
+            view["no_recorded_change"] = True
         if c.artifact:
             p = self.reader.root / c.artifact
             view["artifact"] = (
@@ -182,6 +185,24 @@ class Session:
             )
         return result
 
+    def retrospective(self, assessment: Obj) -> list[Obj]:
+        """Compact definitions, values and coverage of a reassessment, by label."""
+        return [
+            {
+                "question": self.label("q", item["question"]["id"]),
+                **Question.model_validate(item["question"]).model_dump(
+                    exclude={"id"}, exclude_none=True
+                ),
+                "summary": (item.get("summary") or {}).get("operation"),
+                "predicate": (item.get("summary") or {}).get("predicate"),
+                "value": item["value"],
+                "available": item["available"],
+                "total": item["total"],
+            }
+            for item in assessment["evidence"]
+            if item.get("question") and item["question"]["id"] not in self.question_ids
+        ]
+
     def observation(self, oid: str) -> Obj:
         obs = self.reader.observation(oid)
         return {
@@ -190,7 +211,9 @@ class Session:
             "answers": [
                 {
                     "answer": self.label("a", a.id),
-                    "question": a.question,
+                    "question": a.question
+                    if a.question in self.question_ids
+                    else self.label("q", a.question),
                     "subject": self.subject(a.subject.kind, a.subject.id),
                     "value": a.value if a.unavailable is None else {"unavailable": a.unavailable},
                 }
@@ -244,6 +267,12 @@ class Session:
                 observations=[self.observation(o) for o in t["observations"]],
                 diagnostics=[d.get("message") for d in t["diagnostics"]],
             )
+            if t["change"] and not self.reader.change(t["change"]).diff:
+                trial["no_recorded_change"] = True
+            if self.role == "proposer" and len(t.get("assessments", [])) > 1:
+                latest = t["assessments"][-1]
+                trial["lesson"] = latest["lesson"]
+                trial["retrospective"] = self.retrospective(latest)
             tries.append(trial)
         out["tries"] = tries
         if self.role == "proposer":
@@ -467,6 +496,16 @@ class Session:
                 p = self.reader.root / self.files[args["label"]]
                 mime = mimetypes.guess_type(p)[0] or ""
                 if mime.startswith("image/"):
+                    if p.stat().st_size > 5 * 1024 * 1024:
+                        return {
+                            "is_error": True,
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": "Image exceeds 5 MiB. Choose a smaller file or report the missing visual evidence.",
+                                }
+                            ],
+                        }
                     return {
                         "content": [
                             {

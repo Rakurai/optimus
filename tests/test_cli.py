@@ -128,3 +128,25 @@ def test_minimal_mandate_is_accepted_with_defaults(project: Path) -> None:
     assert accepted["max_tries"] == mandate.DEFAULT_MAX_TRIES
     assert accepted["samples"] == mandate.DEFAULT_SAMPLES
     assert accepted["conditions"] == []
+
+
+def test_unreadable_report_keeps_the_producer_example_accessible(project):
+    base = project / ".optimus" / "explorations"
+    example = Path(__file__).parents[1] / "docs/contracts/examples/report.json"
+    report = json.loads(example.read_text())
+    good, bad = base / report["id"], base / "broken"
+    good.mkdir(parents=True)
+    bad.mkdir()
+    cli.save(good, report)
+    (bad / "report.json").write_text("{")
+    request = {"project": str(project)}
+    loaded, broken = cli.dispatch("list", request)
+    assert broken["id"] == "broken" and broken["error"]
+    assert cli.dispatch("activity", request) == []
+    with pytest.raises(cli.Refused):
+        cli.dispatch("read", dict(request, id=broken["id"]))
+    reopened = cli.dispatch("read", dict(request, id=loaded["id"]))
+    scalar, answers, cited = reopened["last_assessment"]["evidence"]
+    assert scalar["value"] == 128
+    assert answers["value"][0] is False and answers["missing"] == 1
+    assert cited["question"] is None and cited["files"]

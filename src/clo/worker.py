@@ -78,6 +78,7 @@ class Search:
                         "reason",
                         "outcome",
                         "lesson",
+                        "assessments",
                         "diagnostics",
                         "runs",
                         "observations",
@@ -295,14 +296,24 @@ class Search:
                 "New observations " + ", ".join(touched) + ". " + interpretation["lesson"]
             )
             self.record_assessment(t, values, interpretation)
+        self.halt_if_attained()
+
+    def halt_if_attained(self) -> None:
+        if attained := self.report["attainment"]:
+            raise HaltError(
+                "target", f"All required conditions hold on try {attained['try_number']}."
+            )
 
     def record_assessment(self, t: Obj, values: list[Obj], interpretation: Obj) -> None:
         interpretation["scope_files"] = scope_files(self.reader, t["runs"][0])
         assessment = assess(self.m, values, self.baseline, interpretation)
         t["assessments"].append(assessment)
-        self.report.update(last_assessment=assessment, verdict=assessment["verdict"])
-        if assessment["verdict"] == "met":
-            raise HaltError("target", "All required conditions hold on this try.")
+        attained = self.report["attainment"]
+        if not attained and assessment["verdict"] == "met":
+            self.report["attainment"] = {"try_number": t["number"], "assessment": assessment}
+        self.report.update(
+            last_assessment=assessment, verdict="met" if attained else assessment["verdict"]
+        )
 
     async def attempt(self) -> None:
         m = self.m
@@ -356,7 +367,7 @@ class Search:
             "parent": parent,
             "references": refs,
             "source": {"kind": "instruction", "instruction": instruction},
-            "context": "\n".join((m["goal"], m["scope"], m["context"])),
+            "context": m["context"],
             "inputs": m["inputs"],
             "controls": m["controls"],
             "summary": None,
@@ -391,6 +402,7 @@ class Search:
         t.update(lesson=interpretation["lesson"], ended_at=now())
         if done:
             self.record_assessment(t, values, interpretation)
+            self.halt_if_attained()
 
     async def run(self) -> None:
         r = self.report

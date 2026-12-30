@@ -16,7 +16,7 @@ For example, `clo read` accepts `{"project":"/work/example","id":"exp1"}`. `clo 
 | --- | --- |
 | `describe(project)` | Available exploration settings, effective defaults, limits and supported condition forms. Use Loam for domain choices. |
 | `start(project, mandate)` | An exploration ID after recording the accepted mandate, or field errors without starting work. |
-| `list(project)` | Newest accepted first, with ID, goal, starting change, donor, progress and stop reason if ended. Include work started elsewhere. |
+| `list(project)` | Newest accepted first, with ID, goal, starting change, donor, progress and stop reason if ended. Include work started elsewhere. A report that cannot be listed appears last with its ID, a placeholder goal and an error. Other reports remain readable. |
 | `read(project, id)` | The complete report below, including partial results. Usable offline. |
 | `activity(project)` | Live exploration IDs with running or stopping state, display phase, current try number if any and active Loam IDs. |
 | `stop(project, id)` | Acknowledge a stop request for this exploration. Repeating it or targeting an ended exploration has no further effect. |
@@ -70,7 +70,7 @@ Require complete answer coverage for the questions needed by relative conditions
 
 Require exactly one judgment per interpretive condition. Attainment requires a rationale and citations resolving to the evidence for that assessment. Give the interpreter the requested intervention and any required reference. Withhold the proposal rationale. Citation checks establish that evidence is available and in scope. They do not evaluate the interpreter’s reasoning.
 
-Append a dated assessment for each reassessment with its reason and evidence selection. Include independently requested questions and summaries in the reassessment of each affected try. Select answers from that try’s subjects and cited observations. Preserve its original rubric and every earlier assessment. An independent request alone adds nothing to future tries. Later runs, new answers and operator choices never silently revise an assessment. Preserve the last completed assessment when a later try fails or stops. Attainment on the final slot takes precedence over try exhaustion.
+Append a dated assessment for each reassessment with its reason and evidence selection. Include independently requested questions and summaries in the reassessment of each affected try. Select answers from that try’s subjects and cited observations. Preserve its original rubric and every earlier assessment. An independent request alone adds nothing to future tries. Later runs, new answers and operator choices never silently revise an assessment. Preserve the last completed assessment when a later try fails or stops. Finish reassessing all completed tries touched by one observation before stopping for attainment, subject to the operator’s stop and deadline. Keep each try’s original lesson. The next proposer sees the latest lesson and the supporting definitions, values and coverage. Attainment on the final slot takes precedence over try exhaustion.
 
 ## 5. Report and stop
 
@@ -78,7 +78,8 @@ Optimus owns the report under `.optimus/`. Loam remains authoritative for artifa
 
 ~~~text
 Report = {id, mandate, accepted_at, started_at?, ended_at?, phase,
-          baseline: Baseline?, tries: [Try], last_assessment: Assessment?, verdict?,
+          baseline: Baseline?, tries: [Try], last_assessment: Assessment?,
+          attainment: {try_number: integer, assessment: Assessment}?, verdict?,
           alternatives: [ChangeID], usage, limitations, interruptions,
           stop_reason?, explanation?}
 Baseline = {run: ID, observations: [ID], evidence: [Evidence]}
@@ -87,13 +88,25 @@ Try = {number, started_at, ended_at?, basis?, references, prescription,
        outcome: TryOutcome?, diagnostics,
        lesson?, assessments: [Assessment], usage}
 TryOutcome = "completed" | "failed" | "stopped" | "refused"
-Assessment = {at, reason, objective?, conditions: [ConditionResult],
+Assessment = {at, reason, lesson?, objective?, conditions: [ConditionResult],
               evidence: [Evidence], verdict?, rationale}
 ConditionResult = {condition: integer, result: "met" | "unmet" | "inconclusive",
                    evidence: Evidence?, rationale: string}
-Evidence = {question, summary?, subjects, answer_ids, contributing_ids,
-            total, available, missing, value, baseline_value?, comparison?}
+Evidence = {question: Question?, summary: Summary?, subjects, answer_ids, contributing_ids,
+            total, available, missing, value: Scalar | [Scalar] | null,
+            baseline_value?, comparison?, files?: [string], reference?: ChangeID}
+Scalar = boolean | integer | number | string
 ~~~
+
+The [producer report](examples/report.json) contains two completed tries. Each assessment includes all three evidence forms.
+
+| Definition | Value and coverage |
+| --- | --- |
+| Question and summary | Median width is 128 px across two outputs. A reduction without a value returns null. |
+| Question without summary | The answer list is `[false]`. One of two outputs had an available answer. The other counts toward `missing`, with no placeholder in the list. |
+| Interpretive citation | Question, summary and value are null. The citation retains the files and any answer IDs and reference. All three coverage counts are zero. |
+
+`last_assessment` records the latest completed assessment in time order. `attainment` records the first assessment that met every condition and its one-based try number. Until then it is null. Once attained, the report verdict remains `met` even if a later reassessment is unmet. Each assessment keeps its lesson. The try’s original lesson and assessments remain intact.
 
 Baseline and try IDs refer to Loam records in this project. A baseline appears once its Execute is accepted. A condition index is zero-based in the accepted mandate. A try has null outcome while underway, `refused` if Loam declined the prescription, `stopped` if cancelled, `failed` if construction or execution produced no usable result, and `completed` when a completed change produced a completed sample. Missing scores can leave a completed try inconclusive.
 

@@ -289,6 +289,7 @@ def assess(
     return {
         "at": datetime.now(UTC).isoformat(),
         "reason": reason,
+        "lesson": interpretation.get("lesson"),
         "objective": objective,
         "conditions": results,
         "evidence": cited,
