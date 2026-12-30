@@ -25,6 +25,8 @@ Use Contract 3’s field and message error shape, including dotted paths such as
 
 ## 2. Mandate
 
+To reuse settings, copy the recorded mandate into an editable request. Review inherited criteria against the selected start and submit a new `start`. The original exploration and assessments remain unchanged.
+
 Use Contract 1 types for project references, inputs and rubrics. `?` allows omission or null. Use empty collections where no entries are supplied. Resolve defaults before recording the mandate.
 
 ~~~text
@@ -81,16 +83,19 @@ Optimus owns the report under `.optimus/`. Loam remains authoritative for artifa
 Report = {id, mandate, accepted_at, started_at?, ended_at?, phase,
           baseline: Baseline?, tries: [Try], last_assessment: Assessment?,
           attainment: {try_number: integer, assessment: Assessment}?, verdict?,
-          alternatives: [ChangeID], usage, limitations, interruptions,
+          alternatives: [ChangeID], usage, limitations, interruptions: [string],
           stop_reason?, explanation?}
 Baseline = {run: ID, observations: [ID], evidence: [Evidence]}
 Try = {number, started_at, ended_at?, basis?, references, prescription,
        reason, rubric, change: ChangeID?, runs: [ID], observations: [ID],
-       outcome: TryOutcome?, diagnostics,
+       outcome: TryOutcome?, diagnostics: [Diagnostic | DiagnosticRef | FieldError],
        lesson?, assessments: [Assessment], usage}
 TryOutcome = "completed" | "failed" | "stopped" | "refused"
-Assessment = {at, reason, lesson?, objective?, conditions: [ConditionResult],
+FieldError = {field: string, message: string}
+Assessment = {at, reason, lesson?, objective: ObjectiveResult?, conditions: [ConditionResult],
               evidence: [Evidence], verdict?, rationale}
+ObjectiveResult = {summary_id: string, sense: "minimize" | "maximize",
+                   value: number?, baseline_value: number?}
 ConditionResult = {condition: integer, result: "met" | "unmet" | "inconclusive",
                    evidence: Evidence?, rationale: string}
 Evidence = {question: Question?, summary: Summary?, subjects, answer_ids, contributing_ids,
@@ -98,6 +103,10 @@ Evidence = {question: Question?, summary: Summary?, subjects, answer_ids, contri
             baseline_value?, comparison?, files?: [string], reference?: ChangeID}
 Scalar = boolean | integer | number | string
 ~~~
+
+Use the report ID and one-based try number to identify an attempt even before it has a change ID. A refused try retains the service’s field errors and has no change ID. Accepted work can include Loam diagnostics and references to run diagnostics.
+
+Read pending work from `activity`. Each entry has `id`, `state`, `phase`, nullable `try_number` and `active`, an array of Loam operation IDs. An exploration can be reasoning with no active Loam operation. A completed sample can establish a completed try while scoring or interpretation is still pending.
 
 The [producer report](examples/report.json) contains two completed tries. Each assessment includes all three evidence forms.
 
