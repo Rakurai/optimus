@@ -363,9 +363,12 @@ class Session:
             self.methods, addition.method, params, addition.output, uuid4().hex
         )
         metric = f"{addition.method}.{addition.output}"
+        unchanged = "No change. If your selections are complete, finish the proposal now."
         if not addition.subjects:
             current = extend(self.rubric, self.additions)
             updated = self.include(current, question, addition.summaries)
+            if updated == current:
+                return f"{metric} is already included in the upcoming try and future tries. {unchanged}"
             for key in ("questions", "summaries"):
                 self.additions[f"add_{key}"] = updated[key][len(self.rubric[key]) :]
             return f"{metric} is included in the upcoming try and future tries."
@@ -376,17 +379,20 @@ class Session:
         subjects = [self.subjects[k] for k in labels]
         if any(s["kind"] != question.scope for s in subjects):
             raise ValueError(f"Use {question.scope} labels for this method.")
+        targets = ", ".join(f"{key} {self.targets.get(key, '')}" for key in labels)
         requests = self.additions.get("observe", [])
         for request in requests:
             if request["subjects"] == subjects:
-                request["rubric"] = self.include(request["rubric"], question, addition.summaries)
+                updated = self.include(request["rubric"], question, addition.summaries)
+                if updated == request["rubric"]:
+                    return f"{metric} is already staged only for earlier subjects {targets}. {unchanged}"
+                request["rubric"] = updated
                 break
         else:
             rubric = self.include({"questions": [], "summaries": []}, question, addition.summaries)
             self.additions.setdefault("observe", []).append(
                 {"subjects": subjects, "rubric": rubric}
             )
-        targets = ", ".join(f"{key} {self.targets.get(key, '')}" for key in labels)
         return (
             f"{metric} is staged only for earlier subjects {targets}. "
             "The upcoming try is unchanged. Omit subjects to include this metric in upcoming tries."

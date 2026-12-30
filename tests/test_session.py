@@ -93,6 +93,10 @@ def test_optional_questions_are_staged_per_attempt_and_stop_drops_them(tmp_path)
     proposal = Session(tmp_path, "proposer", ctx)
     for output in ("width", "height"):
         proposal.stage(dict(method="size", output=output, summaries=[dict(operation="range")]))
+    repeated = proposal.stage(
+        dict(method="size", output="width", summaries=[dict(operation="range")])
+    )
+    assert "No change" in repeated and "finish the proposal" in repeated
     message = proposal.stage(
         dict(
             method="size",
@@ -100,7 +104,7 @@ def test_optional_questions_are_staged_per_attempt_and_stop_drops_them(tmp_path)
             summaries=[dict(operation="range"), dict(operation="median"), dict(operation="median")],
         )
     )
-    assert "upcoming try" in message
+    assert "upcoming try" in message and "No change" not in message
     assert proposal.decode({"action": "stop", "why": "Enough."}) == {"stop_reason": "Enough."}
     attempt = {"action": "try", "basis": "scratch", "change": "Edit", "why": "Check"}
     staged = proposal.decode(attempt)
@@ -200,6 +204,8 @@ def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
             ],
         )
     )
+    repeated = proposal.stage(dict(choice, summaries=[dict(operation="fraction")]))
+    assert "No change" in repeated and "try 2" in repeated
     action = proposal.decode(dict(action="try", basis="t2", change="new", why="compare"))
     assert action["basis"] == cid
     assert "add_questions" not in action
