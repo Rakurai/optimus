@@ -43,6 +43,7 @@ Relative = "difference" | "fractional_reduction" | "fractional_increase"
 ~~~
 
 - Require a goal, scope, finite try budget and an explicit basis choice. `start: null` means construction from scratch. A named start, donor or reference must be an ended change with a retained artifact. Relative targets require a completed, executable start. Resolve all IDs within the named project.
+- Supply the full approved rubric. For a continuation, Trellis includes the basis change’s construction rubric and operator-approved extensions, preserving inherited definitions and IDs. Trellis resolves these before approval. Optimus uses the supplied rubric for baseline scoring and as the starting rubric for tries. It never infers extra criteria from observations.
 - A donor requests integration into a distinct starting change. Trellis presents both sets of criteria for resolution. The approved rubric and conditions govern. Reject ambiguous names or dangling references. Preserve separately named criteria when both are kept. Record the donor as a Loam reference on changes incorporating its idea. The chosen basis supplies the parent.
 - Validate summary references, comparators, bounds, inputs, sample count and applicable limits before spending a try. Keep goal, scope, objective, conditions and their underlying definitions fixed. Preserve the supplied instruction and explicit control choices. New questions and summaries within scope may be added under distinct names.
 - `inputs` supplies construction material. `execution_inputs` binds declared data inputs. `controls` constrains construction. A baseline always executes the starting artifact with its own fixed controls. Explain any incompatibility that prevents a valid comparison.
@@ -118,11 +119,11 @@ End with `target`, `budget`, `strategic`, `operator` or `failure` and explain th
 - The baseline is the only standalone Execute. Stop it by run ID and let Loam finish attached scoring on available subjects. Optimus can end without tracking or waiting for those judgments.
 - Stop independent Observes by their IDs. Never cancel another caller’s operations on the same basis. Retain partial results and report any cancellation that could not be confirmed.
 
-Trellis applies a choice locally by opening its lineage. A choice based on an earlier card opens a new tab. Use the chosen change’s original rubric for the next ordinary draft. No Apply call, rerun, ranking, reservation or mutation of the report is needed.
+Trellis records adoption or dismissal locally on the exploration’s branch. The next ordinary draft inherits the effective rubric of the chosen change after adoption or the pre-search basis after dismissal. Exclude additions from later tries and independent observations. Neither action requires an Optimus call, rerun or change to the report.
 
 ## Review walks
 
 - Ask a new question about try one using a labelled image reference. Check the resolved reference, observation, answer IDs and summary in the second assessment. The original conclusion and the next try’s rubric remain unchanged.
 - A relative baseline is zero. A difference remains possible. A fractional target halts with zero tries spent.
-- Try two regresses. Try three returns to try one, adds a question and meets the target on the last slot. Applying try one leaves the new question out of its draft.
+- Try two regresses. Try three returns to try one, adds a question and meets the target on the last slot. Adopting try one leaves the new question out of its draft.
 - While Optimus integrates a donor, the operator starts a sibling from the recipient and closes Studio. Reopen, stop the exploration and verify the sibling continues. Both histories remain readable.
