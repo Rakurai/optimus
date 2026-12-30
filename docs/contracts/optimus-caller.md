@@ -48,6 +48,8 @@ Relative = "difference" | "fractional_reduction" | "fractional_increase"
 - `inputs` supplies construction material. `execution_inputs` binds declared data inputs. `controls` constrains construction. A baseline always executes the starting artifact with its own fixed controls. Explain any incompatibility that prevents a valid comparison.
 - `work_limits` uses Contract 3 request keys, forwarded only where applicable. Optimus owns its reasoning models, credentials and reasoning limits. Optional `seconds` bounds the whole exploration from acceptance, including waiting. Loam measures its own active work separately.
 
+The proposer receives the project adapter’s read-only guidance and one typed authoring tool based on the [discovered methods](../../../loam/docs/contracts/loam-adapter.md). Optimus supplies local IDs and resolves labelled reference files to actual material before submission. Reference material does not select subjects. These choices produce ordinary flat questions and summaries. The proposer may add criteria within scope but cannot replace the caller’s definitions or change the target.
+
 ## 3. Following one try
 
 1. For any relative condition, commission one fresh Execute of the starting change before spending a slot. Use the requested count, the same execution input references and the required questions. Wait for the relevant scoring. Preserve the run, observations and selected baseline evidence. If a required comparison is unavailable or undefined, explain it and halt before try one. Absolute conditions alone need no baseline.
@@ -68,7 +70,7 @@ Require complete answer coverage for the questions needed by relative conditions
 
 Require exactly one judgment per interpretive condition. Attainment requires a rationale and citations resolving to the evidence for that assessment. Give the interpreter the requested intervention and any required reference. Withhold the proposal rationale. Citation checks establish that evidence is available and in scope. They do not evaluate the interpreter’s reasoning.
 
-Append a dated assessment for each reassessment with its reason and evidence selection. Later runs, new answers and operator choices never silently revise an assessment. Preserve the last completed assessment when a later try fails or stops. Attainment on the final slot takes precedence over try exhaustion.
+Append a dated assessment for each reassessment with its reason and evidence selection. Include independently requested questions and summaries in the reassessment of each affected try. Select answers from that try’s subjects and cited observations. Preserve its original rubric and every earlier assessment. An independent request alone adds nothing to future tries. Later runs, new answers and operator choices never silently revise an assessment. Preserve the last completed assessment when a later try fails or stops. Attainment on the final slot takes precedence over try exhaustion.
 
 ## 5. Report and stop
 
@@ -107,6 +109,7 @@ Trellis applies a choice locally by opening its lineage. A choice based on an ea
 
 ## Review walks
 
+- Ask a new question about try one using a labelled image reference. Check the resolved reference, observation, answer IDs and summary in the second assessment. The original conclusion and the next try’s rubric remain unchanged.
 - A relative baseline is zero. A difference remains possible. A fractional target halts with zero tries spent.
 - Try two regresses. Try three returns to try one, adds a question and meets the target on the last slot. Applying try one leaves the new question out of its draft.
 - While Optimus integrates a donor, the operator starts a sibling from the recipient and closes Studio. Reopen, stop the exploration and verify the sibling continues. Both histories remain readable.
