@@ -480,6 +480,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic" },
+    { name = "sse-starlette" },
     { name = "uvicorn" },
 ]
 
@@ -489,6 +490,7 @@ requires-dist = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic", specifier = ">=2.10" },
+    { name = "sse-starlette", specifier = ">=5" },
     { name = "uvicorn" },
 ]
 

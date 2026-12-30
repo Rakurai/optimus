@@ -43,8 +43,12 @@ labelled files. The private transcript keeps the label map for later inspection.
 The SDK returns a structured result. Optimus resolves the basis and citations to
 the original identifiers before commissioning work or recording an assessment.
 
-A proposer can stop with a reason alone. Its optional question tool stages rubric
-additions or independent observations on labelled subjects. Only an accepted
+A proposer can stop with a reason alone. Its optional question tool uses Loam’s
+catalog schema and description. Each call selects one output and its summaries.
+Optimus supplies IDs, resolves reference labels and reuses matching questions for
+future tries. Calls targeting the same earlier subjects share an independent
+Observe. Reassessment uses the original try’s rubric and its independent
+observations. The next try inherits only explicit additions. Only an accepted
 proposal to try something retains these requests. A retry starts with fresh staging.
 An interpreter receives judgment fields only for mandates with interpretive
 conditions. Existing coverage and citation rules still apply to its answer.

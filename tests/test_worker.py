@@ -5,10 +5,22 @@ import json
 
 import pytest
 from loam.client import Refused
-from loam.models import Adapter, Change, Observation, Project, Run, Sample, Submission, Usage
+from loam.models import (
+    Adapter,
+    Answer,
+    Change,
+    Observation,
+    Output,
+    Project,
+    Run,
+    Sample,
+    Submission,
+    Usage,
+)
 from loam.storage import write
 
 from clo import cli, worker
+from clo.session import Session
 
 
 @pytest.fixture
@@ -25,6 +37,7 @@ def search(tmp_path, monkeypatch):
             max_tries=1,
             donor=None,
             references=[],
+            objective=None,
             rubric={"questions": [], "summaries": []},
             context="",
             samples=1,
@@ -37,6 +50,11 @@ def search(tmp_path, monkeypatch):
         ),
     )
     s = worker.Search(tmp_path, accepted["id"])
+
+    async def describe(adapter):
+        return {}
+
+    s.client.describe = describe
 
     async def equipment(project):
         return [
@@ -77,6 +95,9 @@ def search(tmp_path, monkeypatch):
                 origin="construction",
                 requested=1,
                 limitation="fixed",
+                outputs=[
+                    Output(id="image", sample="s", path="changes/c/runs/r/outputs/example.png")
+                ],
                 samples=[Sample(id="s", number=1, outcome="completed")],
             ),
         )
@@ -217,3 +238,107 @@ async def test_worker_bug_reports_sanitized_diagnostic_without_leaking_input(sea
     (diagnostic,) = (search.root / ".optimus" / "diagnostics").glob("*.json")
     assert diagnostic.stem in report["explanation"]
     assert "private input" not in json.dumps(report) + diagnostic.read_text()
+
+
+@pytest.mark.asyncio
+async def test_reference_observation_reassesses_only_the_earlier_try(search, monkeypatch):
+    search.m["max_tries"] = 2
+    reference = {"location": "project", "path": "reference.png"}
+    search.m["inputs"] = {"example": reference}
+    (search.root / reference["path"]).write_bytes(b"image")
+    original = []
+    submitted = []
+    first = search.client.change
+
+    async def describe(adapter):
+        return {
+            "methods": [
+                dict(
+                    name="visible",
+                    description="Visibility",
+                    scope="output",
+                    parameters=[
+                        dict(name="text", type="text", required=True),
+                        dict(name="reference", type="reference", required=False),
+                    ],
+                    outputs=[dict(id="answer", type="boolean", method="judge")],
+                )
+            ]
+        }
+
+    async def change(project, request):
+        submitted.append(request)
+        if len(submitted) == 1:
+            return await first(project, request)
+        raise Refused([{"field": "source", "message": "outside scope"}])
+
+    async def reasoning(root, report, role, context):
+        session = Session(root, role, context)
+        if role == "interpreter":
+            if context.get("reconsidering"):
+                assert session.prompt["evidence"][0]["answers"]["a1"]["value"] is False
+                assert session.prompt["rubric"]["questions"][0]["text"] == "Same kite?"
+                return session.decode({"lesson": "Different."})
+            return session.decode({"lesson": "Uncertain."})
+        if context["tries"]:
+            original.append(cli.read(search.path)["tries"][0]["assessments"][0])
+            params = dict(text="Same kite?", reference=session.prompt["inputs"]["example"])
+            selected = session.prompt["tries"][0]["runs"][0]["outputs"][0]["output"]
+            choice = dict(
+                method="visible",
+                output="answer",
+                summaries=[dict(operation="fraction")],
+                subjects=[selected],
+            )
+            with pytest.raises(ValueError):
+                session.stage(dict(choice, parameters=dict(params, reference="unknown")))
+            session.stage(dict(choice, parameters=params))
+        return session.decode(dict(action="try", basis="scratch", change="Edit", why="Compare"))
+
+    async def observe(project, request):
+        at = cli.now()
+        (q,) = request["rubric"]["questions"]
+        assert q["parameters"]["reference"] == reference
+        assert request["subjects"] == [{"kind": "output", "id": "image"}]
+        write(
+            search.root,
+            Observation(
+                id="later",
+                subjects=request["subjects"],
+                rubric=request["rubric"],
+                adapter=Adapter(name="demo"),
+                accepted_at=at,
+                started_at=at,
+                ended_at=at,
+                outcome="completed",
+                answers=[
+                    Answer(
+                        id="answer",
+                        question=q["id"],
+                        subject=request["subjects"][0],
+                        at=at,
+                        value=False,
+                    )
+                ],
+            ),
+        )
+        return {"id": "later"}
+
+    search.client.describe = describe
+    search.client.change = change
+    search.client.observe = observe
+    monkeypatch.setattr(worker, "reason", reasoning)
+    await search.run()
+    report = cli.read(search.path)
+    assert report["stop_reason"] == "budget", report["explanation"]
+    earlier, later = report["tries"]
+    before, after = earlier["assessments"]
+    assert before == original[0]
+    assert earlier["observations"] == ["later"]
+    assert before["evidence"] == []
+    (item,) = after["evidence"]
+    assert item["answer_ids"] == ["answer"] and item["value"] == 0
+    assert item["question"]["parameters"]["reference"] == reference
+    assert item["summary"]["predicate"] == {"op": "eq", "value": True}
+    assert item["available"] == item["total"] == 1
+    assert earlier["rubric"] == later["rubric"] == submitted[1]["rubric"] == search.m["rubric"]

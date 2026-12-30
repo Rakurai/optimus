@@ -6,6 +6,8 @@ from typing import Any
 
 import pytest
 
+from loam.models import Project
+
 from clo import cli, mandate
 
 SECRET = "private-goal-text"
@@ -13,13 +15,16 @@ SECRET = "private-goal-text"
 
 class NoChanges:
     def __init__(self, root: Path) -> None:
-        pass
+        self.project = Project(name="demo", adapter="demo")
 
     def changes(self) -> list[Any]:
         return []
 
 
 class DefaultLimits:
+    async def describe(self, adapter: str) -> dict[str, Any]:
+        return {}
+
     async def limits(self) -> dict[str, Any]:
         return {}
 

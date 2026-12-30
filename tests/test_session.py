@@ -78,19 +78,33 @@ async def test_sdk_stop_needs_no_change_and_ignores_free_text(tmp_path, monkeypa
 
 def test_optional_questions_are_staged_per_attempt_and_stop_drops_them(tmp_path):
     ctx = context(tmp_path)
+    ctx["methods"] = [
+        dict(
+            name="size",
+            description="Dimensions",
+            scope="output",
+            parameters=[],
+            outputs=[
+                dict(id=k, type="integer", method="measure", measurement=k, unit="px")
+                for k in ("width", "height")
+            ],
+        )
+    ]
     proposal = Session(tmp_path, "proposer", ctx)
-    question = {
-        "id": "width",
-        "text": "Width",
-        "scope": "output",
-        "type": "integer",
-        "method": "measure",
-        "measurement": "width",
-    }
-    proposal.stage({"questions": [question]})
+    for output in ("width", "height"):
+        proposal.stage(dict(method="size", output=output, summaries=[dict(operation="range")]))
+    proposal.stage(dict(method="size", output="width", summaries=[dict(operation="median")]))
     assert proposal.decode({"action": "stop", "why": "Enough."}) == {"stop_reason": "Enough."}
     attempt = {"action": "try", "basis": "scratch", "change": "Edit", "why": "Check"}
-    assert proposal.decode(attempt)["add_questions"] == [question]
+    staged = proposal.decode(attempt)
+    width, height = staged["add_questions"]
+    assert [q["measurement"] for q in (width, height)] == ["width", "height"]
+    assert width["unit"] == "px" and width["scope"] == "output"
+    assert [s["question"] for s in staged["add_summaries"]] == [
+        width["id"],
+        height["id"],
+        width["id"],
+    ]
     assert "add_questions" not in Session(tmp_path, "proposer", ctx).decode(attempt)
 
 
@@ -155,14 +169,18 @@ def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
         run=rid,
         evidence=[dict(question={"id": "test"}, contributing_ids=[aid], value=False, missing=0)],
     )
+    ctx["methods"] = [
+        dict(
+            name="visible",
+            description="Visibility",
+            scope="output",
+            parameters=[dict(name="text", type="text", required=True)],
+            outputs=[dict(id="answer", type="boolean", method="judge")],
+        )
+    ]
     proposal = Session(tmp_path, "proposer", ctx)
     proposal.stage(
-        {
-            "questions": [
-                dict(id="seen", text="Visible?", scope="output", type="boolean", method="judge")
-            ],
-            "subjects": ["u1"],
-        }
+        dict(method="visible", output="answer", parameters={"text": "Visible?"}, subjects=["u1"])
     )
     action = proposal.decode(dict(action="try", basis="t2", change="new", why="compare"))
     assert action["basis"] == cid

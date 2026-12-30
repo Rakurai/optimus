@@ -38,6 +38,7 @@ class Search:
         self.reader = Reader(root)
         self.client = Client()
         self.guidance: list[str] = []
+        self.methods: list[Obj] = []
         self.scope: str | None = None
         self.basis = self.m["start"]
         self.rubric = self.m["rubric"]
@@ -63,7 +64,7 @@ class Search:
         context.update(
             guidance=self.guidance,
             first_idea_pending=self.first,
-            rubric=self.rubric,
+            rubric=context.get("rubric", self.rubric),
             mandate=self.m,
             baseline=self.baseline,
             tries=[
@@ -192,8 +193,8 @@ class Search:
                 return run
             await self.interruptible(asyncio.sleep(0.25))
 
-    def reductions(self, run_id: str, observations: list[str]) -> list[Obj]:
-        values = evidence(self.root, self.rubric, run_id, observations)
+    def reductions(self, run_id: str, observations: list[str], rubric: Obj) -> list[Obj]:
+        values = evidence(self.root, rubric, run_id, observations)
         for item in values:
             if item["missing"]:
                 note = f"{run_id}: {item['question']['id']} missing {item['missing']} of {item['total']} answers."
@@ -223,7 +224,7 @@ class Search:
                 "The baseline produced no completed sample. "
                 + (run.limitation if run and run.limitation else ""),
             )
-        self.baseline = b["evidence"] = self.reductions(run.id, b["observations"])
+        self.baseline = b["evidence"] = self.reductions(run.id, b["observations"], self.rubric)
         problem = baseline_error(self.m, self.baseline)
         if problem:
             raise HaltError("failure", problem)
@@ -265,13 +266,26 @@ class Search:
             if not touched:
                 continue
             t["observations"].extend(touched)
-            values = self.reductions(run_id, t["observations"])
+            # Include this try's independent questions, never a later try's additions.
+            rubric = t["rubric"]
+            for oid in t["observations"]:
+                if oid in self.report["observations"]:
+                    extra = self.reader.observation(oid).rubric.model_dump(mode="json")
+                    rubric = extend(
+                        rubric,
+                        {
+                            "add_questions": extra["questions"],
+                            "add_summaries": extra["summaries"],
+                        },
+                    )
+            values = self.reductions(run_id, t["observations"], rubric)
             interpretation = await self.think(
                 "interpreter",
                 {
                     "actual": t["change"],
                     "run": run_id,
                     "evidence": values,
+                    "rubric": rubric,
                     "reconsidering": t["number"],
                     "new_observations": touched,
                     "references": self.references(),
@@ -298,7 +312,7 @@ class Search:
             {
                 "basis": self.basis,
                 "references": refs,
-                "rubric": self.rubric,
+                "methods": self.methods,
             },
         )
         if proposal.get("stop_reason"):
@@ -365,7 +379,7 @@ class Search:
             self.basis = c.id
             self.first = None
         t["outcome"] = "completed" if done else "failed"
-        values = self.reductions(run.id, t["observations"]) if run else []
+        values = self.reductions(run.id, t["observations"], t["rubric"]) if run else []
         context = {
             "actual": c.id,
             "run": run.id if run else None,
@@ -384,6 +398,10 @@ class Search:
         try:
             self.check()
             entries = await self.interruptible(self.client.equipment(self.project))
+            description = await self.interruptible(
+                self.client.describe(self.reader.project.adapter)
+            )
+            self.methods = description.get("methods", [])
             self.guidance = [
                 e["guidance"]
                 for e in entries

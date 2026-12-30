@@ -207,7 +207,8 @@ async def validate(root: Path, raw: object) -> dict[str, Any]:
         _err(errors, "mandate", f"unknown fields: {', '.join(map(str, extra))}")
 
     try:
-        known = {c.id: c for c in Reader(root).changes()}
+        reader = Reader(root)
+        known = {c.id: c for c in reader.changes()}
     except ReaderError as exc:
         raise Refused([{"field": "project", "message": str(exc)}]) from exc
 
@@ -253,7 +254,8 @@ async def validate(root: Path, raw: object) -> dict[str, Any]:
         for e in work_errors
     )
 
-    rubric = validate_rubric(_get(raw, "rubric", {}), "rubric", errors)
+    description = await Client().describe(reader.project.adapter)
+    rubric = validate_rubric(_get(raw, "rubric", {}), "rubric", errors, description.get("methods"))
     summaries = {s["id"] for s in rubric["summaries"]}
     objective = _objective(raw.get("objective"), summaries, errors)
     conditions_in = _get(raw, "conditions", [])

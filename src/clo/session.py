@@ -4,9 +4,12 @@ import base64
 import mimetypes
 from pathlib import Path
 from typing import Any, Literal
+from uuid import uuid4
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
+from loam.catalog import author_question, authoring_description, authoring_schema
 from loam.client import Refused
+from loam.models import Question
 from loam.reader import Reader
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -43,7 +46,9 @@ class Interpretation(Lesson):
 
 
 class Addition(Reply):
-    questions: list[Obj] = []
+    method: str
+    output: str
+    parameters: Obj = {}
     summaries: list[Obj] = []
     subjects: list[str] = []
 
@@ -52,6 +57,7 @@ class Session:
     def __init__(self, root: Path, role: str, context: Obj):
         self.reader = Reader(root, snapshot=True)
         self.role = role
+        self.methods: list[Obj] = context.get("methods", [])
         self.files: dict[str, str] = {}
         self.ids: dict[str, str] = {}
         self.subjects: dict[str, Obj] = {}
@@ -269,7 +275,12 @@ class Session:
                     value.get("path"), str
                 ):
                     return self.file(value["path"])
-                return {k: project(v) for k, v in value.items()}
+                return {
+                    k: self.file(v)
+                    if k == "reference" and isinstance(v, str) and Path(v).is_absolute()
+                    else project(v)
+                    for k, v in value.items()
+                }
             return value
 
         return {key: project(v) for key, v in data.items()}
@@ -328,18 +339,53 @@ class Session:
 
     def stage(self, args: Obj) -> None:
         addition = Addition.model_validate(args)
-        if not (addition.questions or addition.summaries):
-            raise ValueError("Supply a question or summary.")
-        option = {"add_questions": addition.questions, "add_summaries": addition.summaries}
+        params = addition.parameters.copy()
+        if "reference" in params:
+            label = params["reference"]
+            if not isinstance(label, str) or label not in self.files:
+                raise ValueError("Choose a listed file label as the reference.")
+            path = self.files[label]
+            params["reference"] = {
+                "location": "external" if Path(path).is_absolute() else "project",
+                "path": path,
+            }
+        question = author_question(
+            self.methods, addition.method, params, addition.output, uuid4().hex
+        )
         target = self.additions.copy()
+        question_id = question.id
+        questions = [question.model_dump(mode="json")]
+        if not addition.subjects:
+            current = extend(self.rubric, target)
+            for existing in current["questions"]:
+                if self.reader.match(question, Question.model_validate(existing)):
+                    question_id = existing["id"]
+                    questions = []
+                    break
+        summaries = []
+        for choice in addition.summaries:
+            if choice.keys() - {"operation", "predicate"}:
+                raise ValueError("Supply only the operation and optional predicate.")
+            summaries.append({**choice, "id": uuid4().hex, "question": question_id})
+        option = {"add_questions": questions, "add_summaries": summaries}
         if addition.subjects:
             if not self.subjects.keys() >= set(addition.subjects):
                 raise ValueError("Use listed subject labels.")
-            rubric = extend({"questions": [], "summaries": []}, option)
-            target["observe"] = [
-                *target.get("observe", []),
-                {"subjects": [self.subjects[k] for k in addition.subjects], "rubric": rubric},
-            ]
+            subjects = [self.subjects[k] for k in dict.fromkeys(addition.subjects)]
+            if any(s["kind"] != question.scope for s in subjects):
+                raise ValueError(f"Use {question.scope} labels for this method.")
+            requests = list(target.get("observe", []))
+            for i, request in enumerate(requests):
+                if request["subjects"] == subjects:
+                    requests[i] = {
+                        "subjects": subjects,
+                        "rubric": extend(request["rubric"], option),
+                    }
+                    break
+            else:
+                rubric = extend({"questions": [], "summaries": []}, option)
+                requests.append({"subjects": subjects, "rubric": rubric})
+            target["observe"] = requests
         else:
             for name, items in option.items():
                 target[name] = [*target.get(name, []), *items]
@@ -347,10 +393,19 @@ class Session:
         self.additions = target
 
     def servers(self) -> dict[str, Any]:
+        schema = Addition.model_json_schema()
+        schema["properties"].update(authoring_schema(self.methods))
+        if self.subjects:
+            schema["properties"]["subjects"]["items"]["enum"] = list(self.subjects)
+        else:
+            schema["properties"]["subjects"]["maxItems"] = 0
+
         @tool(
             "add_questions",
-            "Stage questions and summaries for future tries. A question needs id, text, scope (sample/output/run), type (boolean/integer/number/text), method (measure with measurement, or judge). A summary needs id, question and operation (median/count/range/fraction with predicate). For an independent observation instead, supply subject labels.",
-            Addition.model_json_schema(),
+            "Stage one output for future tries. For an independent observation only, "
+            "supply subject labels of the method's scope. Use file labels for references. "
+            + authoring_description(self.methods),
+            schema,
         )
         async def add(args: Obj) -> Obj:
             try:
@@ -381,7 +436,7 @@ class Session:
                     "content": [{"type": "text", "text": "File unavailable."}],
                 }
 
-        tools = [add] if self.role == "proposer" else []
+        tools = [add] if self.role == "proposer" and self.methods else []
         if self.files:
             tools.append(read)
         return {"optimus": create_sdk_mcp_server("optimus", tools=tools)} if tools else {}
