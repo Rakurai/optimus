@@ -1,15 +1,14 @@
 # Optimus
-Optimus coordinates agents and owns project state for executable artifacts.
-Read docs/PRD.md for intended behavior and docs/architecture.md for current structure.
-docs/caller-contract.md defines the CLI. docs/plugin-contract.md defines domain plugins.
-src/clo/models/caller.py and plugin.py define the wire types.
-Use uv sync --dev, uv run clo --help and make check-fast.
-Check lint and types before merging local work. Use focused tests where useful.
-Work locally. Do not push or open pull requests.
-Trust installed plugins and callers. Show the real cause of a failure.
-Prefer SDK features and established libraries to custom machinery.
-Use separate roles and agent execution. Leave hook execution in the contract.
-Record samples as the executor reports them. Do not verify the executor's work.
-Keep ordinary project records and full copies of each iteration's artifact.
-No migrations, compatibility layers or format versions.
-Keep domain knowledge in plugins and presentation in callers.
+Read docs/PRD.md, docs/contracts/optimus-caller.md and docs/architecture.md.
+Loam owns Contracts 1–3 in ../loam/docs/contracts/ and all shared evidence.
+Optimus owns bounded exploration and Contract 4. Keep it usable without Trellis.
+Use the Loam reader for evidence and service for Change, Execute and Observe.
+Never manage projects, adopt results or reserve a branch.
+Keep exploration reports and SDK transcripts private under .optimus/.
+Never store credentials in project records or logs.
+Use the agreed JSON CLI. Only the exploration worker commissions work.
+Keep proposal and interpretation distinct. Preserve cited answers and definitions.
+Use uv sync --dev and make check-fast. Check important behavior selectively.
+Use local main. Do not push, open pull requests or edit issues.
+Treat docs/history and the invoice example as historical MVP material.
+Do not add migration or compatibility layers.

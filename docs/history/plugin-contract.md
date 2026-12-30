@@ -1,6 +1,8 @@
+> Historical MVP document. Superseded by the [current PRD](../PRD.md) and [Contract 4](../contracts/optimus-caller.md).
+
 # Optimus domain plugin contract
 
-The [PRD](PRD.md) owns product behavior. The Python interface is [clo.models.plugin](../src/clo/models/plugin.py). Use the [schema export](caller-contract.md#schemas) with the plugin type name for the JSON representation. The same report drives deterministic observation whether a plugin function or an equipped executor ran the artifact.
+The [PRD](mvp-PRD.md) owns product behavior. The Python interface is clo.models.plugin (see pre-loam). Use the [schema export](caller-contract.md#schemas) with the plugin type name for the JSON representation. The same report drives deterministic observation whether a plugin function or an equipped executor ran the artifact.
 
 ## Plugin interface
 

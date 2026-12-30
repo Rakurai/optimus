@@ -1,10 +1,12 @@
+> Historical MVP document. Superseded by the [current PRD](../PRD.md) and [Contract 4](../contracts/optimus-caller.md).
+
 # Optimus caller contract
 
-The [PRD](PRD.md) owns intended behavior. This document explains the target CLI. Callers can operate through the CLI without importing Python.
+The [PRD](mvp-PRD.md) owns intended behavior. This document explains the target CLI. Callers can operate through the CLI without importing Python.
 
 ## Schemas
 
-The [caller types](../src/clo/models/caller.py) and [plugin types](../src/clo/models/plugin.py) define the JSON shapes. Generate the schema for any document from the checkout you are building against.
+The caller types (see pre-loam) and plugin types (see pre-loam) define the JSON shapes. Generate the schema for any document from the checkout you are building against.
 
 ```sh
 uv run python scripts/contract_schema.py caller History

@@ -1,13 +1,12 @@
 # Optimus
 
-Optimus coordinates independent agents that change, run and evaluate executable artifacts.
-A domain plugin supplies tools and guidance. Each project is a folder containing history,
-outputs and an independent copy of each recorded artifact.
-
-Install the CLI with `uv sync --dev` and install the desired plugin in the same environment.
-Use `uv run clo --help` to list available commands and `make check-fast` for lint and types.
+Optimus pursues a bounded experimental goal and reports the evidence behind each decision.
+It commissions operations through the local Loam service. Trellis is optional.
 
 - [Product requirements](docs/PRD.md)
-- [Caller contract](docs/caller-contract.md)
-- [Plugin contract](docs/plugin-contract.md)
-- [Architecture](docs/architecture.md)
+- [Contract 4](docs/contracts/optimus-caller.md)
+- [Architecture and CLI conventions](docs/architecture.md)
+- [Loam service](../loam/docs/contracts/loam-service.md)
+
+The redesign is in preparation. The code at the pre-loam tag implements the earlier MVP.
+Keep Loam alongside this checkout. Use Python 3.13, uv sync --dev and make check-fast.
