@@ -56,13 +56,20 @@ SHAPES = {
     "proposer": """Choose the next experiment. Change one thing whose effect the recorded questions can show, within the scope.
 Build on evidence: do not repeat a try, and do not change a second factor to rescue a weak result.
 Stop when the scope offers no useful next try.
-"change" is what to build, at most 40 words. "why" names the evidence and the expected effect, at most 25 words.
+"change" is one short sentence describing what to build.
+"why" is one short sentence naming the evidence and the expected effect.
 For try include basis and change. For stop give only action and why.""",
     "interpreter": """Say what this try showed. Compare the actual edit with the requested one first. If they differ, say so.
 Separate an effect from seed variation. With few samples or missing answers, say the result is unclear.
-"lesson" is at most 30 words and must help choose the next try.
-Judge each interpretive condition once by zero-based index, citing the listed evidence labels.""",
+"lesson" is one short sentence that helps choose the next try.""",
 }
+
+
+def _system_prompt(assignment: Session) -> str:
+    prompt = SHAPES[assignment.role]
+    if assignment.role == "interpreter" and assignment.indices:
+        prompt += "\nJudge each interpretive condition once by zero-based index, citing the listed evidence labels."
+    return prompt
 
 
 class ReasoningError(Exception):
@@ -113,7 +120,7 @@ async def _attempt(
     log: list[Any] = [
         {
             "prompt": prompt,
-            "system_prompt": SHAPES[role],
+            "system_prompt": _system_prompt(assignment),
             "files": assignment.files,
             "labels": assignment.ids,
         }
@@ -194,7 +201,7 @@ def _options(root: Path, model: str, fallback: bool, assignment: Session) -> Cla
         cwd=cwd,
         model=model,
         tools=[],
-        system_prompt=SHAPES[assignment.role],
+        system_prompt=_system_prompt(assignment),
         output_format={"type": "json_schema", "schema": assignment.schema()},
         mcp_servers=servers,
         allowed_tools=[f"mcp__{n}__*" for n in servers],
