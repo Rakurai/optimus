@@ -23,14 +23,13 @@ from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
     ClaudeSDKClient,
+    ClaudeSDKError,
     PermissionResultAllow,
     PermissionResultDeny,
     ResultMessage,
     TextBlock,
 )
-from pydantic import BaseModel, ConfigDict, Field
-
-from clo.mandate import extend
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 DEFAULT_MODEL = "qwen3.8-27b"
 FALLBACK_MODEL = "us.anthropic.claude-sonnet-5-5"
@@ -71,7 +70,7 @@ class Proposal(Reply):
     basis: str | None = Field(
         default=None,
         min_length=1,
-        description="Omit to keep the current basis. Explicit null starts from scratch.",
+        description="Omit to keep the current basis. Explicit null starts from scratch only when the mandate starts from scratch.",
     )
     instruction: str = ""
     reason: str = Field(min_length=1)
@@ -126,12 +125,15 @@ async def reason(
             reply = await _attempt(Path(root), role, prompt, entries, fallback, report["id"])
             if role == "proposer" and not reply.get("stop_reason"):
                 if reply.get("basis") and reply["basis"] not in report["alternatives"]:
-                    raise ValueError("Proposal requested an unrelated basis.")
-                extend(context["rubric"], reply)
+                    raise ReasoningError("Proposal requested an unrelated basis.")
+                if (
+                    "basis" in reply
+                    and reply["basis"] is None
+                    and report["mandate"]["start"] is not None
+                ):
+                    raise ReasoningError("A named start requires a basis in its lineage.")
             return reply
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
+        except (ReasoningError, TimeoutError, ClaudeSDKError) as exc:
             failure = exc
     raise ReasoningError(f"The {role} reasoning failed: {failure}") from failure
 
@@ -198,14 +200,36 @@ async def _converse(
                     raise ReasoningError(f"The conversation failed: {item.subtype}")
                 text = item.result or text
     payload = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-    if role == "interpreter":
-        return Interpretation.model_validate_json(payload).model_dump()
-    proposal = Proposal.model_validate_json(payload)
+    return parse_reply(role, payload)
+
+
+def parse_reply(role: str, payload: str) -> dict[str, Any]:
+    """A malformed optional request cannot invalidate a usable prescription."""
+    try:
+        if role == "interpreter":
+            return Interpretation.model_validate_json(payload).model_dump()
+        raw = json.loads(payload)
+        rejected = []
+        try:
+            proposal = Proposal.model_validate(raw)
+        except ValidationError as exc:
+            if not isinstance(raw, dict):
+                raise
+            for key in ("add_questions", "add_summaries", "observe"):
+                if any(error["loc"][:1] == (key,) for error in exc.errors()):
+                    raw.pop(key, None)
+                    rejected.append(key)
+            proposal = Proposal.model_validate(raw)
+    except (ValidationError, json.JSONDecodeError) as exc:
+        raise ReasoningError("Invalid reasoning response.") from exc
     if not proposal.stop_reason and not proposal.instruction:
-        raise ValueError("A continuing proposal needs an instruction.")
-    return proposal.model_dump(
+        raise ReasoningError("A continuing proposal needs an instruction.")
+    result = proposal.model_dump(
         exclude={"basis"} if "basis" not in proposal.model_fields_set else set()
     )
+    if rejected:
+        result["rejected_options"] = rejected
+    return result
 
 
 def _options(root: Path, model: str, fallback: bool) -> ClaudeAgentOptions:

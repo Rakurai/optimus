@@ -329,7 +329,12 @@ class Search:
             raise HaltError(
                 "failure", "The proposed fresh root is outside the authorized starting lineage."
             )
-        self.rubric = extend(self.rubric, proposal)
+        for key in proposal.get("rejected_options", []):
+            self.report["limitations"].append(f"Malformed optional {key} ignored.")
+        try:
+            self.rubric = extend(self.rubric, proposal)
+        except Refused as exc:
+            self.report["limitations"].append(f"Optional rubric extension declined: {exc}")
         observations = await self.extra(proposal.get("observe") or [])
         instruction = proposal["instruction"]
         if self.first and self.first not in instruction:

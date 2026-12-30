@@ -81,7 +81,10 @@ def search(tmp_path, monkeypatch):
     async def reasoning(root, report, role, context):
         if role == "proposer":
             return dict(
-                instruction="edit", reason="prior opinion", observe=[dict(subjects=[], rubric={})]
+                instruction="edit",
+                reason="prior opinion",
+                add_questions=[{"id": "bad"}],
+                observe=[dict(subjects=[], rubric={})],
             )
         assert "prior opinion" not in json.dumps(context)
         assert context["requested_intervention"] == "edit"
@@ -155,3 +158,68 @@ async def test_refused_optional_question_allows_independent_supported_interpreta
     report = cli.read(search.path)
     assert report["stop_reason"] == "target", report["explanation"]
     assert any("unknown subject" in text for text in report["limitations"])
+    assert any("rubric extension" in text for text in report["limitations"])
+
+
+def test_proposal_preserves_explicit_scratch_and_omission():
+    from clo.reasoning import parse_reply
+
+    fields = {"instruction": "edit", "reason": "help", "add_questions": ["invalid"]}
+    reply = parse_reply("proposer", json.dumps(fields))
+    assert "basis" not in reply
+    assert reply["rejected_options"] == ["add_questions"]
+    assert parse_reply("proposer", json.dumps(dict(fields, basis=None)))["basis"] is None
+
+
+@pytest.mark.asyncio
+async def test_programming_error_never_retries_or_invokes_paid_fallback(monkeypatch, tmp_path):
+    from clo import reasoning
+
+    attempts = []
+
+    async def broken(*args):
+        attempts.append(args)
+        raise TypeError("bug")
+
+    monkeypatch.setenv("CLO_INTEGRATION_FALLBACK", "1")
+    monkeypatch.setattr(reasoning, "_attempt", broken)
+    with pytest.raises(TypeError):
+        await reasoning.reason(tmp_path, {"id": "test"}, "proposer", {})
+    assert len(attempts) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("proposal", "parent"), [({}, "prior"), ({"basis": None}, None)])
+async def test_scratch_mandate_can_revisit_root_or_continue_after_a_try(
+    search, monkeypatch, proposal, parent
+):
+    async def prescribe(*args):
+        return dict(proposal, instruction="change", reason="next")
+
+    requested = []
+
+    async def submit(project, request):
+        requested.append(request["parent"])
+        raise Refused([{"field": "source", "message": "unsupported"}])
+
+    monkeypatch.setattr(worker, "reason", prescribe)
+    search.basis = "prior"
+    search.client.change = submit
+    monkeypatch.setattr(search, "source", lambda cid: {"id": cid})
+    await search.run()
+    assert requested == [parent]
+    assert cli.read(search.path)["tries"][0]["basis"] == parent
+
+
+@pytest.mark.asyncio
+async def test_worker_bug_reports_sanitized_diagnostic_without_leaking_input(search):
+    async def broken(project):
+        raise RuntimeError("private input")
+
+    search.client.equipment = broken
+    await search.run()
+    report = cli.read(search.path)
+    assert report["stop_reason"] == "failure"
+    (diagnostic,) = (search.root / ".optimus" / "diagnostics").glob("*.json")
+    assert diagnostic.stem in report["explanation"]
+    assert "private input" not in json.dumps(report) + diagnostic.read_text()
