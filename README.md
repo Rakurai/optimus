@@ -33,6 +33,12 @@ A new exploration requires the local [Loam service](../loam/docs/contracts/loam-
 
 Use the mandate’s `seconds` to bound elapsed time, including waiting. A turn limit alone cannot end a stalled local request. If you omit the deadline, you may need to stop the exploration manually.
 
-Use [Contract 4](docs/contracts/optimus-caller.md) to prepare the JSON request. Send the same project JSON as for `list` to `uv run clo describe` for supported limits. Pipe the request to `uv run clo start` and retain the returned ID. Work continues after the terminal closes. Send the project and ID to `uv run clo stop` to request cancellation. Check `uv run clo activity` and reopen the report to verify the outcome.
+Use [Contract 4](docs/contracts/optimus-caller.md) to prepare the JSON request. Send the same project JSON as for `list` to `uv run clo describe` for supported limits. Pipe the request to `uv run clo start` and retain the returned ID. Work continues after the terminal closes. Send the project and ID to `uv run clo stop` to request cancellation. To check active work, pipe the same project JSON as for `list` to `uv run clo activity`.
+
+```sh
+echo '{"project":"/work/example"}' | uv run clo activity
+```
+
+Reopen the report to verify the outcome.
 
 See the [product requirements](docs/PRD.md) and [architecture](docs/architecture.md) for responsibilities and limitations.
