@@ -63,7 +63,7 @@ class Search:
         context.update(
             guidance=self.guidance,
             first_idea_pending=self.first,
-            exploration=self.report["id"],
+            rubric=self.rubric,
             mandate=self.m,
             baseline=self.baseline,
             tries=[
@@ -112,19 +112,10 @@ class Search:
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    def references(self) -> list[Obj]:
-        refs = []
-        for condition in self.m["conditions"]:
-            if cid := condition.get("reference"):
-                source = self.source(cid)
-                source["outputs"] = [
-                    o.path
-                    for r in self.reader.runs(cid)
-                    for o in r.outputs
-                    if self.reader.resolve(o.path).present
-                ]
-                refs.append(source)
-        return refs
+    def references(self) -> list[str]:
+        return list(
+            dict.fromkeys(c["reference"] for c in self.m["conditions"] if c.get("reference"))
+        )
 
     def limits(self, rubric: Obj) -> Obj:
         keys = {"seconds", "adapter"}
@@ -237,19 +228,7 @@ class Search:
         if problem:
             raise HaltError("failure", problem)
 
-    def source(self, cid: str) -> Obj:
-        c = self.reader.change(cid)
-        return {
-            "id": cid,
-            "artifact": c.artifact,
-            "summary": c.summary,
-            "diff": [d.model_dump() for d in c.diff],
-            "controls": c.controls,
-            "rubric": c.rubric.model_dump(),
-            "references": c.references,
-        }
-
-    async def extra(self, requests: list[Obj]) -> list[Obj]:
+    async def extra(self, requests: list[Obj]) -> list[str]:
         observed = []
         for req in requests:
             self.check()
@@ -270,14 +249,14 @@ class Search:
             self.report.setdefault("observations", []).append(self.scope)
             self.publish("observing")
             await self.follow("observe", {"observations": [result["id"]]})
-            observed.append(self.reader.observation(result["id"]).model_dump())
+            observed.append(result["id"])
         if observed:
             await self.reconsider(observed)
         return observed
 
-    async def reconsider(self, observed: list[Obj]) -> None:
+    async def reconsider(self, observed: list[str]) -> None:
         """Attach only explicit new observations that touch a previous try."""
-        new = {o["id"] for o in observed}
+        new = set(observed)
         for t in self.report["tries"]:
             if t["outcome"] != "completed":
                 continue
@@ -290,8 +269,8 @@ class Search:
             interpretation = await self.think(
                 "interpreter",
                 {
-                    "actual": self.source(t["change"]),
-                    "run": self.reader.run(run_id).model_dump(),
+                    "actual": t["change"],
+                    "run": run_id,
                     "evidence": values,
                     "reconsidering": t["number"],
                     "new_observations": touched,
@@ -317,8 +296,8 @@ class Search:
         proposal = await self.think(
             "proposer",
             {
-                "basis": self.source(self.basis) if self.basis else None,
-                "references": [self.source(cid) for cid in refs],
+                "basis": self.basis,
+                "references": refs,
                 "rubric": self.rubric,
             },
         )
@@ -329,8 +308,6 @@ class Search:
             raise HaltError(
                 "failure", "The proposed fresh root is outside the authorized starting lineage."
             )
-        for key in proposal.get("rejected_options", []):
-            self.report["limitations"].append(f"Malformed optional {key} ignored.")
         try:
             self.rubric = extend(self.rubric, proposal)
         except Refused as exc:
@@ -390,8 +367,8 @@ class Search:
         t["outcome"] = "completed" if done else "failed"
         values = self.reductions(run.id, t["observations"]) if run else []
         context = {
-            "actual": self.source(c.id),
-            "run": run.model_dump() if run else None,
+            "actual": c.id,
+            "run": run.id if run else None,
             "evidence": values,
             "previous_observations": observations,
             "references": self.references(),
@@ -407,7 +384,11 @@ class Search:
         try:
             self.check()
             entries = await self.interruptible(self.client.equipment(self.project))
-            self.guidance = [e["guidance"] for e in entries if e.get("guidance")]
+            self.guidance = [
+                e["guidance"]
+                for e in entries
+                if e.get("effect") == "read" and isinstance(e.get("guidance"), str)
+            ]
             if any(c.get("relative") for c in self.m["conditions"]):
                 await self.benchmark()
             while len(r["tries"]) < self.m["max_tries"]:

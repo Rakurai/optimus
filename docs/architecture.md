@@ -34,3 +34,17 @@ of the proposer's rationale. Only citations in scope can support attainment.
 A request refusal exits with status 1 and dotted field paths. An internal failure
 exits with status 2 and a diagnostic on stderr. Callers can still inspect the
 last recorded evidence without replaying work.
+
+## Experiment conversations
+
+Each attempt gets its own labelled view of the evidence, built from the Loam reader.
+Only read-only guidance text comes from adapter equipment. A local tool opens
+labelled files. The private transcript keeps the label map for later inspection.
+The SDK returns a structured result. Optimus resolves the basis and citations to
+the original identifiers before commissioning work or recording an assessment.
+
+A proposer can stop with a reason alone. Its optional question tool stages rubric
+additions or independent observations on labelled subjects. Only an accepted
+proposal to try something retains these requests. A retry starts with fresh staging.
+An interpreter receives judgment fields only for mandates with interpretive
+conditions. Existing coverage and citation rules still apply to its answer.

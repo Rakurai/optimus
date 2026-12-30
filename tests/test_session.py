@@ -1,0 +1,178 @@
+"""Exercise the SDK boundary offline using real project records."""
+
+import json
+
+import pytest
+from claude_agent_sdk import ResultMessage
+from loam.models import Project
+from loam.storage import write
+
+from clo import reasoning
+from clo.session import Session
+
+
+def context(tmp_path):
+    write(tmp_path, Project(name="demo", adapter="demo"))
+    return dict(
+        mandate=dict(
+            start=None,
+            goal="reduce",
+            scope="size",
+            context="",
+            objective=None,
+            controls={},
+            inputs={},
+            execution_inputs={},
+            samples=1,
+            max_tries=2,
+            rubric=dict(questions=[], summaries=[]),
+            conditions=[],
+        ),
+        guidance=[],
+        baseline=[],
+        first_idea_pending=None,
+        tries=[],
+        references=[],
+        basis=None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_sdk_stop_needs_no_change_and_ignores_free_text(tmp_path, monkeypatch):
+    ctx = context(tmp_path)
+    report = {"id": "private-id"}
+
+    class StandIn:
+        def __init__(self, options):
+            assert options.output_format["type"] == "json_schema"
+            assert options.output_format["schema"]["properties"]["basis"]["enum"] == ["scratch"]
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def query(self, prompt):
+            assert "private-id" not in prompt
+
+        async def receive_response(self):
+            yield ResultMessage(
+                subtype="success",
+                duration_ms=0,
+                duration_api_ms=0,
+                is_error=False,
+                num_turns=1,
+                session_id="trial",
+                usage={"output_tokens": 11},
+                result="not the answer",
+                structured_output={"action": "stop", "why": "Exhausted scope."},
+            )
+
+    monkeypatch.setattr(reasoning, "ClaudeSDKClient", StandIn)
+    reply = await reasoning.reason(tmp_path, report, "proposer", ctx)
+    assert reply == {"stop_reason": "Exhausted scope."}
+    assert report["usage"]["reasoning"][0]["output_tokens"] == 11
+    assert (tmp_path / ".optimus/agents/proposer-trial.jsonl").exists()
+
+
+def test_optional_questions_are_staged_per_attempt_and_stop_drops_them(tmp_path):
+    ctx = context(tmp_path)
+    proposal = Session(tmp_path, "proposer", ctx)
+    question = {
+        "id": "width",
+        "text": "Width",
+        "scope": "output",
+        "type": "integer",
+        "method": "measure",
+        "measurement": "width",
+    }
+    proposal.stage({"questions": [question]})
+    assert proposal.decode({"action": "stop", "why": "Enough."}) == {"stop_reason": "Enough."}
+    attempt = {"action": "try", "basis": "scratch", "change": "Edit", "why": "Check"}
+    assert proposal.decode(attempt)["add_questions"] == [question]
+    assert "add_questions" not in Session(tmp_path, "proposer", ctx).decode(attempt)
+
+
+def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
+    from loam.models import (
+        Adapter,
+        Change,
+        Submission,
+        Sample,
+        Run,
+        Output,
+        Observation,
+        Answer,
+        Subject,
+        Method,
+    )
+
+    ctx = context(tmp_path)
+    ids = ["opaque-" + x for x in ("change", "run", "sample", "output", "observation", "answer")]
+    cid, rid, sid, oid, obs, aid = ids
+    at = "2026-01-01T00:00:00Z"
+    done = dict(
+        accepted_at=at,
+        started_at=at,
+        ended_at=at,
+        outcome="completed",
+        adapter=Adapter(name="demo"),
+    )
+    write(tmp_path, Change(id=cid, submission=Submission(kind="instruction"), **done))
+    path = f"changes/{cid}/runs/{rid}/outputs/image.png"
+    write(
+        tmp_path,
+        Run(
+            id=rid,
+            change=cid,
+            origin="construction",
+            requested=1,
+            samples=[Sample(id=sid, number=1, outcome="completed")],
+            outputs=[Output(id=oid, sample=sid, path=path)],
+            **done,
+        ),
+    )
+    (tmp_path / path).parent.mkdir()
+    (tmp_path / path).write_bytes(b"image")
+    sub = Subject(kind="output", id=oid)
+    answer = Answer(id=aid, at=at, question="test", subject=sub, value=False, method=Method())
+    write(tmp_path, Observation(id=obs, subjects=[sub], answers=[answer], **done))
+    ctx.update(
+        tries=[
+            dict(
+                number=2,
+                change=cid,
+                basis=None,
+                outcome="completed",
+                runs=[rid],
+                observations=[obs],
+                diagnostics=[],
+            )
+        ],
+        actual=cid,
+        requested_intervention="change",
+        run=rid,
+        evidence=[dict(question={"id": "test"}, contributing_ids=[aid], value=False, missing=0)],
+    )
+    proposal = Session(tmp_path, "proposer", ctx)
+    proposal.stage(
+        {
+            "questions": [
+                dict(id="seen", text="Visible?", scope="output", type="boolean", method="judge")
+            ],
+            "subjects": ["u1"],
+        }
+    )
+    action = proposal.decode(dict(action="try", basis="t2", change="new", why="compare"))
+    assert action["basis"] == cid
+    assert action["observe"][0]["subjects"] == [{"kind": "output", "id": oid}]
+    assert "judgments" not in Session(tmp_path, "interpreter", ctx).schema()["properties"]
+    ctx["mandate"]["conditions"] = [dict(type="mechanical"), dict(type="interpretive")]
+    interpreter = Session(tmp_path, "interpreter", ctx)
+    assert all(key not in json.dumps(interpreter.prompt) for key in ids)
+    judgment = dict(condition=1, result="met", why="shown", cite=["f1", "a1"])
+    result = interpreter.decode(dict(lesson="useful", judgments=[judgment]))["judgments"][0]
+    assert result["files"] == [path] and result["answer_ids"] == [aid]
+    with pytest.raises(ValueError):
+        interpreter.decode(dict(lesson="uncited", judgments=[dict(judgment, cite=["f2"])]))

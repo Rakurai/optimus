@@ -39,7 +39,11 @@ def search(tmp_path, monkeypatch):
     s = worker.Search(tmp_path, accepted["id"])
 
     async def equipment(project):
-        return []
+        return [
+            {"effect": "read", "guidance": "compare"},
+            {"effect": "edit", "guidance": "builder"},
+            {"effect": "read", "server": {}},
+        ]
 
     async def activity(project):
         return []
@@ -79,6 +83,7 @@ def search(tmp_path, monkeypatch):
         return {"id": "c"}
 
     async def reasoning(root, report, role, context):
+        assert context["guidance"] == ["compare"]
         if role == "proposer":
             return dict(
                 instruction="edit",
@@ -161,16 +166,6 @@ async def test_refused_optional_question_allows_independent_supported_interpreta
     assert any("rubric extension" in text for text in report["limitations"])
 
 
-def test_proposal_preserves_explicit_scratch_and_omission():
-    from clo.reasoning import parse_reply
-
-    fields = {"instruction": "edit", "reason": "help", "add_questions": ["invalid"]}
-    reply = parse_reply("proposer", json.dumps(fields))
-    assert "basis" not in reply
-    assert reply["rejected_options"] == ["add_questions"]
-    assert parse_reply("proposer", json.dumps(dict(fields, basis=None)))["basis"] is None
-
-
 @pytest.mark.asyncio
 async def test_programming_error_never_retries_or_invokes_paid_fallback(monkeypatch, tmp_path):
     from clo import reasoning
@@ -205,7 +200,6 @@ async def test_scratch_mandate_can_revisit_root_or_continue_after_a_try(
     monkeypatch.setattr(worker, "reason", prescribe)
     search.basis = "prior"
     search.client.change = submit
-    monkeypatch.setattr(search, "source", lambda cid: {"id": cid})
     await search.run()
     assert requested == [parent]
     assert cli.read(search.path)["tries"][0]["basis"] == parent
