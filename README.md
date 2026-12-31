@@ -29,7 +29,7 @@ Inspect `tries` for interventions, lessons and dated assessments. Check `attainm
 
 ## Run and stop a search
 
-A new exploration requires the local [Loam service](../loam/docs/contracts/loam-service.md), its project adapter and a reasoning model. Use `LOAM_URL` for the service address. For standalone reasoning set `CLO_MODEL` to the served model name and `ANTHROPIC_BASE_URL` to its local Anthropic-compatible endpoint. `CLO_MODEL_TURNS` sets the turn budget per reasoning attempt. Keep `CLO_INTEGRATION_FALLBACK` unset for local operation. Setting it to `1` can send reasoning requests to Bedrock after two unsuccessful local attempts.
+A new exploration requires the local [Loam service](../loam/docs/contracts/loam-service.md), its project adapter and a reasoning model. Use `LOAM_URL` for the service address. For standalone reasoning set `CLO_MODEL` to the served model name and `ANTHROPIC_BASE_URL` to its local Anthropic-compatible endpoint. `CLO_MODEL_TURNS` sets the turn budget per reasoning attempt. If a reasoning request fails or returns an unusable result, Optimus retries once with the same local model. Both attempts count toward the exploration deadline.
 
 Use the mandate’s `seconds` to bound elapsed time, including waiting. A turn limit alone cannot end a stalled local request. If you omit the deadline, you may need to stop the exploration manually.
 

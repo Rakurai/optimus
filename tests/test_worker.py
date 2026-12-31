@@ -190,23 +190,6 @@ async def test_refused_optional_question_allows_independent_supported_interpreta
 
 
 @pytest.mark.asyncio
-async def test_programming_error_never_retries_or_invokes_paid_fallback(monkeypatch, tmp_path):
-    from clo import reasoning
-
-    attempts = []
-
-    async def broken(*args):
-        attempts.append(args)
-        raise TypeError("bug")
-
-    monkeypatch.setenv("CLO_INTEGRATION_FALLBACK", "1")
-    monkeypatch.setattr(reasoning, "_attempt", broken)
-    with pytest.raises(TypeError):
-        await reasoning.reason(tmp_path, {"id": "test"}, "proposer", {})
-    assert len(attempts) == 1
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(("proposal", "parent"), [({}, "prior"), ({"basis": None}, None)])
 async def test_scratch_mandate_can_revisit_root_or_continue_after_a_try(
     search, monkeypatch, proposal, parent

@@ -1,15 +1,13 @@
 """Independent proposer and interpreter reasoning through the Claude Agent SDK.
 
 Each call runs read-only conversations over the project, receives SDK structured output and
-validates it for the role. Local attempts run twice, then Sonnet on Bedrock only when
-``CLO_INTEGRATION_FALLBACK=1``. Transcripts and an index stay under ``.optimus/agents`` and every
+validates it for the role. Transcripts and an index stay under ``.optimus/agents`` and every
 attempt appends a Contract 1 Usage entry to ``report["usage"]["reasoning"]``, even on failure or
 cancellation. The caller bounds the overall time and cancels the task to stop.
 """
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import json
 import os
@@ -29,11 +27,9 @@ from claude_agent_sdk import (
 from clo.session import Session
 
 DEFAULT_MODEL = "qwen3.8-27b"
-FALLBACK_MODEL = "us.anthropic.claude-sonnet-5-5"
 BASE_URL = "http://localhost:1337"
 LOCAL_ATTEMPTS = 2
 DEFAULT_TURNS = 32
-DEFAULT_ATTEMPT_SECONDS = 90.0
 SUPPRESSED = (
     "CLAUDECODE",
     "CLAUDE_CODE_USE_BEDROCK",
@@ -83,12 +79,11 @@ async def reason(
     if role not in SHAPES:
         raise ReasoningError(f"Unknown reasoning role {role!r}.")
     entries: list[dict[str, Any]] = report.setdefault("usage", {}).setdefault("reasoning", [])
-    opted = os.environ.get("CLO_INTEGRATION_FALLBACK") == "1"
-    plan = [False] * LOCAL_ATTEMPTS + ([True] if opted else [])
+    model = os.environ.get("CLO_MODEL") or DEFAULT_MODEL
     failure: Exception | None = None
-    for fallback in plan:
+    for _ in range(LOCAL_ATTEMPTS):
         try:
-            return await _attempt(root, role, context, entries, fallback, report["id"])
+            return await _attempt(root, role, context, entries, model, report["id"])
         except (ReasoningError, TimeoutError, ClaudeSDKError) as exc:
             failure = exc
     raise ReasoningError(f"The {role} reasoning failed: {failure}") from failure
@@ -99,10 +94,9 @@ async def _attempt(
     role: str,
     context: dict[str, Any],
     entries: list[dict[str, Any]],
-    fallback: bool,
+    model: str,
     exploration: str,
 ) -> dict[str, Any]:
-    model = FALLBACK_MODEL if fallback else os.environ.get("CLO_MODEL") or DEFAULT_MODEL
     usage: dict[str, Any] = {
         "role": role,
         "model": model,
@@ -125,15 +119,11 @@ async def _attempt(
             "labels": assignment.ids,
         }
     ]
-    cap = _cap(fallback)
     session: str | None = None
     try:
-        async with asyncio.timeout(cap):
-            return await _converse(root, assignment, prompt, model, fallback, usage, log)
+        return await _converse(root, assignment, prompt, model, usage, log)
     finally:
         usage["elapsed_ms"] = (time.monotonic() - started) * 1000
-        if not fallback:
-            usage["cost_usd"] = None
         for item in log:
             if isinstance(item, ResultMessage):
                 session = item.session_id
@@ -145,11 +135,10 @@ async def _converse(
     assignment: Session,
     prompt: str,
     model: str,
-    fallback: bool,
     usage: dict[str, Any],
     log: list[Any],
 ) -> dict[str, Any]:
-    options = _options(root, model, fallback, assignment)
+    options = _options(root, model, assignment)
     result = None
     async with ClaudeSDKClient(options) as client:
         await client.query(prompt)
@@ -168,25 +157,18 @@ async def _converse(
         raise ReasoningError("Invalid structured response.") from exc
 
 
-def _options(root: Path, model: str, fallback: bool, assignment: Session) -> ClaudeAgentOptions:
+def _options(root: Path, model: str, assignment: Session) -> ClaudeAgentOptions:
     agents = root / ".optimus" / "agents"
     config = agents / "config"
     config.mkdir(exist_ok=True, mode=0o700)
     cwd = root.resolve()
     env = dict.fromkeys(SUPPRESSED, "")
-    env.update(CLAUDE_CODE_SIMPLE="1", ENABLE_TOOL_SEARCH="false", API_MAX_RETRIES="0")
-    if fallback:
-        env.update(
-            CLAUDE_CODE_USE_BEDROCK="1",
-            ANTHROPIC_BASE_URL="",
-            ANTHROPIC_API_KEY="",
-        )
-    else:
-        env.update(
-            ANTHROPIC_BASE_URL=os.environ.get("ANTHROPIC_BASE_URL", BASE_URL),
-            ANTHROPIC_API_KEY="local",
-        )
     env.update(
+        CLAUDE_CODE_SIMPLE="1",
+        ENABLE_TOOL_SEARCH="false",
+        API_MAX_RETRIES="0",
+        ANTHROPIC_BASE_URL=os.environ.get("ANTHROPIC_BASE_URL") or BASE_URL,
+        ANTHROPIC_API_KEY="local",
         CLAUDE_CONFIG_DIR=str(config),
         CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
@@ -215,17 +197,6 @@ def _options(root: Path, model: str, fallback: bool, assignment: Session) -> Cla
     )
 
 
-def _cap(fallback: bool) -> float | None:
-    """Local attempt cap, only when the Sonnet fallback is opted in."""
-    if fallback or os.environ.get("CLO_INTEGRATION_FALLBACK") != "1":
-        return None
-    try:
-        value = float(os.environ.get("CLO_INTEGRATION_ATTEMPT_SECONDS", ""))
-    except ValueError:
-        return DEFAULT_ATTEMPT_SECONDS
-    return value if value > 0 else DEFAULT_ATTEMPT_SECONDS
-
-
 def _account(usage: dict[str, Any], result: ResultMessage) -> None:
     data = result.usage or {}
     keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
@@ -234,8 +205,6 @@ def _account(usage: dict[str, Any], result: ResultMessage) -> None:
         usage["input_tokens"] = (usage["input_tokens"] or 0) + sum(known)
     if isinstance(data.get("output_tokens"), int):
         usage["output_tokens"] = (usage["output_tokens"] or 0) + data["output_tokens"]
-    if result.total_cost_usd is not None:
-        usage["cost_usd"] = (usage["cost_usd"] or 0) + result.total_cost_usd
 
 
 def _save(

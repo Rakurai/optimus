@@ -9,7 +9,7 @@ Never store credentials in project records or logs.
 Use the agreed JSON CLI. Only the exploration worker commissions work.
 Keep proposal and interpretation distinct. Preserve cited answers and definitions.
 Follow [setup](README.md#set-up-the-standalone-cli) and run focused offline checks.
-Keep model trials separate from routine checks. Use local inference with fallback disabled for release validation.
+Keep model trials separate from routine checks. Use local inference for release validation.
 Use local main. Do not push, open pull requests or edit issues.
 Treat docs/history as historical MVP material.
 Do not add migration or compatibility layers.

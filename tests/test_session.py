@@ -76,6 +76,25 @@ async def test_sdk_stop_needs_no_change_and_ignores_free_text(tmp_path, monkeypa
     assert (tmp_path / ".optimus/agents/proposer-trial.jsonl").exists()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fault", "expected", "attempts"),
+    [(TimeoutError, reasoning.ReasoningError, 2), (TypeError, TypeError, 1)],
+)
+async def test_request_failure_retries_once_but_programming_error_does_not(
+    tmp_path, monkeypatch, fault, expected, attempts
+):
+    report = {"id": "failed"}
+
+    def failed_request(options):
+        raise fault("failed")
+
+    monkeypatch.setattr(reasoning, "ClaudeSDKClient", failed_request)
+    with pytest.raises(expected):
+        await reasoning.reason(tmp_path, report, "proposer", context(tmp_path))
+    assert len(report["usage"]["reasoning"]) == attempts
+
+
 def test_optional_questions_are_staged_per_attempt_and_stop_drops_them(tmp_path):
     ctx = context(tmp_path)
     ctx["methods"] = [
