@@ -384,3 +384,80 @@ async def test_mixed_movie_and_still_labels_only_allow_still_reads_and_citations
     interpreter = Session(tmp_path, "interpreter", ctx)
     assert [interpreter.files[k] for k in interpreter.prompt["citations"]] == ["still.dat"]
     assert scope_files(interpreter.reader, "r") == ["still.dat"]
+
+
+def _change(tmp_path, cid, diff):
+    from loam.models import Adapter, Change, FileDelta, Submission
+
+    at = "2026-01-01T00:00:00Z"
+    write(
+        tmp_path,
+        Change(
+            id=cid,
+            submission=Submission(kind="instruction"),
+            accepted_at=at,
+            started_at=at,
+            ended_at=at,
+            outcome="completed",
+            adapter=Adapter(name="demo"),
+            diff=[FileDelta(path="graph.json", action="modify", patch=p) for p in diff],
+        ),
+    )
+
+
+def test_proposer_is_oriented_on_its_basis_and_independent_lesson(tmp_path):
+    ctx = context(tmp_path)
+    _change(tmp_path, "opaque-one", ["node 9 steps 8 to 4"])
+    _change(tmp_path, "opaque-two", [])
+    ctx["tries"] = [
+        dict(
+            number=number,
+            change=cid,
+            basis=None,
+            prescription=f"intervention {number}",
+            reason=f"claim {number}",
+            lesson=f"lesson {number}",
+            assessments=[],
+            outcome="completed",
+            runs=[],
+            observations=[],
+            diagnostics=[],
+        )
+        for number, cid in ((1, "opaque-one"), (2, "opaque-two"))
+    ]
+    ctx["basis"] = "opaque-one"
+    prompt = Session(tmp_path, "proposer", ctx).prompt
+    assert prompt["orientation"] == dict(
+        basis="t1",
+        produced_by="intervention 1",
+        independent_lesson="lesson 1",
+        tries_left=0,
+        unknown=[],
+    )
+    assert "node 9 steps 8 to 4" in json.dumps(prompt["basis"])
+    assert prompt["tries"][0]["prescription"] == "intervention 1"
+    ctx["basis"] = "opaque-two"
+    ctx["tries"][1]["lesson"] = None
+    unknown = Session(tmp_path, "proposer", ctx).prompt["orientation"]["unknown"]
+    assert len(unknown) == 2 and "no change" in unknown[0]
+    ctx["basis"] = None
+    scratch = Session(tmp_path, "proposer", ctx).prompt["orientation"]
+    assert scratch["basis"] == "scratch" and scratch["independent_lesson"] is None
+
+
+def test_interpreter_is_told_what_cannot_be_established(tmp_path):
+    ctx = context(tmp_path)
+    _change(tmp_path, "opaque-one", [])
+    ctx.update(actual="opaque-one", requested_intervention="edit", run=None, evidence=[])
+    ctx["mandate"]["conditions"] = [dict(type="interpretive")]
+    interpreter = Session(tmp_path, "interpreter", ctx)
+    assert interpreter.prompt["citations"] == []
+    limits = " ".join(interpreter.prompt["limits"])
+    assert "No file or answer is citable" in limits and "diff is empty" in limits
+    assert "citing only the listed" in reasoning._system_prompt(interpreter)
+
+
+def test_proposer_guidance_separates_quality_from_requested_coverage(tmp_path):
+    prompt = reasoning._system_prompt(Session(tmp_path, "proposer", context(tmp_path)))
+    assert "Quality and coverage differ" in prompt
+    assert "explicitly asks to compare" in prompt
