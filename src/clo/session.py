@@ -13,7 +13,7 @@ from loam.models import Question, Summary
 from loam.reader import Reader, ReaderError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from clo.evidence import artifact_files, output_paths, scope_files
+from clo.evidence import artifact_files, output_paths, retained_path, scope_files
 from clo.mandate import extend
 
 type Obj = dict[str, Any]
@@ -492,7 +492,7 @@ class Session:
                 path = self.files[args["label"]]
                 p = Path(path)
                 if not p.is_absolute():
-                    p = Path(self.reader.resolve(path).absolute)
+                    p = retained_path(self.reader, path)
                 if not p.is_file():
                     raise FileNotFoundError
                 mime = mimetypes.guess_type(p)[0] or ""

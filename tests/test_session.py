@@ -245,7 +245,8 @@ def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
         interpreter.decode(dict(lesson="uncited", judgments=[dict(judgment, cite=["f2"])]))
 
 
-def test_escaped_files_and_directories_do_not_hide_valid_evidence(tmp_path):
+@pytest.mark.asyncio
+async def test_escaped_files_and_directories_do_not_hide_valid_evidence(tmp_path, monkeypatch):
     from loam.models import Adapter, Change, Output, Run, Sample, Submission
 
     from clo.evidence import scope_files
@@ -258,11 +259,13 @@ def test_escaped_files_and_directories_do_not_hide_valid_evidence(tmp_path):
     graph.parent.mkdir(parents=True)
     graph.write_text("graph")
     graph.with_name("linked").symlink_to(outside)
+    graph.with_name("duplicate").symlink_to(graph)
     outputs = root / "comfy/output"
     outputs.mkdir(parents=True)
     (outputs / "directory").mkdir()
     (outputs / "link").symlink_to(outside)
     (outputs / "valid").write_bytes(b"result")
+    (outputs / "redirect").symlink_to(graph)
     common = dict(adapter=Adapter(name="demo"), accepted_at="2026-01-01T00:00:00Z")
     write(
         root,
@@ -283,7 +286,7 @@ def test_escaped_files_and_directories_do_not_hide_valid_evidence(tmp_path):
             samples=[Sample(id="s", number=1, outcome="completed")],
             outputs=[
                 Output(id=name, sample="s", path=f"comfy/output/{name}")
-                for name in ("directory", "link", "valid")
+                for name in ("directory", "link", "redirect", "valid")
             ],
             **common,
         ),
@@ -296,3 +299,16 @@ def test_escaped_files_and_directories_do_not_hide_valid_evidence(tmp_path):
     (label,) = proposal.prompt["references"][0]["outputs"]
     assert proposal.files[label] == "comfy/output/valid"
     assert set(scope_files(proposal.reader, "r")) == expected
+
+    # A previously granted label cannot follow a replacement artifact to another change.
+    monkeypatch.setattr("clo.session.create_sdk_mcp_server", lambda name, tools: tools)
+    (read,) = proposal.servers()["optimus"]
+    (graph_label,) = proposal.prompt["references"][0]["artifact"]
+    assert (await read.handler({"label": graph_label}))["content"][0]["text"] == "graph"
+    other = root / "changes/other/artifact"
+    other.parent.mkdir()
+    graph.parent.rename(other)
+    graph.parent.symlink_to(other)
+    assert (await read.handler({"label": graph_label}))["is_error"]
+    assert scope_files(proposal.reader, "r") == ["comfy/output/valid"]
+    assert list(Session(root, "proposer", ctx).files.values()) == ["comfy/output/valid"]

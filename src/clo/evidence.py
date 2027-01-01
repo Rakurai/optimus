@@ -305,10 +305,18 @@ def output_paths(reader: Reader, run_id: str) -> dict[str, str]:
     return {o.id: o.path for o in files.recorded if o.id not in missing}
 
 
+def retained_path(reader: Reader, relative: str) -> Path:
+    """A project record grants access to its own path, never a redirected target."""
+    resolved = Path(reader.resolve(relative).absolute)
+    if resolved != reader.root / relative:
+        raise FileNotFoundError(relative)
+    return resolved
+
+
 def artifact_files(reader: Reader, artifact: str) -> list[str]:
     """Only expose files inside the retained artifact, including for directory captures."""
     try:
-        root = Path(reader.resolve(artifact).absolute)
+        root = retained_path(reader, artifact)
         if root.is_file():
             return [artifact]
         if not root.is_dir():
@@ -319,8 +327,7 @@ def artifact_files(reader: Reader, artifact: str) -> list[str]:
     for entry in root.rglob("*"):
         relative = entry.relative_to(reader.root).as_posix()
         try:
-            target = Path(reader.resolve(relative).absolute)
-            if target.is_relative_to(root) and target.is_file():
+            if retained_path(reader, relative).is_file():
                 files.append(relative)
         except (ReaderError, OSError):
             continue
