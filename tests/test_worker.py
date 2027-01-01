@@ -17,10 +17,11 @@ from loam.models import (
     Submission,
     Usage,
 )
+from loam.reader import Reader
 from loam.storage import write
 
 from clo import cli, worker
-from clo.evidence import evidence
+from clo.evidence import evidence, scope_files
 from clo.mandate import extend
 from clo.session import Session
 
@@ -71,6 +72,8 @@ def search(tmp_path, monkeypatch):
     async def observe(project, request):
         raise Refused([{"field": "subjects", "message": "unknown subject"}])
 
+    output = "comfy/output/managed/example.png"
+
     async def change(project, request):
         at = cli.now()
         common = dict(adapter=Adapter(name="test"), accepted_at=at, started_at=at)
@@ -88,6 +91,8 @@ def search(tmp_path, monkeypatch):
         artifact = tmp_path / "changes/c/artifact/graph"
         artifact.parent.mkdir()
         artifact.write_text("graph")
+        (tmp_path / output).parent.mkdir(parents=True)
+        (tmp_path / output).write_bytes(b"result")
         write(
             tmp_path,
             Run(
@@ -97,9 +102,7 @@ def search(tmp_path, monkeypatch):
                 origin="construction",
                 requested=1,
                 limitation="fixed",
-                outputs=[
-                    Output(id="image", sample="s", path="changes/c/runs/r/outputs/example.png")
-                ],
+                outputs=[Output(id="image", sample="s", path=output)],
                 samples=[Sample(id="s", number=1, outcome="completed")],
             ),
         )
@@ -123,7 +126,7 @@ def search(tmp_path, monkeypatch):
                     condition=0,
                     result="met",
                     rationale="usable",
-                    files=["changes/c/artifact/graph"],
+                    files=[output],
                 )
             ],
         )
@@ -134,6 +137,27 @@ def search(tmp_path, monkeypatch):
     s.client.activity = activity
     s.client.observe = observe
     return s
+
+
+@pytest.mark.asyncio
+async def test_moved_project_keeps_alternative_and_only_its_recorded_output(
+    search, tmp_path_factory
+):
+    search.m["conditions"] = [dict(type="interpretive", text="Usable?")]
+    await search.run()
+    moved = search.root.rename(tmp_path_factory.mktemp("moved") / "project")
+    manual = "comfy/output/managed/manual.png"
+    (moved / manual).write_bytes(b"manual")
+
+    report = cli.dispatch("read", {"project": str(moved), "id": search.path.name})
+    assert report["alternatives"] == ["c"]
+    reader = Reader(moved)
+    (run,) = reader.runs(report["alternatives"][0])
+    (citation,) = report["last_assessment"]["evidence"]
+    assert citation["files"] == [run.outputs[0].path]
+    eligible = scope_files(reader, run.id)
+    assert run.outputs[0].path in eligible
+    assert manual not in eligible
 
 
 @pytest.mark.asyncio
