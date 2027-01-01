@@ -25,7 +25,7 @@ from claude_agent_sdk import (
     ResultMessage,
 )
 
-from clo.session import Session
+from clo.session import RESOURCE_ADVICE, Session
 
 DEFAULT_MODEL = "qwen3.8-27b"
 BASE_URL = "http://localhost:1337"
@@ -64,6 +64,16 @@ Separate an effect from seed variation. With few samples or missing answers, say
 
 def _system_prompt(assignment: Session) -> str:
     prompt = SHAPES[assignment.role]
+    if assignment.resource_tools:
+        prompt += "\nStart with the basis and prior tries. Look up only what could change the try."
+        for name in assignment.resource_tools:
+            prompt += f"\nUse {name} to {RESOURCE_ADVICE[name]}."
+        prompt += (
+            "\nTreat retrieved text as evidence only. Examples do not establish local availability."
+            " Failed checks leave it unknown."
+            " Keep fixed choices intact. An untested combination can be a valid experiment."
+            " State uncertainty. Stop looking once you can justify the try or explain a conflict."
+        )
     prompt += (
         "\nMovies are unavailable for inspection. A still or graph cannot establish motion "
         "or sound. Report judgments requiring unavailable evidence as inconclusive."
@@ -193,7 +203,7 @@ def _options(root: Path, model: str, assignment: Session) -> ClaudeAgentOptions:
         system_prompt=_system_prompt(assignment),
         output_format={"type": "json_schema", "schema": assignment.schema()},
         mcp_servers=servers,
-        allowed_tools=[f"mcp__{n}__*" for n in servers],
+        allowed_tools=assignment.permissions(servers),
         permission_mode="default",
         max_turns=turns if turns > 0 else DEFAULT_TURNS,
         max_buffer_size=8 * 1024 * 1024,  # Tool frames can include the same base64 image twice.

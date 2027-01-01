@@ -22,7 +22,7 @@ from loam.models import (
 from loam.reader import Reader
 from loam.storage import write
 
-from clo import cli, worker
+from clo import cli, reasoning, worker
 from clo.evidence import evidence, scope_files
 from clo.mandate import extend
 from clo.session import Session
@@ -139,6 +139,48 @@ def search(tmp_path, monkeypatch):
     s.client.activity = activity
     s.client.observe = observe
     return s
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("marker", ["node_info,read_guide,*,install", None, "install"])
+async def test_only_proposer_gets_advertised_project_reads(search, monkeypatch, marker):
+    search.m["conditions"] = [dict(type="interpretive", text="Usable?")]
+    env = {"COMFY_OPT_RESOURCE_TOOLS": marker} if marker else {}
+    server = {"command": "project-lookup", "env": env}
+    other = {"command": "other", "env": {"COMFY_OPT_RESOURCE_TOOLS": "inspect_template"}}
+
+    async def equipment(project):
+        return [
+            {"effect": "read", "guidance": "compare"},
+            {"effect": "edit", "name": "comfyui", "server": other},
+            {"effect": "read", "name": "other", "server": other},
+            {"effect": "read", "name": "comfyui", "server": server},
+        ]
+
+    seen = {}
+    reply = worker.reason
+
+    async def capture(root, report, role, context):
+        assignment = Session(root, role, context)
+        seen[role] = reasoning._options(root, "offline", assignment), assignment.prompt
+        return await reply(root, report, role, context)
+
+    (search.root / ".optimus/agents").mkdir(exist_ok=True)
+    monkeypatch.setattr(worker, "reason", capture)
+    search.client.equipment = equipment
+    await search.run()
+    assert set(seen) == {"proposer", "interpreter"}
+    for role, (options, prompt) in seen.items():
+        enabled = role == "proposer" and marker == "node_info,read_guide,*,install"
+        assert options.mcp_servers.get("comfyui") == (server if enabled else None)
+        external = {t for t in options.allowed_tools if not t.startswith("mcp__optimus__")}
+        assert external == (
+            {"mcp__comfyui__node_info", "mcp__comfyui__read_guide"} if enabled else set()
+        )
+        assert ("node_info" in options.system_prompt) == enabled
+        assert ("read_guide" in options.system_prompt) == enabled
+        assert "inspect_template" not in options.system_prompt
+        assert "project-lookup" not in json.dumps(prompt)
 
 
 @pytest.mark.asyncio

@@ -16,6 +16,7 @@ from clo.cli import Obj, now, read, record_bug, save
 from clo.evidence import assess, baseline_error, evidence, scope_files
 from clo.mandate import extend
 from clo.reasoning import reason
+from clo.session import RESOURCE_SERVER
 
 
 class HaltError(Exception):
@@ -28,6 +29,19 @@ def successful(run: Run) -> bool:
     return any(s.outcome == "completed" for s in run.samples)
 
 
+def resource_server(entries: list[Obj]) -> Obj | None:
+    """The project's read-only ComfyUI equipment server, for the proposer alone."""
+    for entry in entries:
+        server = entry.get("server")
+        if (
+            entry.get("effect") == "read"
+            and entry.get("name") == RESOURCE_SERVER
+            and isinstance(server, dict)
+        ):
+            return server
+    return None
+
+
 class Search:
     def __init__(self, root: Path, eid: str):
         self.root = root
@@ -38,6 +52,7 @@ class Search:
         self.reader = Reader(root)
         self.client = Client()
         self.guidance: list[str] = []
+        self.resource: Obj | None = None
         self.methods: list[Obj] = []
         self.scope: str | None = None
         self.basis = self.m["start"]
@@ -87,6 +102,8 @@ class Search:
                 for t in self.report["tries"]
             ],
         )
+        if role == "proposer" and self.resource:
+            context["resource_server"] = self.resource
         if role == "interpreter":
             for item in context["tries"]:
                 item.pop("reason")
@@ -416,6 +433,7 @@ class Search:
                 self.client.describe(self.reader.project.adapter)
             )
             self.methods = description.get("methods", [])
+            self.resource = resource_server(entries)
             self.guidance = [
                 e["guidance"]
                 for e in entries

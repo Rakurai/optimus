@@ -16,6 +16,8 @@ Each reasoning attempt uses a fresh view of the evidence. Optimus gives the agen
 
 The proposer receives read-only [adapter guidance](../../loam/docs/contracts/loam-adapter.md) and a typed tool derived from the catalog. Each call stages one output and its summaries. Calls for the same earlier subjects share an independent Observe. Omitting subjects stages additions for the upcoming and subsequent tries. Only a completed proposal to try something retains those selections. A reasoning retry starts with fresh staging.
 
+Only the proposer can consult the project's read-only `comfyui` server. Optimus grants permission for recognized lookups advertised in `COMFY_OPT_RESOURCE_TOOLS` and describes those same choices in the assignment. Without them, the proposer can still use recorded evidence. A guide or template can suggest an experiment. Live checks establish which resources the project can see. Lookups share the reasoning turn budget and exploration deadline.
+
 Reassessment combines the affected try’s rubric with independent observations commissioned for it. The report keeps the cited answers and definitions. The next proposer sees the latest relevant lesson, values and coverage. Consult the [assessment rules](contracts/optimus-caller.md#4-assessments) before changing how evidence is selected.
 
 ## Local limits and diagnostics

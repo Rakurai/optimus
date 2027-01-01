@@ -25,6 +25,26 @@ from clo.mandate import extend
 
 type Obj = dict[str, Any]
 
+RESOURCE_SERVER = "comfyui"
+RESOURCE_MARKER = "COMFY_OPT_RESOURCE_TOOLS"
+RESOURCE_ADVICE = {
+    "node_info": "check a node or a loader's choices",
+    "list_local_models": "check filenames in the relevant model folder",
+    "read_guide": "clarify an unfamiliar technique",
+    "search_templates": "find a relevant example by operation",
+    "inspect_template": "check an example's dependencies",
+}
+
+
+def resource_tools(server: object) -> list[str]:
+    """Known read tools that the server's marker advertises, in a fixed order."""
+    env = server.get("env") if isinstance(server, dict) else None
+    marker = env.get(RESOURCE_MARKER) if isinstance(env, dict) else None
+    if not isinstance(marker, str):
+        return []
+    advertised = {name.strip() for name in marker.split(",")}
+    return [name for name in RESOURCE_ADVICE if name in advertised]
+
 
 class Reply(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True)
@@ -73,6 +93,9 @@ class Session:
         self.answers: dict[str, str] = {}
         self.citations: set[str] = set()
         self.additions: Obj = {}
+        server = context.get("resource_server") if role == "proposer" else None
+        self.resource_tools = resource_tools(server)
+        self.resource_server: Obj | None = server if self.resource_tools else None
         m = context["mandate"]
         self.rubric = context.get("rubric", m["rubric"])
         self.question_ids = {q["id"] for q in self.rubric["questions"]}
@@ -549,4 +572,15 @@ class Session:
         tools = [add] if self.role == "proposer" and self.methods else []
         if self.files:
             tools.append(read)
-        return {"optimus": create_sdk_mcp_server("optimus", tools=tools)} if tools else {}
+        servers: dict[str, Any] = (
+            {"optimus": create_sdk_mcp_server("optimus", tools=tools)} if tools else {}
+        )
+        if self.resource_server:
+            servers[RESOURCE_SERVER] = self.resource_server
+        return servers
+
+    def permissions(self, servers: dict[str, Any]) -> list[str]:
+        """Allow our own tools by server and external reads only by exact name."""
+        allowed = ["mcp__optimus__*"] if "optimus" in servers else []
+        allowed.extend(f"mcp__{RESOURCE_SERVER}__{name}" for name in self.resource_tools)
+        return allowed
