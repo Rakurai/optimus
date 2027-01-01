@@ -243,3 +243,56 @@ def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
     assert result["files"] == [path] and result["answer_ids"] == [aid]
     with pytest.raises(ValueError):
         interpreter.decode(dict(lesson="uncited", judgments=[dict(judgment, cite=["f2"])]))
+
+
+def test_escaped_files_and_directories_do_not_hide_valid_evidence(tmp_path):
+    from loam.models import Adapter, Change, Output, Run, Sample, Submission
+
+    from clo.evidence import scope_files
+
+    root = tmp_path / "project"
+    ctx = context(root)
+    outside = tmp_path / "outside"
+    outside.write_text("private")
+    graph = root / "changes/c/artifact/graph"
+    graph.parent.mkdir(parents=True)
+    graph.write_text("graph")
+    graph.with_name("linked").symlink_to(outside)
+    outputs = root / "comfy/output"
+    outputs.mkdir(parents=True)
+    (outputs / "directory").mkdir()
+    (outputs / "link").symlink_to(outside)
+    (outputs / "valid").write_bytes(b"result")
+    common = dict(adapter=Adapter(name="demo"), accepted_at="2026-01-01T00:00:00Z")
+    write(
+        root,
+        Change(
+            id="c",
+            artifact="changes/c/artifact",
+            submission=Submission(kind="instruction"),
+            **common,
+        ),
+    )
+    write(
+        root,
+        Run(
+            id="r",
+            change="c",
+            origin="construction",
+            requested=1,
+            samples=[Sample(id="s", number=1, outcome="completed")],
+            outputs=[
+                Output(id=name, sample="s", path=f"comfy/output/{name}")
+                for name in ("directory", "link", "valid")
+            ],
+            **common,
+        ),
+    )
+    ctx["references"] = ["c"]
+    ctx["mandate"]["start"] = "c"
+    proposal = Session(root, "proposer", ctx)
+    expected = {"comfy/output/valid", "changes/c/artifact/graph"}
+    assert set(proposal.files.values()) == expected
+    (label,) = proposal.prompt["references"][0]["outputs"]
+    assert proposal.files[label] == "comfy/output/valid"
+    assert set(scope_files(proposal.reader, "r")) == expected

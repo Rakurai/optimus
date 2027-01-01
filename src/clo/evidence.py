@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from loam.models import Rubric, Subject
-from loam.reader import Reader
+from loam.reader import Reader, ReaderError
 
 _COMPARE: dict[str, Callable[[float, float], bool]] = {
     "lt": operator.lt,
@@ -298,17 +298,40 @@ def assess(
     }
 
 
+def output_paths(reader: Reader, run_id: str) -> dict[str, str]:
+    """Available recorded outputs keyed by subject ID, in run order."""
+    files = reader.files(run_id)
+    missing = set(files.missing)
+    return {o.id: o.path for o in files.recorded if o.id not in missing}
+
+
+def artifact_files(reader: Reader, artifact: str) -> list[str]:
+    """Only expose files inside the retained artifact, including for directory captures."""
+    try:
+        root = Path(reader.resolve(artifact).absolute)
+        if root.is_file():
+            return [artifact]
+        if not root.is_dir():
+            return []
+    except (ReaderError, OSError):
+        return []
+    files = []
+    for entry in root.rglob("*"):
+        relative = entry.relative_to(reader.root).as_posix()
+        try:
+            target = Path(reader.resolve(relative).absolute)
+            if target.is_relative_to(root) and target.is_file():
+                files.append(relative)
+        except (ReaderError, OSError):
+            continue
+    return files
+
+
 def scope_files(reader: Reader, run_id: str) -> list[str]:
     """Existing files belonging to this try, independent of any model claim."""
     run = reader.run(run_id)
     change = reader.change(run.change)
-    files = [o.path for o in run.outputs if reader.resolve(o.path).present]
+    files = list(output_paths(reader, run_id).values())
     if change.artifact:
-        artifact = Path(reader.resolve(change.artifact).absolute)
-        if artifact.is_file():
-            files.append(change.artifact)
-        elif artifact.is_dir():
-            files.extend(
-                p.relative_to(reader.root).as_posix() for p in artifact.rglob("*") if p.is_file()
-            )
+        files.extend(artifact_files(reader, change.artifact))
     return files

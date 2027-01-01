@@ -10,10 +10,10 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 from loam.catalog import author_question, authoring_description, authoring_schema
 from loam.client import Refused
 from loam.models import Question, Summary
-from loam.reader import Reader
+from loam.reader import Reader, ReaderError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from clo.evidence import scope_files
+from clo.evidence import artifact_files, output_paths, scope_files
 from clo.mandate import extend
 
 type Obj = dict[str, Any]
@@ -111,15 +111,9 @@ class Session:
         if not c.diff:
             view["no_recorded_change"] = True
         if c.artifact:
-            p = self.reader.root / c.artifact
+            paths = artifact_files(self.reader, c.artifact)
             view["artifact"] = (
-                [
-                    self.file(f.relative_to(self.reader.root).as_posix())
-                    for f in p.rglob("*")
-                    if f.is_file()
-                ]
-                if p.is_dir()
-                else self.file(c.artifact)
+                self.file(c.artifact) if paths == [c.artifact] else [self.file(f) for f in paths]
             )
         return view
 
@@ -130,6 +124,7 @@ class Session:
 
     def run(self, rid: str, owner: str) -> Obj:
         r = self.reader.run(rid)
+        available = output_paths(self.reader, rid)
         view: Obj = {
             "run": self.subject("run", rid),
             "requested": r.requested,
@@ -147,7 +142,7 @@ class Session:
                 {
                     "output": self.subject("output", o.id),
                     "sample": self.subject("sample", o.sample),
-                    "file": self.file(o.path),
+                    "file": self.file(o.path) if o.id in available else None,
                 }
                 for o in r.outputs
             ],
@@ -157,7 +152,9 @@ class Session:
         for sample in view["samples"]:
             self.targets[sample["sample"]] = owner
         for output in view["outputs"]:
-            self.targets[output["output"]] = f"{owner} output (file {output['file']})"
+            self.targets[output["output"]] = (
+                f"{owner} output (file {output['file'] or 'unavailable'})"
+            )
         return view
 
     def evidence(self, items: list[Obj], *, cite: bool = False) -> list[Obj]:
@@ -241,10 +238,9 @@ class Session:
                 {
                     **self.source(cid),
                     "outputs": [
-                        self.file(o.path)
+                        self.file(path)
                         for r in self.reader.runs(cid)
-                        for o in r.outputs
-                        if self.reader.resolve(o.path).present
+                        for path in output_paths(self.reader, r.id).values()
                     ],
                 }
                 for cid in ctx["references"]
@@ -493,7 +489,12 @@ class Session:
         @tool("read_file", "Inspect one labelled artifact or image.", {"label": str})
         async def read(args: Obj) -> Obj:
             try:
-                p = self.reader.root / self.files[args["label"]]
+                path = self.files[args["label"]]
+                p = Path(path)
+                if not p.is_absolute():
+                    p = Path(self.reader.resolve(path).absolute)
+                if not p.is_file():
+                    raise FileNotFoundError
                 mime = mimetypes.guess_type(p)[0] or ""
                 if mime.startswith("image/"):
                     if p.stat().st_size > 5 * 1024 * 1024:
@@ -516,7 +517,7 @@ class Session:
                         ]
                     }
                 return {"content": [{"type": "text", "text": p.read_text()}]}
-            except (KeyError, OSError, UnicodeError):
+            except (KeyError, OSError, ReaderError, UnicodeError):
                 return {
                     "is_error": True,
                     "content": [{"type": "text", "text": "File unavailable."}],
