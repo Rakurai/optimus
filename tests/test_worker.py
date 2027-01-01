@@ -242,7 +242,8 @@ async def test_refused_optional_question_allows_independent_supported_interpreta
     report = cli.read(search.path)
     assert report["stop_reason"] == "target", report["explanation"]
     assert any("unknown subject" in text for text in report["limitations"])
-    assert any("rubric extension" in text for text in report["limitations"])
+    assert any("add_questions.0.measurement" in text for text in report["limitations"])
+    assert report["tries"][0]["rubric"] == search.m["rubric"]
 
 
 @pytest.mark.asyncio
@@ -317,7 +318,8 @@ async def test_reference_observation_reassesses_only_the_earlier_try(search, mon
         session = Session(root, role, context)
         if role == "interpreter":
             if context.get("reconsidering"):
-                assert session.prompt["evidence"][0]["answers"]["a1"]["value"] is False
+                (answer,) = session.prompt["evidence"][0]["answers"].values()
+                assert answer["value"] is False
                 assert session.prompt["rubric"]["questions"][0]["text"] == "Same kite?"
                 return session.decode({"lesson": "Different."})
             return session.decode({"lesson": "Uncertain."})
@@ -380,6 +382,7 @@ async def test_reference_observation_reassesses_only_the_earlier_try(search, mon
     (item,) = after["evidence"]
     assert item["answer_ids"] == ["answer"] and item["value"] == 0
     assert item["question"]["parameters"]["reference"] == reference
+    assert item["summary"]["operation"] == "fraction"
     assert item["summary"]["predicate"] == {"op": "eq", "value": True}
     assert item["available"] == item["total"] == 1
     assert earlier["rubric"] == later["rubric"] == submitted[1]["rubric"] == search.m["rubric"]

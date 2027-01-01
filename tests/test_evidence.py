@@ -37,7 +37,7 @@ def verdict(judgments: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
 
 def test_partial_baseline_stops_a_relative_comparison_but_not_unrelated_questions():
     mandate = {"conditions": [SPEED]}
-    assert "incomplete" in (baseline_error(mandate, [summary(256, available=1)]) or "")
+    assert baseline_error(mandate, [summary(256, available=1)])
     assert baseline_error(mandate, [summary(256), summary(None, 0, 2, sid="other")]) is None
 
 

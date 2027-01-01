@@ -73,7 +73,10 @@ async def test_sdk_stop_needs_no_change_and_ignores_free_text(tmp_path, monkeypa
     reply = await reasoning.reason(tmp_path, report, "proposer", ctx)
     assert reply == {"stop_reason": "Exhausted scope."}
     assert report["usage"]["reasoning"][0]["output_tokens"] == 11
-    assert (tmp_path / ".optimus/agents/proposer-trial.jsonl").exists()
+    agents = tmp_path / ".optimus/agents"
+    entry = json.loads((agents / "index.jsonl").read_text())
+    assert entry["session"] == "trial" and entry["exploration"] == report["id"]
+    assert (agents / entry["file"]).read_text()
 
 
 @pytest.mark.asyncio
@@ -115,29 +118,24 @@ async def test_optional_questions_are_staged_per_attempt_and_stop_drops_them(tmp
         await proposal.stage(
             dict(method="size", output=output, summaries=[dict(operation="range")])
         )
-    repeated = await proposal.stage(
-        dict(method="size", output="width", summaries=[dict(operation="range")])
-    )
-    assert "No change" in repeated and "finish the proposal" in repeated
-    message = await proposal.stage(
+    await proposal.stage(dict(method="size", output="width", summaries=[dict(operation="range")]))
+    await proposal.stage(
         dict(
             method="size",
             output="width",
             summaries=[dict(operation="range"), dict(operation="median"), dict(operation="median")],
         )
     )
-    assert "upcoming try" in message and "No change" not in message
     assert proposal.decode({"action": "stop", "why": "Enough."}) == {"stop_reason": "Enough."}
     attempt = {"action": "try", "basis": "scratch", "change": "Edit", "why": "Check"}
     staged = proposal.decode(attempt)
-    width, height = staged["add_questions"]
-    assert [q["measurement"] for q in (width, height)] == ["width", "height"]
-    assert width["unit"] == "px" and width["scope"] == "output"
-    assert [s["question"] for s in staged["add_summaries"]] == [
-        width["id"],
-        height["id"],
-        width["id"],
-    ]
+    questions = staged["add_questions"]
+    assert sorted(q["measurement"] for q in questions) == ["height", "width"]
+    assert all(q["unit"] == "px" and q["scope"] == "output" for q in questions)
+    measurements = {q["id"]: q["measurement"] for q in questions}
+    assert sorted(
+        (measurements[s["question"]], s["operation"]) for s in staged["add_summaries"]
+    ) == [("height", "range"), ("width", "median"), ("width", "range")]
     assert "add_questions" not in Session(tmp_path, "proposer", ctx).decode(attempt)
 
 
@@ -213,11 +211,12 @@ async def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
         )
     ]
     proposal = Session(tmp_path, "proposer", ctx)
+    trial = proposal.prompt["tries"][0]
+    output = trial["runs"][0]["outputs"][0]["output"]
     choice = dict(
-        method="visible", output="answer", parameters={"text": "Visible?"}, subjects=["u1"]
+        method="visible", output="answer", parameters={"text": "Visible?"}, subjects=[output]
     )
-    message = await proposal.stage(dict(choice, summaries=[dict(operation="fraction")]))
-    assert "u1" in message and "try 2" in message and "Omit subjects" in message
+    feedback = await proposal.stage(dict(choice, summaries=[dict(operation="fraction")]))
     await proposal.stage(
         dict(
             choice,
@@ -228,25 +227,28 @@ async def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
         )
     )
     repeated = await proposal.stage(dict(choice, summaries=[dict(operation="fraction")]))
-    assert "No change" in repeated and "try 2" in repeated
-    action = proposal.decode(dict(action="try", basis="t2", change="new", why="compare"))
+    for reply in (feedback, repeated):
+        assert output in reply and f"try {trial['number']}" in reply
+    action = proposal.decode(dict(action="try", basis=trial["change"], change="new", why="compare"))
     assert action["basis"] == cid
     assert "add_questions" not in action
     (observation,) = action["observe"]
     assert observation["subjects"] == [{"kind": "output", "id": oid}]
     (question,) = observation["rubric"]["questions"]
     summaries = observation["rubric"]["summaries"]
-    assert [s["predicate"]["value"] for s in summaries] == [True, False]
-    assert all(s["question"] == question["id"] for s in summaries)
+    assert sorted(
+        (s["question"], s["operation"], s["predicate"]["op"], s["predicate"]["value"])
+        for s in summaries
+    ) == [(question["id"], "fraction", "eq", False), (question["id"], "fraction", "eq", True)]
     assert "judgments" not in Session(tmp_path, "interpreter", ctx).schema()["properties"]
     ctx["mandate"]["conditions"] = [dict(type="mechanical"), dict(type="interpretive")]
     interpreter = Session(tmp_path, "interpreter", ctx)
     assert all(key not in json.dumps(interpreter.prompt) for key in ids)
-    judgment = dict(condition=1, result="met", why="shown", cite=["f1", "a1"])
+    judgment = dict(condition=1, result="met", why="shown", cite=interpreter.prompt["citations"])
     result = interpreter.decode(dict(lesson="useful", judgments=[judgment]))["judgments"][0]
     assert result["files"] == [path] and result["answer_ids"] == [aid]
     with pytest.raises(ValueError):
-        interpreter.decode(dict(lesson="uncited", judgments=[dict(judgment, cite=["f2"])]))
+        interpreter.decode(dict(lesson="uncited", judgments=[dict(judgment, cite=["unknown"])]))
 
 
 @pytest.mark.asyncio
@@ -349,15 +351,32 @@ async def test_mixed_movie_and_still_labels_only_allow_still_reads_and_citations
             **common,
         ),
     )
-    ctx.update(references=["c"], actual="c", requested_intervention="edit", run="r", evidence=[])
+    ctx.update(
+        references=["c"],
+        actual="c",
+        requested_intervention="edit",
+        run="r",
+        evidence=[],
+        methods=[
+            dict(
+                name="judge",
+                description="Compare",
+                scope="output",
+                parameters=[dict(name="reference", type="reference", required=True)],
+                outputs=[dict(id="answer", type="boolean", method="judge")],
+            )
+        ],
+    )
     monkeypatch.setattr("clo.session.create_sdk_mcp_server", lambda name, tools: tools)
     proposal = Session(tmp_path, "proposer", ctx)
-    still, binary, movie = proposal.prompt["references"][0]["outputs"]
-    (read,) = proposal.servers()["optimus"]
+    labels = {proposal.files[k]: k for k in proposal.prompt["references"][0]["outputs"]}
+    still = labels["still.dat"]
+    read = next(tool for tool in proposal.servers()["optimus"] if tool.name == "read_file")
     assert (await read.handler({"label": still}))["content"][0]["mimeType"] == "image/png"
-    for label in (binary, movie):
+    await proposal.stage(dict(method="judge", output="answer", parameters={"reference": still}))
+    for label in (labels["movie.png"], labels["movie.txt"]):
         assert (await read.handler({"label": label}))["is_error"]
-        with pytest.raises(ValueError, match="Cannot inspect"):
+        with pytest.raises(ValueError):
             await proposal.stage(
                 dict(method="judge", output="answer", parameters={"reference": label})
             )

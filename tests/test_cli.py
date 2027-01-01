@@ -125,8 +125,10 @@ def test_minimal_mandate_is_accepted_with_defaults(project: Path) -> None:
         mandate.validate(project, {"start": None, "goal": "Reduce time", "scope": "Model code"})
     )
     assert accepted["start"] is None
-    assert accepted["max_tries"] == mandate.DEFAULT_MAX_TRIES
-    assert accepted["samples"] == mandate.DEFAULT_SAMPLES
+    advertised = cli.dispatch("describe", {"project": str(project)})["defaults"]
+    assert {
+        key: accepted[key] for key in ("samples", "max_tries", "seconds", "work_limits")
+    } == advertised
     assert accepted["conditions"] == []
 
 
