@@ -22,6 +22,8 @@ All required conditions must hold on the same completed try. A completed constru
 
 For a relative target, obtain a fresh comparable baseline on the starting artifact before spending a try. Report a missing or undefined comparison. Absolute targets require no baseline.
 
+Movie inspection is outside this release. A file can remain available to a workflow without being inspectable by Optimus. Retain still evidence in mixed results. Explain unavailable evidence and decline known unsupported requirements before spending a try.
+
 **O4 · Bound and stop work.** Each submitted try consumes one slot, including a refusal or failed construction. Builder corrections within one construction, samples and a baseline consume no extra try slots. Retrying a failed card in Trellis is independent of the search and cannot change its recorded tries or slot count. Respect the overall budget and limits on commissioned work. End on target attainment, exhausted budget, a reasoned strategic stop, operator stop or a halting failure. Preserve attainment on the final slot. Distinguish a candidate failure that permits another try from unavailable infrastructure.
 
 Closing Studio leaves the exploration running. A returning caller can inspect and stop it. Stop prevents further commissions and requests cancellation of active tries, independent observations and the baseline run. Loam can finish attached scoring of available baseline results. Other callers remain unaffected.

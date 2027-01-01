@@ -11,7 +11,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from loam.models import Rubric, Subject
+from loam.media import still_type, text_file
+from loam.models import Output, Rubric, Subject
 from loam.reader import Reader, ReaderError
 
 _COMPARE: dict[str, Callable[[float, float], bool]] = {
@@ -298,11 +299,11 @@ def assess(
     }
 
 
-def output_paths(reader: Reader, run_id: str) -> dict[str, str]:
+def available_outputs(reader: Reader, run_id: str) -> dict[str, Output]:
     """Available recorded outputs keyed by subject ID, in run order."""
     files = reader.files(run_id)
     missing = set(files.missing)
-    return {o.id: o.path for o in files.recorded if o.id not in missing}
+    return {o.id: o for o in files.recorded if o.id not in missing}
 
 
 def retained_path(reader: Reader, relative: str) -> Path:
@@ -334,11 +335,32 @@ def artifact_files(reader: Reader, artifact: str) -> list[str]:
     return files
 
 
+def unsupported_media(media_type: str) -> bool:
+    return media_type.lower().startswith(("video/", "audio/"))
+
+
+def inspection_type(path: Path, media_type: str = "") -> str | None:
+    """Classify bounded content for both tool reads and file citations."""
+    if unsupported_media(media_type):
+        return None
+    try:
+        if not path.is_file() or path.stat().st_size > 5 * 1024 * 1024:
+            return None
+        if mime := still_type(path):
+            return mime
+        if not media_type.startswith("image/") and text_file(path):
+            return "text/plain"
+    except OSError:
+        return None
+    return None
+
+
 def scope_files(reader: Reader, run_id: str) -> list[str]:
-    """Existing files belonging to this try, independent of any model claim."""
+    """Only inspectable evidence from the assessed run and its own artifact."""
     run = reader.run(run_id)
     change = reader.change(run.change)
-    files = list(output_paths(reader, run_id).values())
+    candidates = {o.path: o.media_type for o in available_outputs(reader, run_id).values()}
     if change.artifact:
-        files.extend(artifact_files(reader, change.artifact))
-    return files
+        for path in artifact_files(reader, change.artifact):
+            candidates.setdefault(path, "")
+    return [p for p, mime in candidates.items() if inspection_type(reader.root / p, mime)]

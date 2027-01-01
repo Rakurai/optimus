@@ -20,6 +20,6 @@ Reassessment combines the affected try’s rubric with independent observations 
 
 ## Local limits and diagnostics
 
-The reasoning SDK accepts frames up to 8 MiB. The file tool refuses images over 5 MiB with a request for smaller material. It leaves the originals untouched. The project’s private `.optimus/agents/` directory contains reasoning transcripts and their label maps when available. Internal failures can include a diagnostic ID for a sanitized record in `.optimus/diagnostics/`.
+The reasoning SDK accepts frames up to 8 MiB. The file tool checks recorded output types and uses Loam’s still and text probes before reading files up to 5 MiB. Assessment applies the same eligibility check to the current try’s file citations. File labels alone confer no inspection capability. The project’s private `.optimus/agents/` directory contains reasoning transcripts and their label maps when available. Internal failures can include a diagnostic ID for a sanitized record in `.optimus/diagnostics/`.
 
 The [MVP documents and fixtures](history/) are historical. Use the [current requirements](PRD.md) for product behavior.

@@ -19,6 +19,8 @@ from loam.validation import (
     validate_rubric,
 )
 
+from clo.evidence import inspection_type, retained_path
+
 Errors = list[dict[str, str]]
 
 DEFAULT_MAX_TRIES = 5
@@ -197,6 +199,34 @@ def _condition(
     }
 
 
+def _check_references(
+    reader: Reader, rubric: dict[str, Any], required: set[str], errors: Errors
+) -> None:
+    questions = {s["question"] for s in rubric["summaries"] if s["id"] in required}
+    for i, question in enumerate(rubric["questions"]):
+        if question["id"] not in questions or question["method"] != "judge":
+            continue
+        ref = question["parameters"].get("reference")
+        path = ref.get("path") if isinstance(ref, dict) else ref
+        if not isinstance(path, str):
+            continue
+        try:
+            file = Path(path)
+            if not file.is_absolute() or (
+                isinstance(ref, dict) and ref.get("location") == "project"
+            ):
+                file = retained_path(reader, path)
+            if file.is_file() and not inspection_type(file):
+                _err(
+                    errors,
+                    f"rubric.questions.{i}.parameters.reference",
+                    "Unsupported judgment reference. Choose an inspectable still or text file.",
+                )
+        except (OSError, ReaderError):
+            # Missing material follows the ordinary unavailable evidence rules.
+            continue
+
+
 async def validate(root: Path, raw: object) -> dict[str, Any]:
     """Return the accepted, default-resolved mandate or raise ``Refused`` with all field errors."""
     errors: Errors = []
@@ -274,6 +304,11 @@ async def validate(root: Path, raw: object) -> dict[str, Any]:
                     errors, f"conditions.{i}.relative", "a relative target needs a starting change"
                 )
 
+    if not errors:
+        required = {c["summary_id"] for c in conditions if c["type"] == "mechanical"}
+        if objective:
+            required.add(objective["summary_id"])
+        _check_references(reader, rubric, required, errors)
     if errors:
         raise Refused(errors)
     return {

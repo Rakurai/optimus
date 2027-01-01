@@ -150,3 +150,37 @@ def test_unreadable_report_keeps_the_producer_example_accessible(project):
     assert scalar["value"] == 128
     assert answers["value"][0] is False and answers["missing"] == 1
     assert cited["question"] is None and cited["files"]
+
+
+@pytest.mark.asyncio
+async def test_required_binary_judgment_reference_refused_before_start(tmp_path, monkeypatch):
+    from loam.storage import write
+
+    monkeypatch.setattr(mandate, "Client", DefaultLimits)
+    write(tmp_path, Project(name="demo", adapter="demo"))
+    (tmp_path / "clip.png").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    reference = {"location": "project", "path": "clip.png"}
+    request = dict(
+        start=None,
+        goal="Compare",
+        scope="Frame",
+        execution_inputs={"source": reference},
+        rubric=dict(
+            questions=[
+                dict(
+                    id="q",
+                    method="judge",
+                    text="Match?",
+                    type="boolean",
+                    parameters={"reference": reference},
+                )
+            ],
+            summaries=[dict(id="s", question="q", operation="fraction")],
+        ),
+        conditions=[dict(type="mechanical", summary_id="s", comparator="eq", threshold=1)],
+    )
+    with pytest.raises(mandate.Refused) as refusal:
+        await mandate.validate(tmp_path, request)
+    assert [e["field"] for e in refusal.value.errors] == ["rubric.questions.0.parameters.reference"]
+    accepted = await mandate.validate(tmp_path, dict(request, conditions=[]))
+    assert accepted["execution_inputs"] == {"source": reference}

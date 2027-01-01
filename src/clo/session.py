@@ -1,7 +1,6 @@
 """Short names in a single conversation. Only decoded references leave this boundary."""
 
 import base64
-import mimetypes
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -9,11 +8,18 @@ from uuid import uuid4
 from claude_agent_sdk import create_sdk_mcp_server, tool
 from loam.catalog import author_question, authoring_description, authoring_schema
 from loam.client import Refused
-from loam.models import Question, Summary
+from loam.models import Output, Question, Summary
 from loam.reader import Reader, ReaderError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from clo.evidence import artifact_files, output_paths, retained_path, scope_files
+from clo.evidence import (
+    artifact_files,
+    available_outputs,
+    inspection_type,
+    retained_path,
+    scope_files,
+    unsupported_media,
+)
 from clo.mandate import extend
 
 type Obj = dict[str, Any]
@@ -59,6 +65,7 @@ class Session:
         self.role = role
         self.methods: list[Obj] = context.get("methods", [])
         self.files: dict[str, str] = {}
+        self.media_types: dict[str, str] = {}
         self.ids: dict[str, str] = {}
         self.subjects: dict[str, Obj] = {}
         self.targets: dict[str, str] = {}
@@ -101,6 +108,23 @@ class Session:
         self.files[key] = path
         return key
 
+    def output_file(self, output: Output) -> str:
+        label = self.file(output.path)
+        self.media_types[label] = output.media_type
+        return label
+
+    def inspect(self, label: str) -> tuple[Path, str]:
+        path = self.files[label]
+        p = Path(path)
+        if not p.is_absolute():
+            p = retained_path(self.reader, path)
+        if not p.is_file():
+            raise FileNotFoundError
+        mime = inspection_type(p, self.media_types.get(label, ""))
+        if not mime:
+            raise ValueError("Cannot inspect this file. Choose a still or text file up to 5 MiB.")
+        return p, mime
+
     def source(self, cid: str) -> Obj:
         c = self.reader.change(cid)
         view: Obj = {
@@ -124,7 +148,7 @@ class Session:
 
     def run(self, rid: str, owner: str) -> Obj:
         r = self.reader.run(rid)
-        available = output_paths(self.reader, rid)
+        available = available_outputs(self.reader, rid)
         view: Obj = {
             "run": self.subject("run", rid),
             "requested": r.requested,
@@ -142,7 +166,8 @@ class Session:
                 {
                     "output": self.subject("output", o.id),
                     "sample": self.subject("sample", o.sample),
-                    "file": self.file(o.path) if o.id in available else None,
+                    "file": self.output_file(o) if o.id in available else None,
+                    "media_type": o.media_type,
                 }
                 for o in r.outputs
             ],
@@ -238,9 +263,9 @@ class Session:
                 {
                     **self.source(cid),
                     "outputs": [
-                        self.file(path)
+                        self.output_file(output)
                         for r in self.reader.runs(cid)
-                        for path in output_paths(self.reader, r.id).values()
+                        for output in available_outputs(self.reader, r.id).values()
                     ],
                 }
                 for cid in ctx["references"]
@@ -297,6 +322,10 @@ class Session:
                 out["run"] = self.subject("run", rid)
                 self.citations.update(self.file(f) for f in scope_files(self.reader, rid))
             out["citations"] = sorted(self.citations)
+        if self.media_types:
+            out["uninspectable_media"] = [
+                label for label, mime in self.media_types.items() if unsupported_media(mime)
+            ]
         return self.label_paths(out)
 
     def label_paths(self, data: Obj) -> Obj:
@@ -379,6 +408,10 @@ class Session:
             label = params["reference"]
             if not isinstance(label, str) or label not in self.files:
                 raise ValueError("Choose a listed file label as the reference.")
+            try:
+                self.inspect(label)
+            except (ReaderError, OSError) as exc:
+                raise ValueError("Reference file unavailable.") from exc
             path = self.files[label]
             params["reference"] = {
                 "location": "external" if Path(path).is_absolute() else "project",
@@ -489,24 +522,8 @@ class Session:
         @tool("read_file", "Inspect one labelled artifact or image.", {"label": str})
         async def read(args: Obj) -> Obj:
             try:
-                path = self.files[args["label"]]
-                p = Path(path)
-                if not p.is_absolute():
-                    p = retained_path(self.reader, path)
-                if not p.is_file():
-                    raise FileNotFoundError
-                mime = mimetypes.guess_type(p)[0] or ""
+                p, mime = self.inspect(args["label"])
                 if mime.startswith("image/"):
-                    if p.stat().st_size > 5 * 1024 * 1024:
-                        return {
-                            "is_error": True,
-                            "content": [
-                                {
-                                    "type": "text",
-                                    "text": "Image exceeds 5 MiB. Choose a smaller file or report the missing visual evidence.",
-                                }
-                            ],
-                        }
                     return {
                         "content": [
                             {
@@ -516,12 +533,14 @@ class Session:
                             }
                         ]
                     }
-                return {"content": [{"type": "text", "text": p.read_text()}]}
+                return {"content": [{"type": "text", "text": p.read_text(encoding="utf-8")}]}
             except (KeyError, OSError, ReaderError, UnicodeError):
                 return {
                     "is_error": True,
                     "content": [{"type": "text", "text": "File unavailable."}],
                 }
+            except ValueError as exc:
+                return {"is_error": True, "content": [{"type": "text", "text": str(exc)}]}
 
         tools = [add] if self.role == "proposer" and self.methods else []
         if self.files:

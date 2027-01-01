@@ -63,6 +63,10 @@ Separate an effect from seed variation. With few samples or missing answers, say
 
 def _system_prompt(assignment: Session) -> str:
     prompt = SHAPES[assignment.role]
+    prompt += (
+        "\nMovies are unavailable for inspection. A still or graph cannot establish motion "
+        "or sound. Report judgments requiring unavailable evidence as inconclusive."
+    )
     if assignment.role == "interpreter" and assignment.indices:
         prompt += "\nJudge each interpretive condition once by zero-based index, citing the listed evidence labels."
     return prompt

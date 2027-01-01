@@ -312,3 +312,49 @@ async def test_escaped_files_and_directories_do_not_hide_valid_evidence(tmp_path
     assert (await read.handler({"label": graph_label}))["is_error"]
     assert scope_files(proposal.reader, "r") == ["comfy/output/valid"]
     assert list(Session(root, "proposer", ctx).files.values()) == ["comfy/output/valid"]
+
+
+@pytest.mark.asyncio
+async def test_mixed_movie_and_still_labels_only_allow_still_reads_and_citations(
+    tmp_path, monkeypatch
+):
+    from loam.models import Adapter, Change, Output, Run, Sample, Submission
+    from PIL import Image
+
+    from clo.evidence import scope_files
+
+    ctx = context(tmp_path)
+    common = dict(adapter=Adapter(name="demo"), accepted_at="2026-01-01T00:00:00Z")
+    write(tmp_path, Change(id="c", submission=Submission(kind="instruction"), **common))
+    Image.new("RGB", (1, 1)).save(tmp_path / "still.dat", format="PNG")
+    (tmp_path / "movie.png").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    (tmp_path / "movie.txt").write_text("Misleading prefix")
+    write(
+        tmp_path,
+        Run(
+            id="r",
+            change="c",
+            origin="construction",
+            requested=1,
+            samples=[Sample(id="s", number=1, outcome="completed")],
+            outputs=[
+                Output(id="a", sample="s", path="still.dat"),
+                Output(id="b", sample="s", path="movie.png"),
+                Output(id="c", sample="s", path="movie.txt", media_type="video/mp4"),
+            ],
+            **common,
+        ),
+    )
+    ctx.update(references=["c"], actual="c", requested_intervention="edit", run="r", evidence=[])
+    monkeypatch.setattr("clo.session.create_sdk_mcp_server", lambda name, tools: tools)
+    proposal = Session(tmp_path, "proposer", ctx)
+    still, binary, movie = proposal.prompt["references"][0]["outputs"]
+    (read,) = proposal.servers()["optimus"]
+    assert (await read.handler({"label": still}))["content"][0]["mimeType"] == "image/png"
+    for label in (binary, movie):
+        assert (await read.handler({"label": label}))["is_error"]
+        with pytest.raises(ValueError, match="Cannot inspect"):
+            proposal.stage(dict(method="judge", output="answer", parameters={"reference": label}))
+    interpreter = Session(tmp_path, "interpreter", ctx)
+    assert [interpreter.files[k] for k in interpreter.prompt["citations"]] == ["still.dat"]
+    assert scope_files(interpreter.reader, "r") == ["still.dat"]
