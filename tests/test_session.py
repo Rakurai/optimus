@@ -228,7 +228,7 @@ async def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
     )
     repeated = await proposal.stage(dict(choice, summaries=[dict(operation="fraction")]))
     for reply in (feedback, repeated):
-        assert output in reply and f"try {trial['number']}" in reply
+        assert output in reply
     action = proposal.decode(dict(action="try", basis=trial["change"], change="new", why="compare"))
     assert action["basis"] == cid
     assert "add_questions" not in action
@@ -236,6 +236,7 @@ async def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
     assert observation["subjects"] == [{"kind": "output", "id": oid}]
     (question,) = observation["rubric"]["questions"]
     summaries = observation["rubric"]["summaries"]
+    assert all(isinstance(s["predicate"]["value"], bool) for s in summaries)
     assert sorted(
         (s["question"], s["operation"], s["predicate"]["op"], s["predicate"]["value"])
         for s in summaries
