@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+from pathlib import Path
+from threading import Event
 
 import pytest
 from loam.client import Refused
@@ -191,6 +193,36 @@ async def test_stop_during_scoring_keeps_completed_try_and_usage(search):
 
 
 @pytest.mark.asyncio
+async def test_stop_during_file_inspection_preserves_try_without_late_assessment(
+    search, monkeypatch
+):
+    search.m["conditions"] = [dict(type="interpretive", text="Usable?")]
+    started = asyncio.Event()
+    release = Event()
+    loop = asyncio.get_running_loop()
+    original = Path.open
+
+    def open_file(path, mode="r", *args, **kwargs):
+        if path.name == "example.png" and mode == "rb":
+            loop.call_soon_threadsafe(started.set)
+            assert release.wait(timeout=5)
+        return original(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_file)
+    task = asyncio.create_task(search.run())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        (search.path / "stop").touch()
+        await asyncio.wait_for(task, timeout=3)
+        report = cli.read(search.path)
+        assert report["stop_reason"] == "operator"
+        assert report["alternatives"] == ["c"]
+        assert report["last_assessment"] is None
+    finally:
+        release.set()
+
+
+@pytest.mark.asyncio
 async def test_slow_read_expires_without_commissioning_work(search):
     async def equipment(project):
         search.m["seconds"] = 0
@@ -300,8 +332,8 @@ async def test_reference_observation_reassesses_only_the_earlier_try(search, mon
                 subjects=[selected],
             )
             with pytest.raises(ValueError):
-                session.stage(dict(choice, parameters=dict(params, reference="unknown")))
-            session.stage(dict(choice, parameters=params))
+                await session.stage(dict(choice, parameters=dict(params, reference="unknown")))
+            await session.stage(dict(choice, parameters=params))
         return session.decode(dict(action="try", basis="scratch", change="Edit", why="Compare"))
 
     async def observe(project, request):

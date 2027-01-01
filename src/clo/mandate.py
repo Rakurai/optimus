@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import math
 import re
@@ -308,7 +309,8 @@ async def validate(root: Path, raw: object) -> dict[str, Any]:
         required = {c["summary_id"] for c in conditions if c["type"] == "mechanical"}
         if objective:
             required.add(objective["summary_id"])
-        _check_references(reader, rubric, required, errors)
+        if required:
+            await asyncio.to_thread(_check_references, reader, rubric, required, errors)
     if errors:
         raise Refused(errors)
     return {

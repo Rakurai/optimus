@@ -95,7 +95,8 @@ async def test_request_failure_retries_once_but_programming_error_does_not(
     assert len(report["usage"]["reasoning"]) == attempts
 
 
-def test_optional_questions_are_staged_per_attempt_and_stop_drops_them(tmp_path):
+@pytest.mark.asyncio
+async def test_optional_questions_are_staged_per_attempt_and_stop_drops_them(tmp_path):
     ctx = context(tmp_path)
     ctx["methods"] = [
         dict(
@@ -111,12 +112,14 @@ def test_optional_questions_are_staged_per_attempt_and_stop_drops_them(tmp_path)
     ]
     proposal = Session(tmp_path, "proposer", ctx)
     for output in ("width", "height"):
-        proposal.stage(dict(method="size", output=output, summaries=[dict(operation="range")]))
-    repeated = proposal.stage(
+        await proposal.stage(
+            dict(method="size", output=output, summaries=[dict(operation="range")])
+        )
+    repeated = await proposal.stage(
         dict(method="size", output="width", summaries=[dict(operation="range")])
     )
     assert "No change" in repeated and "finish the proposal" in repeated
-    message = proposal.stage(
+    message = await proposal.stage(
         dict(
             method="size",
             output="width",
@@ -138,7 +141,8 @@ def test_optional_questions_are_staged_per_attempt_and_stop_drops_them(tmp_path)
     assert "add_questions" not in Session(tmp_path, "proposer", ctx).decode(attempt)
 
 
-def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
+@pytest.mark.asyncio
+async def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
     from loam.models import (
         Adapter,
         Change,
@@ -212,9 +216,9 @@ def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
     choice = dict(
         method="visible", output="answer", parameters={"text": "Visible?"}, subjects=["u1"]
     )
-    message = proposal.stage(dict(choice, summaries=[dict(operation="fraction")]))
+    message = await proposal.stage(dict(choice, summaries=[dict(operation="fraction")]))
     assert "u1" in message and "try 2" in message and "Omit subjects" in message
-    proposal.stage(
+    await proposal.stage(
         dict(
             choice,
             summaries=[
@@ -223,7 +227,7 @@ def test_citations_and_earlier_subjects_round_trip_to_owned_ids(tmp_path):
             ],
         )
     )
-    repeated = proposal.stage(dict(choice, summaries=[dict(operation="fraction")]))
+    repeated = await proposal.stage(dict(choice, summaries=[dict(operation="fraction")]))
     assert "No change" in repeated and "try 2" in repeated
     action = proposal.decode(dict(action="try", basis="t2", change="new", why="compare"))
     assert action["basis"] == cid
@@ -354,7 +358,9 @@ async def test_mixed_movie_and_still_labels_only_allow_still_reads_and_citations
     for label in (binary, movie):
         assert (await read.handler({"label": label}))["is_error"]
         with pytest.raises(ValueError, match="Cannot inspect"):
-            proposal.stage(dict(method="judge", output="answer", parameters={"reference": label}))
+            await proposal.stage(
+                dict(method="judge", output="answer", parameters={"reference": label})
+            )
     interpreter = Session(tmp_path, "interpreter", ctx)
     assert [interpreter.files[k] for k in interpreter.prompt["citations"]] == ["still.dat"]
     assert scope_files(interpreter.reader, "r") == ["still.dat"]

@@ -295,7 +295,7 @@ class Search:
             interpretation["reason"] = (
                 "New observations " + ", ".join(touched) + ". " + interpretation["lesson"]
             )
-            self.record_assessment(t, values, interpretation)
+            await self.record_assessment(t, values, interpretation)
         self.halt_if_attained()
 
     def halt_if_attained(self) -> None:
@@ -304,8 +304,10 @@ class Search:
                 "target", f"All required conditions hold on try {attained['try_number']}."
             )
 
-    def record_assessment(self, t: Obj, values: list[Obj], interpretation: Obj) -> None:
-        interpretation["scope_files"] = scope_files(self.reader, t["runs"][0])
+    async def record_assessment(self, t: Obj, values: list[Obj], interpretation: Obj) -> None:
+        interpretation["scope_files"] = await self.interruptible(
+            asyncio.to_thread(scope_files, self.reader, t["runs"][0])
+        )
         assessment = assess(self.m, values, self.baseline, interpretation)
         t["assessments"].append(assessment)
         attained = self.report["attainment"]
@@ -401,7 +403,7 @@ class Search:
         interpretation = await self.think("interpreter", context)
         t.update(lesson=interpretation["lesson"], ended_at=now())
         if done:
-            self.record_assessment(t, values, interpretation)
+            await self.record_assessment(t, values, interpretation)
             self.halt_if_attained()
 
     async def run(self) -> None:

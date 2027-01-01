@@ -1,5 +1,6 @@
 """Short names in a single conversation. Only decoded references leave this boundary."""
 
+import asyncio
 import base64
 from pathlib import Path
 from typing import Any, Literal
@@ -401,7 +402,7 @@ class Session:
                 )
         return {"lesson": parsed.lesson, "judgments": judgments}
 
-    def stage(self, args: Obj) -> str:
+    async def stage(self, args: Obj) -> str:
         addition = Addition.model_validate(args)
         params = addition.parameters.copy()
         if "reference" in params:
@@ -409,7 +410,7 @@ class Session:
             if not isinstance(label, str) or label not in self.files:
                 raise ValueError("Choose a listed file label as the reference.")
             try:
-                self.inspect(label)
+                await asyncio.to_thread(self.inspect, label)
             except (ReaderError, OSError) as exc:
                 raise ValueError("Reference file unavailable.") from exc
             path = self.files[label]
@@ -483,6 +484,20 @@ class Session:
         updated["summaries"] = retained
         return updated
 
+    def read_file(self, label: str) -> Obj:
+        p, mime = self.inspect(label)
+        if mime.startswith("image/"):
+            return {
+                "content": [
+                    {
+                        "type": "image",
+                        "mimeType": mime,
+                        "data": base64.b64encode(p.read_bytes()).decode(),
+                    }
+                ]
+            }
+        return {"content": [{"type": "text", "text": p.read_text(encoding="utf-8")}]}
+
     def servers(self) -> dict[str, Any]:
         schema = Addition.model_json_schema()
         schema["properties"].update(authoring_schema(self.methods))
@@ -514,7 +529,7 @@ class Session:
         )
         async def add(args: Obj) -> Obj:
             try:
-                message = self.stage(args)
+                message = await self.stage(args)
             except (Refused, ValidationError, ValueError) as exc:
                 return {"is_error": True, "content": [{"type": "text", "text": f"Fix: {exc}"}]}
             return {"content": [{"type": "text", "text": message}]}
@@ -522,18 +537,7 @@ class Session:
         @tool("read_file", "Inspect one labelled artifact or image.", {"label": str})
         async def read(args: Obj) -> Obj:
             try:
-                p, mime = self.inspect(args["label"])
-                if mime.startswith("image/"):
-                    return {
-                        "content": [
-                            {
-                                "type": "image",
-                                "mimeType": mime,
-                                "data": base64.b64encode(p.read_bytes()).decode(),
-                            }
-                        ]
-                    }
-                return {"content": [{"type": "text", "text": p.read_text(encoding="utf-8")}]}
+                return await asyncio.to_thread(self.read_file, args["label"])
             except (KeyError, OSError, ReaderError, UnicodeError):
                 return {
                     "is_error": True,

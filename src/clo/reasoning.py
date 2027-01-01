@@ -8,6 +8,7 @@ cancellation. The caller bounds the overall time and cancels the task to stop.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import os
@@ -113,25 +114,27 @@ async def _attempt(
     started = time.monotonic()
     agents = root / ".optimus" / "agents"
     agents.mkdir(parents=True, exist_ok=True, mode=0o700)
-    assignment = Session(root, role, context)
-    prompt = json.dumps(assignment.prompt, ensure_ascii=False, separators=(",", ":"))
-    log: list[Any] = [
-        {
-            "prompt": prompt,
-            "system_prompt": _system_prompt(assignment),
-            "files": assignment.files,
-            "labels": assignment.ids,
-        }
-    ]
+    log: list[Any] = []
     session: str | None = None
     try:
+        assignment = await asyncio.to_thread(Session, root, role, context)
+        prompt = json.dumps(assignment.prompt, ensure_ascii=False, separators=(",", ":"))
+        log.append(
+            {
+                "prompt": prompt,
+                "system_prompt": _system_prompt(assignment),
+                "files": assignment.files,
+                "labels": assignment.ids,
+            }
+        )
         return await _converse(root, assignment, prompt, model, usage, log)
     finally:
         usage["elapsed_ms"] = (time.monotonic() - started) * 1000
         for item in log:
             if isinstance(item, ResultMessage):
                 session = item.session_id
-        _save(agents, role, model, session, log, exploration)
+        if log:
+            _save(agents, role, model, session, log, exploration)
 
 
 async def _converse(
