@@ -330,7 +330,7 @@ class Session:
                 if m["start"]
                 else [],
             )
-            out["orientation"] = self.orientation(ctx, tries)
+            out["tries_left"] = m["max_tries"] - len(ctx["tries"])
         else:
             out.update(
                 actual=self.source(ctx["actual"]),
@@ -347,49 +347,11 @@ class Session:
                 out["run"] = self.subject("run", rid)
                 self.citations.update(self.file(f) for f in scope_files(self.reader, rid))
             out["citations"] = sorted(self.citations)
-            out["limits"] = self.limits(ctx)
         if self.media_types:
             out["uninspectable_media"] = [
                 label for label, mime in self.media_types.items() if unsupported_media(mime)
             ]
         return self.label_paths(out)
-
-    def orientation(self, ctx: Obj, tries: list[Obj]) -> Obj:
-        """Compact recorded facts about the chosen basis. Nothing here is parsed from a graph."""
-        basis = ctx["basis"]
-        label = next((k for k, v in self.bases.items() if v == basis), "scratch")
-        made = next((t for t in tries if basis and t["change"] == self.label("c", basis)), None)
-        unknown = []
-        if basis and not self.reader.change(basis).diff:
-            unknown.append("The basis records no change from its parent.")
-        if made is not None and not made.get("lesson"):
-            unknown.append("No independent lesson is recorded for this basis.")
-        movies = [k for k, mime in self.media_types.items() if unsupported_media(mime)]
-        if movies:
-            unknown.append(f"Motion and sound are unestablished. Movies {', '.join(movies)}.")
-        return {
-            "basis": label,
-            "produced_by": made["prescription"] if made else "starting change"
-            if basis
-            else "scratch",
-            "independent_lesson": made.get("lesson") if made else None,
-            "tries_left": ctx["mandate"]["max_tries"] - len(ctx["tries"]),
-            "unknown": unknown,
-        }
-
-    def limits(self, ctx: Obj) -> list[str]:
-        """What the interpreter cannot establish, so it cites only listed evidence."""
-        limits = []
-        if not self.citations:
-            limits.append("No file or answer is citable. Judge only from the listed evidence.")
-        if not self.reader.change(ctx["actual"]).diff:
-            limits.append("The recorded diff is empty. The requested edit is unconfirmed.")
-        movies = [k for k, mime in self.media_types.items() if unsupported_media(mime)]
-        if movies:
-            limits.append(
-                f"Movies {', '.join(movies)} cannot be inspected. Motion and sound are unestablished."
-            )
-        return limits
 
     def label_paths(self, data: Obj) -> Obj:
         """Keep bound input and question paths out of the model's message."""

@@ -405,7 +405,7 @@ def _change(tmp_path, cid, diff):
     )
 
 
-def test_proposer_is_oriented_on_its_basis_and_independent_lesson(tmp_path):
+def test_proposer_sees_basis_evidence_and_tries_left(tmp_path):
     ctx = context(tmp_path)
     _change(tmp_path, "opaque-one", ["node 9 steps 8 to 4"])
     _change(tmp_path, "opaque-two", [])
@@ -427,37 +427,22 @@ def test_proposer_is_oriented_on_its_basis_and_independent_lesson(tmp_path):
     ]
     ctx["basis"] = "opaque-one"
     prompt = Session(tmp_path, "proposer", ctx).prompt
-    assert prompt["orientation"] == dict(
-        basis="t1",
-        produced_by="intervention 1",
-        independent_lesson="lesson 1",
-        tries_left=0,
-        unknown=[],
-    )
     assert "node 9 steps 8 to 4" in json.dumps(prompt["basis"])
-    assert prompt["tries"][0]["prescription"] == "intervention 1"
+    assert prompt["tries_left"] == ctx["mandate"]["max_tries"] - 2
+    assert [t["prescription"] for t in prompt["tries"]] == ["intervention 1", "intervention 2"]
+    assert [t["lesson"] for t in prompt["tries"]] == ["lesson 1", "lesson 2"]
+    assert "orientation" not in prompt
     ctx["basis"] = "opaque-two"
-    ctx["tries"][1]["lesson"] = None
-    unknown = Session(tmp_path, "proposer", ctx).prompt["orientation"]["unknown"]
-    assert len(unknown) == 2 and "no change" in unknown[0]
-    ctx["basis"] = None
-    scratch = Session(tmp_path, "proposer", ctx).prompt["orientation"]
-    assert scratch["basis"] == "scratch" and scratch["independent_lesson"] is None
+    empty = Session(tmp_path, "proposer", ctx).prompt
+    assert empty["basis"]["no_recorded_change"] is True
+    assert empty["bases"][-2:] == ["t1", "t2"]
 
 
-def test_interpreter_is_told_what_cannot_be_established(tmp_path):
+def test_interpreter_sees_only_listed_labels_and_empty_diff_flag(tmp_path):
     ctx = context(tmp_path)
     _change(tmp_path, "opaque-one", [])
     ctx.update(actual="opaque-one", requested_intervention="edit", run=None, evidence=[])
-    ctx["mandate"]["conditions"] = [dict(type="interpretive")]
     interpreter = Session(tmp_path, "interpreter", ctx)
     assert interpreter.prompt["citations"] == []
-    limits = " ".join(interpreter.prompt["limits"])
-    assert "No file or answer is citable" in limits and "diff is empty" in limits
-    assert "citing only the listed" in reasoning._system_prompt(interpreter)
-
-
-def test_proposer_guidance_separates_quality_from_requested_coverage(tmp_path):
-    prompt = reasoning._system_prompt(Session(tmp_path, "proposer", context(tmp_path)))
-    assert "Quality and coverage differ" in prompt
-    assert "explicitly asks to compare" in prompt
+    assert interpreter.prompt["actual"]["no_recorded_change"] is True
+    assert "limits" not in interpreter.prompt

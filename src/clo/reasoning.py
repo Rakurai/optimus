@@ -52,7 +52,7 @@ SUPPRESSED = (
 SHAPES = {
     "proposer": """Choose the next experiment. Change one thing whose effect the recorded questions can show, within the scope.
 Build on evidence: do not repeat a try, and do not change a second factor to rescue a weak result.
-Use "orientation" and the earlier tries first. Name a node only if the basis diff or artifact shows it. Otherwise describe the effect and leave identities to the builder. Say what remains unknown.
+Start from the basis and earlier tries. Name a node only if the basis diff or artifact shows it. If identities are uncertain, read the basis artifact by its file label before consulting external documents. Skip that when the evidence suffices. Otherwise describe the effect and leave identities to the builder. An empty recorded diff does not show that nothing changed. Say what remains unknown. "tries_left" counts the tries remaining.
 Stop when the scope offers no useful next try. Quality and coverage differ. If the goal explicitly asks to compare or try several approaches, a result that cannot improve does not excuse skipping one. Stop early only after saying why each remaining comparison is infeasible or unnecessary.
 "change" is one short sentence describing what to build.
 "why" is one short sentence naming the evidence and the expected effect.
@@ -79,12 +79,13 @@ def _system_prompt(assignment: Session) -> str:
         "\nMovies are unavailable for inspection. A still or graph cannot establish motion "
         "or sound. Report judgments requiring unavailable evidence as inconclusive."
     )
-    if assignment.role == "interpreter" and assignment.indices:
+    if assignment.role == "interpreter":
         prompt += (
-            "\nJudge each interpretive condition once by zero-based index, citing only the listed"
-            " evidence labels. Never name a file that is not listed. See limits for what cannot"
-            " be established and report those judgments as inconclusive."
+            "\nName only files listed in citations or evidence, never an invented label."
+            " An empty recorded diff leaves the edit unconfirmed rather than absent."
         )
+        if assignment.indices:
+            prompt += "\nJudge each interpretive condition once by zero-based index, citing the listed evidence labels."
     return prompt
 
 
