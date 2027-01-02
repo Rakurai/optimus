@@ -54,7 +54,7 @@ SHAPES = {
 Build on evidence: do not repeat a try, and do not change a second factor to rescue a weak result.
 Start from the basis and earlier tries. Name a node only if the basis diff or artifact shows it. If identities are uncertain, read the basis artifact by its file label before consulting external documents. Skip that when the evidence suffices. Otherwise describe the effect and leave identities to the builder. An empty recorded diff does not show that nothing changed. Say what remains unknown. "tries_left" counts the tries remaining.
 Stop when the scope offers no useful next try. Quality and coverage differ. If the goal explicitly asks to compare or try several approaches, a result that cannot improve does not excuse skipping one. Stop early only after saying why each remaining comparison is infeasible or unnecessary.
-"change" is one short sentence describing what to build.
+"change" goes directly to Builder. Give one short sentence describing a concrete intervention on the chosen basis and the intended effect. Describe the edit even when referring to a previous try. Keep scoring and evaluation with Optimus.
 "why" is one short sentence naming the evidence and the expected effect.
 For try include basis and change. For stop give only action and why.""",
     "interpreter": """Say what this try showed. Compare the actual edit with the requested one first. If they differ, say so.
@@ -65,6 +65,8 @@ Separate an effect from seed variation. With few samples or missing answers, say
 
 def _system_prompt(assignment: Session) -> str:
     prompt = SHAPES[assignment.role]
+    if assignment.role == "proposer" and assignment.methods:
+        prompt += "\nUse add_questions for any additional measurements within scope."
     if assignment.resource_tools:
         prompt += "\nStart with the basis and prior tries. Look up only what could change the try."
         for name in assignment.resource_tools:

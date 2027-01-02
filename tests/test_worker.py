@@ -6,6 +6,8 @@ from pathlib import Path
 from threading import Event
 
 import pytest
+from claude_agent_sdk import ResultMessage
+from jsonschema import Draft202012Validator
 from loam.client import Refused
 from loam.models import (
     Adapter,
@@ -863,3 +865,94 @@ async def test_intervention_carries_only_operator_context_and_keeps_first_idea_u
     assert [r["source"]["instruction"] for r in submitted] == ["Set width 120."] * 2
     assert prompts["interpreter", 2]["actual"]["no_recorded_change"] is True
     assert prompts["proposer", 2]["tries"][1]["no_recorded_change"] is True
+
+
+@pytest.mark.asyncio
+async def test_proposer_corrects_a_failed_try_label_before_commissioning_builder(
+    search, monkeypatch
+):
+    search.m["max_tries"] = 2
+    at = cli.now()
+    write(
+        search.root,
+        Change(
+            id="failed",
+            adapter=Adapter(name="test"),
+            accepted_at=at,
+            started_at=at,
+            ended_at=at,
+            outcome="failed",
+            submission=Submission(kind="instruction", instruction="Increase width"),
+        ),
+    )
+    search.report["tries"].append(
+        dict(
+            number=1,
+            basis=None,
+            change="failed",
+            prescription="Increase width",
+            reason="Allow more detail",
+            outcome="failed",
+            lesson="Use a smaller increase",
+            assessments=[],
+            diagnostics=[],
+            runs=[],
+            observations=[],
+        )
+    )
+    submitted = stage_completed_changes(search)
+    edit = "Use a smaller increase than t1 and set the width to 768."
+    why = "Compare the measured width."
+
+    async def describe(adapter):
+        width = dict(id="width", type="integer", method="measure", measurement="width", unit="px")
+        size = dict(name="size", description="Size", scope="output", parameters=[], outputs=[width])
+        return {"methods": [size]}
+
+    class Client:
+        def __init__(self, options):
+            self.validator = Draft202012Validator(options.output_format["schema"])
+            self.servers = options.mcp_servers
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def query(self, prompt):
+            pass
+
+        async def receive_response(self):
+            answer = {"lesson": "No clear difference."}
+            if not self.validator.is_valid(answer):
+                add = next(t for t in self.servers["optimus"] if t.name == "add_questions")
+                await add.handler({"method": "size", "output": "width"})
+                answer = {"action": "try", "basis": "scratch", "change": edit, "why": why}
+                for invalid in ("", "   ", "t1", "  t1\n"):
+                    assert not self.validator.is_valid(dict(answer, change=invalid))
+                assert not self.validator.is_valid(dict(answer, basis="t1"))
+                self.validator.validate({"action": "stop", "why": "No further intervention"})
+            self.validator.validate(answer)
+            yield ResultMessage(
+                subtype="success",
+                duration_ms=0,
+                duration_api_ms=0,
+                is_error=False,
+                num_turns=3,
+                session_id="offline",
+                result="",
+                structured_output=answer,
+            )
+
+    search.client.describe = describe
+    monkeypatch.setattr("clo.session.create_sdk_mcp_server", lambda name, tools: tools)
+    monkeypatch.setattr(reasoning, "ClaudeSDKClient", Client)
+    monkeypatch.setattr(worker, "reason", reasoning.reason)
+    await search.run()
+    report = cli.read(search.path)
+    assert report["stop_reason"] == "budget", report["explanation"]
+    (request,) = submitted
+    assert request["source"] == {"kind": "instruction", "instruction": edit}
+    assert [q["measurement"] for q in request["rubric"]["questions"]] == ["width"]
+    assert report["tries"][-1]["reason"] == why

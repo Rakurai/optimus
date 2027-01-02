@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import re
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -105,9 +106,11 @@ class Session:
         )
         if m["start"]:
             self.ids["start"] = m["start"]
+        self.try_labels: list[str] = []
         for t in context["tries"]:
+            label = f"t{t['number']}"
+            self.try_labels.append(label)
             if t["change"]:
-                label = f"t{t['number']}"
                 self.ids[label] = t["change"]
                 if t["outcome"] == "completed":
                     self.bases[label] = t["change"]
@@ -391,12 +394,22 @@ class Session:
 
         return {key: project(v) for key, v in data.items()}
 
+    def _change_pattern(self) -> str:
+        """Require text beyond whitespace that is not just a known try label."""
+        labels = "|".join(re.escape(label) for label in self.try_labels)
+        bare = f"(?!\\s*(?:{labels})\\s*$)" if labels else ""
+        return f"^{bare}\\s*\\S"
+
     def schema(self) -> Obj:
         if self.role == "proposer":
             schema = Proposal.model_json_schema()
             props = schema["properties"]
             props["basis"] = {"type": "string", "enum": list(self.bases)}
-            props["change"] = {"type": "string", "minLength": 1}
+            props["change"] = {
+                "type": "string",
+                "description": "Describe what to build. A try label alone is not an edit.",
+                "pattern": self._change_pattern(),
+            }
             schema["anyOf"] = [
                 {"properties": {"action": {"const": "stop"}}},
                 {"properties": {"action": {"const": "try"}}, "required": ["basis", "change"]},
@@ -418,8 +431,12 @@ class Session:
             proposal = Proposal.model_validate(raw)
             if proposal.action == "stop":
                 return {"stop_reason": proposal.why}
-            if not proposal.change or proposal.basis not in self.bases:
-                raise ValueError("Choose a listed basis and specify a change.")
+            if (
+                not proposal.change
+                or not re.search(self._change_pattern(), proposal.change)
+                or proposal.basis not in self.bases
+            ):
+                raise ValueError("Choose a listed basis and describe what to build.")
             return {
                 "basis": self.bases[proposal.basis],
                 "instruction": proposal.change,
