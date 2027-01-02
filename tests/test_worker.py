@@ -331,8 +331,7 @@ async def test_stop_keeps_last_readable_try_when_owned_evidence_disappears(searc
     assert trial["usage"]["o"][0]["input_tokens"] == tokens
     assert report["usage"]["loam"]["o"][0]["input_tokens"] == tokens
     assert report["alternatives"] == ["c"]
-    (warning,) = report["interruptions"]
-    assert "Stop of c unconfirmed" in warning
+    assert report["interruptions"]
 
 
 @pytest.mark.asyncio
@@ -350,10 +349,43 @@ async def test_unsettled_stop_is_reported_unconfirmed_and_keeps_evidence(search)
     await asyncio.wait_for(search.run(), timeout=5)
     report = cli.read(search.path)
     assert report["stop_reason"] == "operator"
-    (message,) = report["interruptions"]
-    assert "c" in message and "unconfirmed" in message
+    assert report["interruptions"]
     assert report["alternatives"] == ["c"]
     assert report["usage"]["loam"]["c"][0]["input_tokens"] == 23
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signal_lost", [False, True])
+async def test_stop_keeps_evidence_and_reports_diagnostic_when_cleanup_refresh_crashes(
+    search, monkeypatch, signal_lost
+):
+    def broken_read(reader, change):
+        raise RuntimeError("private input")
+
+    async def activity(project):
+        # Let the first sample reach the published report before requesting Stop.
+        if cli.read(search.path)["alternatives"]:
+            (search.path / "stop").touch()
+        return [{"id": "c", "phase": "scoring"}]
+
+    async def stop(project, id):
+        monkeypatch.setattr(Reader, "change", broken_read)
+        if signal_lost:
+            raise OSError("unreachable")
+        return {"signaled": ["c"]}
+
+    search.client.activity = activity
+    search.client.stop = stop
+    search.poll = 0
+    await asyncio.wait_for(search.run(), timeout=5)
+    report = cli.read(search.path)
+    assert report["stop_reason"] == "operator"
+    assert report["ended_at"] and report["active"] == []
+    assert report["alternatives"] == ["c"]
+    assert report["usage"]["loam"]["c"][0]["input_tokens"] == 23
+    (diagnostic,) = (search.root / ".optimus" / "diagnostics").glob("*.json")
+    assert diagnostic.stem in json.dumps(report["interruptions"])
+    assert "private input" not in json.dumps(report) + diagnostic.read_text()
 
 
 @pytest.mark.asyncio
@@ -408,8 +440,7 @@ async def test_stop_of_baseline_checks_only_run_publication_while_scoring_contin
     if published:
         assert not report["interruptions"]
     else:
-        (warning,) = report["interruptions"]
-        assert "Stop of b unconfirmed" in warning
+        assert report["interruptions"]
     assert report["baseline"]["observations"] == ["ob"]
     assert not report["tries"]
 

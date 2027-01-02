@@ -148,6 +148,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "claude-agent-sdk" },
+    { name = "httpx" },
     { name = "loam" },
     { name = "pydantic" },
 ]
@@ -165,6 +166,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "claude-agent-sdk", specifier = ">=0.2.193" },
+    { name = "httpx" },
     { name = "loam", editable = "../loam" },
     { name = "pydantic", specifier = ">=2.10" },
 ]

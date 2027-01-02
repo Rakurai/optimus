@@ -7,7 +7,7 @@ name = "clo"
 version = "0.1.0"
 description = "Bounded exploration over Loam"
 requires-python = ">=3.12,<3.14"
-dependencies = ["loam", "claude-agent-sdk>=0.2.193", "pydantic>=2.10"]
+dependencies = ["loam", "httpx", "claude-agent-sdk>=0.2.193", "pydantic>=2.10"]
 
 [tool.uv.sources]
 loam = {path = "../loam", editable = true}

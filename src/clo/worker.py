@@ -3,12 +3,13 @@
 import asyncio
 import os
 import sys
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Iterable
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from httpx import HTTPError
 from loam.client import Client, Refused
 from loam.models import Change, Observation, Record, Run
 from loam.reader import Reader, ReaderError
@@ -233,6 +234,14 @@ class Search:
             self.report["baseline"]["observations"] = observations
         return run
 
+    @staticmethod
+    def pending(
+        owned: set[str], live: Iterable[str], records: list[Record]
+    ) -> tuple[list[str], list[str]]:
+        """Activity can outlast publication. Require a readable terminal record as well."""
+        finished = {r.id for r in records if not r.unfinished}
+        return [rid for rid in live if rid in owned], sorted(owned - finished)
+
     async def settle(self, kind: WorkKind, scope: str) -> None:
         """Stop acknowledges a signal. Pending terminal writes may still be live."""
         interruptions = self.report["interruptions"]
@@ -244,7 +253,7 @@ class Search:
                 signaled = tuple(reply["signaled"])
             async with asyncio.timeout(self.settle_seconds):
                 while True:
-                    live = {x["id"] for x in await self.client.activity(self.project)}
+                    live = [x["id"] for x in await self.client.activity(self.project)]
                     records = await self.refresh(kind, scope, signaled)
                     self.reconcile(kind, records)
                     # Loam may continue attached scoring after a standalone Execute stops.
@@ -252,9 +261,8 @@ class Search:
                     if kind == "change":
                         owned.update(signaled)
                         owned.update(self.last_read)
-                    active = sorted(owned & live)
+                    active, unfinished = self.pending(owned, live, records)
                     if not active:
-                        unfinished = sorted(owned - {r.id for r in records if not r.unfinished})
                         if unfinished:
                             interruptions.append(
                                 f"Stop of {scope} unconfirmed. No readable final record for "
@@ -264,7 +272,7 @@ class Search:
                     self.report["active"] = active
                     self.publish("stopping")
                     await asyncio.sleep(self.poll)
-        except Exception as exc:
+        except (HTTPError, Refused, ReaderError, OSError) as exc:
             interruptions.append(f"Stop of {scope} unconfirmed: {type(exc).__name__}")
         # Preserve partial evidence even when the service could not confirm cancellation.
         try:
@@ -287,16 +295,15 @@ class Search:
             records = await self.interruptible(self.refresh(kind, scope))
             self.check()
             run = self.reconcile(kind, records)
-            active = [rid for rid in live if rid == scope or rid in self.last_read]
+            active, unfinished = self.pending({scope, *self.last_read}, live, records)
             self.report["active"] = active
             self.publish(live[active[0]]["phase"] if active else kind)
             if not active:
-                if (self.last_read.keys() | {scope}) - {r.id for r in records}:
+                if unfinished:
                     raise HaltError(
-                        "failure", "Previously recorded Loam work is no longer readable."
+                        "failure",
+                        f"No live owner or readable final record for {', '.join(unfinished)}.",
                     )
-                if any(r.unfinished for r in records):
-                    raise HaltError("failure", "Unfinished Loam work has no live owner.")
                 self.scope = None
                 return run
             await self.interruptible(asyncio.sleep(self.poll))
@@ -546,7 +553,15 @@ class Search:
             )
         finally:
             if self.scope:
-                await self.settle(*self.scope)
+                try:
+                    await self.settle(*self.scope)
+                except Exception as exc:
+                    # Cleanup must not prevent final publication or replace the original reason.
+                    diagnostic = record_bug(exc, "settle", {"project": self.project})
+                    note = f"Stop of {self.scope[1]} unconfirmed: {type(exc).__name__}."
+                    if diagnostic:
+                        note += f" Diagnostic {diagnostic}."
+                    r["interruptions"].append(note)
             if self.trial and not self.trial["ended_at"]:
                 t = self.trial
                 t["ended_at"] = now()
