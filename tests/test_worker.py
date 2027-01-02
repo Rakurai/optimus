@@ -272,8 +272,15 @@ async def test_stop_keeps_sample_and_scoring_usage_published_after_acknowledgeme
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("damaged", ["changes/c/runs/r/run.json", "observations/o.json"])
-async def test_stop_keeps_last_readable_try_when_owned_evidence_disappears(search, damaged):
+@pytest.mark.parametrize(
+    ("damaged", "tokens"),
+    [
+        ("changes/c/change.json", 17),
+        ("changes/c/runs/r/run.json", 17),
+        ("observations/o.json", 11),
+    ],
+)
+async def test_stop_keeps_last_readable_try_when_owned_evidence_disappears(search, damaged, tokens):
     write(
         search.root,
         Observation(
@@ -296,7 +303,20 @@ async def test_stop_keeps_last_readable_try_when_owned_evidence_disappears(searc
     async def stop(project, id):
         nonlocal stopped
         stopped = True
+        observation = Reader(search.root).observation("o")
         (search.root / damaged).write_text("{")
+        if damaged != "observations/o.json":
+            write(
+                search.root,
+                observation.model_copy(
+                    update={
+                        "started_at": cli.now(),
+                        "ended_at": cli.now(),
+                        "outcome": "stopped",
+                        "usage": [Usage(role="judge", input_tokens=17)],
+                    }
+                ),
+            )
         return {"signaled": ["o"]}
 
     search.poll = 0
@@ -306,7 +326,8 @@ async def test_stop_keeps_last_readable_try_when_owned_evidence_disappears(searc
     report = cli.read(search.path)
     (trial,) = report["tries"]
     assert trial["runs"] == ["r"] and trial["observations"] == ["o"]
-    assert trial["usage"]["o"][0]["input_tokens"] == 11
+    assert trial["usage"]["o"][0]["input_tokens"] == tokens
+    assert report["usage"]["loam"]["o"][0]["input_tokens"] == tokens
     assert report["alternatives"] == ["c"]
     (warning,) = report["interruptions"]
     assert "Stop of c unconfirmed" in warning

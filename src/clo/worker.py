@@ -4,6 +4,7 @@ import asyncio
 import os
 import sys
 from collections.abc import Coroutine
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -157,23 +158,46 @@ class Search:
             "scoring": self.rubric,
         }
 
-    def collect(self, kind: WorkKind, scope: str) -> list[Record]:
-        """Take one read-only snapshot without touching mutable worker state."""
+    def collect(self, kind: WorkKind, scope: str, known: set[str]) -> list[Record]:
+        """Refresh each owned record independently, even if a parent is unreadable."""
         reader = Reader(self.root, snapshot=True)
         if kind == "observe":
             return [reader.observation(scope)]
         records: list[Record] = []
+        run = None
         if kind == "change":
-            records.append(reader.change(scope))
-            run = next((r for r in reader.runs(scope) if r.origin == "construction"), None)
+            with suppress(ReaderError):
+                records.append(reader.change(scope))
+                run = next((r for r in reader.runs(scope) if r.origin == "construction"), None)
+            if not records:
+                for rid in known - {scope}:
+                    with suppress(ReaderError):
+                        candidate = reader.run(rid)
+                        if candidate.change == scope and candidate.origin == "construction":
+                            run = candidate
+                            break
         else:
-            run = reader.run(scope)
+            with suppress(ReaderError):
+                run = reader.run(scope)
         if run:
             records.append(run)
-            records.extend(o for o in reader.observations(run=run.id) if o.source_run == run.id)
+        # The run filter requires a readable run. Match source_run directly instead.
+        sources = {scope} if kind == "baseline" else known - {scope}
+        if run:
+            sources.add(run.id)
+        if sources:
+            records.extend(
+                o for o in reader.observations() if o.source_run in sources or o.id in known
+            )
         return records
 
-    def reconcile(self, records: list[Record]) -> Run | None:
+    async def refresh(
+        self, kind: WorkKind, scope: str, signaled: tuple[str, ...] = ()
+    ) -> list[Record]:
+        known = set(self.last_read).union(signaled)
+        return await asyncio.to_thread(self.collect, kind, scope, known)
+
+    def reconcile(self, kind: WorkKind, records: list[Record]) -> Run | None:
         """Keep a completed alternative available from its first successful sample."""
         # Scans omit unreadable records. Retain the last readable version for the
         # report, but confirm settlement only from the current snapshot.
@@ -182,21 +206,26 @@ class Search:
         usage = self.report["usage"]["loam"]
         for rec in records:
             usage[rec.id] = [u.model_dump() for u in rec.usage]
-        primary = records[0]
-        if isinstance(primary, Observation):
+        if kind == "observe":
             return None
         run = next((r for r in records if isinstance(r, Run)), None)
         if run and run.limitation and run.limitation not in self.report["limitations"]:
             self.report["limitations"].append(run.limitation)
         observations = [o.id for o in records if isinstance(o, Observation)]
-        if isinstance(primary, Change):
+        if kind == "change":
+            primary = self.last_read.get(self.trial["change"])
             self.trial.update(
                 runs=[run.id] if run else [],
                 observations=observations,
                 diagnostics=[d.model_dump() for r in records for d in r.diagnostics],
                 usage={r.id: usage[r.id] for r in records},
             )
-            if primary.outcome == "completed" and run and successful(run):
+            if (
+                isinstance(primary, Change)
+                and primary.outcome == "completed"
+                and run
+                and successful(run)
+            ):
                 self.trial["outcome"] = "completed"
                 if primary.id not in self.report["alternatives"]:
                     self.report["alternatives"].append(primary.id)
@@ -207,18 +236,21 @@ class Search:
     async def settle(self, kind: WorkKind, scope: str) -> None:
         """Stop acknowledges a signal. Pending terminal writes may still be live."""
         interruptions = self.report["interruptions"]
+        signaled: tuple[str, ...] = ()
         try:
             async with asyncio.timeout(2):
                 reply = await self.client.stop(self.project, scope)
+            if kind == "change":
+                signaled = tuple(reply["signaled"])
             async with asyncio.timeout(self.settle_seconds):
                 while True:
                     live = {x["id"] for x in await self.client.activity(self.project)}
-                    records = await asyncio.to_thread(self.collect, kind, scope)
-                    self.reconcile(records)
+                    records = await self.refresh(kind, scope, signaled)
+                    self.reconcile(kind, records)
                     # Loam may continue attached scoring after a standalone Execute stops.
                     owned = {scope}
                     if kind == "change":
-                        owned.update(reply["signaled"])
+                        owned.update(signaled)
                         owned.update(self.last_read)
                     active = sorted(owned & live)
                     if not active:
@@ -237,7 +269,7 @@ class Search:
         # Preserve partial evidence even when the service could not confirm cancellation.
         try:
             async with asyncio.timeout(2):
-                self.reconcile(await asyncio.to_thread(self.collect, kind, scope))
+                self.reconcile(kind, await self.refresh(kind, scope, signaled))
         except (ReaderError, OSError, TimeoutError) as exc:
             interruptions.append(f"Evidence refresh for {scope} failed: {type(exc).__name__}")
 
@@ -252,14 +284,14 @@ class Search:
             live = {
                 x["id"]: x for x in await self.interruptible(self.client.activity(self.project))
             }
-            records = await self.interruptible(asyncio.to_thread(self.collect, kind, scope))
+            records = await self.interruptible(self.refresh(kind, scope))
             self.check()
-            run = self.reconcile(records)
-            active = [rid for rid in self.last_read if rid in live]
+            run = self.reconcile(kind, records)
+            active = [rid for rid in live if rid == scope or rid in self.last_read]
             self.report["active"] = active
             self.publish(live[active[0]]["phase"] if active else kind)
             if not active:
-                if self.last_read.keys() - {r.id for r in records}:
+                if (self.last_read.keys() | {scope}) - {r.id for r in records}:
                     raise HaltError(
                         "failure", "Previously recorded Loam work is no longer readable."
                     )
