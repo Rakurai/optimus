@@ -272,6 +272,47 @@ async def test_stop_keeps_sample_and_scoring_usage_published_after_acknowledgeme
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("damaged", ["changes/c/runs/r/run.json", "observations/o.json"])
+async def test_stop_keeps_last_readable_try_when_owned_evidence_disappears(search, damaged):
+    write(
+        search.root,
+        Observation(
+            id="o",
+            accepted_at=cli.now(),
+            adapter=Adapter(name="test"),
+            source_run="r",
+            usage=[Usage(role="judge", input_tokens=11)],
+        ),
+    )
+    stopped = False
+
+    async def activity(project):
+        if stopped:
+            return []
+        if cli.read(search.path)["active"] == ["o"]:
+            (search.path / "stop").touch()
+        return [{"id": "o", "phase": "scoring"}]
+
+    async def stop(project, id):
+        nonlocal stopped
+        stopped = True
+        (search.root / damaged).write_text("{")
+        return {"signaled": ["o"]}
+
+    search.poll = 0
+    search.client.activity = activity
+    search.client.stop = stop
+    await asyncio.wait_for(search.run(), timeout=5)
+    report = cli.read(search.path)
+    (trial,) = report["tries"]
+    assert trial["runs"] == ["r"] and trial["observations"] == ["o"]
+    assert trial["usage"]["o"][0]["input_tokens"] == 11
+    assert report["alternatives"] == ["c"]
+    (warning,) = report["interruptions"]
+    assert "Stop of c unconfirmed" in warning
+
+
+@pytest.mark.asyncio
 async def test_unsettled_stop_is_reported_unconfirmed_and_keeps_evidence(search):
     async def activity(project):
         (search.path / "stop").touch()

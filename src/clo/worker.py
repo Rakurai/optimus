@@ -57,6 +57,7 @@ class Search:
         self.resource: Obj | None = None
         self.methods: list[Obj] = []
         self.scope: tuple[WorkKind, str] | None = None
+        self.last_read: dict[str, Record] = {}
         self.basis = self.m["start"]
         self.rubric = self.m["rubric"]
         self.baseline: list[Obj] = []
@@ -174,6 +175,10 @@ class Search:
 
     def reconcile(self, records: list[Record]) -> Run | None:
         """Keep a completed alternative available from its first successful sample."""
+        # Scans omit unreadable records. Retain the last readable version for the
+        # report, but confirm settlement only from the current snapshot.
+        self.last_read.update((r.id, r) for r in records)
+        records = list(self.last_read.values())
         usage = self.report["usage"]["loam"]
         for rec in records:
             usage[rec.id] = [u.model_dump() for u in rec.usage]
@@ -214,14 +219,14 @@ class Search:
                     owned = {scope}
                     if kind == "change":
                         owned.update(reply["signaled"])
-                        owned.update(r.id for r in records)
+                        owned.update(self.last_read)
                     active = sorted(owned & live)
                     if not active:
-                        unfinished = [r.id for r in records if r.id in owned and r.unfinished]
+                        unfinished = sorted(owned - {r.id for r in records if not r.unfinished})
                         if unfinished:
                             interruptions.append(
-                                f"Stop of {scope} unconfirmed. Loam stopped tracking "
-                                f"{', '.join(unfinished)} before publishing a final record."
+                                f"Stop of {scope} unconfirmed. No readable final record for "
+                                f"{', '.join(unfinished)}."
                             )
                         return
                     self.report["active"] = active
@@ -238,6 +243,7 @@ class Search:
 
     async def follow(self, kind: WorkKind, scope: str, phase: str) -> Run | None:
         """Follow ownership edges, ignoring unrelated executions and independent scoring."""
+        self.last_read.clear()
         self.scope = kind, scope
         self.report["active"] = [scope]
         self.publish(phase)
@@ -249,10 +255,14 @@ class Search:
             records = await self.interruptible(asyncio.to_thread(self.collect, kind, scope))
             self.check()
             run = self.reconcile(records)
-            active = [r.id for r in records if r.id in live]
+            active = [rid for rid in self.last_read if rid in live]
             self.report["active"] = active
             self.publish(live[active[0]]["phase"] if active else kind)
             if not active:
+                if self.last_read.keys() - {r.id for r in records}:
+                    raise HaltError(
+                        "failure", "Previously recorded Loam work is no longer readable."
+                    )
                 if any(r.unfinished for r in records):
                     raise HaltError("failure", "Unfinished Loam work has no live owner.")
                 self.scope = None
