@@ -250,7 +250,7 @@ class Session:
             if item.get("question") and item["question"]["id"] not in self.question_ids
         ]
 
-    def observation(self, oid: str, owned: set[Subject] | None = None) -> Obj:
+    def observation(self, oid: str, owned: set[Subject]) -> Obj:
         """An observation may be shared, so show a try only the answers about its own subjects."""
         obs = self.reader.observation(oid)
         return {
@@ -266,7 +266,7 @@ class Session:
                     "value": a.value if a.unavailable is None else {"unavailable": a.unavailable},
                 }
                 for a in obs.answers
-                if owned is None or a.subject in owned
+                if a.subject in owned
             ],
         }
 
@@ -302,6 +302,7 @@ class Session:
         if m.get("donor"):
             out["donor"] = self.label("c", m["donor"])
         tries = []
+        represented: dict[str, set[Subject]] = {}
         for t in ctx["tries"]:
             trial = {
                 key: t[key]
@@ -314,6 +315,8 @@ class Session:
                 for kind in ("run", "sample", "output")
                 for subject in subjects_for_run(self.reader, rid, kind)
             }
+            for oid in t["observations"]:
+                represented.setdefault(oid, set()).update(owned)
             trial.update(
                 basis=self.label("c", t["basis"]) if t["basis"] else "scratch",
                 change=self.label("c", t["change"]) if t["change"] else None,
@@ -349,8 +352,13 @@ class Session:
             if ctx.get("reconsidering"):
                 out["reconsidering"] = ctx["reconsidering"]
                 out["new_observations"] = [self.label("o", oid) for oid in ctx["new_observations"]]
-            if ctx.get("previous_observations"):
-                out["earlier"] = [self.observation(o) for o in ctx["previous_observations"]]
+            earlier = []
+            for oid in ctx.get("previous_observations", []):
+                remaining = set(self.reader.observation(oid).subjects) - represented.get(oid, set())
+                if remaining or oid not in represented:
+                    earlier.append(self.observation(oid, remaining))
+            if earlier:
+                out["earlier"] = earlier
             if ctx["run"]:
                 rid = ctx["run"]
                 out["run"] = self.subject("run", rid)

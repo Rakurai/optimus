@@ -217,6 +217,12 @@ class Search:
                         owned.update(r.id for r in records)
                     active = sorted(owned & live)
                     if not active:
+                        unfinished = [r.id for r in records if r.id in owned and r.unfinished]
+                        if unfinished:
+                            interruptions.append(
+                                f"Stop of {scope} unconfirmed. Loam stopped tracking "
+                                f"{', '.join(unfinished)} before publishing a final record."
+                            )
                         return
                     self.report["active"] = active
                     self.publish("stopping")

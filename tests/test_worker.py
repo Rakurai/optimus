@@ -293,7 +293,10 @@ async def test_unsettled_stop_is_reported_unconfirmed_and_keeps_evidence(search)
 
 
 @pytest.mark.asyncio
-async def test_stop_of_baseline_leaves_attached_scoring_running(search):
+@pytest.mark.parametrize("published", [True, False])
+async def test_stop_of_baseline_checks_only_run_publication_while_scoring_continues(
+    search, published
+):
     search.m["conditions"] = [{"relative": True}]
     at = cli.now()
     stopped = []
@@ -321,6 +324,9 @@ async def test_stop_of_baseline_leaves_attached_scoring_running(search):
         if not stopped:
             (search.path / "stop").touch()
             return [{"id": "b", "phase": "running"}, {"id": "ob", "phase": "scoring"}]
+        if published:
+            run = Reader(search.root).run("b")
+            write(search.root, run.model_copy(update={"ended_at": cli.now(), "outcome": "stopped"}))
         return [{"id": "ob", "phase": "scoring"}]
 
     async def stop(project, id):
@@ -335,7 +341,11 @@ async def test_stop_of_baseline_leaves_attached_scoring_running(search):
     report = cli.read(search.path)
     assert stopped == ["b"]
     assert report["stop_reason"] == "operator"
-    assert report["interruptions"] == []
+    if published:
+        assert not report["interruptions"]
+    else:
+        (warning,) = report["interruptions"]
+        assert "Stop of b unconfirmed" in warning
     assert report["baseline"]["observations"] == ["ob"]
     assert not report["tries"]
 
@@ -701,17 +711,29 @@ async def test_unattained_reconsideration_continues_with_labelled_retrospective(
 ):
     search.m["max_tries"] = 3
     stage_completed_changes(search)
-    rubric = stage_observation(search, {"image1": False})
+    # The starting run and first try share a question. Only the try is reassessed.
+    start = await search.client.change(search.project, {"source": {"kind": "instruction"}})
+    search.basis = search.m["start"] = start["id"]
+    rubric = stage_observation(search, {"image1": True, "image2": False})
     prompts = []
+    following = []
 
     async def reasoning(root, report, role, context):
         session = Session(root, role, context)
         if role == "interpreter":
+            if context.get("previous_observations"):
+                trial = session.prompt["tries"][0]
+                following.append(
+                    [
+                        [session.ids[a["answer"]] for o in group for a in o["answers"]]
+                        for group in (trial["observations"], session.prompt["earlier"])
+                    ]
+                )
             return interpret(context)
         prompts.append(session.prompt)
         if len(context["tries"]) == 2:
             return {"stop_reason": "enough"}
-        observe = [dict(subjects=outputs(1), rubric=rubric)] if context["tries"] else []
+        observe = [dict(subjects=outputs(1, 2), rubric=rubric)] if context["tries"] else []
         return dict(instruction="edit", reason="r", observe=observe)
 
     monkeypatch.setattr(worker, "reason", reasoning)
@@ -719,6 +741,7 @@ async def test_unattained_reconsideration_continues_with_labelled_retrospective(
     report = cli.read(search.path)
     assert report["stop_reason"] == "strategic" and report["attainment"] is None
     assert [a["verdict"] for a in report["tries"][0]["assessments"]] == ["inconclusive", "unmet"]
+    assert following == [[["a-image2"], ["a-image1"]]]
     first, second = prompts[1]["tries"][0], prompts[2]["tries"][0]
     assert "retrospective" not in first
     assert second["lesson"] == "lesson 1"
@@ -728,7 +751,7 @@ async def test_unattained_reconsideration_continues_with_labelled_retrospective(
     assert "retrospective-question" not in json.dumps(second)
     assert (item["value"], item["available"], item["total"]) == (0, 1, 1)
     assert "later" not in json.dumps(second["retrospective"])
-    assert "a-image1" not in json.dumps(second["retrospective"])
+    assert "a-image2" not in json.dumps(second["retrospective"])
 
 
 @pytest.mark.asyncio
