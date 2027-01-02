@@ -20,7 +20,7 @@ from loam.validation import (
     validate_rubric,
 )
 
-from clo.evidence import inspection_type, retained_path
+from clo.evidence import inspection, retained_path
 
 Errors = list[dict[str, str]]
 
@@ -217,7 +217,7 @@ def _check_references(
                 isinstance(ref, dict) and ref.get("location") == "project"
             ):
                 file = retained_path(reader, path)
-            if file.is_file() and not inspection_type(file):
+            if file.is_file() and not inspection(file):
                 _err(
                     errors,
                     f"rubric.questions.{i}.parameters.reference",

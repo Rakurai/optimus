@@ -1,6 +1,8 @@
 """Exercise the SDK boundary offline using real project records."""
 
+import base64
 import json
+from io import BytesIO
 
 import pytest
 from claude_agent_sdk import ResultMessage
@@ -333,7 +335,7 @@ async def test_mixed_movie_and_still_labels_only_allow_still_reads_and_citations
     ctx = context(tmp_path)
     common = dict(adapter=Adapter(name="demo"), accepted_at="2026-01-01T00:00:00Z")
     write(tmp_path, Change(id="c", submission=Submission(kind="instruction"), **common))
-    Image.new("RGB", (1, 1)).save(tmp_path / "still.dat", format="PNG")
+    Image.new("RGB", (4, 4), "red").save(tmp_path / "still.dat", format="WEBP", lossless=True)
     (tmp_path / "movie.png").write_bytes(b"\x00\x00\x00\x18ftypmp42")
     (tmp_path / "movie.txt").write_text("Misleading prefix")
     write(
@@ -373,7 +375,12 @@ async def test_mixed_movie_and_still_labels_only_allow_still_reads_and_citations
     labels = {proposal.files[k]: k for k in proposal.prompt["references"][0]["outputs"]}
     still = labels["still.dat"]
     read = next(tool for tool in proposal.servers()["optimus"] if tool.name == "read_file")
-    assert (await read.handler({"label": still}))["content"][0]["mimeType"] == "image/png"
+
+    (block,) = (await read.handler({"label": still}))["content"]
+    assert block["mimeType"] == "image/png"
+    delivered = base64.b64decode(block["data"])
+    with Image.open(BytesIO(delivered), formats=["PNG"]) as image:
+        assert image.getpixel((0, 0)) == (255, 0, 0)
     await proposal.stage(dict(method="judge", output="answer", parameters={"reference": still}))
     for label in (labels["movie.png"], labels["movie.txt"]):
         assert (await read.handler({"label": label}))["is_error"]
@@ -384,6 +391,12 @@ async def test_mixed_movie_and_still_labels_only_allow_still_reads_and_citations
     interpreter = Session(tmp_path, "interpreter", ctx)
     assert [interpreter.files[k] for k in interpreter.prompt["citations"]] == ["still.dat"]
     assert scope_files(interpreter.reader, "r") == ["still.dat"]
+
+    # A small WebP can exceed the tool limit when converted to PNG.
+    assert (tmp_path / "still.dat").stat().st_size < len(delivered)
+    monkeypatch.setattr("clo.evidence.INSPECTION_LIMIT", len(delivered) - 1)
+    assert (await read.handler({"label": still}))["is_error"]
+    assert not scope_files(interpreter.reader, "r")
 
 
 def _change(tmp_path, cid, diff):

@@ -9,16 +9,17 @@ from uuid import uuid4
 from claude_agent_sdk import create_sdk_mcp_server, tool
 from loam.catalog import author_question, authoring_description, authoring_schema
 from loam.client import Refused
-from loam.models import Output, Question, Summary
+from loam.models import Output, Question, Subject, Summary
 from loam.reader import Reader, ReaderError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from clo.evidence import (
     artifact_files,
     available_outputs,
-    inspection_type,
+    inspection,
     retained_path,
     scope_files,
+    subjects_for_run,
     unsupported_media,
 )
 from clo.mandate import extend
@@ -137,17 +138,17 @@ class Session:
         self.media_types[label] = output.media_type
         return label
 
-    def inspect(self, label: str) -> tuple[Path, str]:
+    def inspect(self, label: str) -> tuple[Path, str, bytes | None]:
         path = self.files[label]
         p = Path(path)
         if not p.is_absolute():
             p = retained_path(self.reader, path)
         if not p.is_file():
             raise FileNotFoundError
-        mime = inspection_type(p, self.media_types.get(label, ""))
-        if not mime:
+        prepared = inspection(p, self.media_types.get(label, ""))
+        if not prepared:
             raise ValueError("Cannot inspect this file. Choose a still or text file up to 5 MiB.")
-        return p, mime
+        return p, *prepared
 
     def source(self, cid: str) -> Obj:
         c = self.reader.change(cid)
@@ -249,7 +250,8 @@ class Session:
             if item.get("question") and item["question"]["id"] not in self.question_ids
         ]
 
-    def observation(self, oid: str) -> Obj:
+    def observation(self, oid: str, owned: set[Subject] | None = None) -> Obj:
+        """An observation may be shared, so show a try only the answers about its own subjects."""
         obs = self.reader.observation(oid)
         return {
             "observation": self.label("o", oid),
@@ -264,6 +266,7 @@ class Session:
                     "value": a.value if a.unavailable is None else {"unavailable": a.unavailable},
                 }
                 for a in obs.answers
+                if owned is None or a.subject in owned
             ],
         }
 
@@ -305,11 +308,17 @@ class Session:
                 for key in ("number", "prescription", "lesson", "outcome", "reason")
                 if key in t
             }
+            owned = {
+                subject
+                for rid in t["runs"]
+                for kind in ("run", "sample", "output")
+                for subject in subjects_for_run(self.reader, rid, kind)
+            }
             trial.update(
                 basis=self.label("c", t["basis"]) if t["basis"] else "scratch",
                 change=self.label("c", t["change"]) if t["change"] else None,
                 runs=[self.run(r, f"try {t['number']}") for r in t["runs"]],
-                observations=[self.observation(o) for o in t["observations"]],
+                observations=[self.observation(o, owned) for o in t["observations"]],
                 diagnostics=[d.get("message") for d in t["diagnostics"]],
             )
             if t["change"] and not self.reader.change(t["change"]).diff:
@@ -509,14 +518,15 @@ class Session:
         return updated
 
     def read_file(self, label: str) -> Obj:
-        p, mime = self.inspect(label)
+        p, mime, converted = self.inspect(label)
         if mime.startswith("image/"):
+            content = converted if converted is not None else p.read_bytes()
             return {
                 "content": [
                     {
                         "type": "image",
                         "mimeType": mime,
-                        "data": base64.b64encode(p.read_bytes()).decode(),
+                        "data": base64.b64encode(content).decode(),
                     }
                 ]
             }

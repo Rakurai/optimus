@@ -54,7 +54,9 @@ def search(tmp_path, monkeypatch):
             controls={},
         ),
     )
-    s = worker.Search(tmp_path, accepted["id"])
+    with monkeypatch.context() as startup:
+        startup.setattr(cli, "running", lambda path: True)
+        s = worker.Search(tmp_path, accepted["id"])
 
     async def describe(adapter):
         return {}
@@ -205,47 +207,159 @@ async def test_moved_project_keeps_alternative_and_only_its_recorded_output(
 
 
 @pytest.mark.asyncio
-async def test_stop_during_scoring_keeps_completed_try_and_usage(search):
-    async def activity(project):
-        write(
-            search.root,
-            Observation(
-                id="o", accepted_at=cli.now(), adapter=Adapter(name="test"), source_run="r"
-            ),
-        )
-        (search.path / "stop").touch()
-        return [{"id": "o", "phase": "scoring"}]
-
+async def test_stop_keeps_sample_and_scoring_usage_published_after_acknowledgement(search):
     stopped = []
+    final = None
+    live = [{"id": "r", "phase": "running"}]
+    sibling = {"id": "other", "phase": "running"}
+
+    async def activity(project):
+        nonlocal final
+        if not stopped:
+            final = Reader(search.root).run("r")
+            write(
+                search.root,
+                final.model_copy(
+                    update={"ended_at": None, "outcome": None, "samples": [], "outputs": []}
+                ),
+            )
+            (search.path / "stop").touch()
+        elif live and live[0]["id"] == "r":
+            write(search.root, final)
+            live[:] = [{"id": "o", "phase": "scoring"}]
+            write(
+                search.root,
+                Observation(
+                    id="o", accepted_at=cli.now(), adapter=Adapter(name="test"), source_run="r"
+                ),
+            )
+        elif live:
+            at = cli.now()
+            obs = Reader(search.root).observation("o")
+            write(
+                search.root,
+                obs.model_copy(
+                    update={
+                        "started_at": at,
+                        "ended_at": at,
+                        "outcome": "stopped",
+                        "usage": [Usage(role="judge", input_tokens=7)],
+                    }
+                ),
+            )
+            live.clear()
+        return [*live, sibling]
 
     async def stop(project, id):
         stopped.append(id)
+        return {"signaled": ["r"]}
 
+    search.poll = 0
     search.client.activity = activity
     search.client.stop = stop
-    await search.run()
+    await asyncio.wait_for(search.run(), timeout=5)
     report = cli.read(search.path)
     assert stopped == ["c"]
     assert report["stop_reason"] == "operator"
+    assert report["interruptions"] == []
     assert report["alternatives"] == ["c"]
     assert report["tries"][0]["outcome"] == "completed"
     assert report["tries"][0]["observations"] == ["o"]
     assert report["usage"]["loam"]["c"][0]["input_tokens"] == 23
+    assert report["usage"]["loam"]["o"][0]["input_tokens"] == 7
+    assert report["tries"][0]["usage"]["o"][0]["input_tokens"] == 7
     assert "fixed" in report["limitations"]
 
 
 @pytest.mark.asyncio
-async def test_stop_during_file_inspection_preserves_try_without_late_assessment(
-    search, monkeypatch
+async def test_unsettled_stop_is_reported_unconfirmed_and_keeps_evidence(search):
+    async def activity(project):
+        (search.path / "stop").touch()
+        return [{"id": "o", "phase": "scoring"}]
+
+    async def stop(project, id):
+        return {"signaled": ["o"]}
+
+    search.client.activity = activity
+    search.client.stop = stop
+    search.settle_seconds = 0.05
+    await asyncio.wait_for(search.run(), timeout=5)
+    report = cli.read(search.path)
+    assert report["stop_reason"] == "operator"
+    (message,) = report["interruptions"]
+    assert "c" in message and "unconfirmed" in message
+    assert report["alternatives"] == ["c"]
+    assert report["usage"]["loam"]["c"][0]["input_tokens"] == 23
+
+
+@pytest.mark.asyncio
+async def test_stop_of_baseline_leaves_attached_scoring_running(search):
+    search.m["conditions"] = [{"relative": True}]
+    at = cli.now()
+    stopped = []
+
+    async def execute(project, request):
+        write(
+            search.root,
+            Run(
+                id="b",
+                change="start",
+                origin="execute",
+                adapter=Adapter(name="test"),
+                accepted_at=at,
+                started_at=at,
+                requested=1,
+            ),
+        )
+        write(
+            search.root,
+            Observation(id="ob", accepted_at=at, adapter=Adapter(name="test"), source_run="b"),
+        )
+        return {"id": "b"}
+
+    async def activity(project):
+        if not stopped:
+            (search.path / "stop").touch()
+            return [{"id": "b", "phase": "running"}, {"id": "ob", "phase": "scoring"}]
+        return [{"id": "ob", "phase": "scoring"}]
+
+    async def stop(project, id):
+        stopped.append(id)
+        return {"signaled": ["b"]}
+
+    search.poll = 0
+    search.client.execute = execute
+    search.client.activity = activity
+    search.client.stop = stop
+    await asyncio.wait_for(search.run(), timeout=5)
+    report = cli.read(search.path)
+    assert stopped == ["b"]
+    assert report["stop_reason"] == "operator"
+    assert report["interruptions"] == []
+    assert report["baseline"]["observations"] == ["ob"]
+    assert not report["tries"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocked_file", ["change.json", "example.png"])
+async def test_stop_during_history_or_media_read_keeps_try_without_late_assessment(
+    search, monkeypatch, blocked_file
 ):
     search.m["conditions"] = [dict(type="interpretive", text="Usable?")]
     started = asyncio.Event()
     release = Event()
     loop = asyncio.get_running_loop()
     original = Path.open
+    stopped = []
+
+    async def stop(project, id):
+        stopped.append(id)
+        return {"signaled": []}
+
+    search.client.stop = stop
 
     def open_file(path, mode="r", *args, **kwargs):
-        if path.name == "example.png" and mode == "rb":
+        if path.name == blocked_file and mode.startswith("r") and not stopped:
             loop.call_soon_threadsafe(started.set)
             assert release.wait(timeout=5)
         return original(path, mode, *args, **kwargs)
@@ -260,6 +374,8 @@ async def test_stop_during_file_inspection_preserves_try_without_late_assessment
         assert report["stop_reason"] == "operator"
         assert report["alternatives"] == ["c"]
         assert report["last_assessment"] is None
+        assert stopped == (["c"] if blocked_file == "change.json" else [])
+        assert not report["interruptions"]
     finally:
         release.set()
 
@@ -539,8 +655,18 @@ async def test_one_observe_reconsiders_every_touched_try_before_stopping_for_att
     stage_completed_changes(search)
     rubric = stage_observation(search, {"image1": True, "image2": False})
 
+    briefings = []
+
     async def reasoning(root, report, role, context):
         if role == "interpreter":
+            if context.get("reconsidering"):
+                session = Session(root, role, context)
+                briefings.append(
+                    [
+                        [session.ids[a["answer"]] for o in t["observations"] for a in o["answers"]]
+                        for t in session.prompt["tries"]
+                    ]
+                )
             return interpret(context)
         tries = len(context["tries"])
         observe = [dict(subjects=outputs(1, 2), rubric=rubric)] if tries == 2 else []
@@ -550,6 +676,7 @@ async def test_one_observe_reconsiders_every_touched_try_before_stopping_for_att
     await search.run()
     report = cli.read(search.path)
     assert report["stop_reason"] == "target"
+    assert briefings == [[["a-image1"], []], [["a-image1"], ["a-image2"]]]
     one, two = report["tries"]
     assert [a["verdict"] for a in one["assessments"]] == ["inconclusive", "met"]
     assert [a["verdict"] for a in two["assessments"]] == ["inconclusive", "unmet"]

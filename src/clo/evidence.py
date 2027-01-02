@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from loam.media import still_type, text_file
+from loam.media import inference_image, still_type, text_file
 from loam.models import Output, Rubric, Subject
 from loam.reader import Reader, ReaderError
 
@@ -26,7 +26,7 @@ _COMPARE: dict[str, Callable[[float, float], bool]] = {
 _RESULTS = ("met", "unmet", "inconclusive")
 
 
-def _subjects(reader: Reader, run_id: str, scope: str) -> list[Subject]:
+def subjects_for_run(reader: Reader, run_id: str, scope: str) -> list[Subject]:
     run = reader.run(run_id)
     if scope == "run":
         return [Subject(kind="run", id=run.id)]
@@ -46,7 +46,7 @@ def evidence(
         qdef = next((q for q in rub.questions if q.id == sdef.question), None)
         if qdef is None:
             continue
-        subjects = _subjects(reader, run_id, qdef.scope)
+        subjects = subjects_for_run(reader, run_id, qdef.scope)
         picked = reader.latest(qdef, subjects, observations=observations)
         done = reader.summarize(rub, sdef.id, subjects, [a.id for a in picked])
         item = done.model_dump(mode="json", exclude={"summary", "question"})
@@ -60,7 +60,7 @@ def evidence(
     for qdef in rub.questions:
         if qdef.id in reduced:
             continue
-        subjects = _subjects(reader, run_id, qdef.scope)
+        subjects = subjects_for_run(reader, run_id, qdef.scope)
         picked = reader.latest(qdef, subjects, observations=observations)
         out.append(
             {
@@ -339,19 +339,25 @@ def unsupported_media(media_type: str) -> bool:
     return media_type.lower().startswith(("video/", "audio/"))
 
 
-def inspection_type(path: Path, media_type: str = "") -> str | None:
+INSPECTION_LIMIT = 5 * 1024 * 1024
+
+
+def inspection(path: Path, media_type: str = "") -> tuple[str, bytes | None] | None:
     """Classify bounded content for both tool reads and file citations."""
     if unsupported_media(media_type):
         return None
     try:
-        if not path.is_file() or path.stat().st_size > 5 * 1024 * 1024:
+        if not path.is_file() or path.stat().st_size > INSPECTION_LIMIT:
             return None
         if mime := still_type(path):
-            return mime
+            if mime == "image/webp":
+                content, mime = inference_image(path.read_bytes(), mime)
+                return (mime, content) if len(content) <= INSPECTION_LIMIT else None
+            return mime, None
         if not media_type.startswith("image/") and text_file(path):
-            return "text/plain"
-    except OSError:
-        return None
+            return "text/plain", None
+    except (OSError, ValueError):
+        pass
     return None
 
 
@@ -363,4 +369,4 @@ def scope_files(reader: Reader, run_id: str) -> list[str]:
     if change.artifact:
         for path in artifact_files(reader, change.artifact):
             candidates.setdefault(path, "")
-    return [p for p, mime in candidates.items() if inspection_type(reader.root / p, mime)]
+    return [p for p, mime in candidates.items() if inspection(reader.root / p, mime)]

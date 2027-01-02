@@ -6,10 +6,10 @@ import sys
 from collections.abc import Coroutine
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from loam.client import Client, Refused
-from loam.models import Record, Run
+from loam.models import Change, Observation, Record, Run
 from loam.reader import Reader, ReaderError
 
 from clo.cli import Obj, now, read, record_bug, save
@@ -17,6 +17,8 @@ from clo.evidence import assess, baseline_error, evidence, scope_files
 from clo.mandate import extend
 from clo.reasoning import reason
 from clo.session import RESOURCE_SERVER
+
+type WorkKind = Literal["change", "baseline", "observe"]
 
 
 class HaltError(Exception):
@@ -54,12 +56,14 @@ class Search:
         self.guidance: list[str] = []
         self.resource: Obj | None = None
         self.methods: list[Obj] = []
-        self.scope: str | None = None
+        self.scope: tuple[WorkKind, str] | None = None
         self.basis = self.m["start"]
         self.rubric = self.m["rubric"]
         self.baseline: list[Obj] = []
         self.trial: Obj = {}
         self.first = self.m["first_idea"]
+        self.poll = 0.25
+        self.settle_seconds = 10.0
 
     def publish(self, phase: str) -> None:
         self.report["phase"] = phase
@@ -152,54 +156,93 @@ class Search:
             "scoring": self.rubric,
         }
 
-    def reconcile(self, kind: str, entry: Obj) -> tuple[Run | None, list[Record]]:
-        """Keep a completed alternative available from its first successful sample."""
+    def collect(self, kind: WorkKind, scope: str) -> list[Record]:
+        """Take one read-only snapshot without touching mutable worker state."""
+        reader = Reader(self.root, snapshot=True)
+        if kind == "observe":
+            return [reader.observation(scope)]
         records: list[Record] = []
-        run = None
         if kind == "change":
-            c = self.reader.change(entry["change"])
-            records.append(c)
-            run = next((r for r in self.reader.runs(c.id) if r.origin == "construction"), None)
-            entry["runs"] = [run.id] if run else []
-        elif kind == "baseline":
-            run = self.reader.run(entry["run"])
+            records.append(reader.change(scope))
+            run = next((r for r in reader.runs(scope) if r.origin == "construction"), None)
+        else:
+            run = reader.run(scope)
         if run:
             records.append(run)
-            for o in self.reader.observations(run=run.id):
-                if o.source_run == run.id and o.id not in entry["observations"]:
-                    entry["observations"].append(o.id)
-        records.extend(self.reader.observation(oid) for oid in entry["observations"])
+            records.extend(o for o in reader.observations(run=run.id) if o.source_run == run.id)
+        return records
+
+    def reconcile(self, records: list[Record]) -> Run | None:
+        """Keep a completed alternative available from its first successful sample."""
+        usage = self.report["usage"]["loam"]
         for rec in records:
-            self.report["usage"]["loam"][rec.id] = [u.model_dump() for u in rec.usage]
-        if self.trial:
-            self.trial["diagnostics"] = [d.model_dump() for r in records for d in r.diagnostics]
-            self.trial["usage"] = {r.id: self.report["usage"]["loam"][r.id] for r in records}
+            usage[rec.id] = [u.model_dump() for u in rec.usage]
+        primary = records[0]
+        if isinstance(primary, Observation):
+            return None
+        run = next((r for r in records if isinstance(r, Run)), None)
         if run and run.limitation and run.limitation not in self.report["limitations"]:
             self.report["limitations"].append(run.limitation)
-        if kind == "change" and c.outcome == "completed" and run and successful(run):
-            entry["outcome"] = "completed"
-            if c.id not in self.report["alternatives"]:
-                self.report["alternatives"].append(c.id)
-        return run, records
-
-    def reconcile_stop(self) -> None:
-        if not self.scope:
-            return
-        if self.trial.get("change") == self.scope:
-            self.reconcile("change", self.trial)
-        elif self.report["baseline"] and self.report["baseline"]["run"] == self.scope:
-            self.reconcile("baseline", self.report["baseline"])
+        observations = [o.id for o in records if isinstance(o, Observation)]
+        if isinstance(primary, Change):
+            self.trial.update(
+                runs=[run.id] if run else [],
+                observations=observations,
+                diagnostics=[d.model_dump() for r in records for d in r.diagnostics],
+                usage={r.id: usage[r.id] for r in records},
+            )
+            if primary.outcome == "completed" and run and successful(run):
+                self.trial["outcome"] = "completed"
+                if primary.id not in self.report["alternatives"]:
+                    self.report["alternatives"].append(primary.id)
         else:
-            self.reconcile("observe", {"observations": [self.scope]})
+            self.report["baseline"]["observations"] = observations
+        return run
 
-    async def follow(self, kind: str, entry: Obj) -> Run | None:
+    async def settle(self, kind: WorkKind, scope: str) -> None:
+        """Stop acknowledges a signal. Pending terminal writes may still be live."""
+        interruptions = self.report["interruptions"]
+        try:
+            async with asyncio.timeout(2):
+                reply = await self.client.stop(self.project, scope)
+            async with asyncio.timeout(self.settle_seconds):
+                while True:
+                    live = {x["id"] for x in await self.client.activity(self.project)}
+                    records = await asyncio.to_thread(self.collect, kind, scope)
+                    self.reconcile(records)
+                    # Loam may continue attached scoring after a standalone Execute stops.
+                    owned = {scope}
+                    if kind == "change":
+                        owned.update(reply["signaled"])
+                        owned.update(r.id for r in records)
+                    active = sorted(owned & live)
+                    if not active:
+                        return
+                    self.report["active"] = active
+                    self.publish("stopping")
+                    await asyncio.sleep(self.poll)
+        except Exception as exc:
+            interruptions.append(f"Stop of {scope} unconfirmed: {type(exc).__name__}")
+        # Preserve partial evidence even when the service could not confirm cancellation.
+        try:
+            async with asyncio.timeout(2):
+                self.reconcile(await asyncio.to_thread(self.collect, kind, scope))
+        except (ReaderError, OSError, TimeoutError) as exc:
+            interruptions.append(f"Evidence refresh for {scope} failed: {type(exc).__name__}")
+
+    async def follow(self, kind: WorkKind, scope: str, phase: str) -> Run | None:
         """Follow ownership edges, ignoring unrelated executions and independent scoring."""
+        self.scope = kind, scope
+        self.report["active"] = [scope]
+        self.publish(phase)
         while True:
             self.check()
             live = {
                 x["id"]: x for x in await self.interruptible(self.client.activity(self.project))
             }
-            run, records = self.reconcile(kind, entry)
+            records = await self.interruptible(asyncio.to_thread(self.collect, kind, scope))
+            self.check()
+            run = self.reconcile(records)
             active = [r.id for r in records if r.id in live]
             self.report["active"] = active
             self.publish(live[active[0]]["phase"] if active else kind)
@@ -207,12 +250,13 @@ class Search:
                 if any(r.unfinished for r in records):
                     raise HaltError("failure", "Unfinished Loam work has no live owner.")
                 self.scope = None
-                self.report["active"] = []
                 return run
-            await self.interruptible(asyncio.sleep(0.25))
+            await self.interruptible(asyncio.sleep(self.poll))
 
-    def reductions(self, run_id: str, observations: list[str], rubric: Obj) -> list[Obj]:
-        values = evidence(self.root, rubric, run_id, observations)
+    async def reductions(self, run_id: str, observations: list[str], rubric: Obj) -> list[Obj]:
+        values = await self.interruptible(
+            asyncio.to_thread(evidence, self.root, rubric, run_id, observations)
+        )
         for item in values:
             if item["missing"]:
                 note = f"{run_id}: {item['question']['id']} missing {item['missing']} of {item['total']} answers."
@@ -231,18 +275,17 @@ class Search:
                 "limits": self.limits(self.rubric),
             },
         )
-        self.scope = result["id"]
-        self.report["active"] = [self.scope]
-        b = self.report["baseline"] = {"run": self.scope, "observations": [], "evidence": []}
-        self.publish("baseline")
-        run = await self.follow("baseline", b)
+        b = self.report["baseline"] = {"run": result["id"], "observations": [], "evidence": []}
+        run = await self.follow("baseline", result["id"], "baseline")
         if not run or not successful(run):
             raise HaltError(
                 "failure",
                 "The baseline produced no completed sample. "
                 + (run.limitation if run and run.limitation else ""),
             )
-        self.baseline = b["evidence"] = self.reductions(run.id, b["observations"], self.rubric)
+        self.baseline = b["evidence"] = await self.reductions(
+            run.id, b["observations"], self.rubric
+        )
         problem = baseline_error(self.m, self.baseline)
         if problem:
             raise HaltError("failure", problem)
@@ -263,11 +306,8 @@ class Search:
             except Refused as exc:
                 self.report["limitations"].append(f"Optional observation declined: {exc}")
                 continue
-            self.scope = result["id"]
-            self.report["active"] = [self.scope]
-            self.report.setdefault("observations", []).append(self.scope)
-            self.publish("observing")
-            await self.follow("observe", {"observations": [result["id"]]})
+            self.report.setdefault("observations", []).append(result["id"])
+            await self.follow("observe", result["id"], "observing")
             observed.append(result["id"])
         if observed:
             await self.reconsider(observed)
@@ -275,12 +315,14 @@ class Search:
 
     async def reconsider(self, observed: list[str]) -> None:
         """Attach only explicit new observations that touch a previous try."""
+        reader = Reader(self.root, snapshot=True)
         new = set(observed)
         for t in self.report["tries"]:
             if t["outcome"] != "completed":
                 continue
             run_id = t["runs"][0]
-            touched = [o.id for o in self.reader.observations(run=run_id) if o.id in new]
+            related = await self.interruptible(asyncio.to_thread(reader.observations, run=run_id))
+            touched = [o.id for o in related if o.id in new]
             if not touched:
                 continue
             t["observations"].extend(touched)
@@ -288,7 +330,10 @@ class Search:
             rubric = t["rubric"]
             for oid in t["observations"]:
                 if oid in self.report["observations"]:
-                    extra = self.reader.observation(oid).rubric.model_dump(mode="json")
+                    observation = await self.interruptible(
+                        asyncio.to_thread(reader.observation, oid)
+                    )
+                    extra = observation.rubric.model_dump(mode="json")
                     rubric = extend(
                         rubric,
                         {
@@ -296,7 +341,7 @@ class Search:
                             "add_summaries": extra["summaries"],
                         },
                     )
-            values = self.reductions(run_id, t["observations"], rubric)
+            values = await self.reductions(run_id, t["observations"], rubric)
             interpretation = await self.think(
                 "interpreter",
                 {
@@ -399,19 +444,16 @@ class Search:
         except Refused as exc:
             t.update(outcome="refused", diagnostics=exc.errors, ended_at=now(), lesson=str(exc))
             return
-        self.scope = t["change"] = result["id"]
-        self.report["active"] = [self.scope]
-        self.publish("construction")
-        run = await self.follow("change", t)
-        c = self.reader.change(t["change"])
-        done = bool(c.outcome == "completed" and run and successful(run))
+        t["change"] = result["id"]
+        run = await self.follow("change", result["id"], "construction")
+        done = t["outcome"] == "completed"
         if done:
-            self.basis = c.id
+            self.basis = t["change"]
             self.first = None
         t["outcome"] = "completed" if done else "failed"
-        values = self.reductions(run.id, t["observations"], t["rubric"]) if run else []
+        values = await self.reductions(run.id, t["observations"], t["rubric"]) if run else []
         context = {
-            "actual": c.id,
+            "actual": t["change"],
             "run": run.id if run else None,
             "evidence": values,
             "previous_observations": observations,
@@ -456,19 +498,7 @@ class Search:
             )
         finally:
             if self.scope:
-                try:
-                    async with asyncio.timeout(2):
-                        await self.client.stop(self.project, self.scope)
-                except Exception as exc:
-                    r["interruptions"].append(
-                        f"Stop of {self.scope} unconfirmed: {type(exc).__name__}"
-                    )
-                try:
-                    self.reconcile_stop()
-                except (ReaderError, OSError) as exc:
-                    r["interruptions"].append(
-                        f"Evidence refresh for {self.scope} failed: {type(exc).__name__}"
-                    )
+                await self.settle(*self.scope)
             if self.trial and not self.trial["ended_at"]:
                 t = self.trial
                 t["ended_at"] = now()
